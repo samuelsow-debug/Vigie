@@ -87,3 +87,120 @@ export function maxCross(rws: RunwayWind[]): RunwayWind | null {
 
 export const hasTailwind = (r: RunwayWind) =>
   (r.sustained != null && r.sustained.head <= -1) || (r.gust != null && r.gust.head <= -1) || (r.worst != null && r.worst.tail >= 1);
+
+// ---------------------------------------------------------------- limits (runway selection tolerances)
+// Crosswind limits depend on the runway surface condition; tailwind has one limit. Values are compared
+// "including gusts": the larger of the steady and gust components, rounded to the knot as displayed.
+
+export type SurfaceCond = 'dry' | 'wet' | 'contam';
+export interface WindLimits { dry: number; wet: number; contam: number; tail: number }
+/** Limits plus the caution bands (kt below the limit where values show amber; 0 = no band). */
+export interface LimitSettings extends WindLimits { nearXw: number; nearTw: number }
+export type LimitStatus = 'unknown' | 'ok' | 'near' | 'over';
+const RANK: Record<LimitStatus, number> = { unknown: 0, ok: 1, near: 2, over: 3 };
+export const worseStatus = (a: LimitStatus, b: LimitStatus): LimitStatus => (RANK[a] >= RANK[b] ? a : b);
+
+export const DEFAULT_LIMITS: LimitSettings = { dry: 25, wet: 15, contam: 10, tail: 5, nearXw: 3, nearTw: 1 };
+
+export const crossLimit = (l: WindLimits, c: SurfaceCond) => (c === 'dry' ? l.dry : c === 'wet' ? l.wet : l.contam);
+
+/** Global limits with an airport's own values (if any) on top. */
+export function limitsFor(icao: string, base: LimitSettings, byAirport: Record<string, Partial<WindLimits>> | undefined): LimitSettings {
+  const o = byAirport?.[icao];
+  if (!o) return base;
+  const pick = (k: keyof WindLimits) => (typeof o[k] === 'number' && Number.isFinite(o[k]) ? (o[k] as number) : base[k]);
+  return { ...base, dry: pick('dry'), wet: pick('wet'), contam: pick('contam'), tail: pick('tail') };
+}
+
+export interface ComponentCheck {
+  /** steady and gust components (kt, ≥ 0); null when the direction is unknown */
+  steady: number | null;
+  gust: number | null;
+  /** value compared with the limit: max(steady, gust), rounded */
+  value: number | null;
+  /** worst case over a variable sector or a VRB wind (gust included), rounded */
+  worst: number | null;
+  limit: number;
+  status: LimitStatus;
+  /** why the status is not plain "ok": over the limit, within the caution band, or only reachable in the variable sector / VRB */
+  why: 'over' | 'band' | 'sector' | 'vrb' | null;
+}
+
+export interface WindCheck {
+  runway: string;
+  cond: SurfaceCond;
+  head: { steady: number | null; gust: number | null };
+  cross: ComponentCheck;
+  tail: ComponentCheck;
+  side: 'L' | 'R' | null;
+  status: LimitStatus;
+}
+
+function judge(steady: number | null, gust: number | null, worst: number | null, limit: number, band: number, vrb: boolean): ComponentCheck {
+  const value = steady == null ? null : Math.round(Math.max(steady, gust ?? 0));
+  const w = worst == null ? null : Math.round(worst);
+  let status: LimitStatus = 'ok', why: ComponentCheck['why'] = null;
+  if (value != null && value > limit) { status = 'over'; why = 'over'; }
+  else if (value != null && band > 0 && value > 0 && value >= limit - band) { status = 'near'; why = 'band'; }
+  if (status !== 'over' && w != null && w > limit) { status = 'near'; why = vrb ? 'vrb' : 'sector'; }
+  return { steady, gust, value, worst: w, limit, status, why };
+}
+
+const r1 = (v: number) => Math.round(v * 10) / 10;
+
+/** Headwind, tailwind and crosswind for one runway end, each judged against the limits for the surface condition. */
+export function checkRunwayWind(rw: RunwayWind, lim: LimitSettings, cond: SurfaceCond): WindCheck {
+  const xl = crossLimit(lim, cond);
+  const unknown = (limit: number): ComponentCheck => ({ steady: null, gust: null, value: null, worst: null, limit, status: 'unknown', why: null });
+  if (rw.uncertainty === 'missing' || rw.uncertainty === 'no-geometry') {
+    return { runway: rw.runway, cond, head: { steady: null, gust: null }, cross: unknown(xl), tail: unknown(lim.tail), side: null, status: 'unknown' };
+  }
+  if (rw.uncertainty === 'variable') {
+    const w = rw.worst!;
+    const worstX = Math.max(w.cross, w.crossGust ?? 0), worstT = Math.max(w.tail, w.tailGust ?? 0);
+    const cross = judge(null, null, worstX, xl, lim.nearXw, true), tail = judge(null, null, worstT, lim.tail, lim.nearTw, true);
+    return { runway: rw.runway, cond, head: { steady: null, gust: null }, cross, tail, side: null, status: worseStatus(cross.status, tail.status) };
+  }
+  const s = rw.sustained!, g = rw.gust;
+  const head = { steady: r1(Math.max(0, s.head)), gust: g ? r1(Math.max(0, g.head)) : null };
+  const tailS = r1(Math.max(0, -s.head)), tailG = g ? r1(Math.max(0, -g.head)) : null;
+  const worstX = rw.worst ? Math.max(rw.worst.cross, rw.worst.crossGust ?? 0) : null;
+  const worstT = rw.worst ? Math.max(rw.worst.tail, rw.worst.tailGust ?? 0) : null;
+  const cross = judge(s.cross, g?.cross ?? null, worstX, xl, lim.nearXw, false);
+  const tail = judge(tailS, tailG, worstT, lim.tail, lim.nearTw, false);
+  return { runway: rw.runway, cond, head, cross, tail, side: s.side ?? g?.side ?? null, status: worseStatus(cross.status, tail.status) };
+}
+
+// ---------------------------------------------------------------- runway surface condition
+export interface CondGuess {
+  cond: SurfaceCond;
+  /** what decided it: an RSC report, precipitation in the METAR, or nothing reported (dry assumed) */
+  from: 'rsc' | 'metar' | 'default';
+  detail: string;
+}
+
+const COND_RANK: Record<SurfaceCond, number> = { dry: 0, wet: 1, contam: 2 };
+
+/** RWYCC (lowest third): 6 dry, 5 wet (or trace contaminant), 4 and below contaminated. */
+export function condFromRwycc(codes: string): SurfaceCond | null {
+  const d = (codes.match(/\d/g) ?? []).map(Number);
+  if (!d.length) return null;
+  const min = Math.min(...d);
+  return min >= 6 ? 'dry' : min === 5 ? 'wet' : 'contam';
+}
+
+/**
+ * Surface condition for a runway: the stricter of its RSC report (matched on either end of the runway)
+ * and the present weather (any precipitation at the station suggests a wet runway). Without either, dry is assumed.
+ */
+export function guessCondition(rsc: Array<{ rwy: string; codes: string }>, runwayEnds: string[], metarWx: string[]): CondGuess {
+  const norm = (r: string) => r.replace(/^0(\d)/, '$1');
+  const ends = runwayEnds.map(norm);
+  const report = rsc.find(r => ends.includes(norm(r.rwy)));
+  const byRsc = report ? condFromRwycc(report.codes) : null;
+  const precip = metarWx.filter(w => !/^VC/.test(w) && /(DZ|RA|SN|SG|PL|GR|GS|UP)/.test(w));
+  const byWx: SurfaceCond | null = precip.length ? 'wet' : null;
+  if (byRsc && (!byWx || COND_RANK[byRsc] >= COND_RANK[byWx])) return { cond: byRsc, from: 'rsc', detail: `RSC ${report!.rwy} ${report!.codes}` };
+  if (byWx) return { cond: byWx, from: 'metar', detail: `METAR ${precip.join(' ')}${report ? ` · RSC ${report.rwy} ${report.codes}` : ''}` };
+  return { cond: 'dry', from: 'default', detail: '' };
+}

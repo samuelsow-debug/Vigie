@@ -6,7 +6,7 @@ import { reasonKey, useT } from '../i18n';
 import { detectConfigChanges } from '../api';
 import { useLive, usePersist } from '../store';
 import { CatBadge, Fresh, Kv, Panel, Seg, SourceTag, useFmt } from '../ui';
-import { CrosswindDetail, maxTail, XwSummary } from '../components/Wind';
+import { CrosswindDetail, limitPills, maxTail, XwSummary } from '../components/Wind';
 
 function RwyList({ list, qual, unknown }: { list: string[]; qual?: Record<string, string[]>; unknown: string[] }) {
   const t = useT();
@@ -33,7 +33,8 @@ function SideInfo({ v }: { v: AirportView }) {
   const f = useFmt();
   const nowIso = new Date().toISOString();
   const rsc = v.inUse.length ? v.rsc.filter(r => v.inUse.includes(r.rwy)) : v.rsc;
-  const tags = v.attention.filter(a => !['IFR', 'LIFR', 'CAT23', 'CLSD'].includes(a.code));
+  // XW/TW are shown on the crosswind bar of the card itself
+  const tags = v.attention.filter(a => !['IFR', 'LIFR', 'CAT23', 'CLSD', 'XW', 'TW'].includes(a.code));
   const open = (id: string) => useLive.getState().setUi({ drawer: { kind: 'notam', id } });
   return (
     <div className="rwc-side">
@@ -136,11 +137,13 @@ function CompactXw({ v, open, onClick }: { v: AirportView; open: boolean; onClic
   if (rw?.uncertainty === 'calm') val = t('xw.calm');
   else if (rw?.uncertainty === 'variable' && rw.worst) val = `≤${Math.round(rw.worst.cross)}`;
   else if (rw?.sustained) val = `${Math.round(rw.sustained.cross)}${rw.gust && Math.round(rw.gust.cross) > Math.round(rw.sustained.cross) ? `G${Math.round(rw.gust.cross)}` : ''}`;
+  const pills = v.windsInUse ? limitPills(v.assess, t) : [];
   return (
-    <button className="rwc-cxw" aria-expanded={open} onClick={onClick} title={t('xw.title')}>
+    <button className={`rwc-cxw st-${v.windStatus}`} aria-expanded={open} onClick={onClick} title={pills.map(p => p.title).join('\n') || t('xw.title')}>
       <span className="eyebrow">{t('xw.title')}</span>
       <span><b className="mono">{val}</b>{rw?.sustained ? <small> kt {rw.runway}{rw.sustained.side ? ` ${t(`xw.${rw.sustained.side}`)}` : ''}</small> : null}</span>
       {tw && <span className="tw">TW {tw.kt} {tw.runway}</span>}
+      {pills.length > 0 && <span className="lim-pills">{pills.map(p => <span key={p.key} className={`lim-pill st-${p.status}`}>{p.text}</span>)}</span>}
     </button>
   );
 }
@@ -193,8 +196,8 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
         </div>
       )}
       {!compact && (
-        <button className="rwc-xw" aria-expanded={xwOpen} onClick={() => toggle(`xw:${v.icao}`)}>
-          <XwSummary rw={v.worstXw} tail={v.windsInUse ? v.tail : []} allEnds={!v.windsInUse} obsLabel={obs} />
+        <button className={`rwc-xw st-${v.windStatus}`} aria-expanded={xwOpen} onClick={() => toggle(`xw:${v.icao}`)}>
+          <XwSummary rw={v.worstXw} tail={v.windsInUse ? v.tail : []} allEnds={!v.windsInUse} obsLabel={obs} assess={v.assess} />
         </button>
       )}
       {xwOpen && (

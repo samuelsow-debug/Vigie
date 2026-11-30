@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.7.1 (2026-11-30)
+# Validation report — Vigie 1.8.0 (2026-11-30)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -51,14 +51,14 @@ Checked from my research tools, **not yet from the deployed app server**.
 
 ## 2. Simulated tests (automated)
 
-### Unit and server tests — `npm test` → **139 passed**
+### Unit and server tests — `npm test` → **150 passed**
 | Area | Cases |
 |---|---|
 | METAR | real samples; SCT/FEW never a ceiling; multiple BKN; VV ceiling; fractions `1 1/2SM`, `M1/4SM`; calm; `VRB`; `dddVddd`; month-boundary day resolution; tokens that drive the category are flagged. |
 | TAF | validity across month end; BASE/FM/BECMG/TEMPO/PROB30/PROB40 TEMPO separated; BECMG as a transition that merges only stated elements; TEMPO/PROB never enter the prevailing timeline; nothing returned outside validity. |
 | NOTAM | real CFPS NOTAMs; recurrence (`DEC 01-04 08-09 0500-1100`, `DLY 2300-0500` across midnight, `MON-FRI`, spanning dates, comma lists keeping month); unparseable `SR-SS` flagged and shown in full; PERM; EST; NOTAMR replacement, NOTAMC cancellation, expiry; RSC extraction; navaid subjects. |
 | ATIS | arrival vs combined; `LDG AND DEP RWY 23 AND 24R`; departures only when stated; phonetic letters / `WEATHER AT 0000 ZULU`; approach-only inference flagged; CAT II/III explicit / negative / not inferred from fog; selection by broadcast time over retrieval time; arrival preferred over newer combined; stale handling; config signature; **11 real ARINC bulletins (audit)**; PRI/SRY and IFR/VFR qualifiers; header-station mismatch. |
-| Wind | side/head/cross; gusts; **true vs magnetic identical components**; tailwind; VRB, sector worst case, calm, missing geometry. |
+| Wind | side/head/cross; gusts; **true vs magnetic identical components**; tailwind; VRB, sector worst case, calm, missing geometry. **Limits (1.8)**: crosswind judged including gusts against the dry / wet / contaminated limit; exactly at the limit = amber, one knot above = red, caution band 0 = no amber; tailwind including gusts; a variable sector or VRB that could exceed a limit = amber (never red); calm within limits; missing wind or geometry not assessed; airport values on top of global ones. **Surface**: lowest RWYCC (6 dry, 5 wet, ≤4 contaminated), RSC matched on either runway end, the stricter of RSC and present precipitation, VC showers ignored. |
 | Time | UTC vs local (EST, NST −3:30, Alberta permanent −6); DST day starts; **override path for devices with outdated tz data**. |
 | Server (mocked network, live-verified shapes) | AWC+CFPS merge by observation time; per-source failure with other source still serving; last good copy keeps original retrieval time; expired NOTAM dropped; CFPS issue time vs B) start; ARINC session never echoed, licensed data `private, no-store`; **ARINC requests serialised (max 1 in flight)**; **cross-station bulletin discarded**; RSC from a nearby aerodrome not attributed to the monitored one; expired ARINC session reported; ECCC latest-file selection and parsing; passcode gate (401, HttpOnly cookie, no shared cache). |
 | FAA AADC | identity, DDHHMM update time, control, AAR; 15-min buckets to UTC with FSM status mapping (Departing → Departing (No CTD), Past Dept Time → Departing (Past EDT), EDCT Issued → Departing (EDCT Issued), Irregular kept apart); 30-minute bins; fixes carried per period for the AFIX tab; hourly rates aligned to the first bucket; month and year roll-over; malformed response rejected; hourly/15-min periods (AAR/4); time-frame analysis (demand, capacity, peak, hours over, excess, carry-over queue, firmness, fixes); a user-entered rate replaces the FAA AAR; endpoint coverage/not-covered and per-airport upstream failure. |
@@ -70,6 +70,8 @@ Checked from my research tools, **not yet from the deployed app server**.
 
 ### Browser tests — demo fixtures, headless Chrome (1.0 interface)
 `e2e/screens.py` → **17/17**: no horizontal page overflow at desktop 1440×900 (dark, light, FR/local, compact runways, demand dark/light), iPad portrait 1024×1366 (runways, demand), iPad landscape 1366×1024, phone 390×844 (runways, weather, demand); no page errors (map tile requests are blocked in the sandbox and excluded).
+
+`e2e/xw_calc.py` → **16/16** (1.8 crosswind calculator, demo fixtures): every runway end selectable with in-use ends marked; automatic surface *Wet* from CYYZ's METAR rain; manual 330°M 25G35 on 06R → crosswind tile red against CYYZ's 20 kt wet limit with the exceedance explained; *Dry* uses CYYZ's 30 kt, *Contaminated* 10 kt; 240°M 8 kt → tailwind red over 5 kt; *Edit limits* opens Settings at the limits section; lowering the wet limit puts **XWIND** for CYYC in *Needs attention*; French labels in the light theme; no horizontal overflow on a phone; Compact cards show the limit label; no page errors.
 
 `e2e/interact.py` → **68/68**:
 - Runway cards: large arrival/departure runways; *ATIS & details* shows the original bulletin and the selection reason; departures are not invented when the bulletin does not state them (CYYC). CAT II/III badge only where explicitly reported. Stale ATIS orange, current green.

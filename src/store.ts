@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import type { NotamCategory } from '../shared/types';
 import type { TimeMode } from '../shared/tz';
+import { DEFAULT_LIMITS, type LimitSettings, type SurfaceCond, type WindLimits } from '../shared/wind';
 
 export const DEFAULT_AIRPORTS = ['CYUL', 'CYYZ', 'CYYC', 'CYVR', 'CYYT', 'CYQM', 'CYHZ', 'CYOW', 'CYWG', 'CYEG', 'CYLW'];
 export const HUBS = ['CYUL', 'CYYZ', 'CYYC', 'CYVR'];
@@ -85,6 +86,10 @@ export interface Prefs {
   popupPct: { low: number; medium: number; high: number };
   /** GDP model inputs per airport (kept so a reload does not lose a modelled program) */
   gdpForm: Record<string, GdpForm>;
+  /** runway wind limits (crosswind by surface condition, tailwind) and caution bands, including gusts */
+  windLimits: LimitSettings;
+  /** airport-specific limits on top of the global ones (missing value = global) */
+  windLimitsAp: Record<string, Partial<WindLimits>>;
 }
 
 export const defaultPrefs: Prefs = {
@@ -125,6 +130,9 @@ export const defaultPrefs: Prefs = {
   popupPct: { low: 5, medium: 10, high: 20 },
   gdpEval: {},
   gdpForm: {},
+  windLimits: DEFAULT_LIMITS,
+  // Toronto runway selection criteria: 25 → 30 kt dry (NAV CANADA, April 2020), 15 → 20 kt wet (GTAA advisory 2019-A-013).
+  windLimitsAp: { CYYZ: { dry: 30, wet: 20 } },
 };
 
 /** Airports in the monitoring scope (listed and not paused), in the user's order. */
@@ -240,7 +248,7 @@ export const usePersist = create<PersistedState & Actions>()(
       }),
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<PersistedState>;
-        return { ...current, ...p, prefs: { ...defaultPrefs, ...(p.prefs ?? {}), notamFilters: { ...defaultFilters, ...(p.prefs?.notamFilters ?? {}) }, atisSources: { ...defaultPrefs.atisSources, ...(p.prefs?.atisSources ?? {}) } }, layerPrefs: { ...current.layerPrefs, ...(p.layerPrefs ?? {}) } };
+        return { ...current, ...p, prefs: { ...defaultPrefs, ...(p.prefs ?? {}), windLimits: { ...DEFAULT_LIMITS, ...(p.prefs?.windLimits ?? {}) }, notamFilters: { ...defaultFilters, ...(p.prefs?.notamFilters ?? {}) }, atisSources: { ...defaultPrefs.atisSources, ...(p.prefs?.atisSources ?? {}) } }, layerPrefs: { ...current.layerPrefs, ...(p.layerPrefs ?? {}) } };
       },
     },
   ),
@@ -276,15 +284,21 @@ interface LiveState {
     menuOpen: boolean;
     /** TAF time cursor per airport (epoch ms); absent = now */
     tafAt: Record<string, number | null>;
+    /** runway surface condition chosen in the crosswind calculator per airport (absent = automatic) */
+    rwyCond: Record<string, SurfaceCond>;
+    /** crosswind calculator wind per airport: observation or a manually entered wind (display reference) */
+    xwCalc: Record<string, XwCalc>;
   };
   setUi: (p: Partial<LiveState['ui']>) => void;
   toggleExpanded: (k: string) => void;
 }
 
+export interface XwCalc { src: 'obs' | 'manual'; dir: string; spd: string; gust: string }
+
 export const useLive = create<LiveState>()(set => ({
   feeds: { wx: emptyFeed(), notam: emptyFeed(), atis: emptyFeed(), outlook: emptyFeed(), health: emptyFeed(), demand: emptyFeed() },
   setFeed: (k, f) => set(s => ({ feeds: { ...s.feeds, [k]: { ...s.feeds[k], ...f } } })),
-  ui: { expanded: {}, drawer: null, modal: null, tafGroup: {}, rwySel: {}, xwOpen: null, mobileDetail: false, authRequired: false, menuOpen: false, tafAt: {} },
+  ui: { expanded: {}, drawer: null, modal: null, tafGroup: {}, rwySel: {}, xwOpen: null, mobileDetail: false, authRequired: false, menuOpen: false, tafAt: {}, rwyCond: {}, xwCalc: {} },
   setUi: p => set(s => ({ ui: { ...s.ui, ...p } })),
   toggleExpanded: k => set(s => ({ ui: { ...s.ui, expanded: { ...s.ui.expanded, [k]: !s.ui.expanded[k] } } })),
 }));

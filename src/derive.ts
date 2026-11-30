@@ -4,7 +4,7 @@ import { arrivalRunways, departureRunways } from '../shared/atis';
 import { isActiveAt } from '../shared/notam';
 import { ageMinutes } from '../shared/tz';
 import type { AtisBulletin, Metar, Notam, RscReport, Taf } from '../shared/types';
-import { hasTailwind, maxCross, runwayWind, type RunwayWind } from '../shared/wind';
+import { checkRunwayWind, guessCondition, hasTailwind, limitsFor, maxCross, runwayWind, worseStatus, type CondGuess, type LimitSettings, type LimitStatus, type RunwayWind, type SurfaceCond, type WindCheck } from '../shared/wind';
 import { allEnds, findEnd, getAirport, type Airport } from './airports';
 import { selectionFor, type AtisFeed, type NotamFeed } from './api';
 import { activeAirports, useLive, usePersist, type Alert } from './store';
@@ -47,11 +47,48 @@ export interface AirportView {
   alerts: Alert[];
   atisErrors: Record<string, string>;
   atisNotes: Record<string, string>;
+  /** runway wind limits for this airport (global values with the airport's own on top) */
+  limits: LimitSettings;
+  /** surface condition chosen by the user in the calculator (absent = automatic per runway) */
+  condOverride: SurfaceCond | null;
+  /** limit checks for the runways in `winds` (in use when known, otherwise every end) */
+  assess: WindAssessment;
+  /** worst limit status over the runways in use ('unknown' when no runway in use is known) */
+  windStatus: LimitStatus;
+}
+
+export interface WindAssessment { checks: WindCheck[]; status: LimitStatus; worstCross: WindCheck | null; worstTail: WindCheck | null }
+
+const RANK: Record<LimitStatus, number> = { unknown: 0, ok: 1, near: 2, over: 3 };
+
+/** Both end identifiers of the physical runway an end belongs to (RSC is reported on one end only). */
+export const runwayEndIds = (ap: Airport | null, id: string) => findEnd(ap, id)?.runway.ends.map(e => e.id) ?? [id];
+
+/** Surface condition for one runway end: the user's choice, or the stricter of RSC and present precipitation. */
+export function condFor(v: { ap: Airport | null; rsc: RscReport[]; metar: Metar | null }, id: string, override: SurfaceCond | null): CondGuess & { manual: boolean } {
+  const auto = guessCondition(v.rsc, runwayEndIds(v.ap, id), v.metar?.wx ?? []);
+  return override ? { cond: override, from: auto.from, detail: auto.detail, manual: true } : { ...auto, manual: false };
+}
+
+/** Judges each runway's components against the limits and picks the worst crosswind and tailwind cases. */
+export function assessWinds(winds: RunwayWind[], v: { ap: Airport | null; rsc: RscReport[]; metar: Metar | null }, limits: LimitSettings, override: SurfaceCond | null): WindAssessment {
+  const checks = winds.map(w => checkRunwayWind(w, limits, condFor(v, w.runway, override).cond));
+  const pick = (k: 'cross' | 'tail') => {
+    let best: WindCheck | null = null;
+    for (const c of checks) {
+      const a = c[k], b = best?.[k];
+      const val = (x: typeof a) => x.value ?? x.worst ?? -1;
+      if (!b || RANK[a.status] > RANK[b.status] || (RANK[a.status] === RANK[b.status] && val(a) > val(b))) best = c;
+    }
+    return best;
+  };
+  return { checks, status: checks.reduce<LimitStatus>((s, c) => worseStatus(s, c.status), 'unknown'), worstCross: pick('cross'), worstTail: pick('tail') };
 }
 
 export function buildAirportView(icao: string, opts: {
   wx: Record<string, StationWxView> | null; atis: AtisFeed | null; notam: NotamFeed | null; alerts: Alert[];
   staleMetarMin: number; staleAtisMin: number; now: number;
+  limits: LimitSettings; condOverride?: SurfaceCond | null;
 }): AirportView {
   const ap = getAirport(icao);
   const tz = ap?.tz ?? 'UTC';
@@ -77,6 +114,9 @@ export function buildAirportView(icao: string, opts: {
   const winds = ends.map(e => runwayWind(metar?.wind ?? null, e.id, e.f?.end.hdgTrue ?? null));
   const worstXw = maxCross(winds.filter(w => w.uncertainty !== 'no-geometry' && w.uncertainty !== 'missing'));
   const tail = winds.filter(hasTailwind);
+  const condOverride = opts.condOverride ?? null;
+  const assess = assessWinds(winds, { ap, rsc, metar }, opts.limits, condOverride);
+  const windStatus: LimitStatus = inUse.length ? assess.status : 'unknown';
 
   const notams = (opts.notam?.notams ?? []).filter(n => n.locations.includes(icao) && n.relation === 'AD');
   const closures = notams.filter(n => n.category === 'RWY_CLOSURE');
@@ -98,14 +138,23 @@ export function buildAirportView(icao: string, opts: {
   if (alerts.some(a => a.kind.startsWith('notam'))) attention.push({ code: 'NOTAM', level: 'warn' });
   if (metar && (metar.wx.some(w => /TS/.test(w)) || metar.clouds.some(c => c.type === 'CB'))) attention.push({ code: 'TS', level: 'warn' });
   if (metar && metar.wx.some(w => /FZ|PL/.test(w))) attention.push({ code: 'FZ', level: 'warn' });
-  // Crosswind/tailwind values are shown in their own column; no attention threshold is applied
-  // until a sourced, applicable criterion (e.g. ATFM Policy Manual) is configured.
+  // Runway wind limits (Settings → Runway wind limits): only judged for runways known to be in use.
+  if (inUse.length) {
+    for (const [code, k] of [['XW', 'cross'], ['TW', 'tail']] as const) {
+      const c = k === 'cross' ? assess.worstCross : assess.worstTail;
+      const x = c?.[k];
+      if (c && x && (x.status === 'over' || x.status === 'near')) {
+        attention.push({ code, level: x.status === 'over' ? 'crit' : 'warn', detail: `${c.runway} ${x.value != null && x.why !== 'sector' && x.why !== 'vrb' ? x.value : `≤${x.worst}`}/${x.limit} kt` });
+      }
+    }
+  }
   if (metarStale || (atis && atisStale)) attention.push({ code: 'STALE', level: 'warn' });
   if (unknownRunways.length) attention.push({ code: 'DATA', level: 'crit', detail: unknownRunways.join(' ') });
   return {
     icao, ap, tz, wx, metar, metarAge, metarStale, taf, tafExpired, atis, atisReason: sel.reason, atisConsidered: sel.considered, atisAge, atisStale,
     arr, dep, inUse, unknownRunways, rsc, winds, windsInUse: inUse.length > 0, worstXw, tail, closuresNow, nextClosure, restrictions, attention, alerts,
     atisErrors: opts.atis?.stations[icao]?.errors ?? {}, atisNotes: opts.atis?.stations[icao]?.notes ?? {},
+    limits: opts.limits, condOverride, assess, windStatus,
   };
 }
 
@@ -123,10 +172,14 @@ export function useAirportViews(): AirportView[] {
   const alerts = usePersist(s => s.alerts);
   const manual = usePersist(s => s.manualAtis);
   const prefs = usePersist(s => s.prefs);
+  const rwyCond = useLive(s => s.ui.rwyCond);
   const now = useNow();
   return useMemo(
-    () => activeAirports(prefs).map(icao => buildAirportView(icao, { wx: wx?.stations ?? null, atis, notam, alerts, staleMetarMin: prefs.staleMetarMin, staleAtisMin: prefs.staleAtisMin, now })),
+    () => activeAirports(prefs).map(icao => buildAirportView(icao, {
+      wx: wx?.stations ?? null, atis, notam, alerts, staleMetarMin: prefs.staleMetarMin, staleAtisMin: prefs.staleAtisMin, now,
+      limits: limitsFor(icao, prefs.windLimits, prefs.windLimitsAp), condOverride: rwyCond[icao] ?? null,
+    })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [wx, atis, notam, alerts, manual, prefs.airports, prefs.paused, prefs.staleMetarMin, prefs.staleAtisMin, prefs.atisSources, prefs.atisOrder, now],
+    [wx, atis, notam, alerts, manual, prefs.airports, prefs.paused, prefs.staleMetarMin, prefs.staleAtisMin, prefs.atisSources, prefs.atisOrder, prefs.windLimits, prefs.windLimitsAp, rwyCond, now],
   );
 }

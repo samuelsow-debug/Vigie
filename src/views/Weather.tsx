@@ -8,7 +8,7 @@ import type { CatResult, CloudLayer, Conditions, Taf, TafGroup, Token, Wind } fr
 import { hasTailwind, maxCross, runwayWind } from '../../shared/wind';
 import { allEnds, findEnd } from '../airports';
 import { ceilingText, condSummary, coverGlyphs, coverName, feet, isCeilingLayer, oktas, tafNext, visShort, visText, windLong, windShort, wxText } from '../decode';
-import type { AirportView } from '../derive';
+import { assessWinds, type AirportView } from '../derive';
 import { useT } from '../i18n';
 import { useLive, usePersist, type Lang } from '../store';
 import { CatBadge, Disclosure, Fresh, Icon, Kv, Panel, Seg, SourceTag, useFmt } from '../ui';
@@ -53,7 +53,8 @@ function tafGroupTokens(g: TafGroup): Token[] {
 function xwFor(v: AirportView, wind: Wind | null) {
   const ends = v.inUse.length ? v.inUse.map(r => ({ id: r, f: findEnd(v.ap, r) })) : allEnds(v.ap).map(e => ({ id: e.end.id, f: e }));
   const winds = ends.map(e => runwayWind(wind, e.id, e.f?.end.hdgTrue ?? null));
-  return { worst: maxCross(winds.filter(w => w.uncertainty !== 'no-geometry' && w.uncertainty !== 'missing')), tail: winds.filter(hasTailwind) };
+  const assess = assessWinds(winds, v, v.limits, v.condOverride);
+  return { worst: maxCross(winds.filter(w => w.uncertainty !== 'no-geometry' && w.uncertainty !== 'missing')), tail: winds.filter(hasTailwind), assess, status: v.windsInUse ? assess.status : 'unknown' };
 }
 
 // ---------------------------------------------------------------- list card
@@ -410,7 +411,7 @@ function WxDetail({ v }: { v: AirportView }) {
     return { wind: (g ? g.cond.wind : p?.cond.wind) ?? null, at };
   }, [tab, taf, tafAt, tafSel]);
   const wind = tafWind ? tafWind.wind : m?.wind ?? null;
-  const xw = tafWind ? xwFor(v, wind) : { worst: v.worstXw, tail: v.windsInUse ? v.tail : [] };
+  const xw = tafWind ? xwFor(v, wind) : { worst: v.worstXw, tail: v.windsInUse ? v.tail : [], assess: v.assess, status: v.windStatus };
   return (
     <div className="wxd">
       <header className="wxd-h">
@@ -426,8 +427,8 @@ function WxDetail({ v }: { v: AirportView }) {
       </header>
 
       <div>
-        <button className="xw-bar" aria-expanded={xwOpen} onClick={() => toggle(`wxw:${v.icao}`)}>
-          <XwSummary rw={xw.worst} tail={xw.tail} allEnds={!v.windsInUse} obsLabel={tafWind ? `TAF ${f.time(new Date(tafWind.at).toISOString(), v.tz)}` : m ? `METAR ${f.time(m.time, v.tz)}` : undefined} />
+        <button className={`xw-bar st-${xw.status}`} aria-expanded={xwOpen} onClick={() => toggle(`wxw:${v.icao}`)}>
+          <XwSummary assess={xw.assess} rw={xw.worst} tail={xw.tail} allEnds={!v.windsInUse} obsLabel={tafWind ? `TAF ${f.time(new Date(tafWind.at).toISOString(), v.tz)}` : m ? `METAR ${f.time(m.time, v.tz)}` : undefined} />
         </button>
         {xwOpen && <div className="xw-drop"><CrosswindDetail v={v} wind={wind} caption={tafWind ? 'TAF' : 'METAR'} /></div>}
       </div>

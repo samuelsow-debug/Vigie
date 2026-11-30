@@ -4,7 +4,8 @@ import { tzdataOutdated } from '../../shared/tz';
 import { AIRPORT_META, getAirport, searchAirports } from '../airports';
 import { refreshAll } from '../api';
 import { useT } from '../i18n';
-import { useLive, usePersist, type AtisSourceKey } from '../store';
+import { defaultPrefs, useLive, usePersist, type AtisSourceKey } from '../store';
+import { DEFAULT_LIMITS, type WindLimits } from '../../shared/wind';
 import { Drawer, Kv, Seg, useFmt } from '../ui';
 
 export function SettingsModal({ onClose }: { onClose: () => void }) {
@@ -31,6 +32,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         </Kv>
         <Kv k={t('set.magnetic')}><Seg label={t('set.magnetic')} value={prefs.magnetic ? 'M' : 'T'} onChange={v => patch({ magnetic: v === 'M' })} options={[{ v: 'M', label: t('xw.mag') }, { v: 'T', label: t('xw.true') }]} /></Kv>
       </section>
+      <LimitsSettings />
       <section className="set">
         <h4>{t('set.refresh')}</h4>
         <Seg label={t('set.refresh')} value={prefs.refreshSec} onChange={v => patch({ refreshSec: v })} options={[{ v: 60, label: '1 min' }, { v: 120, label: '2 min' }, { v: 300, label: '5 min' }, { v: 600, label: '10 min' }, { v: 0, label: t('set.refresh.off') }]} />
@@ -61,6 +63,74 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         {health?.version && <p className="small muted">Vigie {health.version}</p>}
       </section>
     </Drawer>
+  );
+}
+
+const clampKt = (n: number) => Math.max(0, Math.min(60, Math.round(n)));
+
+function KtInput({ value, onChange, placeholder, label }: { value: number | undefined; onChange: (n: number | undefined) => void; placeholder?: string; label: string }) {
+  return (
+    <input type="number" min={0} max={60} inputMode="numeric" aria-label={label} placeholder={placeholder} value={value ?? ''}
+      onChange={e => { const raw = e.target.value; if (raw === '') onChange(undefined); else if (Number.isFinite(Number(raw))) onChange(clampKt(Number(raw))); }} />
+  );
+}
+
+/** Settings → runway wind limits: global crosswind (by surface) and tailwind limits, caution bands, per-airport values. */
+function LimitsSettings() {
+  const t = useT();
+  const L = usePersist(s => s.prefs.windLimits);
+  const byAp = usePersist(s => s.prefs.windLimitsAp);
+  const airports = usePersist(s => s.prefs.airports);
+  const patch = usePersist(s => s.patchPrefs);
+  const setL = (p: Partial<typeof L>) => patch({ windLimits: { ...L, ...p } });
+  const keys: Array<keyof WindLimits> = ['dry', 'wet', 'contam', 'tail'];
+  const head = (k: keyof WindLimits) => (k === 'tail' ? t('xw.tail') : t(`cond.${k}`));
+  const setAp = (icao: string, k: keyof WindLimits, n: number | undefined) => {
+    const o = { ...(byAp[icao] ?? {}) };
+    if (n == null) delete o[k]; else o[k] = n;
+    patch({ windLimitsAp: { ...byAp, [icao]: o } });
+  };
+  const removeAp = (icao: string) => { const next = { ...byAp }; delete next[icao]; patch({ windLimitsAp: next }); };
+  return (
+    <section className="set" id="set-limits">
+      <h4>{t('set.limits')}</h4>
+      <Kv k={t('set.limits.xw')}>
+        <span className="lim-inputs">
+          {(['dry', 'wet', 'contam'] as const).map(k => <label key={k}>{t(`cond.${k}`)} <KtInput label={`${t('set.limits.xw')} ${t(`cond.${k}`)}`} value={L[k]} onChange={n => setL({ [k]: n ?? DEFAULT_LIMITS[k] })} /></label>)}
+        </span>
+      </Kv>
+      <Kv k={t('set.limits.tw')}><KtInput label={t('set.limits.tw')} value={L.tail} onChange={n => setL({ tail: n ?? DEFAULT_LIMITS.tail })} /></Kv>
+      <Kv k={t('set.limits.band')}>
+        <span className="lim-inputs">
+          <label>{t('xw.title')} <KtInput label={`${t('set.limits.band')} ${t('xw.title')}`} value={L.nearXw} onChange={n => setL({ nearXw: n ?? 0 })} /></label>
+          <label>{t('xw.tail')} <KtInput label={`${t('set.limits.band')} ${t('xw.tail')}`} value={L.nearTw} onChange={n => setL({ nearTw: n ?? 0 })} /></label>
+        </span>
+      </Kv>
+      <h4>{t('set.limits.ap')}</h4>
+      <p className="small muted">{t('set.limits.apHelp')}</p>
+      {Object.keys(byAp).length > 0 && (
+        <div className="scroll">
+          <table className="lim-ap">
+            <thead><tr><th /><th>{t('xw.title')} · {t('cond.dry')}</th><th>{t('cond.wet')}</th><th>{t('cond.contam')}</th><th>{t('xw.tail')}</th><th /></tr></thead>
+            <tbody>
+              {Object.entries(byAp).map(([icao, o]) => (
+                <tr key={icao}>
+                  <td><b className="mono">{icao}</b></td>
+                  {keys.map(k => <td key={k}><KtInput label={`${icao} ${head(k)}`} value={o[k]} placeholder={String(L[k])} onChange={n => setAp(icao, k, n)} /></td>)}
+                  <td><button className="btn btn-sm btn-quiet" onClick={() => removeAp(icao)}>{t('set.limits.remove')}</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <select value="" aria-label={t('set.limits.add')} onChange={e => { if (e.target.value) patch({ windLimitsAp: { ...byAp, [e.target.value]: {} } }); }}>
+        <option value="">{t('set.limits.add')}</option>
+        {airports.filter(a => !(a in byAp)).map(a => <option key={a} value={a}>{a}</option>)}
+      </select>
+      <p className="small muted">{t('set.limits.note')}</p>
+      <button className="btn btn-sm btn-quiet" onClick={() => patch({ windLimits: DEFAULT_LIMITS, windLimitsAp: defaultPrefs.windLimitsAp })}>{t('set.limits.reset')}</button>
+    </section>
   );
 }
 
@@ -147,7 +217,7 @@ export function AboutModal({ onClose }: { onClose: () => void }) {
       </table>
       <p className="small">{t('wx.catNote')}</p>
       <p className="small">{t('cat23.hint')}</p>
-      <p className="small">{t('xw.criteriaText')}</p>
+      <p className="small">{(() => { const l = usePersist.getState().prefs.windLimits; return t('xw.criteriaText', { d: l.dry, w: l.wet, c: l.contam, t: l.tail, bx: l.nearXw, bt: l.nearTw }); })()}</p>
     </Drawer>
   );
 }
