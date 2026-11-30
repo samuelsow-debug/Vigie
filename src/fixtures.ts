@@ -8,6 +8,8 @@ import { parseMetar } from '../shared/metar';
 import { extractRsc, parseNotam, resolveNotamSet } from '../shared/notam';
 import { parseTaf } from '../shared/taf';
 import { parseTrackMessage, type TrackSet } from '../shared/tracks';
+import { updateEtaLog, type EtaLog } from '../shared/etaLog';
+import type { DemandAirport } from '../shared/aadc';
 import type { FeedKey } from './store';
 
 const pad = (n: number, w = 2) => String(n).padStart(w, '0');
@@ -200,7 +202,7 @@ function demoAadc(id: string, now: Date) {
       // keep the departure time consistent with the status: airborne/arrived departed in the past, the rest later
       const etd = new Date(name === 'Arrived' || name === 'Flight Active' ? Math.min(eta.getTime() - block, now.getTime() - 5 * 60_000) : name === 'Past Dept Time' ? now.getTime() - 10 * 60_000 : Math.max(eta.getTime() - block, now.getTime() + 5 * 60_000));
       const etdP = name === 'Arrived' || name === 'Flight Active' ? 'A' : 'P';
-      const etaP = name === 'Arrived' ? 'A' : 'E';
+      const etaP = name === 'Arrived' ? 'A' : name === 'EDCT Issued' ? 'C' : 'E';
       flights.push({ acid: `${['ACA', 'JZA', 'WJA', 'POE', 'DAL', 'UAL', 'AAL', 'TSC'][Math.floor(rnd() * 8)]}${100 + Math.floor(rnd() * 899)}`, type: ['A320', 'B38M', 'CRJ9', 'DH8D', 'E75L', 'B789', 'A21N'][Math.floor(rnd() * 7)], origin, etd: `${etdP}${dd(etd)}`, destination: id, eta: `${etaP}${dd(eta)}`, ete: '0', departureCenter: DEMO_CENTER[origin] ?? 'OTHER', majorAirline: 'ACA' });
     }
     timeBuckets.push({
@@ -225,4 +227,21 @@ export function demoTracks(now = new Date()): TrackSet[] {
     'REMARKS:', '1.TMI IS 999. DEMONSTRATION DATA - NOT A REAL TRACK MESSAGE.', 'END OF PART ONE OF ONE PARTS',
   ].join('\n');
   return [parseTrackMessage(text, { ref: now, issuer: 'DEMO', notam: 'DEMO', origin: 'demo', updated: from.toISOString() })];
+}
+
+/** DEMO ETA log: as if Vigie had seen each controlled demo flight 40 min before control, at an ETA 10–70 min
+ *  earlier than its CTA. Demonstration only — live mode builds the log from real readings. */
+export function demoEtaLog(d: DemandAirport, now = Date.now()): EtaLog {
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+  const fmt = (ms: number) => { const x = new Date(ms); return `${String(x.getUTCDate()).padStart(2, '0')}/${String(x.getUTCHours()).padStart(2, '0')}${String(x.getUTCMinutes()).padStart(2, '0')}`; };
+  const before: DemandAirport = {
+    ...d,
+    buckets: d.buckets.map(b => ({ ...b, flights: b.flights.map(f => {
+      if (!f.eta.startsWith('C') || !f.etaIso) return f;
+      const pre = Date.parse(f.etaIso) - (10 + Math.floor(rnd() * 60)) * 60_000;
+      return { ...f, eta: `E${fmt(pre)}`, etaIso: new Date(pre).toISOString() };
+    }) })),
+  };
+  return updateEtaLog(updateEtaLog({}, before, now - 40 * 60_000), d, now);
 }

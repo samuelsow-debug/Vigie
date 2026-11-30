@@ -1150,7 +1150,7 @@ function parseTiers(raw) {
 }
 
 // server/http.ts
-var VERSION = "1.5.0";
+var VERSION = "1.6.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -6195,6 +6195,53 @@ var handleAirspace = wrap(async (_req, url) => {
   const kind = url.searchParams.get("kind") === "FIR" ? "FIR" : "ARTCC";
   const r = await faaBoundaries(kind);
   return json({ kind, fetchedAt: new Date(r.fetchedAt).toISOString(), stale: r.stale, source: "FAA Aeronautical Information Services \u2014 Boundary_Airspace (ArcGIS)", data: r.value }, { sMaxAge: 86400, swr: 86400 });
+});
+var OCR_PROMPT = `Transcribe the flight table in this image as tab-separated values.
+First line: the column headers exactly as shown. Then one line per flight row, in the same column order as shown.
+Copy every value verbatim; do not correct, reformat or complete anything. Leave empty cells empty. Write ? for characters you cannot read.
+Output only the table: no markdown, no code fences, no commentary.`;
+var OCR_TYPES = /* @__PURE__ */ new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+var handleOcr = wrap(async (req) => {
+  if (req.method !== "POST") return errorJson("POST an image", 405);
+  const key = env("ANTHROPIC_API_KEY");
+  if (!key) return json({ configured: false, error: "Photo reading is not set up: ANTHROPIC_API_KEY is not configured on the server." }, { status: 501 });
+  let body = {};
+  try {
+    body = await req.json();
+  } catch {
+    return errorJson("invalid JSON body");
+  }
+  const data = String(body.image ?? "").replace(/^data:[^;]+;base64,/, "");
+  const mediaType = String(body.mediaType ?? "image/jpeg");
+  if (!data || !/^[A-Za-z0-9+/=\s]+$/.test(data)) return errorJson("image must be base64");
+  if (!OCR_TYPES.has(mediaType)) return errorJson(`unsupported image type ${mediaType} (JPEG, PNG, WebP or GIF)`);
+  if (data.length > 65e5) return errorJson("image too large (max ~4.5 MB)", 413);
+  const model = env("ANTHROPIC_MODEL") || "claude-sonnet-5-5";
+  const lines = [];
+  let parts = 0, complete = false;
+  for (let i = 0; i < 6 && !complete; i++) {
+    const ask = i === 0 ? OCR_PROMPT : `${OCR_PROMPT}
+The transcription was cut off. Continue with the rows that come after this one, without repeating the header or any earlier row:
+${lines[lines.length - 1] ?? ""}`;
+    const r = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+      body: JSON.stringify({ model, max_tokens: 4096, messages: [{ role: "user", content: [{ type: "image", source: { type: "base64", media_type: mediaType, data } }, { type: "text", text: ask }] }] })
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return json({ configured: true, error: `Anthropic API ${r.status}: ${j.error?.message ?? "request failed"}` }, { status: 502 });
+    parts++;
+    let text = (j.content ?? []).filter((c) => c.type === "text").map((c) => c.text ?? "").join("").replace(/^```[a-z]*\n?|```$/g, "");
+    const got = text.replace(/\r/g, "").split("\n").filter((l) => l.trim());
+    if (j.stop_reason === "max_tokens") {
+      got.pop();
+      lines.push(...got);
+    } else {
+      lines.push(...got);
+      complete = true;
+    }
+  }
+  return json({ configured: true, text: lines.join("\n"), parts, complete, model });
 });
 var handleTiers = wrap(async () => {
   const raw = env("VIGIE_GDP_TIERS");

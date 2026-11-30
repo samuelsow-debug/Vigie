@@ -5,6 +5,8 @@ import { notamSignature } from '../shared/notam';
 import type { AtisBulletin, Notam } from '../shared/types';
 import { activeAirports, HUBS, useLive, usePersist, type Alert, type FeedKey } from './store';
 import { demoFeed } from './fixtures';
+import { recordReading } from './etaStore';
+import type { DemandAirport } from '../shared/aadc';
 
 const inflight = new Map<string, Promise<unknown>>();
 
@@ -67,7 +69,11 @@ export async function refreshOutlook(force = false) {
 export async function refreshDemand(force = false) {
   const list = activeAirports(usePersist.getState().prefs);
   if (!list.length) return;
-  await load('demand', `/api/demand?ids=${list.join(',')}${force ? '&fresh=1' : ''}`, { ids: list });
+  const feed = await load('demand', `/api/demand?ids=${list.join(',')}${force ? '&fresh=1' : ''}`, { ids: list }) as { airports?: Record<string, { ok: boolean; data?: DemandAirport; fetchedAt?: string }> } | null;
+  // live readings feed the ETA log used to measure program delays (demo data never does)
+  if (feed?.airports && !usePersist.getState().prefs.demo) {
+    for (const [icao, e] of Object.entries(feed.airports)) if (e.ok && e.data) await recordReading(icao, e.data, e.fetchedAt ? Date.parse(e.fetchedAt) : Date.now());
+  }
 }
 
 export async function loadHealth() {
@@ -96,12 +102,14 @@ export function useLiveData() {
     document.addEventListener('visibilitychange', onVis);
     return () => { window.clearInterval(id); document.removeEventListener('visibilitychange', onVis); };
   }, [airports, refreshSec, demo, srcKey]);
+  // AADC: every 2 min on the Demand page; every 5 min elsewhere, even in a background tab, so the ETA log
+  // (used to measure program delays) keeps up while Vigie stays open.
   useEffect(() => {
-    if (view !== 'demand') return;
+    const onDemand = view === 'demand';
     const last = useLive.getState().feeds.demand.lastOk ?? 0;
-    if (Date.now() - last > 90_000) refreshDemand();
-    const every = Math.max(120, refreshSec || 120) * 1000;
-    const id = window.setInterval(() => { if (!document.hidden) refreshDemand(); }, every);
+    if (Date.now() - last > (onDemand ? 90_000 : 240_000)) refreshDemand();
+    const every = onDemand ? Math.max(120, refreshSec || 120) * 1000 : 300_000;
+    const id = window.setInterval(() => refreshDemand(), every);
     return () => window.clearInterval(id);
   }, [view, demo, airports, refreshSec]);
   useEffect(() => {

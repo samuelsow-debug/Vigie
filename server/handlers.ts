@@ -206,6 +206,49 @@ export const handleAirspace = wrap(async (_req, url) => {
   return json({ kind, fetchedAt: new Date(r.fetchedAt).toISOString(), stale: r.stale, source: 'FAA Aeronautical Information Services — Boundary_Airspace (ArcGIS)', data: r.value }, { sMaxAge: 86400, swr: 86400 });
 });
 
+// ---------------------------------------------------------------- FSM table photo → text (Anthropic API)
+
+const OCR_PROMPT = `Transcribe the flight table in this image as tab-separated values.
+First line: the column headers exactly as shown. Then one line per flight row, in the same column order as shown.
+Copy every value verbatim; do not correct, reformat or complete anything. Leave empty cells empty. Write ? for characters you cannot read.
+Output only the table: no markdown, no code fences, no commentary.`;
+const OCR_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+
+/** Reads an FSM flight-table photo with the Anthropic Messages API (key in ANTHROPIC_API_KEY, server only).
+ *  When the answer is cut off at max_tokens, the last partial row is dropped and the rest is requested again
+ *  from the last complete row, up to five times. */
+export const handleOcr = wrap(async req => {
+  if (req.method !== 'POST') return errorJson('POST an image', 405);
+  const key = env('ANTHROPIC_API_KEY');
+  if (!key) return json({ configured: false, error: 'Photo reading is not set up: ANTHROPIC_API_KEY is not configured on the server.' }, { status: 501 });
+  let body: { image?: string; mediaType?: string } = {};
+  try { body = await req.json(); } catch { return errorJson('invalid JSON body'); }
+  const data = String(body.image ?? '').replace(/^data:[^;]+;base64,/, '');
+  const mediaType = String(body.mediaType ?? 'image/jpeg');
+  if (!data || !/^[A-Za-z0-9+/=\s]+$/.test(data)) return errorJson('image must be base64');
+  if (!OCR_TYPES.has(mediaType)) return errorJson(`unsupported image type ${mediaType} (JPEG, PNG, WebP or GIF)`);
+  if (data.length > 6_500_000) return errorJson('image too large (max ~4.5 MB)', 413);
+  const model = env('ANTHROPIC_MODEL') || 'claude-sonnet-5-5';
+  const lines: string[] = [];
+  let parts = 0, complete = false;
+  for (let i = 0; i < 6 && !complete; i++) {
+    const ask = i === 0 ? OCR_PROMPT : `${OCR_PROMPT}\nThe transcription was cut off. Continue with the rows that come after this one, without repeating the header or any earlier row:\n${lines[lines.length - 1] ?? ''}`;
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({ model, max_tokens: 4096, messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: mediaType, data } }, { type: 'text', text: ask }] }] }),
+    });
+    const j = await r.json().catch(() => ({})) as { content?: Array<{ type: string; text?: string }>; stop_reason?: string; error?: { message?: string } };
+    if (!r.ok) return json({ configured: true, error: `Anthropic API ${r.status}: ${j.error?.message ?? 'request failed'}` }, { status: 502 });
+    parts++;
+    let text = (j.content ?? []).filter(c => c.type === 'text').map(c => c.text ?? '').join('').replace(/^```[a-z]*\n?|```$/g, '');
+    const got = text.replace(/\r/g, '').split('\n').filter(l => l.trim());
+    if (j.stop_reason === 'max_tokens') { got.pop(); lines.push(...got); }
+    else { lines.push(...got); complete = true; }
+  }
+  return json({ configured: true, text: lines.join('\n'), parts, complete, model });
+});
+
 /** GDP scope tiers (ATFM Policy Manual). They are NAV CANADA internal content, so they are not in the code
  *  repository: they come from the VIGIE_GDP_TIERS environment variable and are only served behind the passcode,
  *  never cached by the CDN. */
@@ -257,6 +300,6 @@ export const handleAuthRoute = async (req: Request) => {
 };
 
 export const ROUTES: Record<string, (req: Request) => Promise<Response>> = {
-  wx: handleWx, notam: handleNotam, atis: handleAtis, outlook: handleOutlook, demand: handleDemand, airspace: handleAirspace, tracks: handleTracks, tiers: handleTiers,
+  wx: handleWx, notam: handleNotam, atis: handleAtis, outlook: handleOutlook, demand: handleDemand, airspace: handleAirspace, tracks: handleTracks, tiers: handleTiers, ocr: handleOcr,
   'wms-times': handleWmsTimes, health: handleHealth, auth: handleAuthRoute,
 };

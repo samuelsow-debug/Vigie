@@ -283,3 +283,55 @@ describe('GDP tiers endpoint', () => {
     expect(r.status).toBe(401);
   });
 });
+
+describe('FSM photo reading (/api/ocr, Anthropic API mocked)', () => {
+  const post = (body: unknown) => new Request('http://localhost/api/ocr', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  it('says when the API key is not configured', async () => {
+    const { handleOcr } = await import('../server/handlers');
+    const r = await handleOcr(post({ image: 'AAAA', mediaType: 'image/jpeg' }));
+    expect(r.status).toBe(501);
+    expect((await r.json()).configured).toBe(false);
+  });
+  it('rejects GET, unsupported types and non-base64 input', async () => {
+    process.env.ANTHROPIC_API_KEY = 'sk-test';
+    const { handleOcr } = await import('../server/handlers');
+    expect((await handleOcr(new Request('http://localhost/api/ocr'))).status).toBe(405);
+    expect((await handleOcr(post({ image: 'AAAA', mediaType: 'image/heic' }))).status).toBe(400);
+    expect((await handleOcr(post({ image: '<script>', mediaType: 'image/png' }))).status).toBe(400);
+    delete process.env.ANTHROPIC_API_KEY;
+  });
+  it('joins a transcription cut off at max_tokens, dropping the partial row, key sent server-side only', async () => {
+    process.env.ANTHROPIC_API_KEY = 'sk-test';
+    const sent: Array<{ headers: Record<string, string>; body: any }> = [];
+    const answers = [
+      { content: [{ type: 'text', text: 'ACID\tDCENTR\tPGM DLY\nACA1\tCZY\t30\nACA2\tCZ' }], stop_reason: 'max_tokens' },
+      { content: [{ type: 'text', text: 'ACA2\tCZU\t45\nACA3\tZNY\t60' }], stop_reason: 'end_turn' },
+    ];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
+      expect(String(input)).toBe('https://api.anthropic.com/v1/messages');
+      sent.push({ headers: init!.headers as Record<string, string>, body: JSON.parse(String(init!.body)) });
+      return Response.json(answers[sent.length - 1]);
+    }));
+    const { handleOcr } = await import('../server/handlers');
+    const r = await handleOcr(post({ image: 'data:image/jpeg;base64,/9j/AAAA', mediaType: 'image/jpeg' }));
+    const j = await r.json();
+    expect(r.status).toBe(200);
+    expect(j.text).toBe('ACID\tDCENTR\tPGM DLY\nACA1\tCZY\t30\nACA2\tCZU\t45\nACA3\tZNY\t60');
+    expect(j).toMatchObject({ parts: 2, complete: true });
+    expect(sent[0].headers['x-api-key']).toBe('sk-test');
+    expect(sent[0].body.messages[0].content[0]).toMatchObject({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: '/9j/AAAA' } });
+    expect(sent[1].body.messages[0].content[1].text).toContain('ACA1\tCZY\t30');
+    expect(r.headers.get('cache-control')).toBe('private, no-store');
+    expect(JSON.stringify(j)).not.toContain('sk-test');
+    delete process.env.ANTHROPIC_API_KEY;
+  });
+  it('reports an API error', async () => {
+    process.env.ANTHROPIC_API_KEY = 'sk-test';
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: { message: 'invalid x-api-key' } }, { status: 401 })));
+    const { handleOcr } = await import('../server/handlers');
+    const r = await handleOcr(post({ image: '/9j/AAAA', mediaType: 'image/jpeg' }));
+    expect(r.status).toBe(502);
+    expect((await r.json()).error).toMatch(/401: invalid x-api-key/);
+    delete process.env.ANTHROPIC_API_KEY;
+  });
+});

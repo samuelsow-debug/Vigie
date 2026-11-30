@@ -14,6 +14,16 @@ export type AtisSourceKey = 'arinc' | 'aeroview' | 'custom' | 'atisguru' | 'manu
 export const NOTAM_CATS: NotamCategory[] = ['RWY_CLOSURE', 'RWY', 'TWY', 'APRON', 'NAV', 'LIGHTING', 'AD', 'PROC', 'AIRSPACE', 'OBST', 'RSC', 'OTHER'];
 const defaultFilters = Object.fromEntries(NOTAM_CATS.map(c => [c, !['OBST', 'RSC', 'OTHER'].includes(c)])) as Record<NotamCategory, boolean>;
 
+export interface GdpEvalForm {
+  start: string; end: string; rate: number; byHour: Record<string, number>;
+  tier: string | null; scopeText: string;
+  source: 'aadc' | 'fsm';
+  fsmText: string; hasHeader: boolean; mapping: string[] | null;
+  period: 'prev' | 'since' | 'custom'; from: string; to: string;
+  by: 'cta' | 'eta' | 'ctd' | 'etd' | 'all';
+  emptyAsZero: boolean; overrides: Record<string, boolean>;
+}
+
 export interface GdpForm {
   /** program start / end (ISO, whole hours; end exclusive) */
   start: string; end: string;
@@ -63,7 +73,9 @@ export interface Prefs {
   /** user-entered arrival rate per airport (replaces the FAA AAR in the analysis) */
   aarOverride: Record<string, number>;
   /** Demand section: demand view or GDP model */
-  demandMode: 'demand' | 'gdp';
+  demandMode: 'demand' | 'gdp' | 'eval';
+  /** GDP evaluation inputs per airport */
+  gdpEval: Record<string, GdpEvalForm>;
   /** GDP model inputs per airport (kept so a reload does not lose a modelled program) */
   gdpForm: Record<string, GdpForm>;
 }
@@ -102,6 +114,7 @@ export const defaultPrefs: Prefs = {
   demandColor: 'status',
   aarOverride: {},
   demandMode: 'demand',
+  gdpEval: {},
   gdpForm: {},
 };
 

@@ -9,7 +9,7 @@ import { Disclosure, Icon, useFmt } from '../ui';
 import { DemandChart, seriesFor } from './Demand';
 
 const H = 3600_000;
-interface TiersResp { configured: boolean; tiers: GdpTiers; error?: string }
+export interface TiersResp { configured: boolean; tiers: GdpTiers; error?: string }
 let tiersReq: Promise<TiersResp> | null = null;
 const loadTiers = (fresh = false) => {
   if (!tiersReq || fresh) {
@@ -24,7 +24,7 @@ const loadTiers = (fresh = false) => {
   return tiersReq;
 };
 
-function useTiers() {
+export function useTiers() {
   const [t, setT] = useState<TiersResp | null>(null);
   useEffect(() => { let on = true; loadTiers().then(x => on && setT(x)); return () => { on = false; }; }, []);
   return t;
