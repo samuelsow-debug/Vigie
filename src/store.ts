@@ -68,7 +68,7 @@ export interface Prefs {
   rwDensity: 'cards' | 'compact';
   /** Airport weather: cards (list + detail) or stack (every airport full width, one under the other) */
   wxLayout: 'cards' | 'stack';
-  wxStackRaw: boolean; wxStackTaf: boolean; wxStackSort: 'scope' | 'worst';
+  wxStackSort: 'scope' | 'worst';
   /** demand & capacity */
   demandSel: string;
   demandFrame: 'next3' | 'next6' | 'all' | 'custom';
@@ -114,7 +114,7 @@ export const defaultPrefs: Prefs = {
   wxTab: 'metar',
   notamCollapsed: [],
   rwDensity: 'cards',
-  wxLayout: 'cards', wxStackRaw: true, wxStackTaf: false, wxStackSort: 'scope',
+  wxLayout: 'cards', wxStackSort: 'scope',
   demandSel: 'CYYZ',
   demandFrame: 'next6',
   demandCustom: [0, 6],

@@ -30,6 +30,8 @@ package = zbytes({
 FIRS = {'type': 'FeatureCollection', 'features': [
     {'type': 'Feature', 'properties': {'IDENT': 'CZUL', 'NAME': 'MONTREAL FIR', 'TYPE_CODE': 'FIR'}, 'geometry': {'type': 'Polygon', 'coordinates': [[[-79, 44], [-60, 44], [-60, 62], [-79, 62], [-79, 44]]]}},
     {'type': 'Feature', 'properties': {'IDENT': 'CZYZ', 'NAME': 'TORONTO FIR', 'TYPE_CODE': 'FIR'}, 'geometry': {'type': 'Polygon', 'coordinates': [[[-95, 41], [-79, 41], [-79, 52], [-95, 52], [-95, 41]]]}},
+    {'type': 'Feature', 'properties': {'IDENT': 'CZUL', 'NAME': 'MONTREAL CTA', 'TYPE_CODE': 'CTA', 'COUNTRY': 'Canada'}, 'geometry': {'type': 'Polygon', 'coordinates': [[[-78, 45], [-70, 45], [-70, 50], [-78, 50], [-78, 45]]]}},
+    {'type': 'Feature', 'properties': {'IDENT': 'KZWY', 'NAME': 'NEW YORK OCEANIC', 'TYPE_CODE': 'OCA', 'COUNTRY': 'United States'}, 'geometry': {'type': 'Polygon', 'coordinates': [[[-70, 30], [-50, 30], [-50, 40], [-70, 40], [-70, 30]]]}},
 ]}
 
 with sync_playwright() as p:
@@ -74,6 +76,8 @@ with sync_playwright() as p:
     check('Dragging a KML onto the map adds it (name CZQM → Moncton FIR)', page.locator('.kmlfile').count() == 2 and page.locator('.firgroup[data-fir="CZQM"]').count() == 1)
     page.reload(wait_until='networkidle'); time.sleep(1.2)
     check('Imported files and FIR grouping are kept after reloading', page.locator('.kmlfile').count() == 2 and page.locator('.firgroup').count() >= 3)
+    heads = [x.inner_text().strip() for x in page.locator('.fg-h label').all()]
+    check('KML groups headed by the FIR code alone', 'CZYZ' in heads and not any('Toronto' in h for h in heads), heads)
     check('No page errors', not errs, errs[:2])
     b.close()
 print(json.dumps({'pass': sum(r[1] for r in res), 'fail': sum(not r[1] for r in res)}))
@@ -110,5 +114,19 @@ with sync_playwright() as p:
     c2 = center()
     check('With the option on, picking an airport flies to it', c2 is not None and abs(c2[0] - 49.19) < 1.5 and abs(c2[1] + 123.18) < 2.5, c2)
     check('No page errors (position checks)', not errs, errs[:2])
+    # FAA FIR layer (live mode, boundaries mocked): Canadian FIRs only, labelled by code alone
+    ctx3 = b.new_context(viewport={'width': 1440, 'height': 1000})
+    pg = ctx3.new_page()
+    pg.on('pageerror', lambda e: errs.append(str(e)))
+    pg.route('**/api/airspace?kind=FIR', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'kind': 'FIR', 'data': FIRS})))
+    st3 = {'state': {'prefs': {'demo': False, 'lang': 'en', 'view': 'map', 'timeMode': 'utc'}, 'layerPrefs': {'base': 'auto', 'on': {'firFaa': True}, 'opacity': {}, 'saved': [], 'kmlOn': {}, 'kmlGroup': 'fir', 'kmlFirOn': [], 'kmlFirNodes': {}, 'view': {'lat': 50, 'lon': -80, 'zoom': 4}}}, 'version': 2}
+    pg.add_init_script(f"localStorage.setItem('vigie.v1', {json.dumps(json.dumps(st3))});")
+    pg.goto(BASE + '/', wait_until='networkidle'); time.sleep(1.5)
+    codes = sorted(x.inner_text().strip() for x in pg.locator('.fir-code').all())
+    check('Canadian FIRs labelled with the code only', codes == ['CZUL', 'CZYZ'], codes)
+    n_paths = pg.evaluate("document.querySelectorAll('.leaflet-overlay-pane path[stroke=\"#0e7490\"]').length")
+    check('Canadian CTAs/transition areas left out; other FIR/OCA kept', n_paths == 3, n_paths)
+    pg.screenshot(path='/tmp/fir-labels.png')
+    ctx3.close()
     b.close()
 print(json.dumps({'pass': sum(r[1] for r in res), 'fail': sum(not r[1] for r in res)}))

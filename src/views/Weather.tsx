@@ -173,7 +173,7 @@ function ConditionsBlock({ v, cond, cat, title, kindTag, kind, caption, extra }:
         <div style={{ display: 'grid', gap: 16, alignContent: 'start' }}>
           <div>
             <span className="eyebrow">{t('wx.weather')}</span>
-            <div className="cond-wx">{wxText(cond, lang)}</div>
+            <div className={`cond-wx${cond.wx.length ? ' on' : ''}`}>{wxText(cond, lang)}</div>
           </div>
           <div className="vc-tiles">
             <div className={`vc-tile${cat.byVis ? ` c-${cat.byVis}` : ''}`}>
@@ -476,6 +476,9 @@ function WxStack({ views }: { views: AirportView[] }) {
   const setPref = usePersist(s => s.setPref);
   const lang = prefs.lang;
   const [open, setOpen] = useState<string | null>(null);
+  // raw METAR / TAF: hidden in a collapsible section per airport
+  const [rawOpen, setRawOpen] = useState<Set<string>>(new Set());
+  const setRaw = (icao: string, on: boolean) => setRawOpen(s => { const n = new Set(s); if (on) n.add(icao); else n.delete(icao); return n; });
   const rows = prefs.wxStackSort === 'worst'
     ? [...views].sort((a, b) => (CAT_RANK[a.metar?.cat.cat ?? ''] ?? 4) - (CAT_RANK[b.metar?.cat.cat ?? ''] ?? 4) || (b.worstXw?.sustained?.cross ?? 0) - (a.worstXw?.sustained?.cross ?? 0))
     : views;
@@ -484,8 +487,8 @@ function WxStack({ views }: { views: AirportView[] }) {
     <div className="wxs">
       <div className="wxs-tools">
         <Seg label={t('wx.sort')} small value={prefs.wxStackSort} onChange={x => setPref('wxStackSort', x)} options={[{ v: 'scope', label: t('wx.sortScope') }, { v: 'worst', label: t('wx.sortWorst') }]} />
-        <label className="wxs-chk"><input type="checkbox" checked={prefs.wxStackRaw} onChange={e => setPref('wxStackRaw', e.target.checked)} /> {t('wx.stackRaw')}</label>
-        <label className="wxs-chk"><input type="checkbox" checked={prefs.wxStackTaf} onChange={e => setPref('wxStackTaf', e.target.checked)} /> {t('wx.stackTaf')}</label>
+        <button className="btn btn-sm" onClick={() => setRawOpen(new Set(views.map(v => v.icao)))}>{t('wx.rawOpenAll')}</button>
+        <button className="btn btn-sm btn-quiet" onClick={() => setRawOpen(new Set())} disabled={!rawOpen.size}>{t('wx.rawCloseAll')}</button>
       </div>
       <div className="wxs-head" aria-hidden="true">
         <span>{t('wx.stackAirport')}</span><span>{t('wx.stackObs')}</span><span>{t('wx.wind')}</span><span>{t('wx.visShort')}</span><span>{t('wx.cigShort')}</span><span>{t('wx.stackWx')}</span><span>{t('wx.stackTemp')}</span><span>{t('wx.stackRwy')}</span><span>{t('wx.next6')}</span>
@@ -521,11 +524,16 @@ function WxStack({ views }: { views: AirportView[] }) {
                 ) : <span className="muted">{t('wx.noChange')}</span> : <span className="muted">—</span>}
               </span>
             </button>
-            {prefs.wxStackRaw && m && <pre className="raw wxs-raw"><HighlightedRaw raw={m.raw} tokens={m.tokens} /></pre>}
-            {prefs.wxStackTaf && v.taf && (
-              <div className="raw wxs-raw wxs-taf">
-                {v.taf.groups.map(gr => <div key={gr.idx} className={`k-${gr.kind}`}><HighlightedRaw raw={gr.raw} tokens={tafGroupTokens(gr).map(tk => ({ ...tk, start: tk.start - gr.tokens[0].start, end: tk.end - gr.tokens[0].start }))} /></div>)}
-              </div>
+            {(m || v.taf) && (
+              <details className="wxs-rawbox" open={rawOpen.has(v.icao)} onToggle={e => { const o = (e.currentTarget as HTMLDetailsElement).open; if (o !== rawOpen.has(v.icao)) setRaw(v.icao, o); }}>
+                <summary><Icon.chevron />{m && v.taf ? t('wx.rawBoth') : m ? 'METAR' : 'TAF'}</summary>
+                {m && <pre className="raw wxs-raw"><HighlightedRaw raw={m.raw} tokens={m.tokens} /></pre>}
+                {v.taf && (
+                  <div className="raw wxs-raw wxs-taf">
+                    {v.taf.groups.map(gr => <div key={gr.idx} className={`k-${gr.kind}`}><HighlightedRaw raw={gr.raw} tokens={tafGroupTokens(gr).map(tk => ({ ...tk, start: tk.start - gr.tokens[0].start, end: tk.end - gr.tokens[0].start }))} /></div>)}
+                  </div>
+                )}
+              </details>
             )}
             {isOpen && <div className="wxs-detail wxd-panel"><WxDetail v={v} /></div>}
           </div>

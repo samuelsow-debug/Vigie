@@ -9,7 +9,7 @@ import { useT } from '../i18n';
 import { usePersist } from '../store';
 import { getAirport } from '../airports';
 import { Icon, Panel, useFmt } from '../ui';
-import { CA_FIRS, canadianFirs, extractKml, firAt, firFromName, repPoint, type FirCode, type FirPoly, type KmlPart } from '../kml';
+import { CA_FIRS, canadianFirs, extractKml, firAt, firFromName, labelPoint, repPoint, type FirCode, type FirPoly, type KmlPart } from '../kml';
 import { demoTracks } from '../fixtures';
 import type { Track, TrackSet } from '../../shared/tracks';
 import { drawTracks, parsePasted, trackKey, TracksPanel, useTrackText, visibleSets, type DirFilter, type TracksFeed } from './MapTracks';
@@ -276,10 +276,25 @@ export function MapView({ views }: { views: AirportView[] }) {
     });
     ensure('ifrHigh', () => L.tileLayer(`${ESRI_FAA}/IFR_High/MapServer/tile/{z}/{y}/{x}`, { minZoom: 5, maxZoom: 10, maxNativeZoom: 10, opacity: opOf('ifrHigh'), attribution: 'FAA AIS' }));
     ensure('ifrLow', () => L.tileLayer(`${ESRI_FAA}/IFR_AreaLow/MapServer/tile/{z}/{y}/{x}`, { minZoom: 5, maxZoom: 11, maxNativeZoom: 11, opacity: opOf('ifrLow'), attribution: 'FAA AIS' }));
+    // Canadian FIRs: FIR polygons only (the FAA data also holds Canadian CTAs, transition areas and the domestic
+    // airspace outline), each labelled with its code alone (CZEG…). Other FIR/CTA keep a code-only tooltip.
+    const isCanada = (ft: GeoJSON.Feature) => /canada/i.test(String(ft.properties?.COUNTRY ?? '')) || /^CZ/.test(String(ft.properties?.IDENT ?? ''));
     const boundary = (kind: 'ARTCC' | 'FIR', color: string) => {
-      const g = L.geoJSON(undefined, { style: { color, weight: 1.4, fill: false, opacity: 0.85 }, onEachFeature: (ft, l) => l.bindTooltip(`${ft.properties?.IDENT ?? ''} ${ft.properties?.NAME ?? ''} ${ft.properties?.LEVEL_ ?? ''}`, { sticky: true }) });
+      const labels = L.layerGroup();
+      const g = L.geoJSON(undefined, {
+        filter: ft => kind !== 'FIR' || !isCanada(ft) || ft.properties?.TYPE_CODE === 'FIR',
+        style: { color, weight: 1.4, fill: false, opacity: 0.85 },
+        onEachFeature: (ft, l) => {
+          const id = String(ft.properties?.IDENT ?? '');
+          if (kind === 'FIR' && isCanada(ft)) {
+            const c = labelPoint(ft.geometry as never);
+            if (c) L.marker([c[1], c[0]], { icon: L.divIcon({ className: '', html: `<span class="fir-code">${id.replace(/[^A-Z0-9]/gi, '')}</span>`, iconSize: [56, 22], iconAnchor: [28, 11] }), interactive: false, keyboard: false }).addTo(labels);
+            l.bindTooltip(id, { sticky: true });
+          } else l.bindTooltip(kind === 'FIR' ? id : `${id} ${ft.properties?.NAME ?? ''} ${ft.properties?.LEVEL_ ?? ''}`, { sticky: true });
+        },
+      });
       if (!demo) fetch(`/api/airspace?kind=${kind}`).then(r => r.json()).then(j => j.data && g.addData(j.data)).catch(() => {});
-      return g;
+      return L.layerGroup([g, labels]);
     };
     ensure('artcc', () => boundary('ARTCC', '#7c3aed'));
     ensure('firFaa', () => boundary('FIR', '#0e7490'));
@@ -574,7 +589,7 @@ export function MapView({ views }: { views: AirportView[] }) {
                         <button className={`tn-x${open ? ' open' : ''}`} onClick={() => { const n = new Set(openFirs); if (n.has(g.code)) n.delete(g.code); else n.add(g.code); setOpenFirs(n); }} aria-expanded={open} aria-label={g.code}><Icon.chevron /></button>
                         <label>
                           <input type="checkbox" checked={(lp.kmlFirOn ?? []).includes(g.code)} ref={el => { if (el) el.indeterminate = partial; }} onChange={() => toggleFir(g.code)} disabled={g.code === 'PENDING'} />
-                          {meta ? <><b className="mono">{meta.code}</b> {t('map.firName', { x: meta.name })}</> : <b>{t(g.code === 'OTHER' ? 'map.firOther' : 'map.firPending')}</b>}
+                          {meta ? <b className="mono">{meta.code}</b> : <b>{t(g.code === 'OTHER' ? 'map.firOther' : 'map.firPending')}</b>}
                         </label>
                         <span className="muted small">{(g.n === 1 ? t('map.kmlFeature1') : t('map.kmlFeatures', { n: g.n }))}</span>
                       </div>
@@ -596,7 +611,7 @@ export function MapView({ views }: { views: AirportView[] }) {
                 <label className="kf-fir small">{t('map.firAssign')}
                   <select value={fl.fir ?? ''} onChange={e => setFileFir(fl.id, (e.target.value || null) as FirCode | null)}>
                     <option value="">{t('map.firAuto')}</option>
-                    {CA_FIRS.map(x => <option key={x.code} value={x.code}>{x.code} {x.name}</option>)}
+                    {CA_FIRS.map(x => <option key={x.code} value={x.code}>{x.code}</option>)}
                     <option value="OTHER">{t('map.firOther')}</option>
                   </select>
                 </label>

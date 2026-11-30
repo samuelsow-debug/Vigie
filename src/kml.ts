@@ -95,6 +95,31 @@ export function repPoint(g: { type: string; coordinates?: unknown; geometries?: 
   return [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
 }
 
+/** A point well inside a (multi)polygon for a label: centroid of the largest ring, or its vertex mean when the
+ *  centroid falls outside (concave shapes). Returns [lon, lat]. */
+export function labelPoint(g: { type: string; coordinates?: unknown } | null | undefined): number[] | null {
+  if (!g) return null;
+  const polys: Ring[][] = g.type === 'Polygon' ? [g.coordinates as Ring[]] : g.type === 'MultiPolygon' ? (g.coordinates as Ring[][]) : [];
+  let best: { rings: Ring[]; area: number } | null = null;
+  for (const rings of polys) {
+    const r = rings?.[0];
+    if (!r || r.length < 3) continue;
+    let a = 0;
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) a += r[j][0] * r[i][1] - r[i][0] * r[j][1];
+    if (!best || Math.abs(a) > best.area) best = { rings, area: Math.abs(a) };
+  }
+  if (!best) return repPoint(g as never);
+  const r = best.rings[0];
+  let cx = 0, cy = 0, a2 = 0;
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const f = r[j][0] * r[i][1] - r[i][0] * r[j][1];
+    a2 += f; cx += (r[j][0] + r[i][0]) * f; cy += (r[j][1] + r[i][1]) * f;
+  }
+  if (!a2) return repPoint({ type: 'Polygon', coordinates: best.rings } as never);
+  const c = [cx / (3 * a2), cy / (3 * a2)];
+  return inPolygon(c, best.rings) ? c : repPoint({ type: 'Polygon', coordinates: best.rings } as never);
+}
+
 export function firAt(pt: number[] | null, firs: FirPoly[]): FirCode | null {
   if (!pt) return null;
   for (const f of firs) if (f.polys.some(p => inPolygon(pt, p))) return f.code;
