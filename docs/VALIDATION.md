@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.2.0 (2026-11-30)
+# Validation report — Vigie 1.3.0 (2026-11-30)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -45,7 +45,7 @@ Checked from my research tools, **not yet from the deployed app server**.
 
 ## 2. Simulated tests (automated)
 
-### Unit and server tests — `npm test` → **88 passed**
+### Unit and server tests — `npm test` → **97 passed**
 | Area | Cases |
 |---|---|
 | METAR | real samples; SCT/FEW never a ceiling; multiple BKN; VV ceiling; fractions `1 1/2SM`, `M1/4SM`; calm; `VRB`; `dddVddd`; month-boundary day resolution; tokens that drive the category are flagged. |
@@ -56,6 +56,7 @@ Checked from my research tools, **not yet from the deployed app server**.
 | Time | UTC vs local (EST, NST −3:30, Alberta permanent −6); DST day starts; **override path for devices with outdated tz data**. |
 | Server (mocked network, live-verified shapes) | AWC+CFPS merge by observation time; per-source failure with other source still serving; last good copy keeps original retrieval time; expired NOTAM dropped; CFPS issue time vs B) start; ARINC session never echoed, licensed data `private, no-store`; **ARINC requests serialised (max 1 in flight)**; **cross-station bulletin discarded**; RSC from a nearby aerodrome not attributed to the monitored one; expired ARINC session reported; ECCC latest-file selection and parsing; passcode gate (401, HttpOnly cookie, no shared cache). |
 | FAA AADC | identity, DDHHMM update time, control, AAR; 15-min buckets to UTC with FSM status mapping (Departing → Departing (No CTD), Past Dept Time → Departing (Past EDT), EDCT Issued → Departing (EDCT Issued), Irregular kept apart); 30-minute bins; fixes carried per period for the AFIX tab; hourly rates aligned to the first bucket; month and year roll-over; malformed response rejected; hourly/15-min periods (AAR/4); time-frame analysis (demand, capacity, peak, hours over, excess, carry-over queue, firmness, fixes); a user-entered rate replaces the FAA AAR; endpoint coverage/not-covered and per-airport upstream failure. |
+| Map imports | plain KML; KMZ holding several KML (one folder each); single-KML KMZ keeps its name; ZIP with folders, nested KMZ and nested ZIP, macOS junk and other files ignored; archive or KML recognised by content when the extension is wrong; unusable files reported; FIR read from codes anywhere and city names in file/folder names only; FIR polygons taken from FAA boundary data (FIR type only); point-in-polygon and representative points. |
 | EN/FR | every literal UI key exists; both languages filled; placeholders match; dynamic families (categories, attention codes, alert kinds, windows, periods, views, ATIS sources) complete. |
 
 ### Browser tests — demo fixtures, headless Chrome (1.0 interface)
@@ -77,5 +78,9 @@ Checked from my research tools, **not yet from the deployed app server**.
 - **Demand & capacity — FSM display (1.2)**: computed colours are FSM's (Arrived black, Flight Active red, Departing (No CTD) light green, AAR white, current time orange); FSM-style title and AAR/demand per hour above the bars; AFIX tab colours by arrival fix; your rate draws as a dashed white line; 30-minute bins available.
 - **Demand & capacity**: key **4** opens it; one mini chart per covered airport and the uncovered airports named; hourly stacked bars with the AAR line; analysis lists busiest hour and hours above the rate; changing the time frame recomputes it; entering your own rate replaces the FAA AAR; clicking a bar lists that hour's flights; 15-minute bars available; key **1** returns to runways.
 - Selected segmented state distinct; **first visit opens in the dark theme**; on a phone the side menu is a drawer that opens from ☰ and closes on tap outside.
+
+`e2e/map_kml.py` → **12/12** (FIR boundaries mocked; tiles blocked in the sandbox): a ZIP with a FIR-named folder, a mixed file, a nested KMZ and junk becomes one entry; unusable files reported; content grouped CZYZ (by folder name and position), CZUL (by position) and outside; counts per FIR; ticking a FIR draws only its features; single features can be ticked inside a FIR, the FIR checkbox then shows partly ticked; assigning the file to Gander by hand moves everything there; by-file view intact; dragging a KML named CZQM onto the map adds it under Moncton; files and grouping kept after reload.
+
+**Live check still to do on the deployed site**: the FAA FIR boundary request (`/api/airspace?kind=FIR`) feeding the grouping — the FAA data was verified to contain the Montréal, Moncton, Vancouver, Toronto, Edmonton and Winnipeg FIR polygons (2026-11-30), not Gander.
 
 Screenshots of every layout are in `docs/screenshots/`.

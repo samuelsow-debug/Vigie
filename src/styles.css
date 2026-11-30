@@ -622,6 +622,22 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .upload { position: relative; overflow: hidden; margin: 4px 0; }
 .upload input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .kmlfile { border: 1px solid var(--line); border-radius: 10px; padding: 8px; margin: 8px 0; }
+.kml-add { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0; }
+.kml-add .upload { margin: 0; }
+.kml-group { margin: 6px 0 8px; }
+.firgroups { display: grid; gap: 4px; margin-bottom: 8px; }
+.firgroup { border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.firgroup.open { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.fg-h { display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 4px; min-height: 40px; }
+.fg-h label { display: flex; align-items: center; gap: 7px; flex: 1; font-size: 13.5px; min-width: 0; }
+.fg-h label input { width: 18px; height: 18px; accent-color: var(--accent); }
+.fg-h .mono { font-weight: 700; }
+.fg-file { padding: 0 8px 8px 30px; }
+.fg-fname { color: var(--muted); padding: 4px 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kf-fir { display: flex; align-items: center; gap: 8px; color: var(--muted); margin: 4px 0 2px; }
+.kf-fir select { border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; background: var(--bg); color: var(--ink); font-size: 13px; }
+.drop-zone { position: absolute; inset: 8px; z-index: 900; border: 3px dashed var(--accent); border-radius: 16px; background: color-mix(in srgb, var(--bg) 70%, transparent); display: grid; place-items: center; pointer-events: none; }
+.drop-zone span { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 18px; font-weight: 600; }
 .kf-h { display: flex; gap: 6px; align-items: center; font-size: 13px; }
 .kf-h b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tree, .tree ul { list-style: none; margin: 0; padding: 0; }

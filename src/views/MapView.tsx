@@ -3,12 +3,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { kmlWithFolders } from '@tmcw/togeojson';
-import JSZip from 'jszip';
 import { del, get, set } from 'idb-keyval';
 import type { AirportView } from '../derive';
 import { useT } from '../i18n';
 import { usePersist } from '../store';
 import { Icon, Panel, useFmt } from '../ui';
+import { CA_FIRS, canadianFirs, extractKml, firAt, firFromName, repPoint, type FirCode, type FirPoly, type KmlPart } from '../kml';
 
 const GEOMET = 'https://geo.weather.gc.ca/geomet';
 const ESRI_FAA = 'https://tiles.arcgis.com/tiles/ssFJjBXIUyZDrSYZ/arcgis/rest/services';
@@ -30,7 +30,7 @@ function expandTimes(d: Dim | null | undefined): number[] {
 
 // ---------------------------------------------------------------- KML storage
 type KNode = { id: string; name: string; kind: 'folder' | 'feature'; children?: KNode[]; feature?: GeoJSON.Feature };
-interface KmlFile { id: string; name: string; tree: KNode[]; count: number }
+interface KmlFile { id: string; name: string; tree: KNode[]; count: number; fir?: FirCode | null; skipped?: string[] }
 
 function toTree(node: any, path: string): KNode[] {
   const out: KNode[] = [];
@@ -43,42 +43,105 @@ function toTree(node: any, path: string): KNode[] {
 }
 const countFeatures = (n: KNode[]): number => n.reduce((a, x) => a + (x.kind === 'feature' ? 1 : countFeatures(x.children ?? [])), 0);
 
-async function readKmlFile(file: File): Promise<KmlFile> {
-  let text: string;
-  if (/\.kmz$/i.test(file.name)) {
-    const zip = await JSZip.loadAsync(file);
-    const entry = Object.values(zip.files).find(f => /\.kml$/i.test(f.name) && !f.dir);
-    if (!entry) throw new Error('no .kml inside KMZ');
-    text = await entry.async('string');
-  } else text = await file.text();
-  const dom = new DOMParser().parseFromString(text, 'text/xml');
-  if (dom.getElementsByTagName('parsererror').length) throw new Error('invalid KML');
-  const tree = toTree(kmlWithFolders(dom), 'r');
-  return { id: `${Date.now().toString(36)}-${file.name}`, name: file.name, tree, count: countFeatures(tree) };
+/** One map entry from one or more KML documents (a KMZ/ZIP with several KML gets one folder per document). */
+function buildFile(name: string, parts: KmlPart[], skipped: string[]): KmlFile {
+  const trees: Array<{ path: string; tree: KNode[] }> = [];
+  parts.forEach((p, i) => {
+    const dom = new DOMParser().parseFromString(p.text, 'text/xml');
+    if (dom.getElementsByTagName('parsererror').length) { skipped.push(`${p.path} (invalid KML)`); return; }
+    trees.push({ path: p.path, tree: toTree(kmlWithFolders(dom), `r${i}`) });
+  });
+  if (!trees.length) throw new Error(skipped.join('; ') || 'no KML');
+  const tree = trees.length === 1 ? trees[0].tree : trees.map((x, i) => ({ id: `f${i}`, name: x.path.replace(`${name} › `, ''), kind: 'folder' as const, children: x.tree }));
+  return { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}-${name}`, name, tree, count: countFeatures(tree), fir: null, skipped };
 }
 
-function TreeNode({ n, on, toggle, depth = 0 }: { n: KNode; on: Set<string>; toggle: (id: string) => void; depth?: number }) {
-  const [open, setOpen] = useState(depth < 1);
+interface Added { name: string; blob: Blob }
+/** Files from a folder (picker or drop) become one entry named after the folder. */
+async function readAdded(items: Added[], groupName: string | null): Promise<{ files: KmlFile[]; skipped: string[] }> {
+  const skipped: string[] = [];
+  const files: KmlFile[] = [];
+  if (groupName) {
+    const parts: KmlPart[] = [];
+    for (const it of items) { const r = await extractKml(it.name, it.blob); parts.push(...r.parts); skipped.push(...r.skipped); }
+    if (parts.length) files.push(buildFile(groupName, parts, skipped));
+    return { files, skipped };
+  }
+  for (const it of items) {
+    const r = await extractKml(it.name, it.blob);
+    skipped.push(...r.skipped);
+    if (r.parts.length) { try { files.push(buildFile(it.name, r.parts, skipped)); } catch (e) { skipped.push(`${it.name} (${e instanceof Error ? e.message : e})`); } }
+  }
+  return { files, skipped };
+}
+
+/** Walk a dropped folder (DataTransfer entries API). */
+async function entryFiles(entry: any, prefix = ''): Promise<Added[]> {
+  if (entry.isFile) return [{ name: prefix + entry.name, blob: await new Promise<File>((res, rej) => entry.file(res, rej)) }];
+  if (!entry.isDirectory) return [];
+  const reader = entry.createReader();
+  const all: any[] = [];
+  for (;;) { const batch: any[] = await new Promise((res, rej) => reader.readEntries(res, rej)); if (!batch.length) break; all.push(...batch); }
+  const out: Added[] = [];
+  for (const e of all) out.push(...(await entryFiles(e, `${prefix}${entry.name}/`)));
+  return out;
+}
+
+/** FIR of every feature: manual file assignment › FIR named in the file/folder (or a code in the feature name) › location. */
+function firOfFeatures(fl: KmlFile, polys: FirPoly[] | null): Map<string, FirCode | 'PENDING'> {
+  const out = new Map<string, FirCode | 'PENDING'>();
+  const walk = (nodes: KNode[], inherited: FirCode | null) => {
+    for (const n of nodes) {
+      if (n.kind === 'folder') walk(n.children ?? [], firFromName(n.name, true) ?? inherited);
+      else {
+        const named = fl.fir ?? firFromName(n.name, false) ?? inherited;
+        out.set(n.id, named ?? (polys ? firAt(repPoint(n.feature?.geometry as never), polys) ?? 'OTHER' : 'PENDING'));
+      }
+    }
+  };
+  walk(fl.tree, firFromName(fl.name, true));
+  return out;
+}
+
+function prune(nodes: KNode[], keep: (id: string) => boolean): KNode[] {
+  const out: KNode[] = [];
+  for (const n of nodes) {
+    if (n.kind === 'feature') { if (keep(n.id)) out.push(n); }
+    else { const c = prune(n.children ?? [], keep); if (c.length) out.push({ ...n, children: c }); }
+  }
+  return out;
+}
+
+function TreeNode({ n, on, toggle, depth = 0, openDepth = 1 }: { n: KNode; on: Set<string>; toggle: (id: string) => void; depth?: number; openDepth?: number }) {
+  const [open, setOpen] = useState(depth < openDepth);
   const t = useT();
   return (
     <li>
       <div className="tn" style={{ paddingLeft: depth * 12 }}>
         {n.kind === 'folder' ? <button className={`tn-x${open ? ' open' : ''}`} onClick={() => setOpen(!open)} aria-expanded={open} aria-label={n.name}><Icon.chevron /></button> : <span className="tn-x" />}
         <label><input type="checkbox" checked={on.has(n.id)} onChange={() => toggle(n.id)} /> {n.name}</label>
-        {n.kind === 'folder' && <span className="muted small">{t('map.kmlFeatures', { n: countFeatures(n.children ?? []) })}</span>}
+        {n.kind === 'folder' && <span className="muted small">{(countFeatures(n.children ?? []) === 1 ? t('map.kmlFeature1') : t('map.kmlFeatures', { n: countFeatures(n.children ?? []) }))}</span>}
       </div>
-      {n.kind === 'folder' && open && <ul>{n.children!.map(c => <TreeNode key={c.id} n={c} on={on} toggle={toggle} depth={depth + 1} />)}</ul>}
+      {n.kind === 'folder' && open && <ul>{n.children!.map(c => <TreeNode key={c.id} n={c} on={on} toggle={toggle} depth={depth + 1} openDepth={openDepth} />)}</ul>}
     </li>
   );
 }
 
-function collectVisible(nodes: KNode[], on: Set<string>, parentOn = false): GeoJSON.Feature[] {
+/** A feature is drawn when it, or a folder above it, is ticked in the file view; when its FIR is ticked; or when it
+ *  (or a folder above it) is ticked inside its FIR in the FIR view. */
+function collectVisible(fl: KmlFile, onIds: Set<string>, firOn: Set<string>, firNodes: Set<string>, firs: Map<string, string>): GeoJSON.Feature[] {
   const out: GeoJSON.Feature[] = [];
-  for (const n of nodes) {
-    const vis = parentOn || on.has(n.id);
-    if (n.kind === 'feature' && vis && n.feature) out.push(n.feature);
-    if (n.kind === 'folder') out.push(...collectVisible(n.children ?? [], on, vis));
-  }
+  const walk = (nodes: KNode[], anc: string[], parentOn: boolean) => {
+    for (const n of nodes) {
+      const on = parentOn || onIds.has(n.id);
+      if (n.kind === 'feature' && n.feature) {
+        const fir = firs.get(n.id) ?? 'OTHER';
+        if (on || firOn.has(fir) || [...anc, n.id].some(id => firNodes.has(`${fir}|${id}`))) out.push(n.feature);
+      }
+      if (n.kind === 'folder') walk(n.children ?? [], [...anc, n.id], on);
+    }
+  };
+  walk(fl.tree, [], false);
   return out;
 }
 
@@ -115,6 +178,11 @@ export function MapView({ views }: { views: AirportView[] }) {
   const [files, setFiles] = useState<KmlFile[]>([]);
   const [kmlErr, setKmlErr] = useState<string | null>(null);
   const [labels, setLabels] = useState(false);
+  const [firPolys, setFirPolys] = useState<FirPoly[] | null>(null);
+  const [firErr, setFirErr] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [openFirs, setOpenFirs] = useState<Set<string>>(new Set());
+  const [kmlMsg, setKmlMsg] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(true);
 
   // init map
@@ -245,13 +313,22 @@ export function MapView({ views }: { views: AirportView[] }) {
     m.flyTo([ap.lat, ap.lon], Math.max(m.getZoom(), 7), { duration: 0.6 });
   }, [selected, views]);
 
+  // Canadian FIR boundaries (FAA-published) for grouping KML content by FIR
+  useEffect(() => {
+    if (!files.length || firPolys || firErr) return;
+    fetch('/api/airspace?kind=FIR').then(r => (r.ok ? r.json() : Promise.reject(r.status))).then(j => setFirPolys(canadianFirs(j.data))).catch(() => setFirErr(true));
+  }, [files.length, firPolys, firErr]);
+  const polysOrNone = firPolys ?? (firErr ? [] : null);
+  const firMaps = useMemo(() => new Map(files.map(fl => [fl.id, firOfFeatures(fl, polysOrNone)])), [files, polysOrNone]);
+
   // KML files
   useEffect(() => { (async () => { const ids: string[] = (await get('vigie.kml.index')) ?? []; const out: KmlFile[] = []; for (const id of ids) { const f = await get(`vigie.kml.${id}`); if (f) out.push(f as KmlFile); } setFiles(out); })().catch(() => {}); }, []);
   useEffect(() => {
     const m = map.current;
     if (!m) return;
     if (layers.current.__kml) { m.removeLayer(layers.current.__kml); delete layers.current.__kml; }
-    const feats = files.flatMap(fl => collectVisible(fl.tree, new Set(lp.kmlOn[fl.id] ?? [])));
+    const firOn = new Set(lp.kmlFirOn ?? []);
+    const feats = files.flatMap(fl => collectVisible(fl, new Set(lp.kmlOn[fl.id] ?? []), firOn, new Set(lp.kmlFirNodes?.[fl.id] ?? []), (firMaps.get(fl.id) ?? new Map()) as Map<string, string>));
     if (!feats.length) return;
     const g = L.geoJSON({ type: 'FeatureCollection', features: feats } as GeoJSON.FeatureCollection, {
       style: ft => ({ color: (ft?.properties as Record<string, string>)?.stroke ?? '#e11d48', weight: Number((ft?.properties as Record<string, string>)?.['stroke-width'] ?? 1.6), fillOpacity: Number((ft?.properties as Record<string, string>)?.['fill-opacity'] ?? 0.08), fillColor: (ft?.properties as Record<string, string>)?.fill ?? '#e11d48' }),
@@ -260,27 +337,78 @@ export function MapView({ views }: { views: AirportView[] }) {
     });
     g.addTo(m);
     layers.current.__kml = g;
-  }, [files, lp.kmlOn, labels]);
+  }, [files, lp.kmlOn, lp.kmlFirOn, lp.kmlFirNodes, firMaps, labels]);
 
-  const onUpload = async (fl: FileList | null) => {
-    if (!fl) return;
-    setKmlErr(null);
-    for (const file of Array.from(fl)) {
-      try {
-        const k = await readKmlFile(file);
+  const addItems = async (items: Added[], groupName: string | null) => {
+    if (!items.length) return;
+    setKmlErr(null); setKmlMsg(null);
+    try {
+      const r = await readAdded(items, groupName);
+      for (const k of r.files) {
         await set(`vigie.kml.${k.id}`, k);
         const ids: string[] = (await get('vigie.kml.index')) ?? [];
         await set('vigie.kml.index', [...ids, k.id]);
-        setFiles(prev => [...prev, k]);
-      } catch (e) { setKmlErr(`${file.name}: ${e instanceof Error ? e.message : String(e)}`); }
-    }
+      }
+      if (r.files.length) setFiles(prev => [...prev, ...r.files]);
+      if (r.files.length) setKmlMsg(t('map.added', { n: r.files.length, f: r.files.reduce((a, k) => a + k.count, 0) }));
+      if (r.skipped.length) setKmlErr(t('map.skipped', { x: r.skipped.join(' · ') }));
+    } catch (e) { setKmlErr(e instanceof Error ? e.message : String(e)); }
   };
+  const onUpload = (fl: FileList | null, folder = false) => {
+    if (!fl || !fl.length) return;
+    const list = Array.from(fl);
+    const top = folder ? (list[0] as File & { webkitRelativePath?: string }).webkitRelativePath?.split('/')[0] || 'folder' : null;
+    addItems(list.map(f => ({ name: (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name, blob: f })), top);
+  };
+  const onDrop = async (e: React.DragEvent) => {
+    e.preventDefault(); setDragging(false);
+    const entries: any[] = Array.from(e.dataTransfer.items ?? []).map(i => (i as DataTransferItem & { webkitGetAsEntry?: () => any }).webkitGetAsEntry?.()).filter(Boolean);
+    const dirs = entries.filter((x: any) => x.isDirectory);
+    if (dirs.length) {
+      for (const d of dirs) addItems(await entryFiles(d), d.name);
+      const loose = await Promise.all(entries.filter((x: any) => x.isFile).map((x: any) => entryFiles(x)));
+      addItems(loose.flat(), null);
+      return;
+    }
+    addItems(Array.from(e.dataTransfer.files).map(f => ({ name: f.name, blob: f })), null);
+  };
+  const setFileFir = async (id: string, fir: FirCode | null) => {
+    const next = files.map(x => (x.id === id ? { ...x, fir } : x));
+    setFiles(next);
+    const k = next.find(x => x.id === id);
+    if (k) await set(`vigie.kml.${id}`, k);
+  };
+  const toggleFir = (fir: string) => {
+    const s0 = new Set(lp.kmlFirOn ?? []);
+    if (s0.has(fir)) s0.delete(fir); else s0.add(fir);
+    setLayerPrefs({ kmlFirOn: [...s0] });
+  };
+  const toggleFirNode = (fileId: string, fir: string, nodeId: string) => {
+    const s0 = new Set(lp.kmlFirNodes?.[fileId] ?? []);
+    const k = `${fir}|${nodeId}`;
+    if (s0.has(k)) s0.delete(k); else s0.add(k);
+    setLayerPrefs({ kmlFirNodes: { ...(lp.kmlFirNodes ?? {}), [fileId]: [...s0] } });
+  };
+  const canPickFolder = typeof document !== 'undefined' && 'webkitdirectory' in document.createElement('input') && !(navigator.maxTouchPoints > 1 && /Macintosh|iPad|iPhone/.test(navigator.userAgent));
+  const firGroups = useMemo(() => {
+    const codes: string[] = [...CA_FIRS.map(f => f.code), 'OTHER', 'PENDING'];
+    return codes.map(code => {
+      const items = files.map(fl => {
+        const fm = firMaps.get(fl.id) ?? new Map();
+        const tree = prune(fl.tree, id => fm.get(id) === code);
+        return { fl, tree, n: countFeatures(tree) };
+      }).filter(x => x.n > 0);
+      return { code, items, n: items.reduce((a, x) => a + x.n, 0) };
+    }).filter(g => g.n > 0);
+  }, [files, firMaps]);
   const removeFile = async (id: string) => {
     await del(`vigie.kml.${id}`);
     const ids: string[] = (await get('vigie.kml.index')) ?? [];
     await set('vigie.kml.index', ids.filter(x => x !== id));
     setFiles(prev => prev.filter(x => x.id !== id));
-    const { [id]: _, ...rest } = lp.kmlOn; setLayerPrefs({ kmlOn: rest });
+    const { [id]: _, ...rest } = lp.kmlOn;
+    const { [id]: __, ...restFir } = lp.kmlFirNodes ?? {};
+    setLayerPrefs({ kmlOn: rest, kmlFirNodes: restFir });
   };
   const toggleNode = (fileId: string, nodeId: string) => {
     const s = new Set(lp.kmlOn[fileId] ?? []);
@@ -290,7 +418,7 @@ export function MapView({ views }: { views: AirportView[] }) {
   const [selName, setSelName] = useState('');
   const saveSel = () => {
     const n = selName.trim() || `${t('map.saved')} ${lp.saved.length + 1}`;
-    setLayerPrefs({ saved: [...lp.saved.filter(x => x.name !== n), { name: n, on: { ...lp.on }, kml: { ...lp.kmlOn } }] });
+    setLayerPrefs({ saved: [...lp.saved.filter(x => x.name !== n), { name: n, on: { ...lp.on }, kml: { ...lp.kmlOn }, firOn: [...(lp.kmlFirOn ?? [])], firNodes: { ...(lp.kmlFirNodes ?? {}) } }] });
     setSelName('');
   };
 
@@ -299,8 +427,10 @@ export function MapView({ views }: { views: AirportView[] }) {
 
   return (
     <Panel id="map" title={t('nav.map')} className="mappanel" actions={<button className="btn btn-quiet" onClick={() => setPanelOpen(!panelOpen)} aria-expanded={panelOpen}>{t('map.layers')}</button>}>
-      <div className="mapwrap">
+      <div className="mapwrap" onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDragging(true); } }}
+        onDragLeave={e => { if (e.currentTarget === e.target || !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setDragging(false); }} onDrop={onDrop}>
         <div ref={box} className="mapbox" role="application" aria-label={t('nav.map')} />
+        {dragging && <div className="drop-zone" aria-hidden><span>{t('map.drop')}</span></div>}
         {panelOpen && (
           <aside className="layerpanel">
             <h4>{t('map.grp.wx')}</h4>
@@ -313,21 +443,65 @@ export function MapView({ views }: { views: AirportView[] }) {
             ))}
             <p className="small muted">{t('map.licence')}</p>
             <h4>{t('map.grp.kml')}</h4>
-            <label className="btn upload">{t('map.upload')}<input type="file" accept=".kml,.kmz,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz" multiple onChange={e => { onUpload(e.target.files); e.target.value = ''; }} /></label>
+            <div className="kml-add">
+              <label className="btn btn-sm upload">{t('map.upload')}<input type="file" multiple onChange={e => { onUpload(e.target.files); e.target.value = ''; }} /></label>
+              {canPickFolder && <label className="btn btn-sm btn-quiet upload">{t('map.uploadFolder')}<input type="file" multiple ref={el => { if (el) el.setAttribute('webkitdirectory', ''); }} onChange={e => { onUpload(e.target.files, true); e.target.value = ''; }} /></label>}
+            </div>
             <p className="small muted">{t('map.kmlHelp')}</p>
+            {kmlMsg && <p className="note small">{kmlMsg}</p>}
             {kmlErr && <p className="note warn small">{kmlErr}</p>}
+            {files.length > 0 && (
+              <div className="seg sm kml-group" role="radiogroup" aria-label={t('map.groupBy')}>
+                {(['fir', 'file'] as const).map(g => <button key={g} role="radio" aria-checked={(lp.kmlGroup ?? 'fir') === g} className={(lp.kmlGroup ?? 'fir') === g ? 'on' : ''} onClick={() => setLayerPrefs({ kmlGroup: g })}>{t(g === 'fir' ? 'map.byFir' : 'map.byFile')}</button>)}
+              </div>
+            )}
+            {files.length > 0 && (lp.kmlGroup ?? 'fir') === 'fir' && (
+              <div className="firgroups">
+                {firGroups.map(g => {
+                  const meta = CA_FIRS.find(x => x.code === g.code);
+                  const open = openFirs.has(g.code);
+                  const partial = !(lp.kmlFirOn ?? []).includes(g.code) && g.items.some(x => (lp.kmlFirNodes?.[x.fl.id] ?? []).some(k => k.startsWith(`${g.code}|`)));
+                  return (
+                    <div key={g.code} className={`firgroup${open ? ' open' : ''}`} data-fir={g.code}>
+                      <div className="fg-h">
+                        <button className={`tn-x${open ? ' open' : ''}`} onClick={() => { const n = new Set(openFirs); if (n.has(g.code)) n.delete(g.code); else n.add(g.code); setOpenFirs(n); }} aria-expanded={open} aria-label={g.code}><Icon.chevron /></button>
+                        <label>
+                          <input type="checkbox" checked={(lp.kmlFirOn ?? []).includes(g.code)} ref={el => { if (el) el.indeterminate = partial; }} onChange={() => toggleFir(g.code)} disabled={g.code === 'PENDING'} />
+                          {meta ? <><b className="mono">{meta.code}</b> {t('map.firName', { x: meta.name })}</> : <b>{t(g.code === 'OTHER' ? 'map.firOther' : 'map.firPending')}</b>}
+                        </label>
+                        <span className="muted small">{(g.n === 1 ? t('map.kmlFeature1') : t('map.kmlFeatures', { n: g.n }))}</span>
+                      </div>
+                      {open && g.items.map(({ fl, tree }) => (
+                        <div key={fl.id} className="fg-file">
+                          <div className="fg-fname small">{fl.name}</div>
+                          <ul className="tree">{tree.map(n => <TreeNode key={n.id} n={n} on={new Set((lp.kmlFirNodes?.[fl.id] ?? []).filter(k => k.startsWith(`${g.code}|`)).map(k => k.slice(g.code.length + 1)))} toggle={id => toggleFirNode(fl.id, g.code, id)} openDepth={3} />)}</ul>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })}
+                <p className="small muted">{firErr ? t('map.firNoBounds') : t('map.firNote')}</p>
+              </div>
+            )}
             {files.map(fl => (
               <div key={fl.id} className="kmlfile">
-                <div className="kf-h"><b>{fl.name}</b> <span className="muted small">{t('map.kmlFeatures', { n: fl.count })}</span><button className="icon-btn" onClick={() => removeFile(fl.id)} title={t('map.kmlRemove')} aria-label={t('map.kmlRemove')}><Icon.x /></button></div>
-                <ul className="tree">{fl.tree.map(n => <TreeNode key={n.id} n={n} on={new Set(lp.kmlOn[fl.id] ?? [])} toggle={id => toggleNode(fl.id, id)} />)}</ul>
+                <div className="kf-h"><b title={fl.name}>{fl.name}</b> <span className="muted small">{(fl.count === 1 ? t('map.kmlFeature1') : t('map.kmlFeatures', { n: fl.count }))}</span><button className="icon-btn" onClick={() => removeFile(fl.id)} title={t('map.kmlRemove')} aria-label={t('map.kmlRemove')}><Icon.x /></button></div>
+                <label className="kf-fir small">{t('map.firAssign')}
+                  <select value={fl.fir ?? ''} onChange={e => setFileFir(fl.id, (e.target.value || null) as FirCode | null)}>
+                    <option value="">{t('map.firAuto')}</option>
+                    {CA_FIRS.map(x => <option key={x.code} value={x.code}>{x.code} {x.name}</option>)}
+                    <option value="OTHER">{t('map.firOther')}</option>
+                  </select>
+                </label>
+                {(lp.kmlGroup ?? 'fir') === 'file' && <ul className="tree">{fl.tree.map(n => <TreeNode key={n.id} n={n} on={new Set(lp.kmlOn[fl.id] ?? [])} toggle={id => toggleNode(fl.id, id)} />)}</ul>}
               </div>
             ))}
-            {files.length > 0 && <label className="lyr"><input type="checkbox" checked={labels} onChange={e => setLabels(e.target.checked)} /> Labels</label>}
+            {files.length > 0 && <label className="lyr"><input type="checkbox" checked={labels} onChange={e => setLabels(e.target.checked)} /> {t('map.labels')}</label>}
             <h4>{t('map.saved')}</h4>
             <div className="savesel"><input value={selName} onChange={e => setSelName(e.target.value)} placeholder={t('map.saveName')} aria-label={t('map.saveName')} /><button className="btn btn-quiet" onClick={saveSel}>{t('map.save')}</button></div>
             <ul className="saved">
               {lp.saved.map((s, i) => (
-                <li key={i}><button className="linkish" onClick={() => setLayerPrefs({ on: s.on, kmlOn: s.kml })}>{s.name}</button> <button className="icon-btn" onClick={() => setLayerPrefs({ saved: lp.saved.filter((_, k) => k !== i) })} aria-label="delete"><Icon.x /></button></li>
+                <li key={i}><button className="linkish" onClick={() => setLayerPrefs({ on: s.on, kmlOn: s.kml, kmlFirOn: s.firOn ?? [], kmlFirNodes: s.firNodes ?? {} })}>{s.name}</button> <button className="icon-btn" onClick={() => setLayerPrefs({ saved: lp.saved.filter((_, k) => k !== i) })} aria-label="delete"><Icon.x /></button></li>
               ))}
             </ul>
           </aside>

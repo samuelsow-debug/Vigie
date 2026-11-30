@@ -115,7 +115,17 @@ interface PersistedState {
   lastConfig: Record<string, { sig: string; letter: string | null; time: string | null; arr: string[]; dep: string[] }>;
   notamBaseline: Record<string, Record<string, string>>; // icao -> id -> signature
   manualAtis: ManualAtis[];
-  layerPrefs: { base: 'auto' | 'light' | 'dark'; on: Record<string, boolean>; opacity: Record<string, number>; saved: Array<{ name: string; on: Record<string, boolean>; kml: Record<string, string[]> }>; kmlOn: Record<string, string[]> };
+  layerPrefs: {
+    base: 'auto' | 'light' | 'dark'; on: Record<string, boolean>; opacity: Record<string, number>;
+    saved: Array<{ name: string; on: Record<string, boolean>; kml: Record<string, string[]>; firOn?: string[]; firNodes?: Record<string, string[]> }>;
+    kmlOn: Record<string, string[]>;
+    /** KML/KMZ grouping in the layer panel */
+    kmlGroup: 'fir' | 'file';
+    /** FIRs whose KML content is fully shown */
+    kmlFirOn: string[];
+    /** per file: "FIR|nodeId" ticked inside a FIR */
+    kmlFirNodes: Record<string, string[]>;
+  };
 }
 
 interface Actions {
@@ -145,7 +155,7 @@ export const usePersist = create<PersistedState & Actions>()(
       lastConfig: {},
       notamBaseline: {},
       manualAtis: [],
-      layerPrefs: { base: 'auto', on: { radar: true, airports: true }, opacity: {}, saved: [], kmlOn: {} },
+      layerPrefs: { base: 'auto', on: { radar: true, airports: true }, opacity: {}, saved: [], kmlOn: {}, kmlGroup: 'fir', kmlFirOn: [], kmlFirNodes: {} },
       setPref: (k, v) => set(s => ({ prefs: { ...s.prefs, [k]: v } })),
       patchPrefs: p => set(s => ({ prefs: { ...s.prefs, ...p } })),
       addAirport: icao => set(s => (s.prefs.airports.includes(icao) ? s : { prefs: { ...s.prefs, airports: [...s.prefs.airports, icao] } })),
