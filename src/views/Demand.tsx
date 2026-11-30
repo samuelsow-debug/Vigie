@@ -10,6 +10,7 @@ import { useNow } from '../derive';
 import { useT } from '../i18n';
 import { useLive, usePersist, type Lang } from '../store';
 import { CatBadge, Disclosure, Fresh, Icon, Panel, Seg, useFmt } from '../ui';
+import { GdpModel } from './GdpModel';
 
 interface DemandFeed {
   generatedAt: string;
@@ -73,10 +74,13 @@ export function seriesFor(colorBy: ColorBy, d: DemandAirport, all: DemandPeriod[
   return series;
 }
 
-function DemandChart({ list, series, frame, now, tz, onPick, picked, override, title }: {
+export function DemandChart({ list, series, frame, now, tz, onPick, picked, override, title, rateLabel, rateLegend, frameLegend }: {
   list: DemandPeriod[]; series: Series[]; frame: [number, number]; now: number; tz: string; onPick: (i: number | null) => void; picked: number | null; override: number | null; title: string;
+  /** label for the dashed rate line (default: "your rate") */
+  rateLabel?: string; rateLegend?: string; frameLegend?: string;
 }) {
   const t = useT();
+  const yours = rateLabel ?? t('dc.yours');
   const f = useFmt();
   const ref = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(760);
@@ -155,7 +159,7 @@ function DemandChart({ list, series, frame, now, tz, onPick, picked, override, t
         {modelPath && <path className="fsm-model-halo" d={modelPath} />}
         {modelPath && <path className="fsm-model" d={modelPath} />}
         {lastFaa != null && <text className="d-aar-l" x={ML + iw + 6} y={y(lastFaa) + 4}>AAR {Math.round(lastFaa * 10) / 10}</text>}
-        {override != null && <text className="d-aar-l model" x={ML + iw + 6} y={y((override * mins) / 60) + (Math.abs(override - (lastFaa ?? -99) * 60 / mins) < 3 ? 16 : 4)}>{t('dc.yours')}</text>}
+        {override != null && <text className="d-aar-l model" x={ML + iw + 6} y={y((override * mins) / 60) + (Math.abs(override - (lastFaa ?? -99) * 60 / mins) < 3 ? 16 : 4)}>{yours}</text>}
         {now >= t0 && now <= t0 + list.length * span && <line className="fsm-now" x1={xAt(now)} x2={xAt(now)} y1={MT} y2={MT + ih} />}
         <text className="fsm-head-k" x={ML - 6} y={MT - 14}>{t('dc.headKey')}</text>
         {hourHeads.map(({ p, i }) => {
@@ -188,7 +192,7 @@ function DemandChart({ list, series, frame, now, tz, onPick, picked, override, t
       {hp && (
         <div className="d-tip" style={{ left: Math.min(w - 220, Math.max(0, xOf(hv!) + 14)), top: 30 }} role="status">
           <b>{f.time(hp.start, tz)}–{f.time(new Date(Date.parse(hp.start) + hp.minutes * 60_000).toISOString(), tz)} {f.zone(hp.start, tz)}</b>
-          <span>{t('dc.demand')}: <b>{hp.total}</b>{hp.faaCap != null && <> · AAR {Math.round(hp.faaCap * 10) / 10}</>}{override != null && hp.cap != null && <> · {t('dc.yours')} {Math.round(hp.cap * 10) / 10}</>}{hp.over > 0 && <span className="over"> · +{Math.round(hp.over * 10) / 10}</span>}</span>
+          <span>{t('dc.demand')}: <b>{hp.total}</b>{hp.faaCap != null && <> · AAR {Math.round(hp.faaCap * 10) / 10}</>}{override != null && hp.cap != null && <> · {yours} {Math.round(hp.cap * 10) / 10}</>}{hp.over > 0 && <span className="over"> · +{Math.round(hp.over * 10) / 10}</span>}</span>
           {series.filter(s => s.get(hp)).map(s => <span key={s.key}><i className={`sw ${s.cls ?? ''}`} style={s.cls ? undefined : { background: s.color }} />{s.label} {s.get(hp)}</span>)}
           <span className="muted small">{t(picked === hv ? 'dc.tipPicked' : 'dc.tipClick')}</span>
         </div>
@@ -196,9 +200,9 @@ function DemandChart({ list, series, frame, now, tz, onPick, picked, override, t
       <div className="d-legend" aria-label={t('dc.legend')}>
         {series.map(s => <span key={s.key}><i className={`sw ${s.cls ?? ''}`} style={s.cls ? undefined : { background: s.color }} />{s.label}</span>)}
         <span><i className="sw-line" />{t('dc.aarLine')}</span>
-        {override != null && <span><i className="sw-line dashed" />{t('dc.yourLine')}</span>}
+        {override != null && <span><i className="sw-line dashed" />{rateLegend ?? t('dc.yourLine')}</span>}
         <span><i className="sw-now" />{t('dc.nowLine')}</span>
-        <span><i className="sw-frame" />{t('dc.frameLegend')}</span>
+        <span><i className="sw-frame" />{frameLegend ?? t('dc.frameLegend')}</span>
       </div>
     </div>
   );
@@ -317,7 +321,8 @@ export function DemandView({ views }: { views: AirportView[] }) {
   const hourOpts = hourly.map(p => Math.round((Date.parse(p.start) - nowH) / H));
   const v = views.find(x => x.icao === sel);
   const frameRows = hourly.filter(p => Date.parse(p.start) >= frame[0] && Date.parse(p.start) < frame[1]);
-  const statusOfFlight = (fl: { etd: string; eta: string }) => (fl.eta.startsWith('A') ? 'arrived' : fl.etd.startsWith('A') ? 'active' : 'departing') as DemandStatus;
+  // eta A = arrived; etd A or E = airborne — matches the FAA's own per-bucket status counts (checked 2026-11-30)
+  const statusOfFlight = (fl: { etd: string; eta: string }) => (fl.eta.startsWith('A') ? 'arrived' : /^[AE]/.test(fl.etd) ? 'active' : 'departing') as DemandStatus;
   const series = d ? seriesFor(colorBy, d, list, t) : [];
   const chartTitle = d && sel ? t('dc.chartTitle', { a: sel, d: f.date(hourly[0]?.start ?? new Date().toISOString(), tz, { day: '2-digit', month: 'short', year: 'numeric' }), u: d.updated ? `${f.time(d.updated, tz)}` : '—' }) : '';
   return (
@@ -351,6 +356,21 @@ export function DemandView({ views }: { views: AirportView[] }) {
                 </div>
                 <span className="small muted">{t('dc.window', { a: f.timeDay(hourly[0]?.start, tz, null), b: f.timeDay(hourly.length ? new Date(Date.parse(hourly[hourly.length - 1].start) + H).toISOString() : null, tz, hourly[0]?.start), z: f.zone(hourly[0]?.start ?? new Date().toISOString(), tz) })}{d.cancelled ? ` · ${t('dc.cancelled', { n: d.cancelled })}` : ''}</span>
               </div>
+              <div className="fsm-tabs d-mode" role="tablist" aria-label={t('gdp.mode')}>
+                {(['demand', 'gdp'] as const).map(m => (
+                  <button key={m} role="tab" aria-selected={prefs.demandMode === m} className={prefs.demandMode === m ? 'on' : ''} onClick={() => patch({ demandMode: m })}>{t(`gdp.tab.${m}`)}</button>
+                ))}
+              </div>
+              {prefs.demandMode === 'gdp' && (
+                <>
+                  <div className="d-controls">
+                    <Seg label={t('dc.gran')} small value={prefs.demandGran} onChange={x => patch({ demandGran: x })} options={[{ v: 60, label: '60 min' }, { v: 30, label: '30 min' }, { v: 15, label: '15 min' }]} />
+                    {override != null && <span className="small muted">{t('gdp.afterYours', { n: override })}</span>}
+                  </div>
+                  <GdpModel icao={sel} d={d} tz={tz} now={now} override={override} gran={prefs.demandGran} />
+                </>
+              )}
+              {prefs.demandMode !== 'gdp' && <>
               <div className="d-controls">
                 <Seg label={t('dc.frame')} small value={prefs.demandFrame} onChange={x => patch({ demandFrame: x })} options={[
                   { v: 'next3', label: t('dc.next3') }, { v: 'next6', label: t('dc.next6') }, { v: 'all', label: t('dc.all') }, { v: 'custom', label: t('dc.custom') },
@@ -425,6 +445,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
                   </table>
                 </div>
               </Disclosure>
+              </>}
               <Disclosure summary={t('dc.about')}>
                 <div className="small">
                   <p>{t('dc.aboutText')}</p>

@@ -71,7 +71,7 @@ beforeEach(() => {
   calls = [];
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => { const url = String(input); calls.push(url); return respond(url); }));
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); delete process.env.ARINC_SESSION_ID; delete process.env.VIGIE_PASSCODE; });
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); delete process.env.ARINC_SESSION_ID; delete process.env.VIGIE_PASSCODE; delete process.env.VIGIE_GDP_TIERS; });
 
 const get = async (h: (r: Request) => Promise<Response>, path: string, init?: RequestInit) => {
   const r = await h(new Request(`http://localhost${path}`, init));
@@ -252,5 +252,34 @@ describe('Tracks endpoint (FAA NMS NAT feed, mocked network)', () => {
     expect(r.status).toBe(200);
     expect(r.body.stale).toBe(true);
     expect(r.body.nat).toHaveLength(2);
+  });
+});
+
+describe('GDP tiers endpoint', () => {
+  it('says when no tiers are configured', async () => {
+    const { handleTiers } = await import('../server/handlers');
+    const r = await get(handleTiers, '/api/tiers');
+    expect(r.body).toEqual({ configured: false, tiers: {} });
+  });
+  it('serves tiers from the environment, never cached by the CDN', async () => {
+    process.env.VIGIE_GDP_TIERS = JSON.stringify({ CYUL: [['Tier 1', 'CZY CZU']] });
+    const { handleTiers } = await import('../server/handlers');
+    const r = await get(handleTiers, '/api/tiers');
+    expect(r.body).toEqual({ configured: true, tiers: { CYUL: [{ name: 'Tier 1', scope: 'CZY CZU' }] } });
+    expect(r.headers.get('cache-control')).toBe('private, no-store');
+  });
+  it('reports a malformed variable instead of failing', async () => {
+    process.env.VIGIE_GDP_TIERS = '{"CYUL": 3}';
+    const { handleTiers } = await import('../server/handlers');
+    const r = await get(handleTiers, '/api/tiers');
+    expect(r.body.configured).toBe(false);
+    expect(r.body.error).toMatch(/not valid/);
+  });
+  it('is behind the passcode', async () => {
+    process.env.VIGIE_PASSCODE = 'correct horse';
+    process.env.VIGIE_GDP_TIERS = JSON.stringify({ CYUL: [['Tier 1', 'CZY']] });
+    const { handleTiers } = await import('../server/handlers');
+    const r = await get(handleTiers, '/api/tiers');
+    expect(r.status).toBe(401);
   });
 });

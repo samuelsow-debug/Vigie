@@ -1034,8 +1034,123 @@ function parseTaf(rawIn, ref = /* @__PURE__ */ new Date()) {
   };
 }
 
+// shared/aadc.ts
+var emptyStatus = () => ({ arrived: 0, active: 0, edct: 0, pastDept: 0, departing: 0, irregular: 0 });
+var STATUS_MAP = {
+  "Arrived": "arrived",
+  "Flight Active": "active",
+  "EDCT Issued": "edct",
+  "Past Dept Time": "pastDept",
+  "Departing": "departing",
+  "Irregular": "irregular"
+};
+var num = (v) => {
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+  return Number.isFinite(n) ? n : null;
+};
+function resolveDay(day, hhmm, ref) {
+  if (!Number.isFinite(day) || !/^\d{4}$/.test(hhmm)) return null;
+  let y = ref.y, m = ref.m;
+  if (day < ref.d - 15) {
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+  } else if (day > ref.d + 15) {
+    m -= 1;
+    if (m < 1) {
+      m = 12;
+      y -= 1;
+    }
+  }
+  return Date.UTC(y, m - 1, day, Number(hhmm.slice(0, 2)), Number(hhmm.slice(2, 4)));
+}
+function flightTime(s, ref) {
+  const m = /^[A-Z]?(\d{2})\/(\d{4})$/.exec(s ?? "");
+  if (!m) return null;
+  const ms = resolveDay(Number(m[1]), m[2], ref);
+  return ms == null ? null : new Date(ms).toISOString();
+}
+function parseAadc(json2, fallbackRef = /* @__PURE__ */ new Date()) {
+  if (!json2 || typeof json2 !== "object" || !Array.isArray(json2.timeBuckets)) throw new Error("unexpected AADC response (no timeBuckets)");
+  const ref = {
+    y: num(json2.year) ?? fallbackRef.getUTCFullYear(),
+    m: num(json2.month) ?? fallbackRef.getUTCMonth() + 1,
+    d: num(json2.day) ?? fallbackRef.getUTCDate()
+  };
+  let updated = null;
+  const dt = String(json2.dateTime ?? "");
+  if (/^\d{6}$/.test(dt)) {
+    const ms = resolveDay(Number(dt.slice(0, 2)), dt.slice(2, 6), ref);
+    if (ms != null) updated = new Date(ms).toISOString();
+  }
+  const buckets = [];
+  for (const b of json2.timeBuckets) {
+    const ms = resolveDay(num(b.day) ?? ref.d, String(b.time ?? ""), ref);
+    if (ms == null) continue;
+    const status2 = emptyStatus();
+    const raw = {};
+    const fix = {};
+    const center = {};
+    for (const c of b.counts ?? []) {
+      const n = num(c.count) ?? 0;
+      if (c.type === "STATUS") {
+        raw[c.name] = n;
+        status2[STATUS_MAP[c.name] ?? "irregular"] += n;
+      } else if (c.type === "FIX") fix[c.name] = n;
+      else if (c.type === "CENTER") center[c.name] = n;
+    }
+    const flights = (b.flights ?? []).map((f) => ({
+      acid: String(f.acid ?? ""),
+      type: String(f.type ?? ""),
+      origin: String(f.origin ?? ""),
+      airline: String(f.majorAirline ?? ""),
+      center: String(f.departureCenter ?? ""),
+      etd: String(f.etd ?? ""),
+      eta: String(f.eta ?? ""),
+      etdIso: flightTime(f.etd, ref),
+      etaIso: flightTime(f.eta, ref)
+    }));
+    const total = Object.values(status2).reduce((a, x) => a + x, 0);
+    buckets.push({ start: new Date(ms).toISOString(), status: status2, raw, total, fix, center, flights });
+  }
+  buckets.sort((a, b) => a.start.localeCompare(b.start));
+  const rates = [];
+  if (buckets.length && Array.isArray(json2.rates)) {
+    const h0 = Math.floor(Date.parse(buckets[0].start) / 36e5) * 36e5;
+    json2.rates.forEach((r, i) => rates.push({ start: new Date(h0 + i * 36e5).toISOString(), aar: num(r) }));
+  }
+  return {
+    icao: String(json2.name ?? ""),
+    updated,
+    control: json2.control ? String(json2.control) : null,
+    defaultAar: num(json2.defaultAarRate),
+    rates,
+    buckets,
+    totalFlights: num(json2.totalFlightCount),
+    cancelled: num(json2.cancelledFlightCount),
+    fixes: Array.isArray(json2.fixes) ? json2.fixes.map(String) : []
+  };
+}
+
+// shared/gdp.ts
+function parseTiers(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("tiers must be an object keyed by airport");
+  const out = {};
+  for (const [icao, list] of Object.entries(raw)) {
+    if (!/^[A-Z]{4}$/.test(icao) || !Array.isArray(list)) throw new Error(`bad tier list for ${icao}`);
+    out[icao] = list.map((t, i) => {
+      if (Array.isArray(t) && t.length === 2) return { name: String(t[0]), scope: String(t[1]) };
+      if (t && typeof t === "object" && "name" in t && "scope" in t) return { name: String(t.name), scope: String(t.scope) };
+      throw new Error(`bad tier ${i} for ${icao}`);
+    });
+  }
+  return out;
+}
+
 // server/http.ts
-var VERSION = "1.4.0";
+var VERSION = "1.5.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -5354,106 +5469,6 @@ var XMLParser = class {
   }
 };
 
-// shared/aadc.ts
-var emptyStatus = () => ({ arrived: 0, active: 0, edct: 0, pastDept: 0, departing: 0, irregular: 0 });
-var STATUS_MAP = {
-  "Arrived": "arrived",
-  "Flight Active": "active",
-  "EDCT Issued": "edct",
-  "Past Dept Time": "pastDept",
-  "Departing": "departing",
-  "Irregular": "irregular"
-};
-var num = (v) => {
-  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
-  return Number.isFinite(n) ? n : null;
-};
-function resolveDay(day, hhmm, ref) {
-  if (!Number.isFinite(day) || !/^\d{4}$/.test(hhmm)) return null;
-  let y = ref.y, m = ref.m;
-  if (day < ref.d - 15) {
-    m += 1;
-    if (m > 12) {
-      m = 1;
-      y += 1;
-    }
-  } else if (day > ref.d + 15) {
-    m -= 1;
-    if (m < 1) {
-      m = 12;
-      y -= 1;
-    }
-  }
-  return Date.UTC(y, m - 1, day, Number(hhmm.slice(0, 2)), Number(hhmm.slice(2, 4)));
-}
-function flightTime(s, ref) {
-  const m = /^[A-Z]?(\d{2})\/(\d{4})$/.exec(s ?? "");
-  if (!m) return null;
-  const ms = resolveDay(Number(m[1]), m[2], ref);
-  return ms == null ? null : new Date(ms).toISOString();
-}
-function parseAadc(json2, fallbackRef = /* @__PURE__ */ new Date()) {
-  if (!json2 || typeof json2 !== "object" || !Array.isArray(json2.timeBuckets)) throw new Error("unexpected AADC response (no timeBuckets)");
-  const ref = {
-    y: num(json2.year) ?? fallbackRef.getUTCFullYear(),
-    m: num(json2.month) ?? fallbackRef.getUTCMonth() + 1,
-    d: num(json2.day) ?? fallbackRef.getUTCDate()
-  };
-  let updated = null;
-  const dt = String(json2.dateTime ?? "");
-  if (/^\d{6}$/.test(dt)) {
-    const ms = resolveDay(Number(dt.slice(0, 2)), dt.slice(2, 6), ref);
-    if (ms != null) updated = new Date(ms).toISOString();
-  }
-  const buckets = [];
-  for (const b of json2.timeBuckets) {
-    const ms = resolveDay(num(b.day) ?? ref.d, String(b.time ?? ""), ref);
-    if (ms == null) continue;
-    const status2 = emptyStatus();
-    const raw = {};
-    const fix = {};
-    const center = {};
-    for (const c of b.counts ?? []) {
-      const n = num(c.count) ?? 0;
-      if (c.type === "STATUS") {
-        raw[c.name] = n;
-        status2[STATUS_MAP[c.name] ?? "irregular"] += n;
-      } else if (c.type === "FIX") fix[c.name] = n;
-      else if (c.type === "CENTER") center[c.name] = n;
-    }
-    const flights = (b.flights ?? []).map((f) => ({
-      acid: String(f.acid ?? ""),
-      type: String(f.type ?? ""),
-      origin: String(f.origin ?? ""),
-      airline: String(f.majorAirline ?? ""),
-      center: String(f.departureCenter ?? ""),
-      etd: String(f.etd ?? ""),
-      eta: String(f.eta ?? ""),
-      etdIso: flightTime(f.etd, ref),
-      etaIso: flightTime(f.eta, ref)
-    }));
-    const total = Object.values(status2).reduce((a, x) => a + x, 0);
-    buckets.push({ start: new Date(ms).toISOString(), status: status2, raw, total, fix, center, flights });
-  }
-  buckets.sort((a, b) => a.start.localeCompare(b.start));
-  const rates = [];
-  if (buckets.length && Array.isArray(json2.rates)) {
-    const h0 = Math.floor(Date.parse(buckets[0].start) / 36e5) * 36e5;
-    json2.rates.forEach((r, i) => rates.push({ start: new Date(h0 + i * 36e5).toISOString(), aar: num(r) }));
-  }
-  return {
-    icao: String(json2.name ?? ""),
-    updated,
-    control: json2.control ? String(json2.control) : null,
-    defaultAar: num(json2.defaultAarRate),
-    rates,
-    buckets,
-    totalFlights: num(json2.totalFlightCount),
-    cancelled: num(json2.cancelledFlightCount),
-    fixes: Array.isArray(json2.fixes) ? json2.fixes.map(String) : []
-  };
-}
-
 // shared/tracks.ts
 var MONTHS2 = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 function parseCoord(tok) {
@@ -6180,6 +6195,15 @@ var handleAirspace = wrap(async (_req, url) => {
   const kind = url.searchParams.get("kind") === "FIR" ? "FIR" : "ARTCC";
   const r = await faaBoundaries(kind);
   return json({ kind, fetchedAt: new Date(r.fetchedAt).toISOString(), stale: r.stale, source: "FAA Aeronautical Information Services \u2014 Boundary_Airspace (ArcGIS)", data: r.value }, { sMaxAge: 86400, swr: 86400 });
+});
+var handleTiers = wrap(async () => {
+  const raw = env("VIGIE_GDP_TIERS");
+  if (!raw) return json({ configured: false, tiers: {} });
+  try {
+    return json({ configured: true, tiers: parseTiers(JSON.parse(raw)) });
+  } catch (e) {
+    return json({ configured: false, tiers: {}, error: `VIGIE_GDP_TIERS is not valid: ${e instanceof Error ? e.message : String(e)}` });
+  }
 });
 var handleTracks = wrap(async (_req, url) => {
   const force = url.searchParams.get("fresh") === "1";

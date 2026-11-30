@@ -14,6 +14,14 @@ export type AtisSourceKey = 'arinc' | 'aeroview' | 'custom' | 'atisguru' | 'manu
 export const NOTAM_CATS: NotamCategory[] = ['RWY_CLOSURE', 'RWY', 'TWY', 'APRON', 'NAV', 'LIGHTING', 'AD', 'PROC', 'AIRSPACE', 'OBST', 'RSC', 'OTHER'];
 const defaultFilters = Object.fromEntries(NOTAM_CATS.map(c => [c, !['OBST', 'RSC', 'OTHER'].includes(c)])) as Record<NotamCategory, boolean>;
 
+export interface GdpForm {
+  /** program start / end (ISO, whole hours; end exclusive) */
+  start: string; end: string;
+  /** program rate for every hour, and per-hour changes keyed by hour ISO */
+  rate: number; byHour: Record<string, number>;
+  tier: string | null; scopeText: string; popups: number;
+}
+
 export interface Prefs {
   airports: string[];
   selected: string;
@@ -54,6 +62,10 @@ export interface Prefs {
   demandColor: 'status' | 'afix' | 'center';
   /** user-entered arrival rate per airport (replaces the FAA AAR in the analysis) */
   aarOverride: Record<string, number>;
+  /** Demand section: demand view or GDP model */
+  demandMode: 'demand' | 'gdp';
+  /** GDP model inputs per airport (kept so a reload does not lose a modelled program) */
+  gdpForm: Record<string, GdpForm>;
 }
 
 export const defaultPrefs: Prefs = {
@@ -89,6 +101,8 @@ export const defaultPrefs: Prefs = {
   demandGran: 60,
   demandColor: 'status',
   aarOverride: {},
+  demandMode: 'demand',
+  gdpForm: {},
 };
 
 /** Airports in the monitoring scope (listed and not paused), in the user's order. */

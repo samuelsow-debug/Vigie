@@ -162,6 +162,11 @@ export async function demoFeed(key: FeedKey, args: unknown): Promise<unknown> {
 const DEMO_AAR: Record<string, number> = { CYYZ: 48, CYUL: 36, CYVR: 40, CYYC: 34, CYEG: 24, CYOW: 24, CYHZ: 20, CYLW: 14, CYQB: 14, CYTZ: 12, CYHU: 10 };
 const DEMO_FIX: Record<string, string[]> = { CYYZ: ['BOXUM', 'LINNG', 'NUBER', 'RAGID', 'IMEBA'], CYUL: ['BOMBI', 'ESROT', 'LETAK', 'MOLUX'], CYVR: ['CANUC', 'BOOTH', 'JAWZZ'], CYYC: ['OTTRR', 'BIRTE', 'RUBMI'] };
 const ORIGINS = ['KORD', 'KEWR', 'KLGA', 'KBOS', 'KATL', 'KDFW', 'CYOW', 'CYUL', 'CYYZ', 'CYVR', 'CYYC', 'CYHZ', 'CYWG', 'EGLL', 'LFPG', 'KLAX', 'KSFO', 'KMIA'];
+/** departure centre per demo origin (Canadian ACC / US ARTCC), as AADC reports it */
+const DEMO_CENTER: Record<string, string> = {
+  CYYZ: 'CZY', CYOW: 'CZU', CYUL: 'CZU', CYQB: 'CZU', CYHZ: 'CZM', CYQM: 'CZM', CYYT: 'CZQ', CYWG: 'CZW', CYYC: 'CZE', CYEG: 'CZE', CYVR: 'CZV', CYLW: 'CZV',
+  KJFK: 'ZNY', KLGA: 'ZNY', KEWR: 'ZNY', KBOS: 'ZBW', KORD: 'ZAU', KDTW: 'ZOB', KCLE: 'ZOB', KIAD: 'ZDC', KATL: 'ZTL', KMSP: 'ZMP', KDFW: 'ZFW', KDEN: 'ZDV', KLAX: 'ZLA', KSFO: 'ZOA', KSEA: 'ZSE', KMIA: 'ZMA', KMCO: 'ZJX', KPHL: 'ZNY', KCLT: 'ZTL',
+};
 function demoAadc(id: string, now: Date) {
   let seed = [...id].reduce((a, c) => a * 31 + c.charCodeAt(0), 7);
   const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
@@ -196,7 +201,7 @@ function demoAadc(id: string, now: Date) {
       const etd = new Date(name === 'Arrived' || name === 'Flight Active' ? Math.min(eta.getTime() - block, now.getTime() - 5 * 60_000) : name === 'Past Dept Time' ? now.getTime() - 10 * 60_000 : Math.max(eta.getTime() - block, now.getTime() + 5 * 60_000));
       const etdP = name === 'Arrived' || name === 'Flight Active' ? 'A' : 'P';
       const etaP = name === 'Arrived' ? 'A' : 'E';
-      flights.push({ acid: `${['ACA', 'JZA', 'WJA', 'POE', 'DAL', 'UAL', 'AAL', 'TSC'][Math.floor(rnd() * 8)]}${100 + Math.floor(rnd() * 899)}`, type: ['A320', 'B38M', 'CRJ9', 'DH8D', 'E75L', 'B789', 'A21N'][Math.floor(rnd() * 7)], origin, etd: `${etdP}${dd(etd)}`, destination: id, eta: `${etaP}${dd(eta)}`, ete: '0', departureCenter: origin.startsWith('K') ? 'ZNY' : 'OTHER', majorAirline: 'ACA' });
+      flights.push({ acid: `${['ACA', 'JZA', 'WJA', 'POE', 'DAL', 'UAL', 'AAL', 'TSC'][Math.floor(rnd() * 8)]}${100 + Math.floor(rnd() * 899)}`, type: ['A320', 'B38M', 'CRJ9', 'DH8D', 'E75L', 'B789', 'A21N'][Math.floor(rnd() * 7)], origin, etd: `${etdP}${dd(etd)}`, destination: id, eta: `${etaP}${dd(eta)}`, ete: '0', departureCenter: DEMO_CENTER[origin] ?? 'OTHER', majorAirline: 'ACA' });
     }
     timeBuckets.push({
       day: String(new Date(t).getUTCDate()).padStart(2, '0'), time: `${String(new Date(t).getUTCHours()).padStart(2, '0')}${String(new Date(t).getUTCMinutes()).padStart(2, '0')}`,
