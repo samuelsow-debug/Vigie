@@ -1,5 +1,6 @@
 // Upstream adapters. Each returns raw source messages plus metadata; parsing is done by shared/.
 import { XMLParser } from 'fast-xml-parser';
+import { parseAadc } from '../shared/aadc';
 import { cached, env, fetchUpstream, UpstreamError } from './http';
 
 // ---------------------------------------------------------------- aviationweather.gov (NOAA AWC) Data API
@@ -221,6 +222,32 @@ export async function fetchAtis(s: AtisSourceId, icao: string, force = false): P
   if (s === 'custom') return templateSource('custom', 'ATIS_CUSTOM_URL', 'ATIS_CUSTOM_HEADERS', icao, force);
   if (env('ATISGURU_DISABLED') === '1') return null;
   return atisGuru(icao, force);
+}
+
+// ---------------------------------------------------------------- FAA ATCSCC Airport Arrival Demand Chart (public JSON)
+
+const AADC = 'https://www.fly.faa.gov/aadc/api/airports';
+
+/** Airports the AADC covers (a JSON array of identifiers). */
+export async function aadcList(force = false) {
+  return cached('aadc:list', 6 * 3600_000, async () => {
+    const r = await fetchUpstream(AADC, { accept: 'application/json', timeoutMs: 8000 });
+    const j = JSON.parse(r.text);
+    if (!Array.isArray(j)) throw new UpstreamError('unexpected AADC airport list');
+    return j.map(String);
+  }, { force, staleMaxMs: 7 * 24 * 3600_000 });
+}
+
+export async function aadcAirport(icao: string, force = false) {
+  const url = `${AADC}/${encodeURIComponent(icao)}`;
+  return cached(`aadc:${icao}`, 2 * 60_000, async () => {
+    const r = await fetchUpstream(url, { accept: 'application/json', timeoutMs: 12000 });
+    let j: unknown;
+    try { j = JSON.parse(r.text); } catch { throw new UpstreamError('AADC returned non-JSON'); }
+    const d = parseAadc(j);
+    if (d.icao && d.icao !== icao) throw new UpstreamError(`AADC answered for ${d.icao}, not ${icao}`);
+    return { ...d, url };
+  }, { force, staleMaxMs: 3600_000 });
 }
 
 // ---------------------------------------------------------------- FAA airspace boundaries (ArcGIS, public domain)

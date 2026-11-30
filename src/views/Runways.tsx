@@ -5,8 +5,8 @@ import type { AirportView } from '../derive';
 import { reasonKey, useT } from '../i18n';
 import { detectConfigChanges } from '../api';
 import { useLive, usePersist } from '../store';
-import { CatBadge, Fresh, Kv, Panel, SourceTag, useFmt } from '../ui';
-import { CrosswindDetail, XwSummary } from '../components/Wind';
+import { CatBadge, Fresh, Kv, Panel, Seg, SourceTag, useFmt } from '../ui';
+import { CrosswindDetail, maxTail, XwSummary } from '../components/Wind';
 
 function RwyList({ list, qual, unknown }: { list: string[]; qual?: Record<string, string[]>; unknown: string[] }) {
   const t = useT();
@@ -63,7 +63,7 @@ function SideInfo({ v }: { v: AirportView }) {
         </button>
       )}
       {tags.length > 0 && <span className="tags">{tags.map(a => <span key={a.code} className={`tag tag-${a.level}`} title={a.detail}>{t(`att.${a.code}`)}</span>)}</span>}
-      {!rsc.length && !v.atis?.rsc.length && !v.closuresNow.length && !v.nextClosure && !tags.length && !v.atis?.cat23.reported && !v.atis?.cat23.negative && <span className="muted small">{t('rw.nothingToFlag')}</span>}
+      {!rsc.length && !v.atis?.rsc.length && !v.closuresNow.length && !v.nextClosure && !tags.length && !v.atis?.cat23.reported && !v.atis?.cat23.negative && <span className="muted small nothing">{t('rw.nothingToFlag')}</span>}
     </div>
   );
 }
@@ -128,7 +128,24 @@ function Evidence({ v }: { v: AirportView }) {
   );
 }
 
-function RunwayCard({ v, selected }: { v: AirportView; selected: boolean }) {
+function CompactXw({ v, open, onClick }: { v: AirportView; open: boolean; onClick: () => void }) {
+  const t = useT();
+  const rw = v.worstXw;
+  const tw = maxTail(v.windsInUse ? v.tail : []);
+  let val = '—';
+  if (rw?.uncertainty === 'calm') val = t('xw.calm');
+  else if (rw?.uncertainty === 'variable' && rw.worst) val = `≤${Math.round(rw.worst.cross)}`;
+  else if (rw?.sustained) val = `${Math.round(rw.sustained.cross)}${rw.gust && Math.round(rw.gust.cross) > Math.round(rw.sustained.cross) ? `G${Math.round(rw.gust.cross)}` : ''}`;
+  return (
+    <button className="rwc-cxw" aria-expanded={open} onClick={onClick} title={t('xw.title')}>
+      <span className="eyebrow">{t('xw.title')}</span>
+      <span><b className="mono">{val}</b>{rw?.sustained ? <small> kt {rw.runway}{rw.sustained.side ? ` ${t(`xw.${rw.sustained.side}`)}` : ''}</small> : null}</span>
+      {tw && <span className="tw">TW {tw.kt} {tw.runway}</span>}
+    </button>
+  );
+}
+
+function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolean; compact: boolean }) {
   const t = useT();
   const f = useFmt();
   const expanded = useLive(s => s.ui.expanded);
@@ -141,7 +158,7 @@ function RunwayCard({ v, selected }: { v: AirportView; selected: boolean }) {
   const dot = !v.atis ? 'none' : v.atisStale ? 'stale' : '';
   const obs = v.metar ? `METAR ${f.time(v.metar.time, v.tz)}` : undefined;
   return (
-    <article id={`rw-${v.icao}`} className={`rwcard${selected ? ' sel' : ''}${cfg ? ' changed' : ''}`} aria-label={`${v.icao} ${v.ap?.name ?? ''}`}>
+    <article id={`rw-${v.icao}`} className={`rwcard${selected ? ' sel' : ''}${cfg ? ' changed' : ''}${compact ? ' compact' : ''}`} aria-label={`${v.icao} ${v.ap?.name ?? ''}`}>
       <div className="rwc-top">
         <div className="rwc-id" onClick={() => setPref('selected', v.icao)}>
           <span className="rwc-code"><i className={`dot ${dot}`} aria-hidden /><b>{v.icao}</b><CatBadge cat={v.metar?.cat.cat} partial={v.metar?.cat.partial} small /></span>
@@ -161,6 +178,7 @@ function RunwayCard({ v, selected }: { v: AirportView; selected: boolean }) {
           <span className="eyebrow">{t('rw.col.dep')}</span>
           {v.dep.length ? <RwyList list={v.dep} qual={v.atis?.qualifiers} unknown={v.unknownRunways} /> : <span className="rwc-rwys none" title={t('rw.depNotStatedHint')}>{v.atis ? t('rw.depNotStated') : '—'}</span>}
         </div>
+        {compact && <CompactXw v={v} open={xwOpen} onClick={() => toggle(`xw:${v.icao}`)} />}
         <SideInfo v={v} />
         <div className="rwc-actions">
           {cfg && <button className="btn btn-sm btn-ack" onClick={() => ackAll(v.icao)}>{t('ack')}</button>}
@@ -174,9 +192,11 @@ function RunwayCard({ v, selected }: { v: AirportView; selected: boolean }) {
           {cfg.letter && <span className="muted">ATIS {cfg.letter}</span>}
         </div>
       )}
-      <button className="rwc-xw" aria-expanded={xwOpen} onClick={() => toggle(`xw:${v.icao}`)}>
-        <XwSummary rw={v.worstXw} tail={v.windsInUse ? v.tail : []} allEnds={!v.windsInUse} obsLabel={obs} />
-      </button>
+      {!compact && (
+        <button className="rwc-xw" aria-expanded={xwOpen} onClick={() => toggle(`xw:${v.icao}`)}>
+          <XwSummary rw={v.worstXw} tail={v.windsInUse ? v.tail : []} allEnds={!v.windsInUse} obsLabel={obs} />
+        </button>
+      )}
       {xwOpen && (
         <div className="rwc-panel">
           <CrosswindDetail v={v} wind={v.metar?.wind ?? null} caption="METAR" note={
@@ -190,9 +210,32 @@ function RunwayCard({ v, selected }: { v: AirportView; selected: boolean }) {
   );
 }
 
+function AttentionStrip({ views }: { views: AirportView[] }) {
+  const t = useT();
+  const items = views.flatMap(v => v.attention.filter(a => a.level !== 'info').map(a => ({ v, a })));
+  if (!items.length) return <p className="att-strip calm">{t('rw.allClear')}</p>;
+  const go = (icao: string) => {
+    usePersist.getState().patchPrefs({ selected: icao });
+    document.getElementById(`rw-${icao}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+  const order = { crit: 0, warn: 1, info: 2 } as const;
+  return (
+    <div className="att-strip" role="list" aria-label={t('rw.attention')}>
+      <span className="eyebrow">{t('rw.attention')}</span>
+      {items.sort((x, y) => order[x.a.level] - order[y.a.level]).map(({ v, a }) => (
+        <button key={v.icao + a.code} role="listitem" className={`att-chip ${a.level}`} onClick={() => go(v.icao)} title={a.detail}>
+          <b>{v.icao}</b> {t(`att.${a.code}`)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function RunwaysPanel({ views }: { views: AirportView[] }) {
   const t = useT();
   const selected = usePersist(s => s.prefs.selected);
+  const density = usePersist(s => s.prefs.rwDensity);
+  const setPref = usePersist(s => s.setPref);
   const feed = useLive(s => s.feeds.atis);
   const changed = views.filter(v => v.alerts.some(a => a.kind === 'config')).length;
   return (
@@ -200,11 +243,14 @@ export function RunwaysPanel({ views }: { views: AirportView[] }) {
       <>
         {changed > 0 && <span className="tag tag-warn">{t('rw.changedN', { n: changed })}</span>}
         {feed.error && <span className="tag tag-warn" title={feed.error}>ATIS: {feed.error}</span>}
+        <Seg label={t('rw.density')} small value={density} onChange={d => setPref('rwDensity', d)} options={[{ v: 'cards', label: t('rw.cards') }, { v: 'compact', label: t('rw.compact') }]} />
+        <button className="btn btn-sm btn-quiet hide-sm" onClick={() => document.getElementById('notams')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>{t('rw.toNotams')} ↓</button>
       </>
     }>
+      <AttentionStrip views={views} />
       {views.length ? (
-        <div className="rw-list">
-          {views.map(v => <RunwayCard key={v.icao} v={v} selected={selected === v.icao} />)}
+        <div className={`rw-list${density === 'compact' ? ' compact' : ''}`}>
+          {views.map(v => <RunwayCard key={v.icao} v={v} selected={selected === v.icao} compact={density === 'compact'} />)}
         </div>
       ) : <p className="empty">{t('side.noneMonitored')}</p>}
     </Panel>

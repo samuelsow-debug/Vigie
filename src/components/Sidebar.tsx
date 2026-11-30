@@ -58,6 +58,7 @@ export function Sidebar({ views }: { views: AirportView[] }) {
     { v: 'ops', on: prefs.view === 'ops', icon: 'ops', label: t('nav.ops') },
     { v: 'wx', on: prefs.view === 'wx', icon: 'wx', label: t('nav.wx') },
     { v: 'outlook', on: prefs.view === 'outlook', icon: 'outlook', label: t('nav.outlook') },
+    { v: 'demand', on: prefs.view === 'demand', icon: 'demand', label: t('nav.demand') },
     { v: 'map', on: prefs.view === 'map', icon: 'map', label: t('nav.map') },
   ];
   const monitored = prefs.airports.length - prefs.paused.filter(p => prefs.airports.includes(p)).length;
@@ -71,11 +72,11 @@ export function Sidebar({ views }: { views: AirportView[] }) {
         </div>
       </div>
       <nav className="nav" aria-label={t('side.sections')}>
-        {nav.map(n => {
+        {nav.map((n, i) => {
           const I = NavIcon[n.icon];
           return (
-            <button key={n.v} className={n.on ? 'on' : ''} aria-current={n.on ? 'page' : undefined} onClick={() => go(n.v)}>
-              <I />{n.label}
+            <button key={n.v} className={n.on ? 'on' : ''} aria-current={n.on ? 'page' : undefined} onClick={() => go(n.v)} title={`${n.label} (${i + 1})`} aria-keyshortcuts={String(i + 1)}>
+              <I />{n.label}<kbd className="nav-key" aria-hidden>{i + 1}</kbd>
             </button>
           );
         })}
@@ -93,6 +94,7 @@ export function Sidebar({ views }: { views: AirportView[] }) {
         </SortableContext>
       </DndContext>
       <p className="scope-hint">{t('side.hint')}</p>
+      <p className="scope-hint keys">{t('side.keys')}</p>
       <div className="side-foot">
         <div className="side-sep" />
         <button className="side-link" onClick={() => setUi({ modal: 'alerts', menuOpen: false })}>

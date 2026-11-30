@@ -6,7 +6,7 @@ import type { TimeMode } from '../shared/tz';
 
 export const DEFAULT_AIRPORTS = ['CYUL', 'CYYZ', 'CYYC', 'CYVR', 'CYYT', 'CYQM', 'CYHZ', 'CYOW', 'CYWG', 'CYEG', 'CYLW'];
 export const HUBS = ['CYUL', 'CYYZ', 'CYYC', 'CYVR'];
-export type View = 'ops' | 'wx' | 'outlook' | 'map';
+export type View = 'ops' | 'wx' | 'outlook' | 'demand' | 'map';
 export type Lang = 'en' | 'fr';
 export type NotamWindow = 'tt' | '6h' | '24h' | '48h' | '72h' | '7d';
 export type AtisSourceKey = 'arinc' | 'aeroview' | 'custom' | 'atisguru' | 'manual';
@@ -42,6 +42,17 @@ export interface Prefs {
   sidebar: boolean;
   /** weather detail tab */
   wxTab: 'metar' | 'taf';
+  /** NOTAM timeline airport groups collapsed by the user */
+  notamCollapsed: string[];
+  /** runway list density */
+  rwDensity: 'cards' | 'compact';
+  /** demand & capacity */
+  demandSel: string;
+  demandFrame: 'next3' | 'next6' | 'all' | 'custom';
+  demandCustom: [number, number]; // hours from the current hour
+  demandGran: 60 | 15;
+  /** user-entered arrival rate per airport (replaces the FAA AAR in the analysis) */
+  aarOverride: Record<string, number>;
 }
 
 export const defaultPrefs: Prefs = {
@@ -69,6 +80,13 @@ export const defaultPrefs: Prefs = {
   paused: [],
   sidebar: true,
   wxTab: 'metar',
+  notamCollapsed: [],
+  rwDensity: 'cards',
+  demandSel: 'CYYZ',
+  demandFrame: 'next6',
+  demandCustom: [0, 6],
+  demandGran: 60,
+  aarOverride: {},
 };
 
 /** Airports in the monitoring scope (listed and not paused), in the user's order. */
@@ -185,7 +203,7 @@ export interface Feed<T> {
 }
 const emptyFeed = <T,>(): Feed<T> => ({ data: null, error: null, lastOk: null, lastAttempt: null, loading: false });
 
-export type FeedKey = 'wx' | 'notam' | 'atis' | 'outlook' | 'health';
+export type FeedKey = 'wx' | 'notam' | 'atis' | 'outlook' | 'health' | 'demand';
 
 interface LiveState {
   feeds: Record<FeedKey, Feed<any>>;
@@ -208,7 +226,7 @@ interface LiveState {
 }
 
 export const useLive = create<LiveState>()(set => ({
-  feeds: { wx: emptyFeed(), notam: emptyFeed(), atis: emptyFeed(), outlook: emptyFeed(), health: emptyFeed() },
+  feeds: { wx: emptyFeed(), notam: emptyFeed(), atis: emptyFeed(), outlook: emptyFeed(), health: emptyFeed(), demand: emptyFeed() },
   setFeed: (k, f) => set(s => ({ feeds: { ...s.feeds, [k]: { ...s.feeds[k], ...f } } })),
   ui: { expanded: {}, drawer: null, modal: null, tafGroup: {}, rwySel: {}, xwOpen: null, mobileDetail: false, authRequired: false, menuOpen: false, tafAt: {} },
   setUi: p => set(s => ({ ui: { ...s.ui, ...p } })),

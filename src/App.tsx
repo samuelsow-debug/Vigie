@@ -10,6 +10,8 @@ import { RunwaysPanel } from './views/Runways';
 import { NotamDrawer, NotamPanel } from './views/NotamTimeline';
 import { WeatherView } from './views/Weather';
 import { OutlookView } from './views/Outlook';
+import { DemandView } from './views/Demand';
+import { refreshAll, refreshDemand, refreshOutlook } from './api';
 const MapView = lazy(() => import('./views/MapView').then(m => ({ default: m.MapView })));
 
 function useTheme() {
@@ -39,6 +41,25 @@ export default function App() {
   const ui = useLive(s => s.ui);
   const setUi = useLive(s => s.setUi);
   const views = useAirportViews();
+  // Keyboard shortcuts (ignored while typing): 1–5 sections, R refresh, U UTC/local.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
+      const views = ['ops', 'wx', 'outlook', 'demand', 'map'] as const;
+      if (/^[1-5]$/.test(e.key)) { patch({ view: views[Number(e.key) - 1] }); return; }
+      if (e.key === 'r' || e.key === 'R') {
+        refreshAll(true);
+        const v = usePersist.getState().prefs.view;
+        if (v === 'outlook') refreshOutlook(true);
+        if (v === 'demand') refreshDemand(true);
+      }
+      if (e.key === 'u' || e.key === 'U') patch({ timeMode: usePersist.getState().prefs.timeMode === 'utc' ? 'local' : 'utc' });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [patch]);
   useEffect(() => {
     if (!ui.menuOpen) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setUi({ menuOpen: false }); };
@@ -58,9 +79,10 @@ export default function App() {
         )}
         <TopBar />
         <main className="main">
-          {view === 'ops' && (<><RunwaysPanel views={views} /><NotamPanel /></>)}
+          {view === 'ops' && (<><RunwaysPanel views={views} /><NotamPanel views={views} /></>)}
           {view === 'wx' && <WeatherView views={views} />}
           {view === 'outlook' && <OutlookView />}
+          {view === 'demand' && <DemandView views={views} />}
           {view === 'map' && <Suspense fallback={<p className="empty">{t('loading')}</p>}><MapView views={views} /></Suspense>}
         </main>
       </div>

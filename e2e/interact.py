@@ -68,6 +68,18 @@ with sync_playwright() as p:
     check('NOTAM French text available', 'FR:' in page.locator('.drawer pre.raw').inner_text())
     page.keyboard.press('Escape'); time.sleep(.2)
 
+    # ---- NOTAM timeline: airports stand out, jump, collapse
+    heads = page.locator('.tl-ghead').all_inner_texts()
+    check('NOTAM timeline: one prominent header per airport with code, city and counts', len(heads) >= 5 and 'CYUL' in heads[0] and 'Montréal' in heads[0] and 'notices' in heads[0], heads[0].replace('\n', ' ') if heads else '')
+    page.locator('.jchip:has-text("CYHZ")').click(); time.sleep(.8)
+    vis = page.evaluate("""(() => { const sc = document.querySelector('.tl-scroll').getBoundingClientRect(); const g = document.querySelector('.tl-group[data-g="CYHZ"] .tl-ghead').getBoundingClientRect(); return g.top >= sc.top + 40 && g.bottom <= sc.bottom; })()""")
+    check('Go-to chip brings that airport into view in the timeline', vis)
+    page.evaluate("document.querySelector('.tl-scroll').scrollTop = 0"); time.sleep(.2)
+    page.locator('.tl-group[data-g="CYUL"] .tl-glabel').click(); time.sleep(.3)
+    check('Clicking an airport header collapses its rows and remembers it', page.locator('.tl-group[data-g="CYUL"] .tl-row').count() == 0 and 'CYUL' in prefs(page)['notamCollapsed'])
+    page.locator('.tl-group[data-g="CYUL"] .tl-glabel').click(); time.sleep(.3)
+    check('…and clicking again expands it', page.locator('.tl-group[data-g="CYUL"] .tl-row').count() >= 3)
+
     muts = page.evaluate("""async () => { const tl = document.querySelector('.tl'); let n = 0; const mo = new MutationObserver(r => n += r.length);
       mo.observe(tl, {subtree: true, childList: true, attributes: true, characterData: true}); const sc = document.querySelector('.tl-scroll');
       for (let i = 0; i < 40; i++) { sc.scrollLeft += 25; await new Promise(r => requestAnimationFrame(r)); } mo.disconnect(); return n; }""")
@@ -83,6 +95,16 @@ with sync_playwright() as p:
     bfs = page.evaluate("document.fullscreenElement && document.fullscreenElement.id")
     page.evaluate("document.exitFullscreen()"); time.sleep(.3)
     check('Runways and NOTAM panels have independent full-screen', a == 'runways' and bfs == 'notams', f'{a}, {bfs}')
+
+    # ---- Attention strip and compact layout
+    strip = page.locator('.att-strip').inner_text()
+    check('Needs-attention strip lists flagged airports (CYYT LIFR / CAT II/III, CYQM stale)', 'CYYT' in strip and 'CAT II/III' in strip and 'CYQM' in strip, strip.replace('\n', ' ')[:120])
+    page.locator('#runways .seg button:has-text("Compact")').click(); time.sleep(.3)
+    check('Compact layout: one line per airport, crosswind in the row', page.locator('.rwcard.compact').count() == page.locator('.rwcard').count() and page.locator('.rwc-cxw').count() == page.locator('.rwcard').count())
+    page.locator('#rw-CYYC .rwc-cxw').click(); time.sleep(.3)
+    check('Compact crosswind opens the same runway graphic', page.locator('#rw-CYYC .rwdiag svg').count() == 1)
+    page.locator('#rw-CYYC .rwc-cxw').click()
+    page.locator('#runways .seg button:has-text("Cards")').click(); time.sleep(.3)
 
     # ---- Manual ATIS with newer broadcast time -> change notification -> acknowledgement
     cyul.locator('button:has-text("ATIS & details")').click(); time.sleep(.2)
@@ -111,6 +133,9 @@ with sync_playwright() as p:
 
     # ---- Weather: decoded METAR, TAF time slider
     page.locator('.nav button:has-text("Airport weather")').click(); time.sleep(.5)
+    card = page.locator('.wxcard:has-text("CYYC")')
+    check('Weather card: wind / visibility / ceiling tiles, driving elements tinted', card.locator('.wxc-cell').count() == 3 and card.locator('.wxc-cell.drv').count() == 2)
+    check('Weather card: TAF next-6-h trend shows the temporary IFR', 'TEMPO' in card.locator('.wxc-trend').inner_text() and 'IFR' in card.locator('.wxc-trend').inner_text(), card.locator('.wxc-trend').inner_text().replace('\n', ' '))
     page.locator('.wxcard:has-text("CYYC")').click(); time.sleep(.3)
     d = page.locator('.wxd').inner_text()
     check('METAR decoded in plain language (weather, visibility, ceiling)', 'Light snow, blowing snow' in d and '3 SM' in d and '1,200 ft' in d)
@@ -137,13 +162,38 @@ with sync_playwright() as p:
     page.locator('.cursor-btns button:has-text("Now")').click(); time.sleep(.2)
     page.locator('.pill-tabs button:has-text("Latest METAR")').click()
 
+    # ---- Demand & capacity (keyboard shortcut 4)
+    page.locator('body').click(position={'x': 5, 'y': 400}); page.keyboard.press('4'); time.sleep(1.0)
+    check('Key 4 opens Demand & capacity', prefs(page)['view'] == 'demand' and page.locator('#demand').count() == 1)
+    check('Overview: one mini chart per covered airport; uncovered airports named', page.locator('.d-mini').count() >= 6 and 'CYYT' in page.locator('.d-cover').inner_text())
+    page.locator('.d-mini:has-text("CYYZ")').click(); time.sleep(.3)
+    check('Hourly bars stacked by status with the AAR line', page.locator('.d-bar').count() >= 14 and page.locator('.d-aar').count() == 1)
+    an = page.locator('.d-analysis').inner_text()
+    check('Analysis for the time frame: demand, capacity, busiest hour, hours above the rate', 'Busiest hour' in an and 'Above the rate' in an and 'AAR' in an, an.split('\n')[0])
+    h6 = page.locator('.d-analysis h3').inner_text()
+    page.locator('.d-controls .seg button:has-text("Next 3 h")').click(); time.sleep(.3)
+    check('Changing the time frame recomputes the analysis', page.locator('.d-analysis h3').inner_text() != h6)
+    cap0 = page.locator('.d-kpi').nth(1).locator('b').inner_text()
+    page.locator('.d-aar-in input').fill('60'); time.sleep(.3)
+    cap1 = page.locator('.d-kpi').nth(1).locator('b').inner_text()
+    check('Entering your own arrival rate replaces the FAA AAR', cap1 != cap0 and 'your rate' in page.locator('.d-kpi').nth(1).inner_text(), f'{cap0} → {cap1}')
+    page.locator('.d-aar-in button').click(); time.sleep(.2)
+    page.locator('.d-hit').nth(5).click(); time.sleep(.3)
+    check('Clicking a bar lists that hour’s flights', page.locator('.d-flights tbody tr').count() >= 1)
+    page.locator('.d-controls .seg button:has-text("15 min")').click(); time.sleep(.3)
+    check('15-minute bars available', page.locator('.d-bar').count() >= 50)
+    page.locator('.d-controls .seg button:has-text("Hourly")').click()
+    page.locator('.d-controls .seg button:has-text("Next 6 h")').click()
+    page.keyboard.press('1'); time.sleep(.5)
+    check('Key 1 returns to Runways & NOTAMs', prefs(page)['view'] == 'ops')
+
     # ---- Language switch completeness
     page.locator('.topbar .seg button:has-text("FR")').click(); time.sleep(.4)
-    for v in ['Pistes et NOTAM', 'Météo des aéroports', 'Perspectives hubs', 'Carte']:
+    for v in ['Pistes et NOTAM', 'Météo des aéroports', 'Perspectives hubs', 'Demande et capacité', 'Carte']:
         page.locator(f'.nav button:has-text("{v}")').click(); time.sleep(.7)
         body = page.locator('body').inner_text()
         leftovers = re.findall(r'\b(?:rw|nt|xw|wx|ol|map|set|al|att|src|side)\.[a-zA-Z]+', body)
-        eng = [w for w in ['Runways in use', 'Arrivals', 'Departures', 'Crosswind', 'Details', 'Airport weather', 'Layers', 'Discussion ', 'Temperature', 'Monitoring scope', 'Latest METAR', 'Visibility', 'Ceiling'] if w in body]
+        eng = [w for w in ['Runways in use', 'Arrivals', 'Departures', 'Crosswind', 'Details', 'Airport weather', 'Layers', 'Discussion ', 'Temperature', 'Monitoring scope', 'Latest METAR', 'Visibility', 'Ceiling', 'Busiest hour', 'Needs attention', 'Go to', 'Arrival rate'] if w in body]
         check(f'FR view "{v}": no untranslated keys or English UI labels', not leftovers and not eng, (leftovers + eng)[:5])
     page.locator('.topbar .seg button:has-text("EN")').click()
     page.locator('.nav button:has-text("Runways & NOTAMs")').click(); time.sleep(.5)

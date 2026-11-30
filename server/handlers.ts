@@ -8,7 +8,7 @@ import type { AtisBulletin, Metar, Notam, RscReport, SourceStatus, Taf } from '.
 import { cached, env, errorJson, handleAuth, json, mapLimit, parseIds, status, VERSION, wrap } from './http';
 import {
   ATIS_SOURCES, atisSourceConfigured, AtisSourceId, awcMetars, awcTafs, cfpsMetar, cfpsNotam, cfpsTaf, ECCC_CITY, ecccCity,
-  faaBoundaries, fetchAtis, RawWx, wmsTimes,
+  faaBoundaries, fetchAtis, RawWx, wmsTimes, aadcAirport, aadcList,
 } from './sources';
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -177,6 +177,26 @@ export const handleOutlook = wrap(async (_req, url) => {
   return json({ generatedAt: new Date().toISOString(), wx: wx.stations, city, sources: [...wx.sources, ...sources] }, { sMaxAge: 120, swr: 300 });
 });
 
+// ---------------------------------------------------------------- Demand & capacity (FAA AADC)
+
+export const handleDemand = wrap(async (_req, url) => {
+  const ids = parseIds(url);
+  if (!ids.length) return errorJson('ids required');
+  const force = url.searchParams.get('fresh') === '1';
+  let coverage: string[] | null = null;
+  let coverageError: string | undefined;
+  try { coverage = (await aadcList(force)).value; } catch (e) { coverageError = errMsg(e); }
+  const airports: Record<string, { ok: boolean; covered: boolean | null; error?: string; fetchedAt?: string; stale?: boolean; data?: unknown }> = {};
+  await mapLimit(ids, 4, async id => {
+    if (coverage && !coverage.includes(id)) { airports[id] = { ok: false, covered: false, error: 'not covered by the FAA AADC' }; return; }
+    try {
+      const r = await aadcAirport(id, force);
+      airports[id] = { ok: true, covered: true, fetchedAt: new Date(r.fetchedAt).toISOString(), stale: r.stale, data: r.value };
+    } catch (e) { airports[id] = { ok: false, covered: coverage ? true : null, error: errMsg(e) }; }
+  });
+  return json({ generatedAt: new Date().toISOString(), airports, coverage, coverageError, source: 'FAA ATCSCC — Airport Arrival Demand Chart (fly.faa.gov/aadc)' }, { sMaxAge: 60, swr: 120 });
+});
+
 // ---------------------------------------------------------------- Map support
 
 export const handleAirspace = wrap(async (_req, url) => {
@@ -214,6 +234,6 @@ export const handleAuthRoute = async (req: Request) => {
 };
 
 export const ROUTES: Record<string, (req: Request) => Promise<Response>> = {
-  wx: handleWx, notam: handleNotam, atis: handleAtis, outlook: handleOutlook, airspace: handleAirspace,
+  wx: handleWx, notam: handleNotam, atis: handleAtis, outlook: handleOutlook, demand: handleDemand, airspace: handleAirspace,
   'wms-times': handleWmsTimes, health: handleHealth, auth: handleAuthRoute,
 };

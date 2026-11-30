@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getAirport } from '../airports';
-import { refreshAll, refreshOutlook } from '../api';
+import { refreshAll, refreshDemand, refreshOutlook } from '../api';
 import { useT } from '../i18n';
 import { useLive, usePersist } from '../store';
 import { Icon, NavIcon, Seg } from '../ui';
@@ -35,7 +35,7 @@ function RefreshStatus() {
         <span className="refresh-label">{label}</span>
         <span className="refresh-mode">{refreshSec ? t('refresh.every', { n: Math.round(refreshSec / 60) }) : t('refresh.manual')}</span>
       </span>
-      <button className={`btn btn-sm${loading ? ' spin' : ''}`} onClick={() => { refreshAll(true); if (view === 'outlook') refreshOutlook(true); }} disabled={loading} title={t('refresh')}>
+      <button className={`btn btn-sm${loading ? ' spin' : ''}`} onClick={() => { refreshAll(true); if (view === 'outlook') refreshOutlook(true); if (view === 'demand') refreshDemand(true); }} disabled={loading} title={t('refresh')}>
         <Icon.refresh /><span className="hide-sm">{t('refresh')}</span>
       </button>
     </div>

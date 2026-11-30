@@ -3,6 +3,7 @@
 // parsers as live data. Several bulletins are modelled on real messages captured on 2026-11-30 (ARINC CYEG, CYYZ,
 // CYOW; CFPS NOTAM E7504/26 and RSC S0920/26); their times and dates are shifted and they must not be read as real.
 import { parseAtis } from '../shared/atis';
+import { parseAadc } from '../shared/aadc';
 import { parseMetar } from '../shared/metar';
 import { extractRsc, parseNotam, resolveNotamSet } from '../shared/notam';
 import { parseTaf } from '../shared/taf';
@@ -145,5 +146,63 @@ export async function demoFeed(key: FeedKey, args: unknown): Promise<unknown> {
     for (const n of r.active) { const x = extractRsc(n); if (x.length) rsc[n.queriedFor] = x; }
     return { generatedAt: now.toISOString(), notams: r.active, removed: { expired: r.expired, cancelled: r.cancelled, replaced: r.replaced }, rsc, perSite: Object.fromEntries(ids.map(i => [i, { ok: true, fetchedAt: now.toISOString(), note: 'fixture' }])), parseErrors: [], fixture: true };
   }
+  if (key === 'demand') {
+    const airports: Record<string, unknown> = {};
+    for (const id of ids) {
+      if (!DEMO_AAR[id]) { airports[id] = { ok: false, covered: false, error: 'not covered by the FAA AADC' }; continue; }
+      airports[id] = { ok: true, covered: true, fetchedAt: now.toISOString(), stale: false, data: parseAadc(demoAadc(id, now), now) };
+    }
+    return { generatedAt: now.toISOString(), airports, coverage: Object.keys(DEMO_AAR), source: 'demonstration data', fixture: true };
+  }
   return { version: 'demo', now: now.toISOString(), auth: false, atis: {}, warnings: [], fixture: true };
+}
+
+// ---------------------------------------------------------------- synthetic AADC (same raw shape as fly.faa.gov/aadc/api/airports/{ID})
+const DEMO_AAR: Record<string, number> = { CYYZ: 48, CYUL: 36, CYVR: 40, CYYC: 34, CYEG: 24, CYOW: 24, CYHZ: 20, CYLW: 14, CYQB: 14, CYTZ: 12, CYHU: 10 };
+const DEMO_FIX: Record<string, string[]> = { CYYZ: ['BOXUM', 'LINNG', 'NUBER', 'RAGID', 'IMEBA'], CYUL: ['BOMBI', 'ESROT', 'LETAK', 'MOLUX'], CYVR: ['CANUC', 'BOOTH', 'JAWZZ'], CYYC: ['OTTRR', 'BIRTE', 'RUBMI'] };
+const ORIGINS = ['KORD', 'KEWR', 'KLGA', 'KBOS', 'KATL', 'KDFW', 'CYOW', 'CYUL', 'CYYZ', 'CYVR', 'CYYC', 'CYHZ', 'CYWG', 'EGLL', 'LFPG', 'KLAX', 'KSFO', 'KMIA'];
+function demoAadc(id: string, now: Date) {
+  let seed = [...id].reduce((a, c) => a * 31 + c.charCodeAt(0), 7);
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const aar = DEMO_AAR[id];
+  const h0 = Math.floor(now.getTime() / 3600_000) * 3600_000 - 3600_000;
+  const fixes = DEMO_FIX[id] ?? ['NORTH', 'SOUTH', 'EAST', 'WEST'];
+  const rates = Array.from({ length: 16 }, (_, i) => String(id === 'CYYZ' && (i === 3 || i === 4) ? 40 : id === 'CYYC' && i >= 2 && i <= 4 ? 28 : aar));
+  const timeBuckets = [];
+  for (let i = 0; i < 64; i++) {
+    const t = h0 + i * 900_000;
+    const hourIdx = Math.floor(i / 4);
+    // a morning-style bank in hours 3–5 so some hours exceed the rate
+    const wave = 0.55 + 0.5 * Math.exp(-(((hourIdx - 4) / 1.6) ** 2)) + 0.25 * Math.exp(-(((hourIdx - 11) / 2) ** 2));
+    const n = Math.max(0, Math.round((aar / 4) * wave * (0.8 + rnd() * 0.45)));
+    const mins = (t - now.getTime()) / 60_000;
+    const st: Record<string, number> = { 'Past Dept Time': 0, Departing: 0, 'EDCT Issued': 0, Irregular: 0, 'Flight Active': 0, Arrived: 0 };
+    const fixCounts: Record<string, number> = Object.fromEntries([...fixes, 'OTHER'].map(f => [f, 0]));
+    const flights = [];
+    const dd = (d: Date) => `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCHours()).padStart(2, '0')}${String(d.getUTCMinutes()).padStart(2, '0')}`;
+    for (let k = 0; k < n; k++) {
+      let name: string;
+      if (mins < -10) name = 'Arrived';
+      else if (mins < 75) { const r = rnd(); name = r < 0.9 - Math.max(0, mins) / 120 ? 'Flight Active' : r < 0.97 ? 'Departing' : 'Past Dept Time'; }
+      else { const r = rnd(); name = r < 0.82 ? 'Departing' : r < 0.9 ? 'Flight Active' : id === 'CYYZ' && hourIdx >= 3 && hourIdx <= 4 && r < 0.97 ? 'EDCT Issued' : r < 0.99 ? 'Past Dept Time' : 'Irregular'; }
+      st[name]++;
+      const f = fixes[Math.floor(rnd() * fixes.length)];
+      fixCounts[f]++;
+      const origin = ORIGINS[Math.floor(rnd() * ORIGINS.length)];
+      const eta = new Date(t + Math.floor(rnd() * 15) * 60_000);
+      const block = (60 + Math.floor(rnd() * 180)) * 60_000;
+      // keep the departure time consistent with the status: airborne/arrived departed in the past, the rest later
+      const etd = new Date(name === 'Arrived' || name === 'Flight Active' ? Math.min(eta.getTime() - block, now.getTime() - 5 * 60_000) : name === 'Past Dept Time' ? now.getTime() - 10 * 60_000 : Math.max(eta.getTime() - block, now.getTime() + 5 * 60_000));
+      const etdP = name === 'Arrived' || name === 'Flight Active' ? 'A' : 'P';
+      const etaP = name === 'Arrived' ? 'A' : 'E';
+      flights.push({ acid: `${['ACA', 'JZA', 'WJA', 'POE', 'DAL', 'UAL', 'AAL', 'TSC'][Math.floor(rnd() * 8)]}${100 + Math.floor(rnd() * 899)}`, type: ['A320', 'B38M', 'CRJ9', 'DH8D', 'E75L', 'B789', 'A21N'][Math.floor(rnd() * 7)], origin, etd: `${etdP}${dd(etd)}`, destination: id, eta: `${etaP}${dd(eta)}`, ete: '0', departureCenter: origin.startsWith('K') ? 'ZNY' : 'OTHER', majorAirline: 'ACA' });
+    }
+    timeBuckets.push({
+      day: String(new Date(t).getUTCDate()).padStart(2, '0'), time: `${String(new Date(t).getUTCHours()).padStart(2, '0')}${String(new Date(t).getUTCMinutes()).padStart(2, '0')}`,
+      counts: [...Object.entries(st).map(([name, count]) => ({ type: 'STATUS', name, count })), ...Object.entries(fixCounts).map(([name, count]) => ({ type: 'FIX', name, count }))],
+      flights,
+    });
+  }
+  const d = now;
+  return { name: id, totalFlightCount: String(timeBuckets.length * 8), cancelledFlightCount: 3, dateTime: `${String(d.getUTCDate()).padStart(2, '0')}${String(d.getUTCHours()).padStart(2, '0')}${String(d.getUTCMinutes()).padStart(2, '0')}`, month: String(d.getUTCMonth() + 1), day: String(d.getUTCDate()), year: String(d.getUTCFullYear()), defaultAarRate: String(aar), control: id === 'CYYZ' ? 'GDP' : 'No GDP', rates, fixes: [...fixes, 'OTHER'], timeBuckets };
 }

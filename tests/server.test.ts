@@ -41,6 +41,12 @@ function respond(url: string): Response {
     if (u.searchParams.get('station') !== 'CYEG') return new Response(`${u.searchParams.get('station')} ARR ATIS A\n0100Z\nLDG AND DEP RWY 06.`);
     return new Response('CYEG ARR ATIS B\n0100Z 26002KT 20SM CIG\nBKN150 BKN250 M04/M05\nA2973 APCH RNAV Z OR Y\nRWYS 02 AND 30. LDG AND\nDEP RWY 02 AND 30. INFO B', { headers: { 'content-type': 'text/plain' } });
   }
+  if (u.hostname === 'www.fly.faa.gov' && u.pathname === '/aadc/api/airports') return Response.json(['KJFK', 'CYYZ', 'CYUL']);
+  if (u.hostname === 'www.fly.faa.gov' && u.pathname.startsWith('/aadc/api/airports/')) {
+    const id = u.pathname.split('/').pop();
+    return Response.json({ name: id, totalFlightCount: '10', cancelledFlightCount: 0, dateTime: '300105', month: '11', day: '30', year: '2026', defaultAarRate: '48', control: 'No GDP', rates: ['48', '48'], fixes: ['IMEBA'],
+      timeBuckets: [{ day: '30', time: '0100', counts: [{ type: 'STATUS', name: 'Arrived', count: 4 }, { type: 'STATUS', name: 'Departing', count: 6 }, { type: 'FIX', name: 'IMEBA', count: 10 }], flights: [] }] });
+  }
   if (u.hostname === 'atis.guru') return new Response('<html><body><h1>D-ATIS for CYEG</h1><p><i>No ATIS available...</i></p></body></html>', { headers: { 'content-type': 'text/html' } });
   if (u.hostname === 'dd.weather.gc.ca' && u.pathname.endsWith('/')) {
     return new Response(`<html><a href="20261130T010052.452Z_MSC_CitypageWeather_s0000635_en.xml">x</a><a href="20261130T005052.452Z_MSC_CitypageWeather_s0000635_en.xml">y</a><a href="20261130T010052.746Z_MSC_CitypageWeather_s0000635_fr.xml">z</a></html>`);
@@ -201,5 +207,27 @@ describe('optional passcode', () => {
     const r = await get(handleWx, '/api/wx?ids=CYUL', { headers: { cookie: cookie.split(';')[0] } });
     expect(r.status).toBe(200);
     expect(r.headers.get('cache-control')).toBe('private, no-store');
+  });
+});
+
+describe('Demand endpoint (FAA AADC, mocked network)', () => {
+  it('returns normalised demand for covered airports and says which are not covered', async () => {
+    const { handleDemand } = await import('../server/handlers');
+    const res = await handleDemand(new Request('http://x/api/demand?ids=CYYZ,CYYT'));
+    const body = await res.json() as any;
+    expect(body.coverage).toContain('CYYZ');
+    expect(body.airports.CYYZ.ok).toBe(true);
+    expect(body.airports.CYYZ.data.buckets[0]).toMatchObject({ start: '2026-11-30T01:00:00.000Z', total: 10 });
+    expect(body.airports.CYYZ.data.updated).toBe('2026-11-30T01:05:00.000Z');
+    expect(body.airports.CYYT).toMatchObject({ ok: false, covered: false });
+    expect(res.headers.get('cache-control')).toMatch(/s-maxage=60/);
+  });
+  it('reports an upstream failure per airport without failing the request', async () => {
+    failHosts.add('www.fly.faa.gov');
+    const { handleDemand } = await import('../server/handlers');
+    const res = await handleDemand(new Request('http://x/api/demand?ids=CYUL&fresh=1'));
+    const body = await res.json() as any;
+    expect(res.status).toBe(200);
+    expect(body.airports.CYUL.ok).toBe(false);
   });
 });

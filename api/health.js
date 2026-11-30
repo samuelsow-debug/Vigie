@@ -443,9 +443,9 @@ function parseMetar(rawIn, ref = /* @__PURE__ */ new Date()) {
     }
     const tdm = /^(M?\d{2})\/(M?\d{2})?$/.exec(s);
     if (tdm) {
-      const num = (x) => x ? x.startsWith("M") ? -Number(x.slice(1)) : Number(x) : null;
-      tempC = num(tdm[1]);
-      dewC = num(tdm[2]);
+      const num2 = (x) => x ? x.startsWith("M") ? -Number(x.slice(1)) : Number(x) : null;
+      tempC = num2(tdm[1]);
+      dewC = num2(tdm[2]);
       tokens.push({ ...t, kind: "temp" });
       continue;
     }
@@ -1035,7 +1035,7 @@ function parseTaf(rawIn, ref = /* @__PURE__ */ new Date()) {
 }
 
 // server/http.ts
-var VERSION = "1.0.0";
+var VERSION = "1.1.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -2795,9 +2795,9 @@ function toNumber(str, options = {}) {
   } else if (options.octal && octRegex.test(trimmedStr)) {
     return parse_int(trimmedStr, 8);
   } else if (!isFinite(trimmedStr)) {
-    const num = Number(trimmedStr);
-    if (Number.isNaN(num)) return str;
-    return handleInfinity(str, num, options);
+    const num2 = Number(trimmedStr);
+    if (Number.isNaN(num2)) return str;
+    return handleInfinity(str, num2, options);
   } else if (trimmedStr.includes("e") || trimmedStr.includes("E")) {
     return resolveEnotation(str, trimmedStr, options);
   } else {
@@ -2813,23 +2813,23 @@ function toNumber(str, options = {}) {
       if (!options.leadingZeros && (leadingZeros.length > 1 || leadingZeros.length === 1 && !decimalAdjacentToLeadingZeros)) {
         return str;
       } else {
-        const num = Number(trimmedStr);
-        const parsedStr = String(num);
-        if (num === 0) return num;
+        const num2 = Number(trimmedStr);
+        const parsedStr = String(num2);
+        if (num2 === 0) return num2;
         if (parsedStr.search(/[eE]/) !== -1) {
-          if (options.eNotation) return num;
+          if (options.eNotation) return num2;
           else return str;
         } else if (trimmedStr.indexOf(".") !== -1) {
-          if (parsedStr === "0") return num;
-          else if (parsedStr === numTrimmedByZeros) return num;
-          else if (parsedStr === `${sign}${numTrimmedByZeros}`) return num;
+          if (parsedStr === "0") return num2;
+          else if (parsedStr === numTrimmedByZeros) return num2;
+          else if (parsedStr === `${sign}${numTrimmedByZeros}`) return num2;
           else return str;
         }
         let n = leadingZeros ? numTrimmedByZeros : trimmedStr;
         if (leadingZeros) {
-          return n === parsedStr || sign + n === parsedStr ? num : str;
+          return n === parsedStr || sign + n === parsedStr ? num2 : str;
         } else {
-          return n === parsedStr || n === sign + parsedStr ? num : str;
+          return n === parsedStr || n === sign + parsedStr ? num2 : str;
         }
       }
     } else {
@@ -2883,13 +2883,13 @@ function parse_int(numStr, base) {
   else if (window && window.parseInt) return window.parseInt(numStr, base);
   else throw new Error("parseInt, Number.parseInt, window.parseInt are not supported");
 }
-function handleInfinity(str, num, options) {
-  const isPositive = num === Infinity;
+function handleInfinity(str, num2, options) {
+  const isPositive = num2 === Infinity;
   switch (options.infinity.toLowerCase()) {
     case "null":
       return null;
     case "infinity":
-      return num;
+      return num2;
     // Return Infinity or -Infinity
     case "string":
       return isPositive ? "Infinity" : "-Infinity";
@@ -5332,6 +5332,105 @@ var XMLParser = class {
   }
 };
 
+// shared/aadc.ts
+var STATUS_MAP = {
+  "Arrived": "arrived",
+  "Flight Active": "active",
+  "Departing": "notDeparted",
+  "Past Dept Time": "notDeparted",
+  "EDCT Issued": "edct",
+  "Irregular": "other"
+};
+var num = (v) => {
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+  return Number.isFinite(n) ? n : null;
+};
+function resolveDay(day, hhmm, ref) {
+  if (!Number.isFinite(day) || !/^\d{4}$/.test(hhmm)) return null;
+  let y = ref.y, m = ref.m;
+  if (day < ref.d - 15) {
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+  } else if (day > ref.d + 15) {
+    m -= 1;
+    if (m < 1) {
+      m = 12;
+      y -= 1;
+    }
+  }
+  return Date.UTC(y, m - 1, day, Number(hhmm.slice(0, 2)), Number(hhmm.slice(2, 4)));
+}
+function flightTime(s, ref) {
+  const m = /^[A-Z]?(\d{2})\/(\d{4})$/.exec(s ?? "");
+  if (!m) return null;
+  const ms = resolveDay(Number(m[1]), m[2], ref);
+  return ms == null ? null : new Date(ms).toISOString();
+}
+function parseAadc(json2, fallbackRef = /* @__PURE__ */ new Date()) {
+  if (!json2 || typeof json2 !== "object" || !Array.isArray(json2.timeBuckets)) throw new Error("unexpected AADC response (no timeBuckets)");
+  const ref = {
+    y: num(json2.year) ?? fallbackRef.getUTCFullYear(),
+    m: num(json2.month) ?? fallbackRef.getUTCMonth() + 1,
+    d: num(json2.day) ?? fallbackRef.getUTCDate()
+  };
+  let updated = null;
+  const dt = String(json2.dateTime ?? "");
+  if (/^\d{6}$/.test(dt)) {
+    const ms = resolveDay(Number(dt.slice(0, 2)), dt.slice(2, 6), ref);
+    if (ms != null) updated = new Date(ms).toISOString();
+  }
+  const buckets = [];
+  for (const b of json2.timeBuckets) {
+    const ms = resolveDay(num(b.day) ?? ref.d, String(b.time ?? ""), ref);
+    if (ms == null) continue;
+    const status2 = { arrived: 0, active: 0, notDeparted: 0, edct: 0, other: 0 };
+    const raw = {};
+    const fix = {};
+    const center = {};
+    for (const c of b.counts ?? []) {
+      const n = num(c.count) ?? 0;
+      if (c.type === "STATUS") {
+        raw[c.name] = n;
+        status2[STATUS_MAP[c.name] ?? "other"] += n;
+      } else if (c.type === "FIX") fix[c.name] = n;
+      else if (c.type === "CENTER") center[c.name] = n;
+    }
+    const flights = (b.flights ?? []).map((f) => ({
+      acid: String(f.acid ?? ""),
+      type: String(f.type ?? ""),
+      origin: String(f.origin ?? ""),
+      airline: String(f.majorAirline ?? ""),
+      center: String(f.departureCenter ?? ""),
+      etd: String(f.etd ?? ""),
+      eta: String(f.eta ?? ""),
+      etdIso: flightTime(f.etd, ref),
+      etaIso: flightTime(f.eta, ref)
+    }));
+    const total = Object.values(status2).reduce((a, x) => a + x, 0);
+    buckets.push({ start: new Date(ms).toISOString(), status: status2, raw, total, fix, center, flights });
+  }
+  buckets.sort((a, b) => a.start.localeCompare(b.start));
+  const rates = [];
+  if (buckets.length && Array.isArray(json2.rates)) {
+    const h0 = Math.floor(Date.parse(buckets[0].start) / 36e5) * 36e5;
+    json2.rates.forEach((r, i) => rates.push({ start: new Date(h0 + i * 36e5).toISOString(), aar: num(r) }));
+  }
+  return {
+    icao: String(json2.name ?? ""),
+    updated,
+    control: json2.control ? String(json2.control) : null,
+    defaultAar: num(json2.defaultAarRate),
+    rates,
+    buckets,
+    totalFlights: num(json2.totalFlightCount),
+    cancelled: num(json2.cancelledFlightCount),
+    fixes: Array.isArray(json2.fixes) ? json2.fixes.map(String) : []
+  };
+}
+
 // server/sources.ts
 async function awcMetars(ids, force = false) {
   const url = `https://aviationweather.gov/api/data/metar?ids=${ids.join(",")}&format=json&hours=3`;
@@ -5518,6 +5617,30 @@ async function fetchAtis(s, icao, force = false) {
   if (s === "custom") return templateSource("custom", "ATIS_CUSTOM_URL", "ATIS_CUSTOM_HEADERS", icao, force);
   if (env("ATISGURU_DISABLED") === "1") return null;
   return atisGuru(icao, force);
+}
+var AADC = "https://www.fly.faa.gov/aadc/api/airports";
+async function aadcList(force = false) {
+  return cached("aadc:list", 6 * 36e5, async () => {
+    const r = await fetchUpstream(AADC, { accept: "application/json", timeoutMs: 8e3 });
+    const j = JSON.parse(r.text);
+    if (!Array.isArray(j)) throw new UpstreamError("unexpected AADC airport list");
+    return j.map(String);
+  }, { force, staleMaxMs: 7 * 24 * 36e5 });
+}
+async function aadcAirport(icao, force = false) {
+  const url = `${AADC}/${encodeURIComponent(icao)}`;
+  return cached(`aadc:${icao}`, 2 * 6e4, async () => {
+    const r = await fetchUpstream(url, { accept: "application/json", timeoutMs: 12e3 });
+    let j;
+    try {
+      j = JSON.parse(r.text);
+    } catch {
+      throw new UpstreamError("AADC returned non-JSON");
+    }
+    const d = parseAadc(j);
+    if (d.icao && d.icao !== icao) throw new UpstreamError(`AADC answered for ${d.icao}, not ${icao}`);
+    return { ...d, url };
+  }, { force, staleMaxMs: 36e5 });
 }
 async function faaBoundaries(kind) {
   const where = kind === "ARTCC" ? "TYPE_CODE='ARTCC'" : "TYPE_CODE IN ('FIR','CTA','OCA','UTA','UIR')";
@@ -5713,6 +5836,32 @@ var handleOutlook = wrap(async (_req, url) => {
     }));
   });
   return json({ generatedAt: (/* @__PURE__ */ new Date()).toISOString(), wx: wx.stations, city, sources: [...wx.sources, ...sources] }, { sMaxAge: 120, swr: 300 });
+});
+var handleDemand = wrap(async (_req, url) => {
+  const ids = parseIds(url);
+  if (!ids.length) return errorJson("ids required");
+  const force = url.searchParams.get("fresh") === "1";
+  let coverage = null;
+  let coverageError;
+  try {
+    coverage = (await aadcList(force)).value;
+  } catch (e) {
+    coverageError = errMsg(e);
+  }
+  const airports = {};
+  await mapLimit(ids, 4, async (id) => {
+    if (coverage && !coverage.includes(id)) {
+      airports[id] = { ok: false, covered: false, error: "not covered by the FAA AADC" };
+      return;
+    }
+    try {
+      const r = await aadcAirport(id, force);
+      airports[id] = { ok: true, covered: true, fetchedAt: new Date(r.fetchedAt).toISOString(), stale: r.stale, data: r.value };
+    } catch (e) {
+      airports[id] = { ok: false, covered: coverage ? true : null, error: errMsg(e) };
+    }
+  });
+  return json({ generatedAt: (/* @__PURE__ */ new Date()).toISOString(), airports, coverage, coverageError, source: "FAA ATCSCC \u2014 Airport Arrival Demand Chart (fly.faa.gov/aadc)" }, { sMaxAge: 60, swr: 120 });
 });
 var handleAirspace = wrap(async (_req, url) => {
   const kind = url.searchParams.get("kind") === "FIR" ? "FIR" : "ARTCC";

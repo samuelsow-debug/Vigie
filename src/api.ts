@@ -64,6 +64,12 @@ export async function refreshOutlook(force = false) {
   await load('outlook', `/api/outlook?ids=${ids}${force ? '&fresh=1' : ''}`, { ids: HUBS });
 }
 
+export async function refreshDemand(force = false) {
+  const list = activeAirports(usePersist.getState().prefs);
+  if (!list.length) return;
+  await load('demand', `/api/demand?ids=${list.join(',')}${force ? '&fresh=1' : ''}`, { ids: list });
+}
+
 export async function loadHealth() {
   if (usePersist.getState().prefs.demo) return;
   await load('health', '/api/health');
@@ -90,6 +96,14 @@ export function useLiveData() {
     document.addEventListener('visibilitychange', onVis);
     return () => { window.clearInterval(id); document.removeEventListener('visibilitychange', onVis); };
   }, [airports, refreshSec, demo, srcKey]);
+  useEffect(() => {
+    if (view !== 'demand') return;
+    const last = useLive.getState().feeds.demand.lastOk ?? 0;
+    if (Date.now() - last > 90_000) refreshDemand();
+    const every = Math.max(120, refreshSec || 120) * 1000;
+    const id = window.setInterval(() => { if (!document.hidden) refreshDemand(); }, every);
+    return () => window.clearInterval(id);
+  }, [view, demo, airports, refreshSec]);
   useEffect(() => {
     if (view !== 'outlook') return;
     const last = useLive.getState().feeds.outlook.lastOk ?? 0;

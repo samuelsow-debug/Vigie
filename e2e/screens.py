@@ -21,7 +21,10 @@ with sync_playwright() as p:
                             ('desktop-wx', (1440, 900), {'view': 'wx', 'selected': 'CYYC'}), ('desktop-outlook', (1440, 900), {'view': 'outlook'}),
                             ('desktop-map', (1440, 900), {'view': 'map'}), ('ipad-ops', (1024, 1366), {}), ('ipad-landscape-wx', (1366, 1024), {'view': 'wx', 'selected': 'CYYZ'}),
                             ('phone-ops', (390, 844), {}), ('phone-wx', (390, 844), {'view': 'wx'}), ('desktop-ops-fr', (1440, 900), {'lang': 'fr', 'timeMode': 'local'}),
-                            ('desktop-wx-light', (1440, 900), {'view': 'wx', 'selected': 'CYYT', 'theme': 'light'})]:
+                            ('desktop-wx-light', (1440, 900), {'view': 'wx', 'selected': 'CYYT', 'theme': 'light'}),
+                            ('desktop-demand', (1440, 900), {'view': 'demand', 'demandSel': 'CYYZ'}), ('ipad-demand', (1024, 1366), {'view': 'demand', 'demandSel': 'CYYZ'}),
+                            ('phone-demand', (390, 844), {'view': 'demand'}), ('desktop-demand-light', (1440, 900), {'view': 'demand', 'theme': 'light'}),
+                            ('desktop-compact', (1440, 900), {'rwDensity': 'compact'})]:
         ctx = b.new_context(viewport={'width': vp[0], 'height': vp[1]}, device_scale_factor=1, has_touch=vp[0] < 1100)
         page = ctx.new_page()
         page.on('pageerror', lambda e, n=name: errors.append(f'{n}: {e}'))

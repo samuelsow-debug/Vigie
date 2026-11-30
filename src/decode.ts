@@ -1,7 +1,7 @@
 // Plain-language decoding of observed / forecast conditions (EN/FR).
 // The raw source message is always shown next to these lines; nothing here replaces it.
 import { describeWx } from '../shared/elements';
-import type { CloudLayer, Conditions, Visibility, Wind } from '../shared/types';
+import type { CloudLayer, Conditions, FlightCat, Taf, Visibility, Wind } from '../shared/types';
 import { displayHeading, fmtHdg, type Airport } from './airports';
 import type { Lang } from './store';
 
@@ -105,3 +105,34 @@ export function condSummary(c: Conditions | null, lang: Lang): string {
 
 /** Cloud glyph count for the cloud-base schematic. */
 export const coverGlyphs = (c: string) => ({ FEW: 1, SCT: 3, BKN: 6 }[c] ?? 0);
+
+const RANK: Record<FlightCat, number> = { VFR: 0, MVFR: 1, IFR: 2, LIFR: 3 };
+
+/** What the TAF says about the next few hours: prevailing category changes and the worst temporary (TEMPO/PROB) group. */
+export function tafNext(taf: Taf | null, now: number, hours = 6): {
+  seq: Array<{ cat: FlightCat | null; at: string }>;
+  temp: { cat: FlightCat; label: string; from: string; to: string } | null;
+  endsBefore: string | null;
+} | null {
+  if (!taf) return null;
+  const end = now + hours * 3600_000;
+  const v1 = Date.parse(taf.validTo);
+  if (v1 <= now) return null;
+  const seq: Array<{ cat: FlightCat | null; at: string }> = [];
+  for (const s of taf.prevailing) {
+    const f = Date.parse(s.from), t = Date.parse(s.to);
+    if (t <= now || f >= end) continue;
+    const c = s.cat.cat;
+    if (!seq.length || seq[seq.length - 1].cat !== c) seq.push({ cat: c, at: new Date(Math.max(f, now)).toISOString() });
+  }
+  let temp: { cat: FlightCat; label: string; from: string; to: string } | null = null;
+  for (const g of taf.groups) {
+    if (g.kind !== 'TEMPO' && g.kind !== 'PROB') continue;
+    const f = Date.parse(g.from), t = Date.parse(g.to);
+    if (t <= now || f >= end || !g.cat.cat) continue;
+    if (!temp || RANK[g.cat.cat] > RANK[temp.cat]) temp = { cat: g.cat.cat, label: g.kind === 'PROB' ? `PROB${g.prob}${g.probTempo ? ' TEMPO' : ''}` : 'TEMPO', from: g.from, to: g.to };
+  }
+  // A temporary group no worse than every prevailing category adds nothing.
+  if (temp && seq.every(x => x.cat && RANK[x.cat] >= RANK[temp!.cat])) temp = null;
+  return { seq, temp, endsBefore: v1 < end ? taf.validTo : null };
+}

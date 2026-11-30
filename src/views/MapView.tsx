@@ -234,6 +234,17 @@ export function MapView({ views }: { views: AirportView[] }) {
     layers.current.__ap = g;
   }, [views, lp.on.airports]);
 
+  // follow the airport selected in the side menu
+  const selected = usePersist(s => s.prefs.selected);
+  const firstSel = useRef(true);
+  useEffect(() => {
+    const m = map.current;
+    const ap = views.find(v => v.icao === selected)?.ap;
+    if (!m || !ap) return;
+    if (firstSel.current) { firstSel.current = false; return; } // keep the overview on first open
+    m.flyTo([ap.lat, ap.lon], Math.max(m.getZoom(), 7), { duration: 0.6 });
+  }, [selected, views]);
+
   // KML files
   useEffect(() => { (async () => { const ids: string[] = (await get('vigie.kml.index')) ?? []; const out: KmlFile[] = []; for (const id of ids) { const f = await get(`vigie.kml.${id}`); if (f) out.push(f as KmlFile); } setFiles(out); })().catch(() => {}); }, []);
   useEffect(() => {

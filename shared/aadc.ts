@@ -1,0 +1,214 @@
+// FAA Airport Arrival Demand Chart (AADC) — normalisation and demand/capacity analysis.
+// Source: https://www.fly.faa.gov/aadc/api/airports/{ICAO} (public JSON behind the FAA ATCSCC AADC page).
+// Times in the feed are UTC: 15-minute buckets (day + HHMM), one AAR value per hour, update time as DDHHMM.
+
+export type DemandStatus = 'arrived' | 'active' | 'notDeparted' | 'edct' | 'other';
+/** Stack order (bottom → top): what has landed, what is airborne, what is still on the ground. */
+export const DEMAND_STATUSES: DemandStatus[] = ['arrived', 'active', 'notDeparted', 'edct', 'other'];
+
+export interface DemandFlight {
+  acid: string; type: string; origin: string; airline: string; center: string;
+  etd: string; eta: string; // as published, e.g. "A30/0128" (prefix = time type)
+  etdIso: string | null; etaIso: string | null;
+}
+
+export interface DemandBucket {
+  start: string; // ISO UTC
+  status: Record<DemandStatus, number>;
+  /** raw status names and counts as published */
+  raw: Record<string, number>;
+  total: number;
+  fix: Record<string, number>;
+  center: Record<string, number>;
+  flights: DemandFlight[];
+}
+
+export interface DemandAirport {
+  icao: string;
+  updated: string | null;
+  control: string | null;
+  defaultAar: number | null;
+  /** hourly AAR as published by the FAA, aligned on whole UTC hours */
+  rates: Array<{ start: string; aar: number | null }>;
+  buckets: DemandBucket[];
+  totalFlights: number | null;
+  cancelled: number | null;
+  fixes: string[];
+}
+
+const STATUS_MAP: Record<string, DemandStatus> = {
+  'Arrived': 'arrived',
+  'Flight Active': 'active',
+  'Departing': 'notDeparted',
+  'Past Dept Time': 'notDeparted',
+  'EDCT Issued': 'edct',
+  'Irregular': 'other',
+};
+
+const num = (v: unknown): number | null => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+  return Number.isFinite(n) ? n : null;
+};
+
+/** Resolve a day-of-month (+HHMM) against a reference date, allowing month roll-over in either direction. */
+function resolveDay(day: number, hhmm: string, ref: { y: number; m: number; d: number }): number | null {
+  if (!Number.isFinite(day) || !/^\d{4}$/.test(hhmm)) return null;
+  let y = ref.y, m = ref.m;
+  if (day < ref.d - 15) { m += 1; if (m > 12) { m = 1; y += 1; } }
+  else if (day > ref.d + 15) { m -= 1; if (m < 1) { m = 12; y -= 1; } }
+  return Date.UTC(y, m - 1, day, Number(hhmm.slice(0, 2)), Number(hhmm.slice(2, 4)));
+}
+
+/** "A30/0128" → ISO, using the same month logic. */
+function flightTime(s: string | undefined, ref: { y: number; m: number; d: number }): string | null {
+  const m = /^[A-Z]?(\d{2})\/(\d{4})$/.exec(s ?? '');
+  if (!m) return null;
+  const ms = resolveDay(Number(m[1]), m[2], ref);
+  return ms == null ? null : new Date(ms).toISOString();
+}
+
+export function parseAadc(json: any, fallbackRef: Date = new Date()): DemandAirport {
+  if (!json || typeof json !== 'object' || !Array.isArray(json.timeBuckets)) throw new Error('unexpected AADC response (no timeBuckets)');
+  const ref = {
+    y: num(json.year) ?? fallbackRef.getUTCFullYear(),
+    m: num(json.month) ?? fallbackRef.getUTCMonth() + 1,
+    d: num(json.day) ?? fallbackRef.getUTCDate(),
+  };
+  let updated: string | null = null;
+  const dt = String(json.dateTime ?? '');
+  if (/^\d{6}$/.test(dt)) {
+    const ms = resolveDay(Number(dt.slice(0, 2)), dt.slice(2, 6), ref);
+    if (ms != null) updated = new Date(ms).toISOString();
+  }
+  const buckets: DemandBucket[] = [];
+  for (const b of json.timeBuckets as any[]) {
+    const ms = resolveDay(num(b.day) ?? ref.d, String(b.time ?? ''), ref);
+    if (ms == null) continue;
+    const status: Record<DemandStatus, number> = { arrived: 0, active: 0, notDeparted: 0, edct: 0, other: 0 };
+    const raw: Record<string, number> = {};
+    const fix: Record<string, number> = {};
+    const center: Record<string, number> = {};
+    for (const c of (b.counts ?? []) as any[]) {
+      const n = num(c.count) ?? 0;
+      if (c.type === 'STATUS') { raw[c.name] = n; status[STATUS_MAP[c.name] ?? 'other'] += n; }
+      else if (c.type === 'FIX') fix[c.name] = n;
+      else if (c.type === 'CENTER') center[c.name] = n;
+    }
+    const flights: DemandFlight[] = ((b.flights ?? []) as any[]).map(f => ({
+      acid: String(f.acid ?? ''), type: String(f.type ?? ''), origin: String(f.origin ?? ''), airline: String(f.majorAirline ?? ''), center: String(f.departureCenter ?? ''),
+      etd: String(f.etd ?? ''), eta: String(f.eta ?? ''), etdIso: flightTime(f.etd, ref), etaIso: flightTime(f.eta, ref),
+    }));
+    const total = Object.values(status).reduce((a, x) => a + x, 0);
+    buckets.push({ start: new Date(ms).toISOString(), status, raw, total, fix, center, flights });
+  }
+  buckets.sort((a, b) => a.start.localeCompare(b.start));
+  const rates: DemandAirport['rates'] = [];
+  if (buckets.length && Array.isArray(json.rates)) {
+    const h0 = Math.floor(Date.parse(buckets[0].start) / 3600_000) * 3600_000;
+    (json.rates as unknown[]).forEach((r, i) => rates.push({ start: new Date(h0 + i * 3600_000).toISOString(), aar: num(r) }));
+  }
+  return {
+    icao: String(json.name ?? ''),
+    updated,
+    control: json.control ? String(json.control) : null,
+    defaultAar: num(json.defaultAarRate),
+    rates,
+    buckets,
+    totalFlights: num(json.totalFlightCount),
+    cancelled: num(json.cancelledFlightCount),
+    fixes: Array.isArray(json.fixes) ? json.fixes.map(String) : [],
+  };
+}
+
+// ---------------------------------------------------------------- analysis
+
+export interface DemandPeriod {
+  start: string; minutes: 15 | 60;
+  status: Record<DemandStatus, number>;
+  total: number;
+  /** capacity for this period (AAR, or AAR/4 for 15 min) */
+  cap: number | null;
+  over: number; // demand above capacity (0 when not over or capacity unknown)
+  raw: Record<string, number>;
+}
+
+/** Group 15-minute buckets into periods of the requested size, with capacity from hourly AAR (or an override). */
+export function periods(d: DemandAirport, minutes: 15 | 60, aarOverride?: number | null): DemandPeriod[] {
+  const aarAt = (ms: number) => {
+    if (aarOverride != null && aarOverride > 0) return aarOverride;
+    const h = Math.floor(ms / 3600_000) * 3600_000;
+    return d.rates.find(r => Date.parse(r.start) === h)?.aar ?? d.defaultAar ?? null;
+  };
+  const out = new Map<number, DemandPeriod>();
+  for (const b of d.buckets) {
+    const ms = Date.parse(b.start);
+    const k = Math.floor(ms / (minutes * 60_000)) * minutes * 60_000;
+    let p = out.get(k);
+    if (!p) {
+      const aar = aarAt(k);
+      p = { start: new Date(k).toISOString(), minutes, status: { arrived: 0, active: 0, notDeparted: 0, edct: 0, other: 0 }, total: 0, cap: aar == null ? null : minutes === 60 ? aar : aar / 4, over: 0, raw: {} };
+      out.set(k, p);
+    }
+    for (const s of DEMAND_STATUSES) p.status[s] += b.status[s];
+    for (const [n, c] of Object.entries(b.raw)) p.raw[n] = (p.raw[n] ?? 0) + c;
+    p.total += b.total;
+  }
+  const list = [...out.values()].sort((a, b) => a.start.localeCompare(b.start));
+  for (const p of list) p.over = p.cap != null ? Math.max(0, p.total - p.cap) : 0;
+  return list;
+}
+
+export interface DemandAnalysis {
+  from: string; to: string; hours: number;
+  demand: number; capacity: number | null; utilisation: number | null;
+  peak: DemandPeriod | null;
+  overHours: DemandPeriod[];
+  excess: number;
+  /** simple deterministic queue: excess carried hour to hour at the AAR */
+  queue: { max: number; at: string | null; clearMin: number | null; endsWith: number };
+  firm: { airborneOrLanded: number; notDeparted: number; edct: number; pastDept: number; irregular: number; share: number | null };
+  fixes: Array<{ name: string; n: number; share: number }>;
+  centers: Array<{ name: string; n: number; share: number }>;
+  flights: number;
+}
+
+/** Demand vs capacity over [fromMs, toMs), hourly. */
+export function analyse(d: DemandAirport, fromMs: number, toMs: number, aarOverride?: number | null): DemandAnalysis {
+  const hrs = periods(d, 60, aarOverride).filter(p => Date.parse(p.start) >= Math.floor(fromMs / 3600_000) * 3600_000 && Date.parse(p.start) < toMs);
+  const demand = hrs.reduce((a, p) => a + p.total, 0);
+  const capKnown = hrs.every(p => p.cap != null) && hrs.length > 0;
+  const capacity = capKnown ? hrs.reduce((a, p) => a + (p.cap ?? 0), 0) : null;
+  const peak = hrs.reduce<DemandPeriod | null>((best, p) => (!best || p.total > best.total ? p : best), null);
+  const overHours = hrs.filter(p => p.over > 0);
+  let q = 0, qMax = 0, qAt: string | null = null, qCap: number | null = null;
+  for (const p of hrs) {
+    if (p.cap == null) continue;
+    q = Math.max(0, q + p.total - p.cap);
+    if (q > qMax) { qMax = q; qAt = p.start; qCap = p.cap; }
+  }
+  const sum = (k: string) => hrs.reduce((a, p) => a + (p.raw[k] ?? 0), 0);
+  const airborneOrLanded = hrs.reduce((a, p) => a + p.status.arrived + p.status.active, 0);
+  const notDeparted = hrs.reduce((a, p) => a + p.status.notDeparted, 0);
+  const edct = hrs.reduce((a, p) => a + p.status.edct, 0);
+  const tally = (pick: (b: DemandBucket) => Record<string, number>) => {
+    const m = new Map<string, number>();
+    for (const b of d.buckets) {
+      const ms = Date.parse(b.start);
+      if (ms < Math.floor(fromMs / 3600_000) * 3600_000 || ms >= toMs) continue;
+      for (const [k, v] of Object.entries(pick(b))) m.set(k, (m.get(k) ?? 0) + v);
+    }
+    const tot = [...m.values()].reduce((a, x) => a + x, 0) || 1;
+    return [...m.entries()].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([name, n]) => ({ name, n, share: n / tot }));
+  };
+  return {
+    from: hrs[0]?.start ?? new Date(fromMs).toISOString(),
+    to: hrs.length ? new Date(Date.parse(hrs[hrs.length - 1].start) + 3600_000).toISOString() : new Date(toMs).toISOString(),
+    hours: hrs.length,
+    demand, capacity, utilisation: capacity ? demand / capacity : null,
+    peak, overHours, excess: overHours.reduce((a, p) => a + p.over, 0),
+    queue: { max: qMax, at: qAt, clearMin: qMax > 0 && qCap ? Math.round((qMax / qCap) * 60) : null, endsWith: q },
+    firm: { airborneOrLanded, notDeparted, edct, pastDept: sum('Past Dept Time'), irregular: sum('Irregular'), share: demand ? airborneOrLanded / demand : null },
+    fixes: tally(b => b.fix), centers: tally(b => b.center),
+    flights: demand,
+  };
+}

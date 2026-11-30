@@ -7,7 +7,7 @@ import { overlaysAt, prevailingAt } from '../../shared/taf';
 import type { CatResult, CloudLayer, Conditions, Taf, TafGroup, Token, Wind } from '../../shared/types';
 import { hasTailwind, maxCross, runwayWind } from '../../shared/wind';
 import { allEnds, findEnd } from '../airports';
-import { ceilingText, condSummary, coverGlyphs, coverName, feet, isCeilingLayer, oktas, visShort, visText, windLong, windShort, wxText } from '../decode';
+import { ceilingText, condSummary, coverGlyphs, coverName, feet, isCeilingLayer, oktas, tafNext, visShort, visText, windLong, windShort, wxText } from '../decode';
 import type { AirportView } from '../derive';
 import { useT } from '../i18n';
 import { useLive, usePersist, type Lang } from '../store';
@@ -64,38 +64,55 @@ function WxCard({ v, on, onSelect }: { v: AirportView; on: boolean; onSelect: ()
   const lang = usePersist(s => s.prefs.lang);
   const m = v.metar;
   const cat = m?.cat.cat;
-  const drv = (k: 'vis' | 'ceiling') => (m?.cat.drivers.includes(k) && cat && cat !== 'VFR' ? `tc-${cat}` : '');
+  const drv = (k: 'vis' | 'ceiling') => (m?.cat.drivers.includes(k) && cat && cat !== 'VFR' ? ` drv c-${cat}` : '');
   const wx = m ? wxText(m, lang, false) : '';
+  const sig = m ? /TS|FZ|PL|GR|\+|SS|DS|FC|VA/.test(m.wx.join(' ')) || m.clouds.some(c => c.type === 'CB') : false;
+  const nowIso = new Date().toISOString();
+  const next = tafNext(v.taf, Date.now(), 6);
+  const w = m?.wind;
+  const xw = v.worstXw;
   return (
-    <button className={`wxcard${cat ? ` c-${cat}` : ''}${on ? ' on' : ''}`} onClick={onSelect} aria-pressed={on}>
+    <button className={`wxcard${cat ? ` c-${cat}` : ''}${on ? ' on' : ''}`} onClick={onSelect} aria-pressed={on} title={v.ap?.name ?? v.icao}>
       <span className="wxc-h">
-        <b>{v.icao}</b>
+        <b className="wxc-code">{v.icao}</b>
         <CatBadge cat={cat} partial={m?.cat.partial} />
         {m?.type === 'SPECI' && <span className="tag tag-info">SPECI</span>}
         <span className="sp" />
         {m ? <Fresh stale={v.metarStale} label={<>{f.time(m.time, v.tz)} <span className="age">{f.age(v.metarAge)}</span></>} /> : <span className="muted small">{t('wx.noMetar')}</span>}
       </span>
-      <span className="wxc-name">{v.ap?.name ?? ''}</span>
+      <span className="wxc-city">{v.ap?.city ?? ''}</span>
       {m && (
         <>
-          <span className="wxc-line">{t('wx.wind')} <b className="mono">{windShort(m.wind, v.ap, magnetic, lang)}</b></span>
-          <span className="wxc-line">
-            <span className={drv('vis')}>{t('wx.visShort')} <b>{visShort(m)}</b></span>
-            {' · '}
-            <span className={`${drv('ceiling')} cig`}>{m.ceilingFt != null ? <>{t('wx.ceiling')} <b>{feet(m.ceilingFt, lang)}</b></> : t('wx.noCeiling')}</span>
+          <span className="wxc-grid">
+            <span className="wxc-cell">
+              <span className="k">{t('wx.wind')}</span>
+              <span className="v">{w && !w.missing ? (w.calm || w.speed === 0 ? t('xw.calm') : <>{w.variable || w.dir == null ? 'VRB' : windShort(w, v.ap, magnetic, lang).split(' ')[0]} {w.speed}{w.gust ? <em>G{w.gust}</em> : null}<small>kt</small></>) : '—'}</span>
+            </span>
+            <span className={`wxc-cell${drv('vis')}`}>
+              <span className="k">{t('wx.visShort')}</span>
+              <span className="v">{visShort(m)}</span>
+            </span>
+            <span className={`wxc-cell${drv('ceiling')}`}>
+              <span className="k">{t('wx.cigShort')}</span>
+              <span className="v">{m.ceilingFt != null ? <>{new Intl.NumberFormat(lang === 'fr' ? 'fr-CA' : 'en-CA').format(m.ceilingFt)}<small>{lang === 'fr' ? 'pi' : 'ft'}</small></> : <span className="none">{t('wx.none')}</span>}</span>
+            </span>
           </span>
-          {wx && <span className="wxc-line">{wx}</span>}
-          <span className="wxc-meta">
-            <span>{m.tempC ?? '—'}° / {m.dewC ?? '—'}°C</span>
-            {m.altimInHg != null && <span className="mono">A{m.altimInHg.toFixed(2)}</span>}
-            {m.rvr.length > 0 && <span className="mono">RVR</span>}
+          {wx && <span className={`wxc-wx${sig ? ' sig' : ''}`}>{wx}</span>}
+          {next && (next.seq.length > 1 || next.temp || (next.seq[0] && next.seq[0].cat !== cat)) ? (
+            <span className="wxc-trend">
+              <span className="k">{t('wx.next6')}</span>
+              {next.seq.map((x, i) => <span key={i}>{i > 0 && <span className="arr">→</span>}<b className={x.cat ? `tc-${x.cat}` : ''}>{x.cat ?? '—'}</b>{i > 0 && <span className="muted"> {f.time(x.at, v.tz)}</span>}</span>)}
+              {next.temp && <span className="tmp">· {next.temp.label} <b className={`tc-${next.temp.cat}`}>{next.temp.cat}</b> <span className="muted">{f.timeDay(next.temp.from, v.tz, nowIso)}–{f.timeDay(next.temp.to, v.tz, next.temp.from)}</span></span>}
+            </span>
+          ) : next ? <span className="wxc-trend"><span className="k">{t('wx.next6')}</span><span className="muted">{t('wx.noChange')}</span></span> : null}
+          <span className="wxc-foot">
+            {(v.arr.length > 0 || v.dep.length > 0) ? (
+              <span className="wxc-rwy"><span className="muted">{t('wx.arrShort')}</span> {v.arr.join(' ') || '—'}{v.dep.length > 0 && <> <span className="muted">{t('wx.depShort')}</span> {v.dep.join(' ')}</>}</span>
+            ) : <span className="muted small">{t('rw.noAtis')}</span>}
+            {xw?.sustained && <span className="wxc-xw" title={t('xw.title')}><span className="muted">XW</span> {Math.round(xw.sustained.cross)}{xw.gust && Math.round(xw.gust.cross) > Math.round(xw.sustained.cross) ? `G${Math.round(xw.gust.cross)}` : ''}</span>}
+            <span className="sp" />
+            <span className="muted mono">{m.tempC ?? '—'}/{m.dewC ?? '—'}°{m.altimInHg != null ? ` A${m.altimInHg.toFixed(2)}` : ''}</span>
           </span>
-          {(v.arr.length > 0 || v.dep.length > 0) && (
-            <>
-              <span className="wxc-sep" />
-              <span className="wxc-rwy"><span className="muted">{t('wx.arrShort')}</span> {v.arr.join(' ')}{v.dep.length > 0 && <> <span className="muted">· {t('wx.depShort')}</span> {v.dep.join(' ')}</>}</span>
-            </>
-          )}
         </>
       )}
     </button>

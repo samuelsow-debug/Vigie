@@ -112,6 +112,7 @@ export function AddAirportModal({ onClose }: { onClose: () => void }) {
     <Drawer title={t('add')} onClose={onClose}>
       <input className="search" autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder={t('search.placeholder')} aria-label={t('search.placeholder')}
         onKeyDown={e => { if (e.key === 'Enter') { const pick = res[0]?.icao ?? (unknown ? raw : null); if (pick) { add(pick); onClose(); } } }} />
+      {!q.trim() && <p className="small muted">{t('search.hint')}</p>}
       <ul className="results">
         {res.map(a => (
           <li key={a.icao}><button className="res" disabled={airports.includes(a.icao)} onClick={() => { add(a.icao); onClose(); }}>
