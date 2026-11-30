@@ -50,7 +50,8 @@ export interface Prefs {
   demandSel: string;
   demandFrame: 'next3' | 'next6' | 'all' | 'custom';
   demandCustom: [number, number]; // hours from the current hour
-  demandGran: 60 | 15;
+  demandGran: 60 | 30 | 15;
+  demandColor: 'status' | 'afix' | 'center';
   /** user-entered arrival rate per airport (replaces the FAA AAR in the analysis) */
   aarOverride: Record<string, number>;
 }
@@ -86,6 +87,7 @@ export const defaultPrefs: Prefs = {
   demandFrame: 'next6',
   demandCustom: [0, 6],
   demandGran: 60,
+  demandColor: 'status',
   aarOverride: {},
 };
 

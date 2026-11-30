@@ -49,10 +49,32 @@ function tafIn(taf: Taf | null, from: number, to: number) {
   return { expired: false as const, prev, temp, partial: Date.parse(taf.validTo) < to ? taf.validTo : null };
 }
 
-// ---------------------------------------------------------------- chart
+// ---------------------------------------------------------------- chart (FSM Bar Graph conventions)
+// FSM User's Guide v13: Status tab colours, solid arrival bars, white AAR line, dashed white modelled rate,
+// orange current-time line, 60-minute bins by default with 30- and 15-minute options, colour-by tabs.
 
-function DemandChart({ list, frame, now, tz, onPick, picked, lang }: {
-  list: DemandPeriod[]; frame: [number, number]; now: number; tz: string; onPick: (i: number | null) => void; picked: number | null; lang: Lang;
+export type ColorBy = 'status' | 'afix' | 'center';
+/** Categorical slots for AFIX / Centers (fixed order, never cycled); "OTHER" is always neutral. */
+const CAT = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+export const OTHER_COL = '#d9d9d9';
+
+export interface Series { key: string; label: string; color: string; cls?: string; get: (p: DemandPeriod) => number }
+
+export function seriesFor(colorBy: ColorBy, d: DemandAirport, all: DemandPeriod[], t: (k: string) => string): Series[] {
+  if (colorBy === 'status') return DEMAND_STATUSES.map(s => ({ key: s, label: t(`dc.st.${s}`), color: '', cls: `fsm-${s}`, get: (p: DemandPeriod) => p.status[s] }));
+  const pick = (p: DemandPeriod) => (colorBy === 'afix' ? p.fix : p.center);
+  const totals = new Map<string, number>();
+  for (const p of all) for (const [k, v] of Object.entries(pick(p))) totals.set(k, (totals.get(k) ?? 0) + v);
+  const names = colorBy === 'afix' ? d.fixes.filter(f => f !== 'OTHER' && (totals.get(f) ?? 0) > 0) : [...totals.entries()].filter(([k, v]) => k !== 'OTHER' && v > 0).sort((a, b) => b[1] - a[1]).map(([k]) => k);
+  const top = names.slice(0, 7);
+  const rest = new Set(names.slice(7));
+  const series: Series[] = top.map((k, i) => ({ key: k, label: k, color: CAT[i], get: (p: DemandPeriod) => pick(p)[k] ?? 0 }));
+  series.push({ key: 'OTHER', label: t('dc.otherGroup'), color: OTHER_COL, get: (p: DemandPeriod) => (pick(p).OTHER ?? 0) + [...rest].reduce((a, k) => a + (pick(p)[k] ?? 0), 0) });
+  return series;
+}
+
+function DemandChart({ list, series, frame, now, tz, onPick, picked, override, title }: {
+  list: DemandPeriod[]; series: Series[]; frame: [number, number]; now: number; tz: string; onPick: (i: number | null) => void; picked: number | null; override: number | null; title: string;
 }) {
   const t = useT();
   const f = useFmt();
@@ -66,100 +88,116 @@ function DemandChart({ list, frame, now, tz, onPick, picked, lang }: {
     return () => ro.disconnect();
   }, []);
   if (!list.length) return <p className="empty">{t('noData')}</p>;
-  const HGT = 280, ML = 40, MR = 46, MT = 26, MB = 40;
+  const mins = list[0].minutes;
+  const HGT = 300, ML = 54, MR = 74, MT = 34, MB = 40;
   const iw = w - ML - MR, ih = HGT - MT - MB;
   const slot = iw / list.length;
-  const bw = Math.max(3, Math.min(slot * (list[0].minutes === 15 ? 0.78 : 0.7), 46));
-  const maxV = Math.max(4, ...list.map(p => Math.max(p.total, p.cap ?? 0))) * 1.12;
+  const bw = Math.max(3, Math.min(slot * (mins === 60 ? 0.72 : 0.8), 48));
+  const maxV = Math.max(4, ...list.map(p => Math.max(p.total, p.cap ?? 0, p.faaCap ?? 0))) * 1.1;
   const step = maxV > 80 ? 20 : maxV > 40 ? 10 : maxV > 16 ? 5 : 2;
   const top = Math.ceil(maxV / step) * step;
   const y = (v: number) => MT + ih - (v / top) * ih;
   const xOf = (i: number) => ML + i * slot + slot / 2;
-  const t0 = Date.parse(list[0].start), span = list[0].minutes * 60_000;
+  const t0 = Date.parse(list[0].start), span = mins * 60_000;
   const xAt = (ms: number) => ML + ((ms - t0) / span) * slot;
-  const inFrame = (p: DemandPeriod) => Date.parse(p.start) >= frame[0] && Date.parse(p.start) < frame[1];
   const hourLbl = (iso: string) => (f.mode === 'utc' ? `${iso.slice(11, 13)}Z` : f.time(iso, tz).slice(0, 2));
-  // AAR step line
-  let aarPath = '';
-  list.forEach((p, i) => {
-    if (p.cap == null) return;
-    const x0 = ML + i * slot, x1 = x0 + slot, yy = y(p.cap);
-    aarPath += `${aarPath && list[i - 1]?.cap != null ? 'L' : 'M'}${x0},${yy}L${x1},${yy}`;
-  });
-  const lastCap = [...list].reverse().find(p => p.cap != null)?.cap ?? null;
+  const step2 = (get: (p: DemandPeriod) => number | null | undefined) => {
+    let d = '';
+    list.forEach((p, i) => {
+      const v = get(p);
+      if (v == null) return;
+      const x0 = ML + i * slot, x1 = x0 + slot, yy = y(v);
+      d += `${d && get(list[i - 1]) != null ? 'L' : 'M'}${x0},${yy}L${x1},${yy}`;
+    });
+    return d;
+  };
+  const aarPath = step2(p => p.faaCap);
+  const modelPath = override != null ? step2(p => p.cap) : '';
+  const lastFaa = [...list].reverse().find(p => p.faaCap != null)?.faaCap ?? null;
   const fx0 = Math.max(ML, xAt(frame[0])), fx1 = Math.min(ML + iw, xAt(frame[1]));
   const hv = hover ?? picked;
   const hp = hv != null ? list[hv] : null;
-  const roundTop = (x: number, yy: number, ww: number, hh: number, r: number) => {
-    const rr = Math.min(r, hh, ww / 2);
-    return `M${x},${yy + hh}L${x},${yy + rr}Q${x},${yy} ${x + rr},${yy}L${x + ww - rr},${yy}Q${x + ww},${yy} ${x + ww},${yy + rr}L${x + ww},${yy + hh}Z`;
-  };
+  // AAR / demand per hour above the plot (as in the FSM Time Line header, e.g. "48/52")
+  const hourHeads = list.map((p, i) => ({ p, i })).filter(({ p }) => p.start.slice(14, 16) === '00');
+  const hourTotals = (i: number) => list.slice(i, i + 60 / mins).reduce((a, p) => a + p.total, 0);
+  const hourCap = (p: DemandPeriod) => (p.cap == null ? null : (p.cap * 60) / mins);
   return (
     <div className="dchart" ref={ref}>
+      <div className="d-ctitle">{title}</div>
       <svg width={w} height={HGT} role="img" aria-label={t('dc.chartLabel')}>
-        {fx1 > fx0 && <rect className="d-frame" x={fx0} y={MT - 18} width={fx1 - fx0} height={ih + 18} rx={6} />}
+        <rect className="fsm-plot" x={ML} y={MT} width={iw} height={ih} />
+        {fx1 > fx0 && <rect className="fsm-frame" x={fx0} y={MT} width={fx1 - fx0} height={ih} />}
+        {fx1 > fx0 && <path className="fsm-bracket" d={`M${fx0},${MT - 4}L${fx0},${MT - 9}L${fx1},${MT - 9}L${fx1},${MT - 4}`} />}
         {Array.from({ length: top / step + 1 }, (_, k) => k * step).map(v => (
           <g key={v} className="d-grid">
-            <line x1={ML} x2={ML + iw} y1={y(v)} y2={y(v)} />
+            {v > 0 && <line x1={ML} x2={ML + iw} y1={y(v)} y2={y(v)} />}
             <text x={ML - 6} y={y(v) + 4}>{v}</text>
           </g>
         ))}
         {list.map((p, i) => {
           const x = xOf(i) - bw / 2;
           let acc = 0;
-          const segs = DEMAND_STATUSES.filter(s => p.status[s] > 0);
-          const dim = !inFrame(p);
           return (
-            <g key={p.start} className={`d-bar${dim ? ' dim' : ''}${picked === i ? ' picked' : ''}`}>
-              {segs.map((s, k) => {
-                const v0 = acc, v1 = acc + p.status[s];
+            <g key={p.start} className={`d-bar${picked === i ? ' picked' : ''}`}>
+              {series.map(s => {
+                const n = s.get(p);
+                if (!n) return null;
+                const v0 = acc, v1 = acc + n;
                 acc = v1;
-                const yy = y(v1), hh = Math.max(0, y(v0) - y(v1) - (k > 0 ? 2 : 0));
-                return k === segs.length - 1
-                  ? <path key={s} className={`d-${s}`} d={roundTop(x, yy, bw, hh, 4)} />
-                  : <rect key={s} className={`d-${s}`} x={x} y={yy} width={bw} height={hh} />;
+                return <rect key={s.key} className={`fsm-seg ${s.cls ?? ''}`} style={s.cls ? undefined : { fill: s.color }} x={x} y={y(v1)} width={bw} height={Math.max(0, y(v0) - y(v1))} />;
               })}
-              {p.over > 0 && !dim && list[0].minutes === 60 && <text className="d-over" x={xOf(i)} y={y(p.total) - 6}>▲{Math.round(p.over)}</text>}
+              {p.over > 0 && mins === 60 && <text className="d-over" x={xOf(i)} y={y(p.total) - 5}>+{Math.round(p.over)}</text>}
             </g>
           );
         })}
-        {aarPath && <path className="d-aar" d={aarPath} />}
-        {lastCap != null && <text className="d-aar-l" x={ML + iw + 6} y={y(lastCap) + 4}>AAR {Number.isInteger(lastCap) ? lastCap : lastCap.toFixed(1)}</text>}
-        {now >= t0 && now <= t0 + list.length * span && <line className="d-now" x1={xAt(now)} x2={xAt(now)} y1={MT - 14} y2={MT + ih} />}
+        {aarPath && <path className="fsm-aar-halo" d={aarPath} />}
+        {aarPath && <path className="fsm-aar" d={aarPath} />}
+        {modelPath && <path className="fsm-model-halo" d={modelPath} />}
+        {modelPath && <path className="fsm-model" d={modelPath} />}
+        {lastFaa != null && <text className="d-aar-l" x={ML + iw + 6} y={y(lastFaa) + 4}>AAR {Math.round(lastFaa * 10) / 10}</text>}
+        {override != null && <text className="d-aar-l model" x={ML + iw + 6} y={y((override * mins) / 60) + (Math.abs(override - (lastFaa ?? -99) * 60 / mins) < 3 ? 16 : 4)}>{t('dc.yours')}</text>}
+        {now >= t0 && now <= t0 + list.length * span && <line className="fsm-now" x1={xAt(now)} x2={xAt(now)} y1={MT} y2={MT + ih} />}
+        <text className="fsm-head-k" x={ML - 6} y={MT - 14}>{t('dc.headKey')}</text>
+        {hourHeads.map(({ p, i }) => {
+          const tot = hourTotals(i), cap = hourCap(p);
+          const every = slot * (60 / mins) < 40 ? 2 : 1;
+          if (Number(p.start.slice(11, 13)) % every) return null;
+          return <text key={'h' + p.start} className={`fsm-head${cap != null && tot > cap ? ' over' : ''}`} x={ML + i * slot + (slot * 60) / mins / 2} y={MT - 14}>{cap != null ? Math.round(cap) : '—'}/{tot}</text>;
+        })}
         {list.map((p, i) => {
-          const isHour = p.start.slice(14, 16) === '00';
-          if (!isHour) return null;
+          if (p.start.slice(14, 16) !== '00') return null;
           const lbl = hourLbl(p.start);
           const midnight = f.mode === 'utc' ? p.start.slice(11, 13) === '00' : lbl === '00';
-          const every = slot * (60 / p.minutes) < 34 ? 2 : 1;
+          const every = slot * (60 / mins) < 34 ? 2 : 1;
           if (Number(p.start.slice(11, 13)) % every && !midnight) return null;
+          const cx = ML + i * slot + (mins === 60 ? slot / 2 : 0);
           return (
             <g key={'x' + p.start} className="d-x">
-              <text x={ML + i * slot + (p.minutes === 15 ? 0 : slot / 2)} y={MT + ih + 16}>{lbl}</text>
-              {midnight && <text className="d-day" x={ML + i * slot + (p.minutes === 15 ? 0 : slot / 2)} y={MT + ih + 32}>{f.date(p.start, tz, { weekday: 'short', day: 'numeric' })}</text>}
+              <text x={cx} y={MT + ih + 16}>{lbl}</text>
+              {midnight && <text className="d-day" x={cx} y={MT + ih + 32}>{f.date(p.start, tz, { weekday: 'short', day: 'numeric' })}</text>}
             </g>
           );
         })}
         {list.map((p, i) => (
-          <rect key={'h' + p.start} className="d-hit" x={ML + i * slot} y={MT - 18} width={slot} height={ih + 18}
+          <rect key={'hit' + p.start} className="d-hit" x={ML + i * slot} y={MT - 24} width={slot} height={ih + 24}
             onPointerEnter={() => setHover(i)} onPointerLeave={() => setHover(null)} onClick={() => onPick(picked === i ? null : i)}>
             <title>{`${hourLbl(p.start)} — ${p.total} / ${p.cap ?? '—'}`}</title>
           </rect>
         ))}
       </svg>
       {hp && (
-        <div className="d-tip" style={{ left: Math.min(w - 210, Math.max(0, xOf(hv!) + 14)), top: 8 }} role="status">
+        <div className="d-tip" style={{ left: Math.min(w - 220, Math.max(0, xOf(hv!) + 14)), top: 30 }} role="status">
           <b>{f.time(hp.start, tz)}–{f.time(new Date(Date.parse(hp.start) + hp.minutes * 60_000).toISOString(), tz)} {f.zone(hp.start, tz)}</b>
-          <span>{t('dc.demand')}: <b>{hp.total}</b>{hp.cap != null && <> · AAR {Number.isInteger(hp.cap) ? hp.cap : hp.cap.toFixed(1)}{hp.over > 0 && <span className="over"> · +{Math.round(hp.over * 10) / 10}</span>}</>}</span>
-          {DEMAND_STATUSES.filter(s => hp.status[s]).map(s => <span key={s}><i className={`sw d-${s}`} />{t(`dc.st.${s}`)} {hp.status[s]}</span>)}
-          {hp.raw['Past Dept Time'] ? <span className="muted">{t('dc.pastDept')}: {hp.raw['Past Dept Time']}</span> : null}
+          <span>{t('dc.demand')}: <b>{hp.total}</b>{hp.faaCap != null && <> · AAR {Math.round(hp.faaCap * 10) / 10}</>}{override != null && hp.cap != null && <> · {t('dc.yours')} {Math.round(hp.cap * 10) / 10}</>}{hp.over > 0 && <span className="over"> · +{Math.round(hp.over * 10) / 10}</span>}</span>
+          {series.filter(s => s.get(hp)).map(s => <span key={s.key}><i className={`sw ${s.cls ?? ''}`} style={s.cls ? undefined : { background: s.color }} />{s.label} {s.get(hp)}</span>)}
           <span className="muted small">{t(picked === hv ? 'dc.tipPicked' : 'dc.tipClick')}</span>
         </div>
       )}
       <div className="d-legend" aria-label={t('dc.legend')}>
-        {DEMAND_STATUSES.map(s => <span key={s}><i className={`sw d-${s}`} />{t(`dc.st.${s}`)}</span>)}
+        {series.map(s => <span key={s.key}><i className={`sw ${s.cls ?? ''}`} style={s.cls ? undefined : { background: s.color }} />{s.label}</span>)}
         <span><i className="sw-line" />{t('dc.aarLine')}</span>
-        <span><span className="d-over-l">▲</span>{t('dc.overLegend')}</span>
+        {override != null && <span><i className="sw-line dashed" />{t('dc.yourLine')}</span>}
+        <span><i className="sw-now" />{t('dc.nowLine')}</span>
         <span><i className="sw-frame" />{t('dc.frameLegend')}</span>
       </div>
     </div>
@@ -224,13 +262,24 @@ function Mini({ icao, d, now, on, onClick, override }: { icao: string; d: Demand
   return (
     <button className={`d-mini${on ? ' on' : ''}${a.overHours.length ? ' over' : ''}`} onClick={onClick} aria-pressed={on}>
       <span className="d-mini-h"><b>{icao}</b><span className="muted">{getAirport(icao)?.city ?? ''}</span></span>
-      <svg width={W} height={Hh} aria-hidden>
-        {list.map((p, i) => (
-          <g key={p.start}>
-            <rect className={p.over > 0 ? 'm-over' : 'm-bar'} x={i * (W / 8)} y={Hh - (p.total / max) * Hh} width={bw} height={(p.total / max) * Hh} rx={2} />
-            {p.cap != null && <line className="m-cap" x1={i * (W / 8) - 1} x2={i * (W / 8) + bw + 1} y1={Hh - (p.cap / max) * Hh} y2={Hh - (p.cap / max) * Hh} />}
-          </g>
-        ))}
+      <svg width={W} height={Hh} aria-hidden className="m-svg">
+        <rect className="fsm-plot" x={0} y={0} width={W} height={Hh} />
+        {list.map((p, i) => {
+          let acc = 0;
+          const x = i * (W / 8) + 1.5;
+          return (
+            <g key={p.start}>
+              {DEMAND_STATUSES.map(s => {
+                const n = p.status[s];
+                if (!n) return null;
+                const y1 = Hh - ((acc + n) / max) * (Hh - 2), y0 = Hh - (acc / max) * (Hh - 2);
+                acc += n;
+                return <rect key={s} className={`fsm-seg fsm-${s}`} x={x} y={y1} width={bw} height={Math.max(0, y0 - y1)} />;
+              })}
+              {p.cap != null && <line className="m-cap" x1={x - 1.5} x2={x + bw + 1.5} y1={Hh - (p.cap / max) * (Hh - 2)} y2={Hh - (p.cap / max) * (Hh - 2)} />}
+            </g>
+          );
+        })}
       </svg>
       <span className="d-mini-f">{a.overHours.length ? <span className="over">{t('dc.miniOver', { n: a.overHours.length })}</span> : <span className="ok">{t('dc.miniOk')}</span>}<span className="muted"> · {t('dc.miniPeak', { n: a.peak?.total ?? 0, c: a.peak?.cap ?? '—' })}</span></span>
     </button>
@@ -257,6 +306,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
   const tz = f.mode === 'utc' ? 'UTC' : getAirport(sel ?? '')?.tz ?? 'UTC';
   const override = sel ? prefs.aarOverride[sel] ?? null : null;
   const list = useMemo(() => (d ? periods(d, prefs.demandGran, override) : []), [d, prefs.demandGran, override]);
+  const colorBy = prefs.demandColor;
   const hourly = useMemo(() => (d ? periods(d, 60, override) : []), [d, override]);
   const frame = frameBounds(prefs.demandFrame, prefs.demandCustom, hourly, now);
   const a = useMemo(() => (d ? analyse(d, frame[0], frame[1], override) : null), [d, frame[0], frame[1], override]);
@@ -267,7 +317,9 @@ export function DemandView({ views }: { views: AirportView[] }) {
   const hourOpts = hourly.map(p => Math.round((Date.parse(p.start) - nowH) / H));
   const v = views.find(x => x.icao === sel);
   const frameRows = hourly.filter(p => Date.parse(p.start) >= frame[0] && Date.parse(p.start) < frame[1]);
-  const statusOfFlight = (fl: { etd: string; eta: string }) => (fl.eta.startsWith('A') ? 'arrived' : fl.etd.startsWith('A') ? 'active' : 'notDeparted') as DemandStatus;
+  const statusOfFlight = (fl: { etd: string; eta: string }) => (fl.eta.startsWith('A') ? 'arrived' : fl.etd.startsWith('A') ? 'active' : 'departing') as DemandStatus;
+  const series = d ? seriesFor(colorBy, d, list, t) : [];
+  const chartTitle = d && sel ? t('dc.chartTitle', { a: sel, d: f.date(hourly[0]?.start ?? new Date().toISOString(), tz, { day: '2-digit', month: 'short', year: 'numeric' }), u: d.updated ? `${f.time(d.updated, tz)}` : '—' }) : '';
   return (
     <Panel id="demand" title={t('dc.title')} sub={t('dc.sub')} actions={
       <>
@@ -314,7 +366,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
                     </select>
                   </span>
                 )}
-                <Seg label={t('dc.gran')} small value={prefs.demandGran} onChange={x => patch({ demandGran: x })} options={[{ v: 60, label: t('dc.hourly') }, { v: 15, label: t('dc.min15') }]} />
+                <Seg label={t('dc.gran')} small value={prefs.demandGran} onChange={x => patch({ demandGran: x })} options={[{ v: 60, label: '60 min' }, { v: 30, label: '30 min' }, { v: 15, label: '15 min' }]} />
                 <label className="d-aar-in">
                   <span>{t('dc.rateLabel')}</span>
                   <input type="number" min={1} max={120} inputMode="numeric" placeholder={`FAA ${d.defaultAar ?? ''}`} value={override ?? ''}
@@ -324,7 +376,12 @@ export function DemandView({ views }: { views: AirportView[] }) {
               </div>
               <div className="d-body">
                 <div className="d-chartbox">
-                  <DemandChart list={list} frame={frame} now={now} tz={tz} onPick={setPicked} picked={picked} lang={prefs.lang} />
+                  <div className="fsm-tabs" role="tablist" aria-label={t('dc.colorBy')}>
+                    {(['status', 'afix', 'center'] as ColorBy[]).map(c => (
+                      <button key={c} role="tab" aria-selected={colorBy === c} className={colorBy === c ? 'on' : ''} onClick={() => patch({ demandColor: c })}>{t(`dc.tab.${c}`)}</button>
+                    ))}
+                  </div>
+                  <DemandChart list={list} series={series} frame={frame} now={now} tz={tz} onPick={setPicked} picked={picked} override={override} title={chartTitle} />
                   {pickedP && (
                     <div className="d-flights">
                       <div className="raw-h">
@@ -338,7 +395,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
                             {flights.map((fl, i) => (
                               <tr key={fl.acid + i}>
                                 <td className="mono">{fl.eta}</td><td className="mono"><b>{fl.acid}</b></td><td className="mono">{fl.type}</td><td className="mono">{fl.origin}</td><td className="mono">{fl.etd}</td>
-                                <td><i className={`sw d-${statusOfFlight(fl)}`} />{t(`dc.st.${statusOfFlight(fl)}`)}</td>
+                                <td><i className={`sw fsm-${statusOfFlight(fl)}`} />{statusOfFlight(fl) === 'departing' ? t('dc.st.notDepartedGeneric') : t(`dc.st.${statusOfFlight(fl)}`)}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -353,7 +410,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
               <Disclosure summary={<>{t('dc.table')} ({frameRows.length})</>}>
                 <div className="scroll">
                   <table className="xwtab d-htab">
-                    <thead><tr><th>{t('dc.hour')}</th><th className="num">{t('dc.demand')}</th>{DEMAND_STATUSES.map(s => <th key={s} className="num">{t(`dc.st.${s}`)}</th>)}<th className="num">AAR</th><th className="num">Δ</th></tr></thead>
+                    <thead><tr><th>{t('dc.hour')}</th><th className="num">{t('dc.demand')}</th>{DEMAND_STATUSES.map(s => <th key={s} className="num"><i className={`sw fsm-${s}`} />{t(`dc.stShort.${s}`)}</th>)}<th className="num">AAR</th><th className="num">Δ</th></tr></thead>
                     <tbody>
                       {frameRows.map(p => (
                         <tr key={p.start} className={p.over > 0 ? 'over' : ''}>
@@ -371,6 +428,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
               <Disclosure summary={t('dc.about')}>
                 <div className="small">
                   <p>{t('dc.aboutText')}</p>
+                  <p>{t('dc.aboutFsm')}</p>
                   <p>{t('dc.aboutAar')}</p>
                   <p><a href="https://www.fly.faa.gov/aadc/" target="_blank" rel="noreferrer">fly.faa.gov/aadc</a> · {t('retrieved')} {entry?.fetchedAt ? f.timeDay(entry.fetchedAt, tz, null) : '—'}{entry?.stale ? ` · ${t('stale')}` : ''}</p>
                 </div>

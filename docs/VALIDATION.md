@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.1.0 (2026-11-30)
+# Validation report — Vigie 1.2.0 (2026-11-30)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -55,13 +55,13 @@ Checked from my research tools, **not yet from the deployed app server**.
 | Wind | side/head/cross; gusts; **true vs magnetic identical components**; tailwind; VRB, sector worst case, calm, missing geometry. |
 | Time | UTC vs local (EST, NST −3:30, Alberta permanent −6); DST day starts; **override path for devices with outdated tz data**. |
 | Server (mocked network, live-verified shapes) | AWC+CFPS merge by observation time; per-source failure with other source still serving; last good copy keeps original retrieval time; expired NOTAM dropped; CFPS issue time vs B) start; ARINC session never echoed, licensed data `private, no-store`; **ARINC requests serialised (max 1 in flight)**; **cross-station bulletin discarded**; RSC from a nearby aerodrome not attributed to the monitored one; expired ARINC session reported; ECCC latest-file selection and parsing; passcode gate (401, HttpOnly cookie, no shared cache). |
-| FAA AADC | identity, DDHHMM update time, control, AAR; 15-min buckets to UTC with status mapping (Past Dept Time → not yet departed, Irregular → other); hourly rates aligned to the first bucket; month and year roll-over; malformed response rejected; hourly/15-min periods (AAR/4); time-frame analysis (demand, capacity, peak, hours over, excess, carry-over queue, firmness, fixes); a user-entered rate replaces the FAA AAR; endpoint coverage/not-covered and per-airport upstream failure. |
+| FAA AADC | identity, DDHHMM update time, control, AAR; 15-min buckets to UTC with FSM status mapping (Departing → Departing (No CTD), Past Dept Time → Departing (Past EDT), EDCT Issued → Departing (EDCT Issued), Irregular kept apart); 30-minute bins; fixes carried per period for the AFIX tab; hourly rates aligned to the first bucket; month and year roll-over; malformed response rejected; hourly/15-min periods (AAR/4); time-frame analysis (demand, capacity, peak, hours over, excess, carry-over queue, firmness, fixes); a user-entered rate replaces the FAA AAR; endpoint coverage/not-covered and per-airport upstream failure. |
 | EN/FR | every literal UI key exists; both languages filled; placeholders match; dynamic families (categories, attention codes, alert kinds, windows, periods, views, ATIS sources) complete. |
 
 ### Browser tests — demo fixtures, headless Chrome (1.0 interface)
 `e2e/screens.py` → **17/17**: no horizontal page overflow at desktop 1440×900 (dark, light, FR/local, compact runways, demand dark/light), iPad portrait 1024×1366 (runways, demand), iPad landscape 1366×1024, phone 390×844 (runways, weather, demand); no page errors (map tile requests are blocked in the sandbox and excluded).
 
-`e2e/interact.py` → **64/64**:
+`e2e/interact.py` → **68/68**:
 - Runway cards: large arrival/departure runways; *ATIS & details* shows the original bulletin and the selection reason; departures are not invented when the bulletin does not state them (CYYC). CAT II/III badge only where explicitly reported. Stale ATIS orange, current green.
 - Crosswind bar: one tap opens the runway graphic and table inline; tapping a runway selects it in both; tailwind shown in the summary and the table; **switching true/magnetic changes headings only, the components stay identical**; tapping again collapses it.
 - NOTAM band opens the original NOTAM with validity; closure end reads "reopening not confirmed"; French text available. **Timeline: 0 DOM mutations while scrolling horizontally.** Filter hiding is announced. **Runways and NOTAM panels have independent full-screen.**
@@ -74,6 +74,7 @@ Checked from my research tools, **not yet from the deployed app server**.
 - **NOTAM timeline (1.1)**: one prominent header per airport with code, city and counts; the **Go to** chip brings that airport into view; clicking a header collapses its rows (remembered) and clicking again expands it.
 - **Runways (1.1)**: the Needs-attention strip lists the flagged airports; **Compact** shows one line per airport with the crosswind in the row, opening the same runway graphic.
 - **Weather cards (1.1)**: three tiles (wind, visibility, ceiling) with the category-driving tiles tinted; the TAF next-6-h line shows the temporary IFR at CYYC.
+- **Demand & capacity — FSM display (1.2)**: computed colours are FSM's (Arrived black, Flight Active red, Departing (No CTD) light green, AAR white, current time orange); FSM-style title and AAR/demand per hour above the bars; AFIX tab colours by arrival fix; your rate draws as a dashed white line; 30-minute bins available.
 - **Demand & capacity**: key **4** opens it; one mini chart per covered airport and the uncovered airports named; hourly stacked bars with the AAR line; analysis lists busiest hour and hours above the rate; changing the time frame recomputes it; entering your own rate replaces the FAA AAR; clicking a bar lists that hour's flights; 15-minute bars available; key **1** returns to runways.
 - Selected segmented state distinct; **first visit opens in the dark theme**; on a phone the side menu is a drawer that opens from ☰ and closes on tap outside.
 

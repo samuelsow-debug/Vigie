@@ -1035,7 +1035,7 @@ function parseTaf(rawIn, ref = /* @__PURE__ */ new Date()) {
 }
 
 // server/http.ts
-var VERSION = "1.1.0";
+var VERSION = "1.2.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -5355,13 +5355,14 @@ var XMLParser = class {
 };
 
 // shared/aadc.ts
+var emptyStatus = () => ({ arrived: 0, active: 0, edct: 0, pastDept: 0, departing: 0, irregular: 0 });
 var STATUS_MAP = {
   "Arrived": "arrived",
   "Flight Active": "active",
-  "Departing": "notDeparted",
-  "Past Dept Time": "notDeparted",
   "EDCT Issued": "edct",
-  "Irregular": "other"
+  "Past Dept Time": "pastDept",
+  "Departing": "departing",
+  "Irregular": "irregular"
 };
 var num = (v) => {
   const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
@@ -5408,7 +5409,7 @@ function parseAadc(json2, fallbackRef = /* @__PURE__ */ new Date()) {
   for (const b of json2.timeBuckets) {
     const ms = resolveDay(num(b.day) ?? ref.d, String(b.time ?? ""), ref);
     if (ms == null) continue;
-    const status2 = { arrived: 0, active: 0, notDeparted: 0, edct: 0, other: 0 };
+    const status2 = emptyStatus();
     const raw = {};
     const fix = {};
     const center = {};
@@ -5416,7 +5417,7 @@ function parseAadc(json2, fallbackRef = /* @__PURE__ */ new Date()) {
       const n = num(c.count) ?? 0;
       if (c.type === "STATUS") {
         raw[c.name] = n;
-        status2[STATUS_MAP[c.name] ?? "other"] += n;
+        status2[STATUS_MAP[c.name] ?? "irregular"] += n;
       } else if (c.type === "FIX") fix[c.name] = n;
       else if (c.type === "CENTER") center[c.name] = n;
     }

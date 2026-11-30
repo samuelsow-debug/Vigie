@@ -2,9 +2,15 @@
 // Source: https://www.fly.faa.gov/aadc/api/airports/{ICAO} (public JSON behind the FAA ATCSCC AADC page).
 // Times in the feed are UTC: 15-minute buckets (day + HHMM), one AAR value per hour, update time as DDHHMM.
 
-export type DemandStatus = 'arrived' | 'active' | 'notDeparted' | 'edct' | 'other';
-/** Stack order (bottom → top): what has landed, what is airborne, what is still on the ground. */
-export const DEMAND_STATUSES: DemandStatus[] = ['arrived', 'active', 'notDeparted', 'edct', 'other'];
+/**
+ * Flight status as in the FSM Bar Graph "Status" tab (FSM User's Guide v13, Table 3-4), mapped from the AADC names:
+ * Arrived → Arrived (black) · Flight Active → Flight Active (red) · EDCT Issued → Departing (EDCT Issued) (brown) ·
+ * Past Dept Time → Departing (Past EDT) (dark green) · Departing → Departing (No CTD) (light green) ·
+ * Irregular → irregular (no FSM status colour). Stack order bottom → top follows the flight's progress.
+ */
+export type DemandStatus = 'arrived' | 'active' | 'edct' | 'pastDept' | 'departing' | 'irregular';
+export const DEMAND_STATUSES: DemandStatus[] = ['arrived', 'active', 'edct', 'pastDept', 'departing', 'irregular'];
+const emptyStatus = (): Record<DemandStatus, number> => ({ arrived: 0, active: 0, edct: 0, pastDept: 0, departing: 0, irregular: 0 });
 
 export interface DemandFlight {
   acid: string; type: string; origin: string; airline: string; center: string;
@@ -39,10 +45,10 @@ export interface DemandAirport {
 const STATUS_MAP: Record<string, DemandStatus> = {
   'Arrived': 'arrived',
   'Flight Active': 'active',
-  'Departing': 'notDeparted',
-  'Past Dept Time': 'notDeparted',
   'EDCT Issued': 'edct',
-  'Irregular': 'other',
+  'Past Dept Time': 'pastDept',
+  'Departing': 'departing',
+  'Irregular': 'irregular',
 };
 
 const num = (v: unknown): number | null => {
@@ -84,13 +90,13 @@ export function parseAadc(json: any, fallbackRef: Date = new Date()): DemandAirp
   for (const b of json.timeBuckets as any[]) {
     const ms = resolveDay(num(b.day) ?? ref.d, String(b.time ?? ''), ref);
     if (ms == null) continue;
-    const status: Record<DemandStatus, number> = { arrived: 0, active: 0, notDeparted: 0, edct: 0, other: 0 };
+    const status = emptyStatus();
     const raw: Record<string, number> = {};
     const fix: Record<string, number> = {};
     const center: Record<string, number> = {};
     for (const c of (b.counts ?? []) as any[]) {
       const n = num(c.count) ?? 0;
-      if (c.type === 'STATUS') { raw[c.name] = n; status[STATUS_MAP[c.name] ?? 'other'] += n; }
+      if (c.type === 'STATUS') { raw[c.name] = n; status[STATUS_MAP[c.name] ?? 'irregular'] += n; }
       else if (c.type === 'FIX') fix[c.name] = n;
       else if (c.type === 'CENTER') center[c.name] = n;
     }
@@ -123,34 +129,40 @@ export function parseAadc(json: any, fallbackRef: Date = new Date()): DemandAirp
 // ---------------------------------------------------------------- analysis
 
 export interface DemandPeriod {
-  start: string; minutes: 15 | 60;
+  start: string; minutes: 15 | 30 | 60;
   status: Record<DemandStatus, number>;
+  fix: Record<string, number>;
+  center: Record<string, number>;
   total: number;
-  /** capacity for this period (AAR, or AAR/4 for 15 min) */
+  /** capacity used for this period: the user's rate when one is set, otherwise the FAA AAR (scaled to the bin) */
   cap: number | null;
+  /** the FAA AAR for this period (scaled to the bin), whatever the override */
+  faaCap: number | null;
   over: number; // demand above capacity (0 when not over or capacity unknown)
   raw: Record<string, number>;
 }
 
 /** Group 15-minute buckets into periods of the requested size, with capacity from hourly AAR (or an override). */
-export function periods(d: DemandAirport, minutes: 15 | 60, aarOverride?: number | null): DemandPeriod[] {
-  const aarAt = (ms: number) => {
-    if (aarOverride != null && aarOverride > 0) return aarOverride;
+export function periods(d: DemandAirport, minutes: 15 | 30 | 60, aarOverride?: number | null): DemandPeriod[] {
+  const faaAt = (ms: number) => {
     const h = Math.floor(ms / 3600_000) * 3600_000;
     return d.rates.find(r => Date.parse(r.start) === h)?.aar ?? d.defaultAar ?? null;
   };
+  const aarAt = (ms: number) => (aarOverride != null && aarOverride > 0 ? aarOverride : faaAt(ms));
   const out = new Map<number, DemandPeriod>();
   for (const b of d.buckets) {
     const ms = Date.parse(b.start);
     const k = Math.floor(ms / (minutes * 60_000)) * minutes * 60_000;
     let p = out.get(k);
     if (!p) {
-      const aar = aarAt(k);
-      p = { start: new Date(k).toISOString(), minutes, status: { arrived: 0, active: 0, notDeparted: 0, edct: 0, other: 0 }, total: 0, cap: aar == null ? null : minutes === 60 ? aar : aar / 4, over: 0, raw: {} };
+      const aar = aarAt(k), faa = faaAt(k);
+      p = { start: new Date(k).toISOString(), minutes, status: emptyStatus(), fix: {}, center: {}, total: 0, cap: aar == null ? null : (aar * minutes) / 60, faaCap: faa == null ? null : (faa * minutes) / 60, over: 0, raw: {} };
       out.set(k, p);
     }
     for (const s of DEMAND_STATUSES) p.status[s] += b.status[s];
     for (const [n, c] of Object.entries(b.raw)) p.raw[n] = (p.raw[n] ?? 0) + c;
+    for (const [n, c] of Object.entries(b.fix)) p.fix[n] = (p.fix[n] ?? 0) + c;
+    for (const [n, c] of Object.entries(b.center)) p.center[n] = (p.center[n] ?? 0) + c;
     p.total += b.total;
   }
   const list = [...out.values()].sort((a, b) => a.start.localeCompare(b.start));
@@ -188,7 +200,7 @@ export function analyse(d: DemandAirport, fromMs: number, toMs: number, aarOverr
   }
   const sum = (k: string) => hrs.reduce((a, p) => a + (p.raw[k] ?? 0), 0);
   const airborneOrLanded = hrs.reduce((a, p) => a + p.status.arrived + p.status.active, 0);
-  const notDeparted = hrs.reduce((a, p) => a + p.status.notDeparted, 0);
+  const notDeparted = hrs.reduce((a, p) => a + p.status.departing + p.status.pastDept, 0);
   const edct = hrs.reduce((a, p) => a + p.status.edct, 0);
   const tally = (pick: (b: DemandBucket) => Record<string, number>) => {
     const m = new Map<string, number>();

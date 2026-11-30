@@ -40,9 +40,10 @@ describe('FAA AADC parsing', () => {
   it('turns 15-minute buckets into UTC times and maps statuses', () => {
     expect(d.buckets).toHaveLength(16);
     expect(d.buckets[0].start).toBe('2026-11-30T02:00:00.000Z');
-    expect(d.buckets[8].status).toEqual({ arrived: 0, active: 6, notDeparted: 6, edct: 2, other: 0 });
-    expect(d.buckets[9].status.notDeparted).toBe(11); // Departing + Past Dept Time
-    expect(d.buckets[11].status.other).toBe(1); // Irregular
+    // FSM Status-tab mapping: Departing → Departing (No CTD), Past Dept Time → Departing (Past EDT), EDCT Issued → Departing (EDCT Issued)
+    expect(d.buckets[8].status).toEqual({ arrived: 0, active: 6, edct: 2, pastDept: 0, departing: 6, irregular: 0 });
+    expect(d.buckets[9].status).toMatchObject({ departing: 10, pastDept: 1 });
+    expect(d.buckets[11].status.irregular).toBe(1);
     expect(d.buckets[0].flights[0]).toMatchObject({ acid: 'JZA776', origin: 'DTW', etaIso: '2026-11-30T02:02:00.000Z' });
   });
   it('aligns hourly rates on the first bucket hour', () => {
@@ -69,6 +70,10 @@ describe('Demand vs capacity analysis', () => {
     const q = periods(d, 15);
     expect(q).toHaveLength(16);
     expect(q[8].cap).toBe(10);
+    const half = periods(d, 30);
+    expect(half).toHaveLength(8);
+    expect(half[4]).toMatchObject({ total: 25, cap: 20 });
+    expect(h[2].fix).toEqual({ BOXUM: 18, IMEBA: 29 }); // fixes are carried per period for the AFIX tab
   });
   it('finds the peak, hours over AAR, excess and a simple queue', () => {
     const a = analyse(d, Date.parse('2026-11-30T03:00:00Z'), Date.parse('2026-11-30T06:00:00Z'));

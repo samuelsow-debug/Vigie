@@ -14,8 +14,8 @@
   --r: 14px; --r-sm: 9px;
   color-scheme: dark;
 }
-:root, :root[data-theme='dark'] { --d-arrived: #338ced; --d-active: #00a888; --d-notDeparted: #d28e05; --d-edct: #9887ef; --d-other: #6f858b; }
-:root[data-theme='light'] { --d-arrived: #257de0; --d-active: #00b894; --d-notDeparted: #f2a600; --d-edct: #6a4ce2; --d-other: #8a9ca0; }
+/* FSM Bar Graph palette (FSM User's Guide v13, Status tab) — identical in both themes, like the FSM client */
+:root { --fsm-plot: #9ea3a8; --fsm-arrived: #000000; --fsm-active: #e00000; --fsm-edct: #8b4513; --fsm-pastDept: #006400; --fsm-departing: #90ee90; --fsm-irregular: #d9d9d9; --fsm-now: #ff8c00; }
 :root[data-theme='light'] {
   --bg: #e9efef; --sidebar: #dfe7e8; --panel: #ffffff; --panel-2: #f3f7f7; --raised: #e8f0f0; --line: #d3dfe0; --grid: #e6eded;
   --ink: #102227; --ink-2: #2d4248; --muted: #56696e; --midnight: #8a9ca0;
@@ -535,9 +535,8 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .d-mini-h { display: flex; gap: 8px; align-items: baseline; }
 .d-mini-h b { font: 700 16px var(--mono); }
 .d-mini-h .muted { font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 100px; }
-.d-mini .m-bar { fill: var(--d-active); opacity: .8; }
-.d-mini .m-over { fill: var(--crit); }
-.d-mini .m-cap { stroke: var(--ink); stroke-width: 2; }
+.d-mini .m-svg { border-radius: 4px; }
+.d-mini .m-cap { stroke: #fff; stroke-width: 2; }
 .d-mini-f { font-size: 12px; }
 .d-mini-f .over { color: var(--crit); font-weight: 600; } .d-mini-f .ok { color: var(--ok); }
 .d-cover { margin: 0 0 12px; }
@@ -553,28 +552,46 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .d-aar-in input { width: 92px; color: var(--ink); font-family: var(--mono); }
 .d-body { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: 16px; align-items: start; }
 .d-chartbox { border: 1px solid var(--line); border-radius: 14px; background: var(--panel-2); padding: 10px 10px 12px; min-width: 0; }
+.fsm-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin: 0 0 6px; }
+.fsm-tabs button { border: 1px solid transparent; border-bottom: 0; background: transparent; border-radius: 8px 8px 0 0; padding: 6px 14px; font-weight: 600; font-size: 13px; color: var(--muted); min-height: 34px; margin-bottom: -1px; }
+.fsm-tabs button.on { color: var(--ink); background: var(--panel); border-color: var(--line); border-bottom: 1px solid var(--panel); }
+.d-ctitle { font: 500 12.5px var(--mono); color: var(--ink-2); padding: 2px 4px 0; }
+.fsm-plot { fill: var(--fsm-plot); }
+.fsm-frame { fill: rgba(255, 255, 255, .18); }
+.fsm-bracket { fill: none; stroke: var(--accent); stroke-width: 2; }
+.fsm-seg { stroke: rgba(0, 0, 0, .55); stroke-width: 1; }
+.fsm-seg.fsm-arrived { fill: var(--fsm-arrived); } .fsm-seg.fsm-active { fill: var(--fsm-active); } .fsm-seg.fsm-edct { fill: var(--fsm-edct); }
+.fsm-seg.fsm-pastDept { fill: var(--fsm-pastDept); } .fsm-seg.fsm-departing { fill: var(--fsm-departing); } .fsm-seg.fsm-irregular { fill: var(--fsm-irregular); }
+.d-bar.picked .fsm-seg { stroke: #fff; stroke-width: 1.5; }
+.fsm-aar-halo, .fsm-model-halo { fill: none; stroke: rgba(0, 0, 0, .45); stroke-width: 5; }
+.fsm-aar { fill: none; stroke: #fff; stroke-width: 2.5; }
+.fsm-model { fill: none; stroke: #fff; stroke-width: 2.5; stroke-dasharray: 8 5; }
+.fsm-model-halo { stroke-dasharray: 8 5; }
+.fsm-now { stroke: var(--fsm-now); stroke-width: 2.5; }
+.dchart svg .fsm-head { text-anchor: middle; font: 600 11px var(--mono); fill: var(--ink-2); }
+.dchart svg .fsm-head-k { text-anchor: end; font: 500 9.5px var(--font); fill: var(--muted); }
+.dchart svg .fsm-head.over { fill: var(--crit); font-weight: 700; }
+.d-grid line { stroke: rgba(0, 0, 0, .2); }
+.dchart svg .d-over { fill: #fff; font: 700 11.5px var(--font); text-anchor: middle; paint-order: stroke; stroke: rgba(0, 0, 0, .65); stroke-width: 3px; }
+.dchart svg .d-aar-l.model { font-style: italic; }
 .dchart { position: relative; }
 .dchart svg text { font: 11px var(--mono); fill: var(--muted); }
-.d-grid line { stroke: var(--grid); }
 .d-grid text { text-anchor: end; }
-.d-frame { fill: var(--accent-soft); }
-.d-bar .d-arrived { fill: var(--d-arrived); } .d-bar .d-active { fill: var(--d-active); } .d-bar .d-notDeparted { fill: var(--d-notDeparted); } .d-bar .d-edct { fill: var(--d-edct); } .d-bar .d-other { fill: var(--d-other); }
-.d-bar.dim { opacity: .38; }
 .d-bar.picked rect, .d-bar.picked path { stroke: var(--ink); stroke-width: 1.5; }
-.d-over { fill: var(--crit) !important; font-weight: 700; text-anchor: middle; font-family: var(--font) !important; font-size: 11.5px !important; }
-.d-aar { fill: none; stroke: var(--ink); stroke-width: 2; }
 .d-aar-l { fill: var(--ink) !important; font-weight: 600; }
-.d-now { stroke: var(--now); stroke-width: 1.5; stroke-dasharray: 3 3; }
 .d-x text { text-anchor: middle; }
 .d-x .d-day { fill: var(--ink) !important; font-family: var(--font) !important; font-weight: 600; }
 .d-hit { fill: transparent; cursor: pointer; }
 .d-hit:hover { fill: rgba(255, 255, 255, .04); }
 .d-tip { position: absolute; z-index: 5; width: 200px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; gap: 3px; font-size: 12.5px; box-shadow: 0 8px 22px rgba(0, 0, 0, .3); pointer-events: none; }
 .d-tip .over { color: var(--crit); font-weight: 700; }
-.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
-.sw.d-arrived { background: var(--d-arrived); } .sw.d-active { background: var(--d-active); } .sw.d-notDeparted { background: var(--d-notDeparted); } .sw.d-edct { background: var(--d-edct); } .sw.d-other { background: var(--d-other); }
-.sw-line { display: inline-block; width: 16px; height: 0; border-top: 2px solid var(--ink); margin-right: 6px; vertical-align: 3px; }
-.sw-frame { display: inline-block; width: 14px; height: 10px; border-radius: 3px; background: var(--accent-soft); border: 1px solid var(--accent); margin-right: 6px; vertical-align: -1px; }
+.sw { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; border: 1px solid rgba(0, 0, 0, .55); }
+.sw.fsm-arrived { background: var(--fsm-arrived); border-color: #555; } .sw.fsm-active { background: var(--fsm-active); } .sw.fsm-edct { background: var(--fsm-edct); }
+.sw.fsm-pastDept { background: var(--fsm-pastDept); } .sw.fsm-departing { background: var(--fsm-departing); } .sw.fsm-irregular { background: var(--fsm-irregular); }
+.sw-line { display: inline-block; width: 22px; height: 11px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; background: linear-gradient(to bottom, var(--fsm-plot) 0 4px, #fff 4px 7px, var(--fsm-plot) 7px); }
+.sw-line.dashed { background: linear-gradient(to bottom, var(--fsm-plot) 0 4px, transparent 4px 7px, var(--fsm-plot) 7px), repeating-linear-gradient(to right, #fff 0 5px, var(--fsm-plot) 5px 8px); }
+.sw-now { display: inline-block; width: 3px; height: 12px; background: var(--fsm-now); margin: 0 7px 0 4px; vertical-align: -1px; }
+.sw-frame { display: inline-block; width: 14px; height: 10px; border-radius: 3px; background: var(--fsm-plot); box-shadow: inset 0 0 0 20px rgba(255, 255, 255, .18); border-top: 2px solid var(--accent); margin-right: 6px; vertical-align: -1px; }
 .d-over-l { color: var(--crit); font-weight: 700; margin-right: 5px; }
 .d-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--ink-2); padding: 6px 4px 0; }
 .d-flights { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 6px; }
