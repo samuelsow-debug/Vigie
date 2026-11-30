@@ -1,0 +1,48 @@
+"""Airport weather: Stack layout beside Cards (demo data). Usage: python3 e2e/wx_stack.py [base_url]"""
+import json, sys, time
+from playwright.sync_api import sync_playwright
+
+BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8787'
+res = []
+def check(name, cond, detail=''):
+    res.append((name, bool(cond))); print(('PASS' if cond else 'FAIL'), name, ('— ' + str(detail)) if detail else '')
+
+with sync_playwright() as p:
+    b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+    errs = []
+    ctx = b.new_context(viewport={'width': 1440, 'height': 1000})
+    page = ctx.new_page()
+    page.on('pageerror', lambda e: errs.append(str(e)))
+    st = {'state': {'prefs': {'lang': 'en', 'view': 'wx', 'demo': True}}, 'version': 2}
+    page.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ localStorage.setItem('vigie.v1', {json.dumps(json.dumps(st))}); sessionStorage.setItem('seeded', '1'); }}")
+    page.goto(BASE + '/', wait_until='networkidle'); time.sleep(1)
+    check('Cards stay the default (list + detail)', page.locator('.wxcard').count() == 11 and page.locator('.wxd-panel').count() == 1)
+    page.get_by_role('radio', name='Stack').click(); time.sleep(.5)
+    rows = page.locator('.wxs-row')
+    check('Stack: every airport full width, one under the other', rows.count() == 11 and page.locator('.wxcard').count() == 0)
+    check('Each row: category, wind, visibility, ceiling, weather, runways, TAF next 6 h', all(page.locator('.wxs-head').inner_text().upper().find(k) >= 0 for k in ['AIRPORT', 'OBSERVED', 'WIND', 'CEILING', 'WEATHER', 'RUNWAYS', 'TAF NEXT 6 H']) and rows.first.locator('.cat').count() >= 1)
+    check('Raw METAR under each row (on by default)', page.locator('.wxs-raw:not(.wxs-taf)').count() == 11 and page.locator('.wxs-raw').first.inner_text().startswith(('METAR', 'SPECI')))
+    page.get_by_label('TAF', exact=True).check(); time.sleep(.3)
+    check('TAF lines can be added', page.locator('.wxs-taf').count() >= 4 and page.locator('.wxs-taf').first.inner_text().startswith('TAF'))
+    page.get_by_role('radio', name='Worst first').click(); time.sleep(.3)
+    first_cat = rows.first.locator('.cat').first.inner_text().strip()
+    check('Worst first puts the lowest category on top', first_cat.startswith('LIFR'), first_cat)
+    rows.nth(1).locator('.wxs-main').click(); time.sleep(.5)
+    check('Clicking a row opens its full detail in place', rows.nth(1).locator('.wxs-detail').count() == 1 and page.locator('.wxs-detail').count() == 1 and rows.nth(1).locator('.wxs-main').get_attribute('aria-expanded') == 'true')
+    rows.nth(1).locator('.wxs-main').click(); time.sleep(.3)
+    check('Clicking again closes it', page.locator('.wxs-detail').count() == 0)
+    page.reload(wait_until='networkidle'); time.sleep(1)
+    check('Layout and options kept after reload', page.locator('.wxs-row').count() == 11 and page.locator('.wxs-taf').count() >= 4 and page.get_by_role('radio', name='Worst first').get_attribute('aria-checked') == 'true')
+    check('No horizontal overflow (desktop)', not page.evaluate('document.documentElement.scrollWidth > window.innerWidth + 1'))
+    page.set_viewport_size({'width': 390, 'height': 844}); time.sleep(.5)
+    check('Phone: rows wrap, labels shown, no overflow', not page.evaluate('document.documentElement.scrollWidth > window.innerWidth + 1') and page.locator('.wxs-head').is_hidden())
+    page.set_viewport_size({'width': 1440, 'height': 1000}); time.sleep(.3)
+    page.get_by_role('radio', name='Cards').click(); time.sleep(.4)
+    check('Back to Cards', page.locator('.wxcard').count() == 11 and page.locator('.wxs-row').count() == 0)
+    page.locator('.topbar').get_by_text('FR', exact=True).first.click(); time.sleep(.3)
+    check('French labels (Cartes / Pile)', page.get_by_role('radio', name='Pile').count() == 1 and page.get_by_role('radio', name='Cartes').count() == 1)
+    ctx.close()
+    check('No page errors', not errs, errs)
+    b.close()
+print(f"\n{sum(1 for _, ok in res if ok)}/{len(res)} passed")
+sys.exit(0 if all(ok for _, ok in res) else 1)

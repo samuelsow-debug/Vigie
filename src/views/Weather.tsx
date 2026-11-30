@@ -11,7 +11,7 @@ import { ceilingText, condSummary, coverGlyphs, coverName, feet, isCeilingLayer,
 import type { AirportView } from '../derive';
 import { useT } from '../i18n';
 import { useLive, usePersist, type Lang } from '../store';
-import { CatBadge, Disclosure, Fresh, Icon, Kv, Panel, SourceTag, useFmt } from '../ui';
+import { CatBadge, Disclosure, Fresh, Icon, Kv, Panel, Seg, SourceTag, useFmt } from '../ui';
 import { CrosswindDetail, RunwayWindDiagram, XwSummary } from '../components/Wind';
 
 const HOUR = 3600_000;
@@ -466,17 +466,96 @@ function WxDetail({ v }: { v: AirportView }) {
   );
 }
 
+// ---------------------------------------------------------------- stack: every airport full width, one under the other
+const CAT_RANK: Record<string, number> = { LIFR: 0, IFR: 1, MVFR: 2, VFR: 3 };
+
+function WxStack({ views }: { views: AirportView[] }) {
+  const t = useT();
+  const f = useFmt();
+  const prefs = usePersist(s => s.prefs);
+  const setPref = usePersist(s => s.setPref);
+  const lang = prefs.lang;
+  const [open, setOpen] = useState<string | null>(null);
+  const rows = prefs.wxStackSort === 'worst'
+    ? [...views].sort((a, b) => (CAT_RANK[a.metar?.cat.cat ?? ''] ?? 4) - (CAT_RANK[b.metar?.cat.cat ?? ''] ?? 4) || (b.worstXw?.sustained?.cross ?? 0) - (a.worstXw?.sustained?.cross ?? 0))
+    : views;
+  const nowIso = new Date().toISOString();
+  return (
+    <div className="wxs">
+      <div className="wxs-tools">
+        <Seg label={t('wx.sort')} small value={prefs.wxStackSort} onChange={x => setPref('wxStackSort', x)} options={[{ v: 'scope', label: t('wx.sortScope') }, { v: 'worst', label: t('wx.sortWorst') }]} />
+        <label className="wxs-chk"><input type="checkbox" checked={prefs.wxStackRaw} onChange={e => setPref('wxStackRaw', e.target.checked)} /> {t('wx.stackRaw')}</label>
+        <label className="wxs-chk"><input type="checkbox" checked={prefs.wxStackTaf} onChange={e => setPref('wxStackTaf', e.target.checked)} /> {t('wx.stackTaf')}</label>
+      </div>
+      <div className="wxs-head" aria-hidden="true">
+        <span>{t('wx.stackAirport')}</span><span>{t('wx.stackObs')}</span><span>{t('wx.wind')}</span><span>{t('wx.visShort')}</span><span>{t('wx.cigShort')}</span><span>{t('wx.stackWx')}</span><span>{t('wx.stackTemp')}</span><span>{t('wx.stackRwy')}</span><span>{t('wx.next6')}</span>
+      </div>
+      {rows.map(v => {
+        const m = v.metar;
+        const cat = m?.cat.cat;
+        const drv = (k: 'vis' | 'ceiling') => (m?.cat.drivers.includes(k) && cat && cat !== 'VFR' ? ` drv c-${cat}` : '');
+        const w = m?.wind;
+        const xw = v.worstXw;
+        const next = tafNext(v.taf, Date.now(), 6);
+        const wx = m ? wxText(m, lang, false) : '';
+        const sig = m ? /TS|FZ|PL|GR|\+|SS|DS|FC|VA/.test(m.wx.join(' ')) || m.clouds.some(c => c.type === 'CB') : false;
+        const isOpen = open === v.icao;
+        return (
+          <div key={v.icao} className={`wxs-row${cat ? ` c-${cat}` : ''}${isOpen ? ' open' : ''}`} id={`wxs-${v.icao}`}>
+            <button className="wxs-main" onClick={() => { setOpen(isOpen ? null : v.icao); if (!isOpen) setPref('selected', v.icao); }} aria-expanded={isOpen} title={t(isOpen ? 'wx.stackClose' : 'wx.stackOpen', { x: v.icao })}>
+              <span className="wxs-ap"><b>{v.icao}</b><CatBadge cat={cat} partial={m?.cat.partial} small />{m?.type === 'SPECI' && <span className="tag tag-info">SPECI</span>}<span className="wxs-city">{v.ap?.city ?? ''}</span></span>
+              <span className="wxs-obs" data-k={t('wx.stackObs')}>{m ? <Fresh stale={v.metarStale} label={<>{f.time(m.time, v.tz)} <span className="age">{f.age(v.metarAge)}</span></>} /> : <span className="muted">{t('wx.noMetar')}</span>}</span>
+              <span className="wxs-c" data-k={t('wx.wind')}>{m && w && !w.missing ? (w.calm || w.speed === 0 ? t('xw.calm') : <>{w.variable || w.dir == null ? 'VRB' : windShort(w, v.ap, prefs.magnetic, lang).split(' ')[0]} {w.speed}{w.gust ? <em>G{w.gust}</em> : null}<small>kt</small></>) : '—'}</span>
+              <span className={`wxs-c${drv('vis')}`} data-k={t('wx.visShort')}>{m ? visShort(m) : '—'}</span>
+              <span className={`wxs-c${drv('ceiling')}`} data-k={t('wx.cigShort')}>{m ? (m.ceilingFt != null ? <>{new Intl.NumberFormat(lang === 'fr' ? 'fr-CA' : 'en-CA').format(m.ceilingFt)}<small>{lang === 'fr' ? 'pi' : 'ft'}</small></> : <span className="none">{t('wx.none')}</span>) : '—'}</span>
+              <span className={`wxs-wx${sig ? ' sig' : ''}`} data-k={t('wx.stackWx')}>{wx || <span className="muted">—</span>}</span>
+              <span className="wxs-c mono" data-k={t('wx.stackTemp')}>{m ? <>{m.tempC ?? '—'}/{m.dewC ?? '—'}°{m.altimInHg != null ? <small> A{m.altimInHg.toFixed(2)}</small> : null}</> : '—'}</span>
+              <span className="wxs-rwy" data-k={t('wx.stackRwy')}>
+                {(v.arr.length > 0 || v.dep.length > 0) ? <><span className="muted">{t('wx.arrShort')}</span> {v.arr.join(' ') || '—'}{v.dep.length > 0 && <> <span className="muted">{t('wx.depShort')}</span> {v.dep.join(' ')}</>}</> : <span className="muted">{t('rw.noAtis')}</span>}
+                {xw?.sustained && <span className="wxs-xw"> · XW {Math.round(xw.sustained.cross)}{xw.gust && Math.round(xw.gust.cross) > Math.round(xw.sustained.cross) ? `G${Math.round(xw.gust.cross)}` : ''}</span>}
+              </span>
+              <span className="wxs-trend" data-k={t('wx.next6')}>
+                {next ? (next.seq.length > 1 || next.temp || (next.seq[0] && next.seq[0].cat !== cat)) ? (
+                  <>{next.seq.map((x, i) => <span key={i}>{i > 0 && <span className="arr">→</span>}<b className={x.cat ? `tc-${x.cat}` : ''}>{x.cat ?? '—'}</b>{i > 0 && <span className="muted"> {f.time(x.at, v.tz)}</span>}</span>)}
+                    {next.temp && <span className="tmp"> · {next.temp.label} <b className={`tc-${next.temp.cat}`}>{next.temp.cat}</b> <span className="muted">{f.timeDay(next.temp.from, v.tz, nowIso)}–{f.timeDay(next.temp.to, v.tz, next.temp.from)}</span></span>}</>
+                ) : <span className="muted">{t('wx.noChange')}</span> : <span className="muted">—</span>}
+              </span>
+            </button>
+            {prefs.wxStackRaw && m && <pre className="raw wxs-raw"><HighlightedRaw raw={m.raw} tokens={m.tokens} /></pre>}
+            {prefs.wxStackTaf && v.taf && (
+              <div className="raw wxs-raw wxs-taf">
+                {v.taf.groups.map(gr => <div key={gr.idx} className={`k-${gr.kind}`}><HighlightedRaw raw={gr.raw} tokens={tafGroupTokens(gr).map(tk => ({ ...tk, start: tk.start - gr.tokens[0].start, end: tk.end - gr.tokens[0].start }))} /></div>)}
+              </div>
+            )}
+            {isOpen && <div className="wxs-detail wxd-panel"><WxDetail v={v} /></div>}
+          </div>
+        );
+      })}
+      {!views.length && <p className="empty">{t('side.noneMonitored')}</p>}
+    </div>
+  );
+}
+
 export function WeatherView({ views }: { views: AirportView[] }) {
   const t = useT();
   const selected = usePersist(s => s.prefs.selected);
+  const layout = usePersist(s => s.prefs.wxLayout);
   const setPref = usePersist(s => s.setPref);
   const mobileDetail = useLive(s => s.ui.mobileDetail);
   const setUi = useLive(s => s.setUi);
   const v = views.find(x => x.icao === selected) ?? views[0];
   const counts = CAT_ORDER.map(c => [c, views.filter(x => x.metar?.cat.cat === c).length] as const).filter(([, n]) => n);
+  const layoutSeg = <Seg label={t('wx.layout')} small value={layout} onChange={x => setPref('wxLayout', x)} options={[{ v: 'cards', label: t('wx.cards') }, { v: 'stack', label: t('wx.stack') }]} />;
+  if (layout === 'stack') {
+    return (
+      <Panel id="wxstack" className="wxstack-panel" title={t('wx.title')} sub={<span className="tags">{counts.map(([c, n]) => <span key={c} className={`cat cat-${c} sm`}>{c} {n}</span>)}</span>} actions={layoutSeg}>
+        <WxStack views={views} />
+      </Panel>
+    );
+  }
   return (
     <div className={`wx-layout${mobileDetail ? ' has-detail' : ''}`}>
-      <Panel id="wxlist" className="wxlist-panel" title={t('wx.title')} sub={<span className="tags">{counts.map(([c, n]) => <span key={c} className={`cat cat-${c} sm`}>{c} {n}</span>)}</span>}>
+      <Panel id="wxlist" className="wxlist-panel" title={t('wx.title')} sub={<span className="tags">{counts.map(([c, n]) => <span key={c} className={`cat cat-${c} sm`}>{c} {n}</span>)}</span>} actions={layoutSeg}>
         <div className="wx-list">
           {views.map(x => <WxCard key={x.icao} v={x} on={x.icao === v?.icao} onSelect={() => { setPref('selected', x.icao); setUi({ mobileDetail: true }); }} />)}
           {!views.length && <p className="empty">{t('side.noneMonitored')}</p>}

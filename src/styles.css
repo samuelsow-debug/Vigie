@@ -858,3 +858,53 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
   .gde details { display: block; } .gde details > .disc-b { display: block !important; }
   body, .workspace { background: #fff !important; color: #000 !important; }
 }
+
+/* ---------------------------------------------------------------- side menu: remove airports */
+.scope-acts { display: inline-flex; gap: 2px; }
+.scope-h button.on { background: var(--raised); border-radius: 8px; }
+.sc-remove { display: grid; place-items: center; width: 26px; height: 30px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--crit); }
+.sc-remove:hover:not(:disabled), .sc-remove:focus-visible { border-color: var(--crit); }
+.sc-remove:disabled { color: var(--muted); opacity: .5; }
+.scope-undo { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 6px 4px 0; padding: 6px 10px; border-radius: 10px; background: var(--raised); border: 1px solid var(--line); font-size: 13px; }
+.scope-undo button { border: 0; background: none; color: var(--accent); font-weight: 700; min-height: 32px; padding: 0 6px; }
+
+/* ---------------------------------------------------------------- airport weather: stack layout */
+.wxs { --wxs-cols: minmax(128px, 1fr) 94px 96px 62px 82px minmax(90px, 1.1fr) 106px minmax(128px, 1.1fr) minmax(136px, 1.3fr); display: grid; gap: 8px; container-type: inline-size; }
+.wxs-tools { display: flex; gap: 10px 16px; align-items: center; flex-wrap: wrap; }
+.wxs-chk { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; font-weight: 600; min-height: 32px; }
+.wxs-chk input { width: 18px; height: 18px; accent-color: var(--accent); }
+.wxs-head, .wxs-main { display: grid; grid-template-columns: var(--wxs-cols); gap: 10px; align-items: center; }
+.wxs-head { padding: 0 12px 0 17px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.wxs-row { border: 1px solid var(--line); border-left: 5px solid var(--line); border-radius: 12px; background: var(--panel-2); overflow: hidden; }
+.wxs-row.c-VFR { border-left-color: var(--b-VFR); } .wxs-row.c-MVFR { border-left-color: var(--b-MVFR); } .wxs-row.c-IFR { border-left-color: var(--b-IFR); } .wxs-row.c-LIFR { border-left-color: var(--b-LIFR); }
+.wxs-row.open { box-shadow: inset 0 0 0 1px var(--accent); }
+.wxs-main { width: 100%; text-align: left; border: 0; background: none; color: inherit; padding: 9px 12px; min-height: 48px; font-size: 14px; }
+.wxs-main:hover { background: var(--raised); }
+.wxs-ap { display: flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: wrap; }
+.wxs-ap b { font: 700 17px/1 var(--mono); }
+.wxs-city { color: var(--ink-2); font-size: 12.5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex-basis: 100%; }
+.wxs-obs { font-size: 13px; }
+.wxs-c { font: 600 14px var(--mono); white-space: nowrap; }
+.wxs-c small { font-size: 11px; color: var(--muted); margin-left: 1px; font-weight: 500; }
+.wxs-c em { font-style: normal; color: var(--warn); }
+.wxs-c.drv { border-radius: 6px; padding: 2px 5px; justify-self: start; }
+.wxs-c.drv.c-MVFR { background: color-mix(in srgb, var(--b-MVFR) 22%, transparent); } .wxs-c.drv.c-IFR { background: color-mix(in srgb, var(--b-IFR) 24%, transparent); } .wxs-c.drv.c-LIFR { background: color-mix(in srgb, var(--b-LIFR) 26%, transparent); }
+.wxs-c .none { color: var(--muted); font-weight: 500; font-family: var(--font); }
+.wxs-wx { font-size: 13px; }
+.wxs-wx.sig { color: var(--warn); font-weight: 600; }
+.wxs-rwy { font: 600 13px var(--mono); }
+.wxs-xw { color: var(--ink-2); }
+.wxs-trend { font-size: 13px; }
+.wxs-trend .arr { margin: 0 4px; color: var(--muted); }
+.wxs-raw { margin: 0 12px 9px; padding: 6px 9px; font-size: 12.5px; white-space: pre-wrap; word-break: break-word; }
+.wxs-taf > div { padding: 1px 0; }
+.wxs-taf > div.k-TEMPO, .wxs-taf > div.k-PROB, .wxs-taf > div.k-BECMG { padding-left: 14px; }
+.wxs-detail { border-top: 1px solid var(--line); padding: 14px 14px 16px; background: var(--panel); }
+@container (max-width: 980px) {
+  .wxs-head { display: none; }
+  .wxs-main { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; }
+  .wxs-ap { flex-basis: 100%; }
+  .wxs-city { flex-basis: auto; }
+  .wxs-main > [data-k]::before { content: attr(data-k); display: block; font: 700 10.5px/1.3 var(--font); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 1px; }
+  .wxs-wx, .wxs-trend, .wxs-rwy { flex-basis: 100%; }
+}

@@ -1,4 +1,5 @@
 // Side menu: sections, the monitoring scope (tick to monitor, drag / touch-and-hold to reorder), tools.
+import { useEffect, useState } from 'react';
 import { closestCenter, DndContext, KeyboardSensor, MouseSensor, TouchSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -8,7 +9,7 @@ import { useT } from '../i18n';
 import { useLive, usePersist, type View } from '../store';
 import { BrandMark, Icon, NavIcon } from '../ui';
 
-function ScopeItem({ icao, v, selected }: { icao: string; v: AirportView | undefined; selected: boolean }) {
+function ScopeItem({ icao, v, selected, editing, canRemove, onRemove }: { icao: string; v: AirportView | undefined; selected: boolean; editing: boolean; canRemove: boolean; onRemove: () => void }) {
   const t = useT();
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: icao });
   const paused = usePersist(s => s.prefs.paused.includes(icao));
@@ -25,14 +26,16 @@ function ScopeItem({ icao, v, selected }: { icao: string; v: AirportView | undef
   };
   const title = `${ap?.name ?? icao}${v?.attention.length ? ' — ' + v.attention.map(a => t(`att.${a.code}`)).join(', ') : ''}`;
   return (
-    <li ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={`${selected ? 'on' : ''}${isDragging ? ' dragging' : ''}${paused ? ' off' : ''}`}>
+    <li ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={`${selected ? 'on' : ''}${isDragging ? ' dragging' : ''}${paused ? ' off' : ''}${editing ? ' editing' : ''}`}>
       <input type="checkbox" checked={!paused} onChange={() => toggle(icao)} aria-label={t('side.monitor', { x: icao })} title={paused ? t('side.paused') : t('side.monitored')} />
       <span className={`sc-dot ${paused ? '' : cat}`} aria-hidden />
       <button className="sc-code" onClick={select} aria-pressed={selected} title={title}>
         {icao}{level && !paused && <span className={`att ${level}`} aria-label={level} />}
       </button>
       <button className="sc-city" onClick={select} tabIndex={-1} title={title}>{paused ? t('side.paused') : ap?.city ?? ap?.name ?? ''}</button>
-      <button className="sc-grip" ref={setActivatorNodeRef} {...attributes} {...listeners} aria-label={t('side.reorder', { x: icao })} title={t('reorderHint')}><Icon.grip /></button>
+      {editing
+        ? <button className="sc-remove" onClick={onRemove} disabled={!canRemove} aria-label={t('side.remove', { x: icao })} title={canRemove ? t('side.remove', { x: icao }) : t('side.lastOne')}><Icon.x /></button>
+        : <button className="sc-grip" ref={setActivatorNodeRef} {...attributes} {...listeners} aria-label={t('side.reorder', { x: icao })} title={t('reorderHint')}><Icon.grip /></button>}
     </li>
   );
 }
@@ -62,6 +65,25 @@ export function Sidebar({ views }: { views: AirportView[] }) {
     { v: 'map', on: prefs.view === 'map', icon: 'map', label: t('nav.map') },
   ];
   const monitored = prefs.airports.length - prefs.paused.filter(p => prefs.airports.includes(p)).length;
+  // remove airports: an Edit mode shows a remove button per airport; the last removal can be undone
+  const removeAirport = usePersist(s => s.removeAirport);
+  const [editing, setEditing] = useState(false);
+  const [undo, setUndo] = useState<{ icao: string; index: number; paused: boolean; selected: boolean } | null>(null);
+  useEffect(() => { if (!undo) return; const id = setTimeout(() => setUndo(null), 12_000); return () => clearTimeout(id); }, [undo]);
+  const remove = (icao: string) => {
+    setUndo({ icao, index: prefs.airports.indexOf(icao), paused: prefs.paused.includes(icao), selected: prefs.selected === icao });
+    removeAirport(icao);
+  };
+  const restore = () => {
+    if (!undo) return;
+    const p = usePersist.getState().prefs;
+    if (!p.airports.includes(undo.icao)) {
+      const airports = [...p.airports];
+      airports.splice(Math.min(undo.index, airports.length), 0, undo.icao);
+      patch({ airports, paused: undo.paused ? [...p.paused, undo.icao] : p.paused, ...(undo.selected ? { selected: undo.icao } : {}) });
+    }
+    setUndo(null);
+  };
   return (
     <aside className="sidebar" aria-label={t('side.menu')}>
       <div className="brand">
@@ -84,16 +106,25 @@ export function Sidebar({ views }: { views: AirportView[] }) {
       <div className="side-sep" />
       <div className="scope-h">
         <span className="eyebrow">{t('side.scope')} <span className="scope-n">{monitored}/{prefs.airports.length}</span></span>
-        <button onClick={() => setUi({ modal: 'add', menuOpen: false })} aria-label={t('add')} title={t('add')}>+ {t('side.add')}</button>
+        <span className="scope-acts">
+          <button onClick={() => setEditing(e => !e)} aria-pressed={editing} className={editing ? 'on' : ''}>{editing ? t('side.done') : t('side.edit')}</button>
+          <button onClick={() => setUi({ modal: 'add', menuOpen: false })} aria-label={t('add')} title={t('add')}>+ {t('side.add')}</button>
+        </span>
       </div>
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onEnd}>
         <SortableContext items={prefs.airports} strategy={verticalListSortingStrategy}>
           <ul className="scope">
-            {prefs.airports.map(icao => <ScopeItem key={icao} icao={icao} v={views.find(v => v.icao === icao)} selected={prefs.selected === icao} />)}
+            {prefs.airports.map(icao => <ScopeItem key={icao} icao={icao} v={views.find(v => v.icao === icao)} selected={prefs.selected === icao} editing={editing} canRemove={prefs.airports.length > 1} onRemove={() => remove(icao)} />)}
           </ul>
         </SortableContext>
       </DndContext>
-      <p className="scope-hint">{t('side.hint')}</p>
+      {undo && (
+        <div className="scope-undo" role="status">
+          <span>{t('side.removed', { x: undo.icao })}</span>
+          <button onClick={restore}>{t('side.undo')}</button>
+        </div>
+      )}
+      <p className="scope-hint">{editing ? t('side.editHint') : t('side.hint')}</p>
       <p className="scope-hint keys">{t('side.keys')}</p>
       <div className="side-foot">
         <div className="side-sep" />

@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.6.1 (2026-11-30)
+# Validation report — Vigie 1.7.0 (2026-11-30)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -95,6 +95,10 @@ Checked from my research tools, **not yet from the deployed app server**.
 `e2e/gdp_model.py` → **25/25** (demo AADC data; `/api/tiers` mocked with TEST tiers): GDP model tab; inputs; first tier preselected and filling the facility field; tier source stated; controlled flights, average delay and impact level; controlled flights drawn in the EDCT colour, program rate dashed, window shaded; a lower rate gives more delay; a wider tier controls more flights; editing the facilities flags "edited for this program" and "Reset to tier" restores it; pop-ups offered as None / Low 5 % / Medium 10 % / High 20 % / Custom, Medium then High add delay, the summary names the level, levels adjustable (High 30 %), custom keeps a per-hour count; copyable summary labelled as a model; controlled-flight list sorted by delay with EDCT; hour-by-hour table; kept after reload; "Start over"; an existing program flagged (CYYZ demo); without server tiers the app says so in French and a typed scope works; no page errors.
 
 `e2e/gdp_eval.py` → **22/22** (demo data; `/api/tiers` and `/api/ocr` mocked): GDP evaluation tab with four steps; measured-by-Vigie source by default with the demo flagged; previous hour labelled with its times; since GDP start counts measured delays with an impact level; every aircraft listed with in-scope rows shaded; unticking marks *manual* and ticking back clears it; hourly log; FSM paste with columns recognised; previous hour by CTA counts CZU 30 + ZNY 60 (CZE out of scope) = 90; missing delay reported; count-as-0; smallest tier per flight; a photo read on the server appends its rows (header dropped) and joins the evaluation; no-DCENTR warning; report and CSV; kept after reload; photo reading not configured said plainly in French; no page errors.
+
+`e2e/scope_edit.py` → **11/11**: no remove buttons until Edit; Edit swaps the drag handles for remove buttons; removing CYQM updates the list and count, offers Undo and moves the selection; Undo restores it at the same place and re-selects it; a removal survives reload; the last airport cannot be removed; airports can be added back.
+
+`e2e/wx_stack.py` → **14/14**: Cards remain the default; Stack lists all 11 airports full width with the column headings; raw METAR under each row by default; TAF lines on request; worst first puts LIFR on top; a row opens and closes its full detail in place; layout and options kept after reload; no horizontal overflow on desktop or phone (rows wrap with labels); back to Cards; French labels.
 
 **Live check still to do on the deployed site**: the FAA FIR boundary request (`/api/airspace?kind=FIR`) feeding the grouping — the FAA data was verified to contain the Montréal, Moncton, Vancouver, Toronto, Edmonton and Winnipeg FIR polygons (2026-11-30), not Gander.
 
