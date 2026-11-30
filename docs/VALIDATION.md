@@ -1,0 +1,74 @@
+# Validation report — Vigie 1.0.0 (2026-11-30)
+
+Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
+
+## 1. Live verification (real upstream responses, 2026-11-30 ~0100Z)
+
+Checked from my research tools, **not yet from the deployed app server**.
+
+| What | Result |
+|---|---|
+| NOAA AWC `api/data/metar` (JSON) | Responded; fields verified (`icaoId`, `obsTime` epoch s, `reportTime`, `rawOb`, `altim` hPa…). Real METAR/SPECI captured for CYUL, CYYZ, CYVR, CYYT, CYLW. |
+| NOAA AWC `api/data/taf` (JSON) | Responded; `rawTAF`, `issueTime`, `validTimeFrom/To`, `fcsts` structure verified; real TAF headers captured for the four hubs. |
+| CFPS `weather/api/alpha` — `metar` (`metar_choice=3`), `taf`, `notam` | Responded without login. `{meta,data[]}` verified; NOTAM `text` is a JSON string `{raw, english, french}`; `startValidity` is the **issue** time (B) is in the raw text); one site and one product per request. Real NOTAMs captured: E7504/26 (runway closure with D) schedule), S0920/26 (RSC, NOTAMR), E7441/26, H6790/26 (FIR, `EST`). |
+| ARINC Web D-ATIS (your session) | Plain-text bulletins retrieved for **CYEG, CYYZ, CYOW**; all three are unit-test inputs and parse correctly (including the line-wrapped `LDG AND / DEP RWY 02 AND 30` and `LDG RWY 06R AND 05 DEP RWY 05`). |
+| ECCC Datamart `today/citypage_weather/{PROV}/{HH}/` | Directory listing and file naming verified; XML structure (forecastGroup, hourlyForecastGroup, winds, precipitation, warnings) verified on the Toronto file. |
+| ECCC GeoMet WMS | `RADAR_1KM_RRAI`: 3 h at 6 min, North American composite incl. US radars, EPSG:3857 ✓. `HRDPS.CONTINENTAL_PN` ✓. `HRDPS.CONTINENTAL_RT` exists but its time dimension ended 2026-11-27 when checked, so the app uses the first layer that has future steps and labels it. |
+| FAA `Boundary_Airspace` FeatureServer | Schema verified (GeoJSON supported). TYPE_CODE values not sampled. |
+| FAA `IFR_High`, `IFR_AreaLow` tile services; NOAA WPC `natl_fcst_wx_chart` | Services exist; fronts layers 2/14/26 identified. Individual tiles/exports not fetched. |
+| NAV CANADA AeroView | Sign-in SPA; no documented interface → not integrated. |
+| atis.guru | Bulletins are not in server-rendered HTML (client-side Blazor) → no extraction possible server-side. |
+| Time zones | Runtime tz database 2026e confirms permanent daylight time from 2026-11-01 in B.C. (UTC−7), Alberta (UTC−6) and Manitoba (UTC−5); confirmed against official/press sources. |
+
+**Not verified live:** the deployed functions reaching these hosts (Vercel IPs, rate limits, CORS-free server fetch), base-map/radar/chart tiles rendering in a browser, ARINC session lifetime.
+
+### ARINC audit — CYVR showing runways 35L/35R (reported 2026-11-30)
+
+**Cause.** Several ARINC requests for different airports were made at the same time on the same session. ARINC answered one of them with another station's bulletin (CYYC's), and the parser did not check the station named inside the bulletin. CYVR has no runway 35.
+
+**Fixes.**
+1. ARINC requests are made **one at a time** per session (other sources stay parallel).
+2. Every bulletin's **own header station** is read (`CYVR ARR ATIS …` / `INFORM CYVR ATC …`). A bulletin for another station is **discarded**, with a note in *ATIS & details*.
+3. Runways are checked against the airport's runway database. An unknown runway is underlined in red and the card is flagged **CHECK DATA**.
+4. `PRI` / `SRY` and `IFR` / `VFR` runway qualifiers are now parsed as qualifiers, not runways, and kept for display.
+
+**Audit set.** 11 real ARINC bulletins (2026-11-30 ~0200Z) for every monitored airport are unit-test inputs, each with expected arrival/departure runways and qualifiers. For example, CYVR K → ARR 26R (PRI), 26L (SRY), DEP 26L; CYUL U → ARR 24R, 24L, DEP 24L, 24R with IFR/VFR qualifiers; CYYC H → ARR 35L, DEP 35R; CYYT X → ARR 10, DEP 34; CYQM Y → 24 and 29 for both. A cross-station test (a CYYC bulletin returned for CYVR) confirms the discard.
+
+### First live run checklist (after deployment)
+1. Open `/api/health`: ATIS sources configured as expected; no warnings (or set `VIGIE_PASSCODE`).
+2. Open `/api/wx?ids=CYUL,CYYZ`: both `awc-metar` and `cfps-wx` `ok:true`; METAR time within the last hour.
+3. Open `/api/notam?ids=CYUL`: `perSite.CYUL.ok:true`, `parseErrors` empty.
+4. Open `/api/atis?ids=CYYZ&src=arinc`: one ARR bulletin with a letter and broadcast time.
+5. Map: tick *Radar — observed*; slider shows an Observed segment ending within ~10 min of now.
+6. Settings → turn **Demonstration data** off (it is off by default) and confirm no striped banner is shown.
+
+## 2. Simulated tests (automated)
+
+### Unit and server tests — `npm test` → **77 passed**
+| Area | Cases |
+|---|---|
+| METAR | real samples; SCT/FEW never a ceiling; multiple BKN; VV ceiling; fractions `1 1/2SM`, `M1/4SM`; calm; `VRB`; `dddVddd`; month-boundary day resolution; tokens that drive the category are flagged. |
+| TAF | validity across month end; BASE/FM/BECMG/TEMPO/PROB30/PROB40 TEMPO separated; BECMG as a transition that merges only stated elements; TEMPO/PROB never enter the prevailing timeline; nothing returned outside validity. |
+| NOTAM | real CFPS NOTAMs; recurrence (`DEC 01-04 08-09 0500-1100`, `DLY 2300-0500` across midnight, `MON-FRI`, spanning dates, comma lists keeping month); unparseable `SR-SS` flagged and shown in full; PERM; EST; NOTAMR replacement, NOTAMC cancellation, expiry; RSC extraction; navaid subjects. |
+| ATIS | arrival vs combined; `LDG AND DEP RWY 23 AND 24R`; departures only when stated; phonetic letters / `WEATHER AT 0000 ZULU`; approach-only inference flagged; CAT II/III explicit / negative / not inferred from fog; selection by broadcast time over retrieval time; arrival preferred over newer combined; stale handling; config signature; **11 real ARINC bulletins (audit)**; PRI/SRY and IFR/VFR qualifiers; header-station mismatch. |
+| Wind | side/head/cross; gusts; **true vs magnetic identical components**; tailwind; VRB, sector worst case, calm, missing geometry. |
+| Time | UTC vs local (EST, NST −3:30, Alberta permanent −6); DST day starts; **override path for devices with outdated tz data**. |
+| Server (mocked network, live-verified shapes) | AWC+CFPS merge by observation time; per-source failure with other source still serving; last good copy keeps original retrieval time; expired NOTAM dropped; CFPS issue time vs B) start; ARINC session never echoed, licensed data `private, no-store`; **ARINC requests serialised (max 1 in flight)**; **cross-station bulletin discarded**; RSC from a nearby aerodrome not attributed to the monitored one; expired ARINC session reported; ECCC latest-file selection and parsing; passcode gate (401, HttpOnly cookie, no shared cache). |
+| EN/FR | every literal UI key exists; both languages filled; placeholders match; dynamic families (categories, attention codes, alert kinds, windows, periods, views, ATIS sources) complete. |
+
+### Browser tests — demo fixtures, headless Chrome (1.0 interface)
+`e2e/screens.py` → **12/12**: no horizontal page overflow at desktop 1440×900 (dark, light, FR/local), iPad portrait 1024×1366, iPad landscape 1366×1024, phone 390×844; no page errors (map tile requests are blocked in the sandbox and excluded).
+
+`e2e/interact.py` → **45/45**:
+- Runway cards: large arrival/departure runways; *ATIS & details* shows the original bulletin and the selection reason; departures are not invented when the bulletin does not state them (CYYC). CAT II/III badge only where explicitly reported. Stale ATIS orange, current green.
+- Crosswind bar: one tap opens the runway graphic and table inline; tapping a runway selects it in both; tailwind shown in the summary and the table; **switching true/magnetic changes headings only, the components stay identical**; tapping again collapses it.
+- NOTAM band opens the original NOTAM with validity; closure end reads "reopening not confirmed"; French text available. **Timeline: 0 DOM mutations while scrolling horizontally.** Filter hiding is announced. **Runways and NOTAM panels have independent full-screen.**
+- A pasted bulletin with a newer broadcast time wins → a configuration-change banner and the bell counter appear → Acknowledge clears them.
+- Monitoring scope: unticking pauses an airport (card removed, saved), re-ticking resumes it; **mouse drag on the side menu reorders and persists**, and card order follows; **touch-and-hold drag reorders on an iPad; a quick swipe does not**.
+- Weather: METAR decoded in plain language (weather, visibility, ceiling); cloud bases top-down with the BKN layer marked as the ceiling and OVC above; category-driving groups highlighted in the original METAR.
+- TAF: prevailing and TEMPO listed separately at the current time; a TEMPO selection is dashed and labelled temporary; +1 h moves the cursor and updates the elements in force; **the cursor cannot pass the TAF end** (never extended).
+- FR: no untranslated keys and no English UI labels in any of the four sections.
+- **Contrast ≥ 4.5:1** for body, secondary text, eyebrows, side-menu text, category badges, selected states, stale and warning text, in dark and light themes.
+- Selected segmented state distinct; **first visit opens in the dark theme**; on a phone the side menu is a drawer that opens from ☰ and closes on tap outside.
+
+Screenshots of every layout are in `docs/screenshots/`.

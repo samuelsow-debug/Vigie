@@ -1,0 +1,175 @@
+// Settings, change acknowledgements, airport search, sources/limitations, passcode gate.
+import { useMemo, useState } from 'react';
+import { tzdataOutdated } from '../../shared/tz';
+import { AIRPORT_META, getAirport, searchAirports } from '../airports';
+import { refreshAll } from '../api';
+import { useT } from '../i18n';
+import { useLive, usePersist, type AtisSourceKey } from '../store';
+import { Drawer, Kv, Seg, useFmt } from '../ui';
+
+export function SettingsModal({ onClose }: { onClose: () => void }) {
+  const t = useT();
+  const prefs = usePersist(s => s.prefs);
+  const patch = usePersist(s => s.patchPrefs);
+  const reset = usePersist(s => s.resetAll);
+  const health = useLive(s => s.feeds.health.data) as { atis?: Record<string, boolean>; warnings?: string[]; auth?: boolean; version?: string } | null;
+  const setUi = useLive(s => s.setUi);
+  const srcs: AtisSourceKey[] = ['arinc', 'aeroview', 'custom', 'atisguru', 'manual'];
+  return (
+    <Drawer title={t('settings')} onClose={onClose}>
+      {tzdataOutdated() && <p className="note warn">{t('set.tzWarn')}</p>}
+      {health?.warnings?.map(w => <p key={w} className="note warn">{t('set.serverWarn')}: {w}</p>)}
+      <section className="set">
+        <h4>{t('set.general')}</h4>
+        <Kv k={t('set.lang')}><Seg label={t('set.lang')} value={prefs.lang} onChange={v => patch({ lang: v })} options={[{ v: 'en', label: 'English' }, { v: 'fr', label: 'Français' }]} /></Kv>
+        <Kv k={t('set.theme')}><Seg label={t('set.theme')} value={prefs.theme} onChange={v => patch({ theme: v })} options={[{ v: 'light', label: t('set.theme.light') }, { v: 'dark', label: t('set.theme.dark') }, { v: 'auto', label: t('set.theme.auto') }]} /></Kv>
+        <Kv k={t('set.time')}><Seg label={t('set.time')} value={prefs.timeMode} onChange={v => patch({ timeMode: v })} options={[{ v: 'utc', label: 'UTC (Z)' }, { v: 'local', label: t('time.localHint') }]} /></Kv>
+        <Kv k={t('set.homeTz')}>
+          <select value={prefs.homeTz} onChange={e => patch({ homeTz: e.target.value })}>
+            {['America/St_Johns', 'America/Halifax', 'America/Moncton', 'America/Toronto', 'America/Winnipeg', 'America/Regina', 'America/Edmonton', 'America/Vancouver'].map(z => <option key={z}>{z}</option>)}
+          </select>
+        </Kv>
+        <Kv k={t('set.magnetic')}><Seg label={t('set.magnetic')} value={prefs.magnetic ? 'M' : 'T'} onChange={v => patch({ magnetic: v === 'M' })} options={[{ v: 'M', label: t('xw.mag') }, { v: 'T', label: t('xw.true') }]} /></Kv>
+      </section>
+      <section className="set">
+        <h4>{t('set.refresh')}</h4>
+        <Seg label={t('set.refresh')} value={prefs.refreshSec} onChange={v => patch({ refreshSec: v })} options={[{ v: 60, label: '1 min' }, { v: 120, label: '2 min' }, { v: 300, label: '5 min' }, { v: 600, label: '10 min' }, { v: 0, label: t('set.refresh.off') }]} />
+        <h4>{t('set.stale')}</h4>
+        <Kv k={t('set.staleMetar')}><input type="number" min={20} max={240} value={prefs.staleMetarMin} onChange={e => patch({ staleMetarMin: Math.max(20, Number(e.target.value) || 70) })} /></Kv>
+        <Kv k={t('set.staleAtis')}><input type="number" min={20} max={240} value={prefs.staleAtisMin} onChange={e => patch({ staleAtisMin: Math.max(20, Number(e.target.value) || 75) })} /></Kv>
+      </section>
+      <section className="set">
+        <h4>{t('set.atis')}</h4>
+        {srcs.map(s => {
+          const configured = s === 'manual' ? true : health?.atis?.[s];
+          return (
+            <label key={s} className="lyr">
+              <input type="checkbox" checked={prefs.atisSources[s]} onChange={e => { patch({ atisSources: { ...prefs.atisSources, [s]: e.target.checked } }); setTimeout(() => refreshAll(), 0); }} />
+              {t(`set.atis.${s}`)}{' '}
+              {s !== 'manual' && <span className={`tag ${configured ? 'tag-ok' : 'tag-info'}`}>{configured == null ? '…' : configured ? t('set.configured') : t('set.notConfigured')}</span>}
+            </label>
+          );
+        })}
+      </section>
+      <section className="set">
+        <h4>{t('set.demo')}</h4>
+        <label className="lyr"><input type="checkbox" checked={prefs.demo} onChange={e => { patch({ demo: e.target.checked }); }} /> {t('set.demoHelp')}</label>
+      </section>
+      <section className="set">
+        <button className="btn btn-quiet" onClick={() => { setUi({ modal: 'about' }); }}>{t('set.about')}</button>{' '}
+        <button className="btn btn-quiet danger" onClick={() => { reset(); onClose(); }}>{t('set.reset')}</button>
+        {health?.version && <p className="small muted">Vigie {health.version}</p>}
+      </section>
+    </Drawer>
+  );
+}
+
+export function AlertsModal({ onClose }: { onClose: () => void }) {
+  const t = useT();
+  const f = useFmt();
+  const alerts = usePersist(s => s.alerts);
+  const ack = usePersist(s => s.ackAlert);
+  const ackAll = usePersist(s => s.ackAll);
+  const setUi = useLive(s => s.setUi);
+  const sorted = [...alerts].sort((a, b) => b.at.localeCompare(a.at));
+  return (
+    <Drawer title={t('al.title')} onClose={onClose}>
+      {!sorted.length && <p className="muted">{t('al.none')}</p>}
+      {sorted.length > 1 && <button className="btn" onClick={() => ackAll()}>{t('ackAll')}</button>}
+      <ul className="alerts">
+        {sorted.map(a => {
+          const tz = getAirport(a.icao)?.tz ?? 'UTC';
+          return (
+            <li key={a.id} className={`al al-${a.kind}`}>
+              <div className="al-h"><b className="mono">{a.icao}</b> {t(`al.${a.kind}`)}</div>
+              {a.kind === 'config' ? (
+                <div className="al-b mono"><span className="muted">{a.from}</span> → <b>{a.to}</b> {a.letter && <span>· ATIS {a.letter} {a.broadcastTime ? f.time(a.broadcastTime, tz) : ''}</span>}</div>
+              ) : (
+                <div className="al-b">
+                  <span className="mono">{a.notamId}</span>{a.from && <span className="muted"> ← {a.from}</span>}{' '}
+                  {a.kind !== 'notam-removed' && a.notamId && <button className="linkish" onClick={() => setUi({ modal: null, drawer: { kind: 'notam', id: a.notamId! } })}>{t('al.open')}</button>}
+                </div>
+              )}
+              <div className="al-f small muted">{t('al.detected', { t: f.timeDay(a.at, tz, new Date().toISOString()) })}</div>
+              <button className="btn btn-ack" onClick={() => ack(a.id)}>{t('ack')}</button>
+            </li>
+          );
+        })}
+      </ul>
+    </Drawer>
+  );
+}
+
+export function AddAirportModal({ onClose }: { onClose: () => void }) {
+  const t = useT();
+  const [q, setQ] = useState('');
+  const add = usePersist(s => s.addAirport);
+  const airports = usePersist(s => s.prefs.airports);
+  const res = useMemo(() => searchAirports(q), [q]);
+  const raw = q.trim().toUpperCase();
+  const unknown = /^[A-Z]{4}$/.test(raw) && !getAirport(raw);
+  return (
+    <Drawer title={t('add')} onClose={onClose}>
+      <input className="search" autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder={t('search.placeholder')} aria-label={t('search.placeholder')}
+        onKeyDown={e => { if (e.key === 'Enter') { const pick = res[0]?.icao ?? (unknown ? raw : null); if (pick) { add(pick); onClose(); } } }} />
+      <ul className="results">
+        {res.map(a => (
+          <li key={a.icao}><button className="res" disabled={airports.includes(a.icao)} onClick={() => { add(a.icao); onClose(); }}>
+            <b className="mono">{a.icao}</b> {a.iata && <span className="muted">{a.iata}</span>} {a.name} <span className="muted">{a.city}</span>
+          </button></li>
+        ))}
+        {unknown && <li><button className="res" onClick={() => { add(raw); onClose(); }}><b className="mono">{raw}</b> <span className="muted">{t('search.unknown', { x: raw })}</span></button></li>}
+      </ul>
+    </Drawer>
+  );
+}
+
+export function AboutModal({ onClose }: { onClose: () => void }) {
+  const t = useT();
+  const lang = usePersist(s => s.prefs.lang);
+  const fr = lang === 'fr';
+  const rows: Array<[string, string, string]> = [
+    ['METAR/SPECI, TAF', 'NAV CANADA CFPS (plan.navcanada.ca) + NOAA Aviation Weather Center API', fr ? 'Les deux sont interrogés ; l’heure d’observation/émission décide, jamais l’heure de récupération.' : 'Both are queried; observation/issue time decides, never retrieval time.'],
+    ['NOTAM', 'NAV CANADA CFPS', fr ? 'Format OACI bilingue ; NOTAMR/NOTAMC appliqués ; avis expirés exclus.' : 'Bilingual ICAO format; NOTAMR/NOTAMC applied; expired notices excluded.'],
+    ['ATIS', 'ARINC Web D-ATIS · AeroView · atis.guru · ' + (fr ? 'collé' : 'pasted'), fr ? 'ATIS d’arrivée seulement ; bulletin combiné si aucun bulletin d’arrivée distinct.' : 'Arrival ATIS only; combined bulletin only when no separate arrival bulletin exists.'],
+    [fr ? 'Prévisions urbaines' : 'City forecasts', 'ECCC MSC Datamart (citypage_weather)', fr ? 'Prévision régionale — jamais présentée comme une prévision d’aérodrome.' : 'Regional forecast — never presented as an aerodrome forecast.'],
+    ['Radar / HRDPS', 'ECCC MSC GeoMet (WMS)', fr ? 'Radar observé seulement ; champs du modèle étiquetés « prévision modèle ».' : 'Radar is observed only; model fields labelled “model forecast”.'],
+    [fr ? 'Fronts' : 'Fronts', 'NOAA/NWS WPC National Forecast Chart', fr ? 'Prévision officielle (jour 1), non interpolée.' : 'Official forecast (day 1), not interpolated.'],
+    [fr ? 'Espace aérien / cartes' : 'Airspace / charts', 'FAA AIS (Boundary_Airspace, IFR High/Low tiles)', fr ? 'Couverture É.-U. ; les produits NAV CANADA sont sous licence.' : 'US coverage; NAV CANADA products are licensed.'],
+    [fr ? 'Géométrie des pistes' : 'Runway geometry', AIRPORT_META.sources.airports, fr ? 'Caps calculés à partir des coordonnées des seuils ; vérifier contre le CFS.' : 'Headings computed from threshold coordinates; verify against the CFS.'],
+    [fr ? 'Déclinaison' : 'Variation', AIRPORT_META.sources.magVar, fr ? 'Peut différer de la déclinaison publiée (époque différente).' : 'May differ from published variation (different epoch).'],
+  ];
+  return (
+    <Drawer title={t('about.title')} onClose={onClose} wide>
+      <table className="about">
+        <tbody>{rows.map(r => <tr key={r[0]}><th>{r[0]}</th><td>{r[1]}</td><td className="muted">{r[2]}</td></tr>)}</tbody>
+      </table>
+      <p className="small">{t('wx.catNote')}</p>
+      <p className="small">{t('cat23.hint')}</p>
+      <p className="small">{t('xw.criteriaText')}</p>
+    </Drawer>
+  );
+}
+
+export function AuthGate() {
+  const t = useT();
+  const [pass, setPass] = useState('');
+  const [err, setErr] = useState(false);
+  const setUi = useLive(s => s.setUi);
+  const submit = async () => {
+    const r = await fetch('/api/auth', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ passcode: pass }), credentials: 'same-origin' });
+    if (r.ok) { setUi({ authRequired: false }); refreshAll(true); } else setErr(true);
+  };
+  return (
+    <div className="overlay">
+      <form className="drawer auth" onSubmit={e => { e.preventDefault(); submit(); }}>
+        <header className="drawer-h"><h2>{t('auth.title')}</h2></header>
+        <div className="drawer-b">
+          <input type="password" autoFocus value={pass} onChange={e => { setPass(e.target.value); setErr(false); }} aria-label={t('auth.title')} autoComplete="current-password" />
+          {err && <p className="note warn">{t('auth.bad')}</p>}
+          <button className="btn" type="submit">{t('auth.submit')}</button>
+        </div>
+      </form>
+    </div>
+  );
+}

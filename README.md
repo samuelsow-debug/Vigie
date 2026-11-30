@@ -1,0 +1,121 @@
+# Vigie — operational awareness for Canadian airports
+
+Vigie is a calm, fast workspace for a National Operations Centre. It answers four questions for a list of airports you choose:
+
+- **What is happening now?** Runways in use (arrival ATIS), weather category, surface condition, active runway closures.
+- **What will change next?** NOTAM timeline (today + tomorrow by default), TAF timeline, an outlook for the four hubs.
+- **Which airports need attention?** A small set of factual flags: IFR/LIFR, CAT II/III reported, runway closed, configuration change, NOTAM change, stale data, convection, freezing precipitation.
+- **What source supports it?** Every value has its original message, source, broadcast/observation time and retrieval time one click away (**Details**).
+
+Name: *vigie* is the lookout, the tower cab in Canadian French aviation usage. The same word works in both languages.
+
+---
+
+## Interface (1.0 — night-ops console)
+
+Dark by default (a matching day theme is one tap away). Colour is reserved for meaning: flight category, freshness (green current / orange stale), closures, CAT II/III, and changes to acknowledge.
+
+- **Side menu**: the four sections, then your **monitoring scope** — every airport with its category dot and an attention dot. Untick an airport to pause it (not fetched, not shown); drag the ⠿ handle with a mouse, touch-and-hold on iPad, or use the keyboard to reorder. On iPad portrait and phones the menu becomes a drawer (☰).
+- **Runways & NOTAMs**: one card per airport with the **arrival and departure runways in large type**, the ATIS letter, time and age, CAT II/III (only when the bulletin says so), RSC and runway closures. The **crosswind bar** under each card gives the worst crosswind on the runways in use, the side, any tailwind and the METAR time; one tap opens the runway/wind graphic and the comparison table inline. **ATIS & details** shows the original bulletin, why it was selected, the bulletin's own station, runway qualifiers and diagnostics. The **NOTAM timeline** sits below, with its own full-screen control.
+- **Airport weather**: a decoded list (wind, visibility, ceiling, weather in plain words; the element that sets the category is coloured). Select an airport for two tabs:
+  - **Latest METAR** — wind with a runway compass, weather, visibility and ceiling tiles, cloud bases drawn top-down (the ceiling layer is marked, FEW/SCT say "not a ceiling"), temperature, altimeter, RVR, then the original METAR with the category-driving groups highlighted.
+  - **TAF forecast** — a **time slider** (−1 h / Now / +1 h) bounded to the TAF validity, the TAF timeline with prevailing, TEMPO and PROB on separate rows, the **forecast elements in force at that time** as cards (TEMPO/PROB dashed and labelled "not prevailing"), the decoded conditions of the selected element, and the original TAF with the groups in force outlined. The crosswind bar follows the selected time.
+- **Hub outlook**: today plus three days for CYUL, CYYZ, CYYC and CYVR, with a selectable period and a short meteorologist-style discussion that labels observation, TAF, city forecast and uncertainty.
+- **Map**: observed radar and model forecast on one time slider, FAA boundaries and charts (US) and your own KML/KMZ.
+
+Change notifications (runway configuration, NOTAM changes) show on the card and on the bell, and stay until you **Acknowledge** them. Order, paused airports, filters, theme, language, tabs and acknowledgements are remembered in the browser.
+
+---
+
+## Stack and key decisions
+
+| Choice | Why |
+|---|---|
+| **React 19 + TypeScript + Vite** (client) | Maintainable, fast builds; no framework lock-in. |
+| **Web-standard server handlers** (`server/handlers.ts`: `Request → Response`) | The same code runs as Vercel Functions (`api/*.js`), on Node (`npm start`), or on any Fetch-API host. |
+| **Shared parsers** (`shared/`) | METAR, TAF, NOTAM, ATIS, wind and time-zone logic used by server, client and tests, so there is one interpretation of each message. |
+| **No database** | Preferences, acknowledgements, pasted bulletins and KML stay in the browser (localStorage/IndexedDB). The server holds only a short-lived cache. |
+| **Leaflet** (lazy-loaded) | Light, robust on iPad; WMS/ArcGIS tiles without vendor keys. |
+| **Pre-bundled API functions** (`npm run build:api`) | Each `api/*.js` is self-contained, so the functions do not depend on runtime module resolution. Run it before committing server changes. |
+| **IBM Plex Sans / Mono**, self-hosted | Legible figures and runway designators; no external font requests. |
+
+Data rules that are implemented in code (and covered by the tests):
+- The newest **observation/broadcast time** decides, never the retrieval time. A failed refresh serves the last good copy **with its original retrieval time**, so it cannot look newer than it is.
+- **ATIS**: arrival bulletins only. A bulletin whose own header names another station is discarded (this is what caused CYVR to show Calgary's 35L/35R; see the audit in `docs/VALIDATION.md`), ARINC requests are made one at a time per session, and a runway that does not exist at the airport is flagged **CHECK DATA** in red. A combined bulletin is used only when no current separate arrival bulletin exists. `LDG AND DEP RWY 23 AND 24R` applies both runways to both operations. Departure runways are shown only when the bulletin in use states them. CAT II/III appears **only** when explicitly reported, never inferred from low weather.
+- **NOTAM**: NOTAMR and NOTAMC are applied and notices whose validity has ended are excluded. Item D schedules are expanded (daily windows, weekday ranges, date lists, windows crossing midnight). If a schedule can't be decoded, the whole period is shown **hatched and labelled**; it is never hidden. Estimated ends show as `EST` with a dotted edge. A scheduled closure end is labelled *"reopening not confirmed"*.
+- **Flight categories** follow FAA AIM 7-1-7 (a US convention; Canada has no official equivalent, and this is stated in the UI). The ceiling is the lowest BKN/OVC/VV layer; SCT is never a ceiling.
+- **Crosswind** uses runway headings computed from threshold coordinates (true) and METAR wind (true). Magnetic display subtracts the WMM2025 variation from both, so the components never change. Variable winds, sectors, missing geometry and stale observations are shown as uncertain. **No operational limits are applied** until their source and applicability are established (e.g. once you provide the ATFM Policy Manual).
+- **Time zones**: each airport uses its own IANA zone. The 2026 permanent daylight time in **B.C., Alberta and Manitoba** is handled, with a built-in correction for devices whose time-zone data predates it.
+- **Outlook**: the TAF is never extended beyond its validity, and precise aviation conditions are never derived from the city forecast.
+
+---
+
+## Setup and hosting (no installation on your work PC)
+
+### Option A — GitHub + Vercel (recommended for ongoing updates)
+Keep the code in a private GitHub repository connected to the Vercel project **vigie**. Every push redeploys; environment variables and the address stay the same.
+
+### Option B — Vercel Drop (browser only)
+1. Download `vigie-source.zip` and unzip it.
+2. Go to **https://vercel.com/drop**, sign in, and drop the **`vigie` folder**.
+3. Vercel builds it (`npx vite build`) and deploys the functions in `api/`.
+4. A drop creates a **new** project: add the environment variables below to it (or link your Shared variables), then **Redeploy**.
+
+### Option C — any Node 20+ host
+`npm ci && npm run build && npm start` serves the app and API on port 8787 (`PORT` to change it).
+
+### Environment variables (server only — never sent to the browser)
+
+| Variable | Purpose |
+|---|---|
+| `ARINC_DATIS_URL` | The full ARINC Web D-ATIS URL with `{icao}` in place of the station (e.g. `…/get_datis?station={icao}&sessionId=…&products=DATIS&arrdep=ARR`). Takes precedence over `ARINC_SESSION_ID`. |
+| `ARINC_SESSION_ID` | Alternatively, just your ARINC Web D-ATIS `sessionId`. Enables the ARINC source (`…/get_datis?station={icao}&sessionId=…&products=DATIS&arrdep=ARR`). When the session expires, the app says so; update the value and redeploy. |
+| `VIGIE_PASSCODE` | **Strongly recommended when ARINC is enabled.** It locks the API behind a passcode (HttpOnly session cookie, 30 days) and disables shared CDN caching, so a shared link does not expose licensed ATIS data. |
+| `VIGIE_SESSION_SALT` | Optional. Change it to sign everyone out. |
+| `AEROVIEW_ATIS_URL`, `AEROVIEW_HEADERS` | Optional AeroView adapter: a URL template containing `{icao}`, plus JSON headers (e.g. an authorised token). Only use this with an interface NAV CANADA has authorised you to access. |
+| `ATIS_CUSTOM_URL`, `ATIS_CUSTOM_HEADERS` | Any other authorised ATIS feed (text or JSON); bulletins are extracted and parsed the same way. |
+| `ATISGURU_DISABLED=1` | Turns off the atis.guru request entirely. |
+
+### Costs
+- The data sources used without credentials (CFPS, NOAA AWC, ECCC, FAA, NOAA WPC) are free.
+- **Vercel Hobby** is free but limited to personal, non-commercial use. A work tool is arguably commercial use, so check with your organisation. **Vercel Pro** is about US$20 per user per month. The same code also runs on any Node host.
+- **ARINC Web D-ATIS** is your existing subscription. Automated polling from a cloud server may fall under ARINC's terms of use: please confirm. You can set the refresh interval to 5 or 10 minutes in Settings.
+- Nothing else is paid. There is no Browserbase, no browser extension and no VM.
+
+---
+
+## Integration status (honest)
+
+| Source | Status | Notes |
+|---|---|---|
+| NAV CANADA **CFPS** METAR/SPECI, TAF, NOTAM | **Implemented.** Response formats verified live on 2026-11-30 | Undocumented public JSON behind the CFPS "Weather and NOTAM" page (no login). One site and one product per request; cached 1–2 min. May change without notice. |
+| NOAA **Aviation Weather Center** API (METAR, TAF) | **Implemented.** Formats verified live | Documented public API. Queried alongside CFPS; the newest observation wins. |
+| **ARINC Web D-ATIS** | **Implemented and running on your deployment.** 11 real bulletins audited (CYUL, CYYZ, CYYC, CYVR, CYYT, CYQM, CYHZ, CYOW, CYWG, CYEG, CYLW), all parsed correctly after the fixes | Needs `ARINC_DATIS_URL` (URL with `{icao}`) or `ARINC_SESSION_ID`. Sessions expire; the app says so. |
+| **ECCC City Page** forecasts (hubs) | **Implemented.** Directory and XML format verified live | Open licence (attribution). Used only as a regional/city forecast. |
+| **ECCC GeoMet** radar (North American composite) and HRDPS model layers | **Implemented.** Capabilities verified live | Radar = observed only (last ~3 h). Model layers are labelled "model forecast". When checked, HRDPS precipitation *rate* had no future time steps, so the app falls back to HRDPS accumulation and says which layer is in use. |
+| **NOAA WPC** fronts (National Forecast Chart, day 1) | **Implemented** (ArcGIS export tiles) | Official forecast, not interpolated. Export tile requests not yet seen live. |
+| **FAA** ARTCC/FIR boundaries, IFR High/Low charts | **Implemented** | US coverage only (public domain). Feature service fields verified; tile URLs follow the standard ArcGIS pattern. |
+| **NAV CANADA AeroView** ATIS | **Adapter only — not integrated** | It is a sign-in web application. I did not reverse-engineer an access-controlled portal. Configure `AEROVIEW_ATIS_URL` once NAV CANADA confirms an authorised interface, or use **Paste ATIS** in the meantime. |
+| **atis.guru** | **Adapter present; currently yields nothing** | Bulletins load in the browser (Blazor), not in the page the server receives. It is also an unofficial source: bulletins exist only when someone has requested one via ACARS and can be hours old. |
+| **HubWX** forecaster notes | **Not integrated** | No legitimate machine interface identified. |
+| NAV CANADA LO/HI enroute charts, Canadian FIR/sector polygons | **Not embedded (licensing)** | Load your own authorised KML/KMZ. Nothing is drawn until you tick folders or features. |
+
+## Remaining limitations
+- Live operation is confirmed on your deployment for ARINC D-ATIS (you reported data flowing, which led to the CYVR audit). The other sources' formats were verified live from research tools; run the "First live run checklist" in `docs/VALIDATION.md` after each deployment.
+- OpenStreetMap tiles are used as the base map (fine for light use; heavy use needs a tile provider).
+- Runway geometry comes from OurAirports (public domain, community-maintained). Headings are computed from thresholds; verify unusual results against the CFS/CAP.
+- Magnetic variation comes from WMM2025 (current epoch) and can differ by about 1° from the published aerodrome variation.
+- The outlook discussion is rule-based (deterministic, bilingual). It describes the forecasts; it is not a forecaster's product.
+- Pasted bulletins, acknowledgements and KML files live in each browser and are not shared between your PC and iPad.
+
+## Development
+```
+npm ci
+npm run dev:api    # API on :8787 (Node)
+npm run dev        # client on :5173 (proxies /api)
+npm test           # 77 unit/integration tests
+npm run build      # bundles api/*.js and the client
+python3 e2e/screens.py && python3 e2e/interact.py   # browser checks (demo data; needs Playwright + Chrome)
+node scripts/build-airports.mjs airports.csv runways.csv   # refresh airport/runway data from OurAirports
+```
+Project layout: `shared/` (parsers and domain logic), `server/` (sources, cache, handlers), `api/` (generated Vercel functions), `src/` (UI), `tests/`, `e2e/`, `docs/`.

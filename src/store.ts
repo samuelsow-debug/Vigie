@@ -1,0 +1,216 @@
+// Application state: persisted preferences + acknowledgements, and non-persisted live data / UI state.
+import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
+import type { NotamCategory } from '../shared/types';
+import type { TimeMode } from '../shared/tz';
+
+export const DEFAULT_AIRPORTS = ['CYUL', 'CYYZ', 'CYYC', 'CYVR', 'CYYT', 'CYQM', 'CYHZ', 'CYOW', 'CYWG', 'CYEG', 'CYLW'];
+export const HUBS = ['CYUL', 'CYYZ', 'CYYC', 'CYVR'];
+export type View = 'ops' | 'wx' | 'outlook' | 'map';
+export type Lang = 'en' | 'fr';
+export type NotamWindow = 'tt' | '6h' | '24h' | '48h' | '72h' | '7d';
+export type AtisSourceKey = 'arinc' | 'aeroview' | 'custom' | 'atisguru' | 'manual';
+
+export const NOTAM_CATS: NotamCategory[] = ['RWY_CLOSURE', 'RWY', 'TWY', 'APRON', 'NAV', 'LIGHTING', 'AD', 'PROC', 'AIRSPACE', 'OBST', 'RSC', 'OTHER'];
+const defaultFilters = Object.fromEntries(NOTAM_CATS.map(c => [c, !['OBST', 'RSC', 'OTHER'].includes(c)])) as Record<NotamCategory, boolean>;
+
+export interface Prefs {
+  airports: string[];
+  selected: string;
+  view: View;
+  timeMode: TimeMode;
+  lang: Lang;
+  theme: 'light' | 'dark' | 'auto';
+  refreshSec: number; // 0 = manual only
+  staleMetarMin: number;
+  staleAtisMin: number;
+  atisSources: Record<AtisSourceKey, boolean>;
+  atisOrder: AtisSourceKey[];
+  magnetic: boolean;
+  notamWindow: NotamWindow;
+  notamFilters: Record<NotamCategory, boolean>;
+  notamRelations: { AD: boolean; FIR: boolean; AREA: boolean };
+  notamScope: 'all' | 'selected';
+  showTransitions: boolean;
+  homeTz: string;
+  demo: boolean;
+  outlookDay: number;
+  outlookPeriod: 'day' | 'night' | 'morning' | 'afternoon' | 'evening' | 'full';
+  /** airports kept in the list but not monitored (not fetched, not displayed) */
+  paused: string[];
+  /** desktop: side menu shown */
+  sidebar: boolean;
+  /** weather detail tab */
+  wxTab: 'metar' | 'taf';
+}
+
+export const defaultPrefs: Prefs = {
+  airports: DEFAULT_AIRPORTS,
+  selected: 'CYUL',
+  view: 'ops',
+  timeMode: 'utc',
+  lang: 'en',
+  theme: 'dark',
+  refreshSec: 120,
+  staleMetarMin: 70,
+  staleAtisMin: 75,
+  atisSources: { arinc: true, aeroview: true, custom: true, atisguru: true, manual: true },
+  atisOrder: ['aeroview', 'arinc', 'custom', 'manual', 'atisguru'],
+  magnetic: true,
+  notamWindow: 'tt',
+  notamFilters: defaultFilters,
+  notamRelations: { AD: true, FIR: true, AREA: true },
+  notamScope: 'all',
+  showTransitions: false,
+  homeTz: 'America/Toronto',
+  demo: false,
+  outlookDay: 0,
+  outlookPeriod: 'full',
+  paused: [],
+  sidebar: true,
+  wxTab: 'metar',
+};
+
+/** Airports in the monitoring scope (listed and not paused), in the user's order. */
+export const activeAirports = (p: Pick<Prefs, 'airports' | 'paused'>) => p.airports.filter(a => !p.paused.includes(a));
+
+export interface Alert {
+  id: string;
+  kind: 'config' | 'notam-new' | 'notam-changed' | 'notam-replaced' | 'notam-removed';
+  icao: string;
+  at: string; // detection time
+  title: string; // already formatted parts (language-neutral data in fields below)
+  from?: string;
+  to?: string;
+  notamId?: string;
+  letter?: string | null;
+  broadcastTime?: string | null;
+}
+
+export interface ManualAtis { icao: string; text: string; pastedAt: string; }
+
+interface PersistedState {
+  prefs: Prefs;
+  alerts: Alert[];
+  lastConfig: Record<string, { sig: string; letter: string | null; time: string | null; arr: string[]; dep: string[] }>;
+  notamBaseline: Record<string, Record<string, string>>; // icao -> id -> signature
+  manualAtis: ManualAtis[];
+  layerPrefs: { base: 'auto' | 'light' | 'dark'; on: Record<string, boolean>; opacity: Record<string, number>; saved: Array<{ name: string; on: Record<string, boolean>; kml: Record<string, string[]> }>; kmlOn: Record<string, string[]> };
+}
+
+interface Actions {
+  setPref: <K extends keyof Prefs>(k: K, v: Prefs[K]) => void;
+  patchPrefs: (p: Partial<Prefs>) => void;
+  addAirport: (icao: string) => void;
+  removeAirport: (icao: string) => void;
+  togglePaused: (icao: string) => void;
+  moveAirport: (from: number, to: number) => void;
+  pushAlerts: (a: Alert[]) => void;
+  ackAlert: (id: string) => void;
+  ackAll: (icao?: string) => void;
+  setLastConfig: (icao: string, v: PersistedState['lastConfig'][string]) => void;
+  setBaseline: (icao: string, v: Record<string, string>) => void;
+  addManualAtis: (m: ManualAtis) => void;
+  removeManualAtis: (icao: string) => void;
+  setLayer: (key: string, on: boolean) => void;
+  setLayerPrefs: (p: Partial<PersistedState['layerPrefs']>) => void;
+  resetAll: () => void;
+}
+
+export const usePersist = create<PersistedState & Actions>()(
+  persist(
+    set => ({
+      prefs: defaultPrefs,
+      alerts: [],
+      lastConfig: {},
+      notamBaseline: {},
+      manualAtis: [],
+      layerPrefs: { base: 'auto', on: { radar: true, airports: true }, opacity: {}, saved: [], kmlOn: {} },
+      setPref: (k, v) => set(s => ({ prefs: { ...s.prefs, [k]: v } })),
+      patchPrefs: p => set(s => ({ prefs: { ...s.prefs, ...p } })),
+      addAirport: icao => set(s => (s.prefs.airports.includes(icao) ? s : { prefs: { ...s.prefs, airports: [...s.prefs.airports, icao] } })),
+      removeAirport: icao => set(s => {
+        const airports = s.prefs.airports.filter(a => a !== icao);
+        return { prefs: { ...s.prefs, airports, paused: s.prefs.paused.filter(a => a !== icao), selected: s.prefs.selected === icao ? airports[0] ?? '' : s.prefs.selected } };
+      }),
+      togglePaused: icao => set(s => ({ prefs: { ...s.prefs, paused: s.prefs.paused.includes(icao) ? s.prefs.paused.filter(a => a !== icao) : [...s.prefs.paused, icao] } })),
+      moveAirport: (from, to) => set(s => {
+        const a = s.prefs.airports.slice();
+        const [x] = a.splice(from, 1);
+        a.splice(to, 0, x);
+        return { prefs: { ...s.prefs, airports: a } };
+      }),
+      pushAlerts: a => set(s => ({ alerts: [...s.alerts.filter(x => !a.some(y => y.id === x.id)), ...a].slice(-200) })),
+      ackAlert: id => set(s => ({ alerts: s.alerts.filter(a => a.id !== id) })),
+      ackAll: icao => set(s => ({ alerts: icao ? s.alerts.filter(a => a.icao !== icao) : [] })),
+      setLastConfig: (icao, v) => set(s => ({ lastConfig: { ...s.lastConfig, [icao]: v } })),
+      setBaseline: (icao, v) => set(s => ({ notamBaseline: { ...s.notamBaseline, [icao]: v } })),
+      addManualAtis: m => set(s => ({ manualAtis: [...s.manualAtis.filter(x => x.icao !== m.icao), m] })),
+      removeManualAtis: icao => set(s => ({ manualAtis: s.manualAtis.filter(x => x.icao !== icao) })),
+      setLayer: (key, on) => set(s => ({ layerPrefs: { ...s.layerPrefs, on: { ...s.layerPrefs.on, [key]: on } } })),
+      setLayerPrefs: p => set(s => ({ layerPrefs: { ...s.layerPrefs, ...p } })),
+      resetAll: () => set({ prefs: defaultPrefs, alerts: [], lastConfig: {}, notamBaseline: {}, manualAtis: [] }),
+    }),
+    {
+      name: 'vigie.v1',
+      version: 2,
+      // v2 (night-ops redesign): dark is the default theme; earlier "follow system" choices move to dark once.
+      migrate: (persisted, from) => {
+        const p = (persisted ?? {}) as Partial<PersistedState>;
+        if (from < 2 && p.prefs && p.prefs.theme === 'auto') p.prefs = { ...p.prefs, theme: 'dark' };
+        return p as PersistedState & Actions;
+      },
+      storage: createJSONStorage(() => {
+        try { localStorage.setItem('vigie.probe', '1'); localStorage.removeItem('vigie.probe'); return localStorage; }
+        catch { const m = new Map<string, string>(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: k => void m.delete(k) }; }
+      }),
+      merge: (persisted, current) => {
+        const p = (persisted ?? {}) as Partial<PersistedState>;
+        return { ...current, ...p, prefs: { ...defaultPrefs, ...(p.prefs ?? {}), notamFilters: { ...defaultFilters, ...(p.prefs?.notamFilters ?? {}) }, atisSources: { ...defaultPrefs.atisSources, ...(p.prefs?.atisSources ?? {}) } }, layerPrefs: { ...current.layerPrefs, ...(p.layerPrefs ?? {}) } };
+      },
+    },
+  ),
+);
+
+export const usePrefs = () => usePersist(s => s.prefs);
+
+// ---------------------------------------------------------------- live data (not persisted)
+
+export interface Feed<T> {
+  data: T | null;
+  error: string | null;
+  lastOk: number | null; // when we last received a successful response
+  lastAttempt: number | null;
+  loading: boolean;
+}
+const emptyFeed = <T,>(): Feed<T> => ({ data: null, error: null, lastOk: null, lastAttempt: null, loading: false });
+
+export type FeedKey = 'wx' | 'notam' | 'atis' | 'outlook' | 'health';
+
+interface LiveState {
+  feeds: Record<FeedKey, Feed<any>>;
+  setFeed: (k: FeedKey, f: Partial<Feed<any>>) => void;
+  ui: {
+    expanded: Record<string, boolean>;
+    drawer: { kind: 'notam'; id: string } | { kind: 'atis'; icao: string } | null;
+    modal: 'settings' | 'alerts' | 'add' | 'about' | null;
+    tafGroup: Record<string, number | null>;
+    rwySel: Record<string, string | null>;
+    xwOpen: string | null;
+    mobileDetail: boolean;
+    authRequired: boolean;
+    menuOpen: boolean;
+    /** TAF time cursor per airport (epoch ms); absent = now */
+    tafAt: Record<string, number | null>;
+  };
+  setUi: (p: Partial<LiveState['ui']>) => void;
+  toggleExpanded: (k: string) => void;
+}
+
+export const useLive = create<LiveState>()(set => ({
+  feeds: { wx: emptyFeed(), notam: emptyFeed(), atis: emptyFeed(), outlook: emptyFeed(), health: emptyFeed() },
+  setFeed: (k, f) => set(s => ({ feeds: { ...s.feeds, [k]: { ...s.feeds[k], ...f } } })),
+  ui: { expanded: {}, drawer: null, modal: null, tafGroup: {}, rwySel: {}, xwOpen: null, mobileDetail: false, authRequired: false, menuOpen: false, tafAt: {} },
+  setUi: p => set(s => ({ ui: { ...s.ui, ...p } })),
+  toggleExpanded: k => set(s => ({ ui: { ...s.ui, expanded: { ...s.ui.expanded, [k]: !s.ui.expanded[k] } } })),
+}));

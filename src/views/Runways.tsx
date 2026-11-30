@@ -1,0 +1,212 @@
+// Runways in use: one card per monitored airport, driven by the selected arrival ATIS.
+// Large runway numbers first; crosswind and the evidence (bulletin, selection, diagnostics) one tap away.
+import { useState } from 'react';
+import type { AirportView } from '../derive';
+import { reasonKey, useT } from '../i18n';
+import { detectConfigChanges } from '../api';
+import { useLive, usePersist } from '../store';
+import { CatBadge, Fresh, Kv, Panel, SourceTag, useFmt } from '../ui';
+import { CrosswindDetail, XwSummary } from '../components/Wind';
+
+function RwyList({ list, qual, unknown }: { list: string[]; qual?: Record<string, string[]>; unknown: string[] }) {
+  const t = useT();
+  return (
+    <span className="rwc-rwys">
+      {list.map((r, i) => {
+        const q = qual?.[r] ?? [];
+        const mark = q.includes('PRI') ? 'P' : q.includes('SRY') ? 'S' : '';
+        const bad = unknown.includes(r);
+        return (
+          <span key={r}>
+            {i > 0 && <span className="sep" aria-hidden>· </span>}
+            <span className={bad ? 'bad' : ''} title={bad ? t('rw.unknownRwy') : q.length ? q.join(' ') : undefined}>{r}</span>
+            {mark && <span className="q" title={q.join(' ')}>{mark}</span>}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+function SideInfo({ v }: { v: AirportView }) {
+  const t = useT();
+  const f = useFmt();
+  const nowIso = new Date().toISOString();
+  const rsc = v.inUse.length ? v.rsc.filter(r => v.inUse.includes(r.rwy)) : v.rsc;
+  const tags = v.attention.filter(a => !['IFR', 'LIFR', 'CAT23', 'CLSD'].includes(a.code));
+  const open = (id: string) => useLive.getState().setUi({ drawer: { kind: 'notam', id } });
+  return (
+    <div className="rwc-side">
+      {v.atis?.cat23.reported && <span><span className="cat23" title={`${v.atis.cat23.text ?? ''}\n${t('cat23.hint')}`}>CAT II/III</span></span>}
+      {!v.atis?.cat23.reported && v.atis?.cat23.negative && <span className="small muted" title={v.atis.cat23.text ?? ''}>CAT II/III {t('cat23.negative')}</span>}
+      {rsc.length > 0 && (
+        <span className="rsc-line" title={rsc.map(r => `${r.rwy} ${r.codes} ${r.desc}${r.validText ? ' · ' + r.validText : ''} (${r.sourceId})`).join('\n')}>
+          RSC {rsc.slice(0, 2).map(r => <span key={r.rwy}><b>{r.rwy}</b> {r.codes} </span>)}{rsc.length > 2 ? `+${rsc.length - 2}` : ''}
+        </span>
+      )}
+      {!rsc.length && v.atis && v.atis.rsc.length > 0 && <span className="rsc-line" title={v.atis.rsc.join('\n')}>RSC · ATIS</span>}
+      {v.closuresNow.length > 0 && (() => {
+        const n = v.closuresNow[0];
+        const iv = n.intervals.find(i => Date.parse(i.start) <= Date.now() && (!i.end || Date.parse(i.end) > Date.now()));
+        return (
+          <button className="linkish rwc-closure crit" onClick={() => open(n.id)}>
+            <b>{t('rw.rwyX', { x: n.subjects.find(s => s.startsWith('RWY'))?.slice(4) ?? '' })} {t('rw.closedNow')}</b>
+            {iv?.end && <span className="muted"> · {t('rw.schedEnd', { t: f.timeDay(iv.end, v.tz, nowIso) })}{n.endEst ? ' EST' : ''}</span>}
+            {v.closuresNow.length > 1 && <span className="muted"> +{v.closuresNow.length - 1}</span>}
+          </button>
+        );
+      })()}
+      {!v.closuresNow.length && v.nextClosure && (
+        <button className="linkish rwc-closure" onClick={() => open(v.nextClosure!.n.id)}>
+          {t('rw.rwyX', { x: v.nextClosure.n.subjects.find(s => s.startsWith('RWY'))?.slice(4) ?? '' })} {t('rw.nextClosure', { t: f.timeDay(v.nextClosure.start, v.tz, nowIso) })}
+          {v.nextClosure.end && <span className="muted">→{f.timeDay(v.nextClosure.end, v.tz, v.nextClosure.start)}</span>}
+        </button>
+      )}
+      {tags.length > 0 && <span className="tags">{tags.map(a => <span key={a.code} className={`tag tag-${a.level}`} title={a.detail}>{t(`att.${a.code}`)}</span>)}</span>}
+      {!rsc.length && !v.atis?.rsc.length && !v.closuresNow.length && !v.nextClosure && !tags.length && !v.atis?.cat23.reported && !v.atis?.cat23.negative && <span className="muted small">{t('rw.nothingToFlag')}</span>}
+    </div>
+  );
+}
+
+function Evidence({ v }: { v: AirportView }) {
+  const t = useT();
+  const f = useFmt();
+  const manual = usePersist(s => s.manualAtis.find(m => m.icao === v.icao));
+  const addManual = usePersist(s => s.addManualAtis);
+  const removeManual = usePersist(s => s.removeManualAtis);
+  const [text, setText] = useState(manual?.text ?? '');
+  const nowIso = new Date().toISOString();
+  return (
+    <div className="rowdetail">
+      <div>
+        <h4 style={{ marginTop: 0 }}>{t('rw.rawAtis')} {v.atis && <SourceTag s={v.atis.source} />}</h4>
+        {v.atis ? <pre className="raw">{v.atis.raw}</pre> : <p className="muted">{t('rw.noAtis')}</p>}
+        {v.atis && (
+          <div className="kvs">
+            <Kv k={t('rw.selection')}>{t(reasonKey(v.atisReason))}</Kv>
+            <Kv k={t('rw.headerStation')}>{v.atis.headerStation ?? '—'}{v.atis.headerStation === v.icao ? ' ✓' : ''}</Kv>
+            {Object.keys(v.atis.qualifiers).length > 0 && <Kv k={t('rw.qualifiers')}>{Object.entries(v.atis.qualifiers).map(([r, q]) => `${r} ${q.join('/')}`).join(' · ')}</Kv>}
+            <Kv k={t('rw.broadcast')}>{v.atis.broadcastTime ? `${f.timeDay(v.atis.broadcastTime, v.tz, nowIso)} ${f.zone(v.atis.broadcastTime, v.tz)}` : '—'}</Kv>
+            <Kv k={t('retrieved')}>{f.timeDay(v.atis.retrievedAt, v.tz, nowIso)}</Kv>
+            {v.atis.arrInferred && <Kv k={t('rw.col.arr')}>{t('rw.inferred')}</Kv>}
+            {v.atis.approaches.length > 0 && <Kv k={t('rw.approaches')}>{v.atis.approaches.join(' · ')}</Kv>}
+            {v.atis.notes.length > 0 && <Kv k={t('rw.notes')}>{v.atis.notes.join(' · ')}</Kv>}
+            {v.atis.cat23.text && <Kv k="CAT II/III">{v.atis.cat23.text}</Kv>}
+            {v.atis.warnings.length > 0 && <Kv k={t('diagnostics')}>{v.atis.warnings.join('; ')}</Kv>}
+            {v.unknownRunways.length > 0 && <Kv k={t('diagnostics')}><span style={{ color: 'var(--crit)' }}>{t('rw.unknownList', { x: v.unknownRunways.join(' ') })}</span></Kv>}
+          </div>
+        )}
+        {(v.atisConsidered.length > 0 || Object.keys(v.atisNotes).length > 0 || Object.keys(v.atisErrors).length > 0) && (
+          <>
+            <h4>{t('rw.considered')}</h4>
+            <ul className="considered">
+              {v.atisConsidered.map((c, i) => (
+                <li key={i} className={c.usable ? '' : 'muted'}><SourceTag s={c.source} /> {c.kind} {c.letter ?? '?'} · {c.broadcastTime ? f.timeDay(c.broadcastTime, v.tz, nowIso) : '—'}{c.why ? ` · ${t('rw.notUsable')}: ${c.why}` : ''}</li>
+              ))}
+              {Object.entries(v.atisNotes).map(([s, n]) => <li key={'n' + s} className="muted"><SourceTag s={s} /> {n}</li>)}
+              {Object.entries(v.atisErrors).map(([s, n]) => <li key={'e' + s} className="err"><SourceTag s={s} /> {n}</li>)}
+            </ul>
+          </>
+        )}
+      </div>
+      <div>
+        <h4 style={{ marginTop: 0 }}>{t('rw.col.rsc')}</h4>
+        {v.rsc.length ? (
+          <ul className="considered">{v.rsc.map(r => <li key={r.rwy}><b className="mono">{r.rwy}</b> {r.codes} — {r.desc}{r.validText ? ` · ${r.validText}` : ''} <span className="muted">({r.sourceId})</span></li>)}</ul>
+        ) : <p className="muted small">{t('rw.noRsc')}</p>}
+        {v.atis && v.atis.rsc.length > 0 && <p className="small">ATIS: {v.atis.rsc.join(' · ')}</p>}
+        <h4>{t('rw.paste')}</h4>
+        <p className="small muted">{t('rw.pasteHelp')}</p>
+        <textarea className="paste" rows={4} value={text} onChange={e => setText(e.target.value)} placeholder={`${v.icao} ARR ATIS K 1200Z … LDG RWY …`} spellCheck={false} />
+        <div className="row-btns">
+          <button className="btn btn-sm" disabled={!text.trim()} onClick={() => { addManual({ icao: v.icao, text: text.trim(), pastedAt: new Date().toISOString() }); setTimeout(detectConfigChanges, 0); }}>{t('rw.pasteSave')}</button>
+          {manual && <button className="btn btn-sm btn-quiet" onClick={() => { removeManual(v.icao); setText(''); }}>{t('rw.pasteClear')}</button>}
+          {manual && <span className="small muted">{t('rw.pasted', { t: f.timeDay(manual.pastedAt, v.tz, nowIso) })}</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function RunwayCard({ v, selected }: { v: AirportView; selected: boolean }) {
+  const t = useT();
+  const f = useFmt();
+  const expanded = useLive(s => s.ui.expanded);
+  const toggle = useLive(s => s.toggleExpanded);
+  const setPref = usePersist(s => s.setPref);
+  const ackAll = usePersist(s => s.ackAll);
+  const xwOpen = Boolean(expanded[`xw:${v.icao}`]);
+  const detOpen = Boolean(expanded[`rw:${v.icao}`]);
+  const cfg = v.alerts.find(a => a.kind === 'config');
+  const dot = !v.atis ? 'none' : v.atisStale ? 'stale' : '';
+  const obs = v.metar ? `METAR ${f.time(v.metar.time, v.tz)}` : undefined;
+  return (
+    <article id={`rw-${v.icao}`} className={`rwcard${selected ? ' sel' : ''}${cfg ? ' changed' : ''}`} aria-label={`${v.icao} ${v.ap?.name ?? ''}`}>
+      <div className="rwc-top">
+        <div className="rwc-id" onClick={() => setPref('selected', v.icao)}>
+          <span className="rwc-code"><i className={`dot ${dot}`} aria-hidden /><b>{v.icao}</b><CatBadge cat={v.metar?.cat.cat} partial={v.metar?.cat.partial} small /></span>
+          <span className="rwc-city">{v.ap?.city ?? v.ap?.name ?? ''}</span>
+          {v.atis ? (
+            <span className={`rwc-atis${v.atisStale ? ' stale' : ''}`}>
+              <Fresh stale={v.atisStale} label={<>ATIS {v.atis.letter ?? '?'} · {f.time(v.atis.broadcastTime, v.tz)} <span className="age">{f.age(v.atisAge)}</span></>} />
+              <SourceTag s={v.atis.source} />
+            </span>
+          ) : <span className="rwc-atis stale">{t('rw.noAtis')}</span>}
+        </div>
+        <div className="rwc-field">
+          <span className="eyebrow">{t('rw.col.arr')}{v.atis?.arrInferred ? ' *' : ''}</span>
+          {v.arr.length ? <RwyList list={v.arr} qual={v.atis?.qualifiers} unknown={v.unknownRunways} /> : <span className="rwc-rwys none">—</span>}
+        </div>
+        <div className="rwc-field">
+          <span className="eyebrow">{t('rw.col.dep')}</span>
+          {v.dep.length ? <RwyList list={v.dep} qual={v.atis?.qualifiers} unknown={v.unknownRunways} /> : <span className="rwc-rwys none" title={t('rw.depNotStatedHint')}>{v.atis ? t('rw.depNotStated') : '—'}</span>}
+        </div>
+        <SideInfo v={v} />
+        <div className="rwc-actions">
+          {cfg && <button className="btn btn-sm btn-ack" onClick={() => ackAll(v.icao)}>{t('ack')}</button>}
+          <button className={`btn btn-sm${detOpen ? '' : ' btn-quiet'}`} aria-expanded={detOpen} onClick={() => toggle(`rw:${v.icao}`)}>{t('rw.evidence')}</button>
+        </div>
+      </div>
+      {cfg && (
+        <div className="cfg-banner" role="status">
+          <b>{t('al.config')}</b>
+          <span className="mono">{cfg.from || '—'}</span> → <b className="mono">{cfg.to}</b>
+          {cfg.letter && <span className="muted">ATIS {cfg.letter}</span>}
+        </div>
+      )}
+      <button className="rwc-xw" aria-expanded={xwOpen} onClick={() => toggle(`xw:${v.icao}`)}>
+        <XwSummary rw={v.worstXw} tail={v.windsInUse ? v.tail : []} allEnds={!v.windsInUse} obsLabel={obs} />
+      </button>
+      {xwOpen && (
+        <div className="rwc-panel">
+          <CrosswindDetail v={v} wind={v.metar?.wind ?? null} caption="METAR" note={
+            <span className="small">{t('xw.obs')}: {v.metar ? <Fresh stale={v.metarStale} label={`${f.time(v.metar.time, v.tz)} (${f.age(v.metarAge)})`} /> : '—'} · ATIS: {v.atis ? <Fresh stale={v.atisStale} label={`${v.atis.letter} ${f.time(v.atis.broadcastTime, v.tz)} (${f.age(v.atisAge)})`} /> : '—'}</span>
+          } />
+          {v.metarStale && v.metar && <p className="note warn">{t('xw.staleObs')}</p>}
+        </div>
+      )}
+      {detOpen && <div className="rwc-panel"><Evidence v={v} /></div>}
+    </article>
+  );
+}
+
+export function RunwaysPanel({ views }: { views: AirportView[] }) {
+  const t = useT();
+  const selected = usePersist(s => s.prefs.selected);
+  const feed = useLive(s => s.feeds.atis);
+  const changed = views.filter(v => v.alerts.some(a => a.kind === 'config')).length;
+  return (
+    <Panel id="runways" title={t('rw.title')} sub={t('rw.sub')} actions={
+      <>
+        {changed > 0 && <span className="tag tag-warn">{t('rw.changedN', { n: changed })}</span>}
+        {feed.error && <span className="tag tag-warn" title={feed.error}>ATIS: {feed.error}</span>}
+      </>
+    }>
+      {views.length ? (
+        <div className="rw-list">
+          {views.map(v => <RunwayCard key={v.icao} v={v} selected={selected === v.icao} />)}
+        </div>
+      ) : <p className="empty">{t('side.noneMonitored')}</p>}
+    </Panel>
+  );
+}

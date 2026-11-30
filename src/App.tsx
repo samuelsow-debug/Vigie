@@ -1,0 +1,76 @@
+import { lazy, Suspense, useEffect } from 'react';
+import { useLiveData } from './api';
+import { useAirportViews } from './derive';
+import { useT } from './i18n';
+import { useLive, usePersist } from './store';
+import { Sidebar } from './components/Sidebar';
+import { TopBar } from './components/TopBar';
+import { AboutModal, AddAirportModal, AlertsModal, AuthGate, SettingsModal } from './components/Modals';
+import { RunwaysPanel } from './views/Runways';
+import { NotamDrawer, NotamPanel } from './views/NotamTimeline';
+import { WeatherView } from './views/Weather';
+import { OutlookView } from './views/Outlook';
+const MapView = lazy(() => import('./views/MapView').then(m => ({ default: m.MapView })));
+
+function useTheme() {
+  const theme = usePersist(s => s.prefs.theme);
+  const lang = usePersist(s => s.prefs.lang);
+  useEffect(() => {
+    const apply = () => {
+      const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    };
+    apply();
+    const mq = matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, [theme]);
+  useEffect(() => { document.documentElement.lang = lang; }, [lang]);
+}
+
+export default function App() {
+  useTheme();
+  useLiveData();
+  const t = useT();
+  const view = usePersist(s => s.prefs.view);
+  const demo = usePersist(s => s.prefs.demo);
+  const sidebar = usePersist(s => s.prefs.sidebar);
+  const patch = usePersist(s => s.patchPrefs);
+  const ui = useLive(s => s.ui);
+  const setUi = useLive(s => s.setUi);
+  const views = useAirportViews();
+  useEffect(() => {
+    if (!ui.menuOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setUi({ menuOpen: false }); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [ui.menuOpen, setUi]);
+  return (
+    <div className={`shell view-${view}${sidebar ? '' : ' menu-off'}${ui.menuOpen ? ' menu-open' : ''}`}
+      onClick={e => { if (ui.menuOpen && (e.target as HTMLElement).classList.contains('shell')) setUi({ menuOpen: false }); }}>
+      <Sidebar views={views} />
+      <div className="workspace">
+        {demo && (
+          <div className="demo-banner" role="alert">
+            <span>{t('demo.banner')}</span>
+            <button className="btn btn-sm" onClick={() => patch({ demo: false })}>{t('demo.exit')}</button>
+          </div>
+        )}
+        <TopBar />
+        <main className="main">
+          {view === 'ops' && (<><RunwaysPanel views={views} /><NotamPanel /></>)}
+          {view === 'wx' && <WeatherView views={views} />}
+          {view === 'outlook' && <OutlookView />}
+          {view === 'map' && <Suspense fallback={<p className="empty">{t('loading')}</p>}><MapView views={views} /></Suspense>}
+        </main>
+      </div>
+      {ui.menuOpen && <div className="scrim" onClick={() => setUi({ menuOpen: false })} aria-hidden />}
+      {ui.drawer?.kind === 'notam' && <NotamDrawer id={ui.drawer.id} onClose={() => setUi({ drawer: null })} />}
+      {ui.modal === 'settings' && <SettingsModal onClose={() => setUi({ modal: null })} />}
+      {ui.modal === 'alerts' && <AlertsModal onClose={() => setUi({ modal: null })} />}
+      {ui.modal === 'add' && <AddAirportModal onClose={() => setUi({ modal: null })} />}
+      {ui.modal === 'about' && <AboutModal onClose={() => setUi({ modal: null })} />}
+      {ui.authRequired && <AuthGate />}
+    </div>
+  );
+}

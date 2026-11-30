@@ -1,0 +1,475 @@
+// Airport weather: decoded list + selected-airport detail.
+// Detail = Latest METAR | TAF forecast (time slider, elements in force at the chosen time, decoded wind,
+// weather, cloud bases, visibility and ceiling). The original message is always on the same screen.
+import { useEffect, useMemo, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
+import { CAT_ORDER } from '../../shared/flightcat';
+import { overlaysAt, prevailingAt } from '../../shared/taf';
+import type { CatResult, CloudLayer, Conditions, Taf, TafGroup, Token, Wind } from '../../shared/types';
+import { hasTailwind, maxCross, runwayWind } from '../../shared/wind';
+import { allEnds, findEnd } from '../airports';
+import { ceilingText, condSummary, coverGlyphs, coverName, feet, isCeilingLayer, oktas, visShort, visText, windLong, windShort, wxText } from '../decode';
+import type { AirportView } from '../derive';
+import { useT } from '../i18n';
+import { useLive, usePersist, type Lang } from '../store';
+import { CatBadge, Disclosure, Fresh, Icon, Kv, Panel, SourceTag, useFmt } from '../ui';
+import { CrosswindDetail, RunwayWindDiagram, XwSummary } from '../components/Wind';
+
+const HOUR = 3600_000;
+
+// ---------------------------------------------------------------- raw message with category-driving tokens highlighted
+function HighlightedRaw({ raw, tokens }: { raw: string; tokens: Token[] }) {
+  const parts: Array<{ text: string; tok?: Token }> = [];
+  let pos = 0;
+  for (const tk of [...tokens].sort((a, b) => a.start - b.start)) {
+    if (tk.start < pos) continue;
+    if (tk.start > pos) parts.push({ text: raw.slice(pos, tk.start) });
+    parts.push({ text: raw.slice(tk.start, tk.end), tok: tk });
+    pos = tk.end;
+  }
+  if (pos < raw.length) parts.push({ text: raw.slice(pos) });
+  return (
+    <code className="hl">
+      {parts.map((p, i) => p.tok ? (
+        <span key={i} className={`tk tk-${p.tok.kind}${p.tok.drives ? ` drv cat-${p.tok.drives}` : ''}`} title={p.tok.drives ? `sets ${p.tok.drives}` : undefined}>{p.text}</span>
+      ) : <span key={i}>{p.text}</span>)}
+    </code>
+  );
+}
+
+/** Highlight TAF group tokens that drive that group's category. */
+function tafGroupTokens(g: TafGroup): Token[] {
+  const c = g.cat;
+  if (!c.cat || c.cat === 'VFR') return g.tokens;
+  return g.tokens.map(tk => {
+    if (c.drivers.includes('vis') && tk.kind === 'vis' && g.stated.vis) return { ...tk, drives: c.cat! };
+    if (c.drivers.includes('ceiling') && tk.kind === 'cloud' && g.cond.ceilingFt != null && /^(BKN|OVC|VV)/.test(tk.text)) {
+      const base = Number(tk.text.replace(/^\D+/, '').slice(0, 3)) * 100;
+      if (base === g.cond.ceilingFt) return { ...tk, drives: c.cat! };
+    }
+    return tk;
+  });
+}
+
+function xwFor(v: AirportView, wind: Wind | null) {
+  const ends = v.inUse.length ? v.inUse.map(r => ({ id: r, f: findEnd(v.ap, r) })) : allEnds(v.ap).map(e => ({ id: e.end.id, f: e }));
+  const winds = ends.map(e => runwayWind(wind, e.id, e.f?.end.hdgTrue ?? null));
+  return { worst: maxCross(winds.filter(w => w.uncertainty !== 'no-geometry' && w.uncertainty !== 'missing')), tail: winds.filter(hasTailwind) };
+}
+
+// ---------------------------------------------------------------- list card
+function WxCard({ v, on, onSelect }: { v: AirportView; on: boolean; onSelect: () => void }) {
+  const t = useT();
+  const f = useFmt();
+  const magnetic = usePersist(s => s.prefs.magnetic);
+  const lang = usePersist(s => s.prefs.lang);
+  const m = v.metar;
+  const cat = m?.cat.cat;
+  const drv = (k: 'vis' | 'ceiling') => (m?.cat.drivers.includes(k) && cat && cat !== 'VFR' ? `tc-${cat}` : '');
+  const wx = m ? wxText(m, lang, false) : '';
+  return (
+    <button className={`wxcard${cat ? ` c-${cat}` : ''}${on ? ' on' : ''}`} onClick={onSelect} aria-pressed={on}>
+      <span className="wxc-h">
+        <b>{v.icao}</b>
+        <CatBadge cat={cat} partial={m?.cat.partial} />
+        {m?.type === 'SPECI' && <span className="tag tag-info">SPECI</span>}
+        <span className="sp" />
+        {m ? <Fresh stale={v.metarStale} label={<>{f.time(m.time, v.tz)} <span className="age">{f.age(v.metarAge)}</span></>} /> : <span className="muted small">{t('wx.noMetar')}</span>}
+      </span>
+      <span className="wxc-name">{v.ap?.name ?? ''}</span>
+      {m && (
+        <>
+          <span className="wxc-line">{t('wx.wind')} <b className="mono">{windShort(m.wind, v.ap, magnetic, lang)}</b></span>
+          <span className="wxc-line">
+            <span className={drv('vis')}>{t('wx.visShort')} <b>{visShort(m)}</b></span>
+            {' · '}
+            <span className={`${drv('ceiling')} cig`}>{m.ceilingFt != null ? <>{t('wx.ceiling')} <b>{feet(m.ceilingFt, lang)}</b></> : t('wx.noCeiling')}</span>
+          </span>
+          {wx && <span className="wxc-line">{wx}</span>}
+          <span className="wxc-meta">
+            <span>{m.tempC ?? '—'}° / {m.dewC ?? '—'}°C</span>
+            {m.altimInHg != null && <span className="mono">A{m.altimInHg.toFixed(2)}</span>}
+            {m.rvr.length > 0 && <span className="mono">RVR</span>}
+          </span>
+          {(v.arr.length > 0 || v.dep.length > 0) && (
+            <>
+              <span className="wxc-sep" />
+              <span className="wxc-rwy"><span className="muted">{t('wx.arrShort')}</span> {v.arr.join(' ')}{v.dep.length > 0 && <> <span className="muted">· {t('wx.depShort')}</span> {v.dep.join(' ')}</>}</span>
+            </>
+          )}
+        </>
+      )}
+    </button>
+  );
+}
+
+// ---------------------------------------------------------------- decoded conditions block
+const CloudGlyph = () => <svg width="30" height="20" viewBox="0 0 30 20" aria-hidden><path d="M8 17h15a5 5 0 0 0 .6-10A7 7 0 0 0 10.2 6 5.5 5.5 0 0 0 8 17Z" fill="currentColor" /></svg>;
+
+function CloudBases({ c, lang }: { c: Conditions; lang: Lang }) {
+  const t = useT();
+  const layers = c.clouds.filter(l => !['SKC', 'CLR', 'NSC', 'NCD'].includes(l.cover)).slice().sort((a, b) => (b.baseFt ?? 0) - (a.baseFt ?? 0));
+  if (!layers.length) {
+    const clear = c.cavok ? 'CAVOK' : c.clouds[0]?.cover ?? null;
+    return <div className="clouds"><div className="cloud-row"><span className="cname">{clear ?? '—'} <span>{clear && clear !== 'CAVOK' ? coverName(clear, lang) : clear === 'CAVOK' ? t('wx.cavokClouds') : t('wx.cloudsNotStated')}</span></span></div></div>;
+  }
+  return (
+    <div className="clouds">
+      {layers.map((l: CloudLayer, i) => {
+        const cig = isCeilingLayer(l, c.ceilingFt);
+        const n = coverGlyphs(l.cover);
+        return (
+          <div key={i} className={`cloud-row${cig ? ' cig' : ''}`}>
+            {n ? <div className="cloud-icons">{Array.from({ length: n }, (_, k) => <CloudGlyph key={k} />)}</div> : <div className="cloud-icons solid" aria-hidden />}
+            <span className="cname">{l.cover}{l.type ?? ''} <span>{coverName(l.cover, lang)}{l.type ? ` · ${l.type === 'CB' ? t('wx.cb') : t('wx.tcu')}` : ''} · {oktas[l.cover] ?? ''}</span></span>
+            <span className="cbase">{l.baseFt != null ? feet(l.baseFt, lang) : t('wx.baseUnknown')}</span>
+            <span className="cdesc">{cig ? t('wx.ceilingLayer') : /^(FEW|SCT)$/.test(l.cover) ? t('wx.notCeiling') : t('wx.aboveCeiling')}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ConditionsBlock({ v, cond, cat, title, kindTag, kind, caption, extra }: {
+  v: AirportView; cond: Conditions; cat: CatResult; title: string; kindTag?: string; kind: 'obs' | 'prev' | 'tempo' | 'prob' | 'becmg'; caption: string; extra?: ReactNode;
+}) {
+  const t = useT();
+  const lang = usePersist(s => s.prefs.lang);
+  const magnetic = usePersist(s => s.prefs.magnetic);
+  const rwySel = useLive(s => s.ui.rwySel[v.icao]) ?? v.worstXw?.runway ?? null;
+  const setRwy = (r: string) => useLive.getState().setUi({ rwySel: { ...useLive.getState().ui.rwySel, [v.icao]: r } });
+  const w = cond.wind;
+  return (
+    <section className={`conditions k-${kind}`} aria-label={title}>
+      <div className="cond-h">
+        <h3>{title}</h3>
+        {kindTag && <span className="tag tag-info">{kindTag}</span>}
+        <CatBadge cat={cat.cat} partial={cat.partial} />
+      </div>
+      <div className="cond-grid">
+        <div className="cond-wind">
+          <span className="eyebrow">{t('wx.wind')} · {caption}</span>
+          <span className="wind-big">{w && !w.missing ? (w.calm || w.speed === 0 ? t('xw.calm') : <>{w.variable || w.dir == null ? 'VRB' : `${windShort(w, v.ap, magnetic, lang).split(' ')[0]}`} {w.speed}{w.gust ? `G${w.gust}` : ''}<small>kt</small></>) : '—'}</span>
+          <span className="wind-sub">{windLong(w, v.ap, magnetic, lang)}</span>
+          <RunwayWindDiagram ap={v.ap} wind={w} selected={rwySel} inUse={v.inUse} onSelect={setRwy} size={250} caption={caption} bare />
+        </div>
+        <div style={{ display: 'grid', gap: 16, alignContent: 'start' }}>
+          <div>
+            <span className="eyebrow">{t('wx.weather')}</span>
+            <div className="cond-wx">{wxText(cond, lang)}</div>
+          </div>
+          <div className="vc-tiles">
+            <div className={`vc-tile${cat.byVis ? ` c-${cat.byVis}` : ''}`}>
+              <span className="eyebrow">{t('wx.vis')}</span>
+              <div className="v">{visShort(cond)}</div>
+              <div className="s">{visText(cond.vis, cond.cavok, lang)}{cat.byVis ? ` · ${cat.byVis}` : ''}</div>
+            </div>
+            <div className={`vc-tile${cat.byCeiling ? ` c-${cat.byCeiling}` : ''}`}>
+              <span className="eyebrow">{t('wx.ceiling')}</span>
+              <div className="v">{cond.ceilingFt != null ? feet(cond.ceilingFt, lang) : t('wx.none')}</div>
+              <div className="s">{cond.ceilingFt != null ? ceilingText(cond, lang) : t('wx.noBknOvc')}{cat.byCeiling ? ` · ${cat.byCeiling}` : ''}</div>
+            </div>
+          </div>
+          <div>
+            <span className="eyebrow">{t('wx.cloudBases')}</span>
+            <CloudBases c={cond} lang={lang} />
+          </div>
+          {cat.drivers.length > 0 && cat.cat !== 'VFR' && <p className="small muted" style={{ margin: 0 }}>{t('wx.catBy', { x: cat.drivers.map(d => t(d === 'vis' ? 'wx.byVis' : 'wx.byCeiling')).join(' + ') })}</p>}
+          {extra}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------- TAF timeline with time cursor
+function TafTimeline({ taf, tz, at, activeIdx, selIdx, onCursor, onSelect }: {
+  taf: Taf; tz: string; at: number; activeIdx: number[]; selIdx: number | null; onCursor: (ms: number) => void; onSelect: (idx: number, ms: number) => void;
+}) {
+  const t = useT();
+  const f = useFmt();
+  const ref = useRef<HTMLDivElement>(null);
+  const [w, setW] = useState(640);
+  useEffect(() => {
+    if (!ref.current) return;
+    const ro = new ResizeObserver(e => setW(Math.max(300, e[0].contentRect.width)));
+    ro.observe(ref.current);
+    return () => ro.disconnect();
+  }, []);
+  const t0 = Date.parse(taf.validFrom), t1 = Date.parse(taf.validTo);
+  const LW = 84, PR = 8;
+  const x = (ms: number) => LW + ((ms - t0) / (t1 - t0)) * (w - LW - PR);
+  const msAt = (px: number) => t0 + Math.min(1, Math.max(0, (px - LW) / (w - LW - PR))) * (t1 - t0);
+  const tempo = taf.groups.filter(g => g.kind === 'TEMPO');
+  const prob = taf.groups.filter(g => g.kind === 'PROB');
+  const localH = (ms: number) => (f.mode === 'utc' ? new Date(ms).getUTCHours() : Number(new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', hourCycle: 'h23' }).format(new Date(ms))));
+  const step = (t1 - t0) / HOUR > 24 ? 6 : 3;
+  const hours: number[] = [], midnights: number[] = [];
+  for (let h = Math.ceil(t0 / HOUR) * HOUR; h <= t1; h += HOUR) {
+    const hh = localH(h);
+    if (hh % step === 0) hours.push(h);
+    if (hh === 0 && h > t0 && h < t1) midnights.push(h);
+  }
+  const rows = [{ label: t('wx.prevailing'), key: 'p' }, ...(tempo.length ? [{ label: 'TEMPO', key: 't' }] : []), ...(prob.length ? [{ label: 'PROB', key: 'b' }] : [])];
+  const TOP = 36, RH = 34, H = TOP + rows.length * RH + 6;
+  const rowY = (k: string) => TOP + rows.findIndex(r => r.key === k) * RH;
+  const now = Date.now();
+  const dayLabel = (ms: number) => f.date(new Date(ms).toISOString(), tz, { weekday: 'short', day: 'numeric' });
+  const pick = (e: ReactPointerEvent<SVGSVGElement>) => {
+    const r = (e.currentTarget as SVGSVGElement).getBoundingClientRect();
+    onCursor(msAt(e.clientX - r.left));
+  };
+  return (
+    <div className="taftl" ref={ref}>
+      <svg width={w} height={H} role="img" aria-label={t('wx.tafTimeline')} onPointerDown={pick} style={{ touchAction: 'pan-y' }}>
+        <defs>
+          <pattern id="becmg-stripes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="8" height="8" fill="var(--cf, #5d6f74)" /><rect width="3" height="8" fill="rgba(255,255,255,.35)" />
+          </pattern>
+        </defs>
+        <text className="tt-day" x={LW} y={12}>{dayLabel(t0)}</text>
+        {midnights.map(h => <text key={'d' + h} className="tt-day" x={x(h) + 4} y={12}>{dayLabel(h)}</text>)}
+        {hours.map(h => (
+          <g key={h} className="tt-tick">
+            <line x1={x(h)} x2={x(h)} y1={TOP - 8} y2={H} />
+            <text x={x(h)} y={TOP - 12} style={{ textAnchor: x(h) > w - 24 ? 'end' : x(h) < LW + 10 ? 'start' : 'middle' }}>{String(localH(h)).padStart(2, '0')}{f.mode === 'utc' ? 'Z' : ''}</text>
+          </g>
+        ))}
+        {midnights.map(h => <line key={'m' + h} className="tt-mid" x1={x(h)} x2={x(h)} y1={2} y2={H} />)}
+        {rows.map(r => <text key={r.key} className="tt-rl" x={4} y={rowY(r.key) + 21}>{r.label}</text>)}
+        {taf.prevailing.map((s, i) => {
+          const sf = Date.parse(s.from), st = Date.parse(s.to);
+          const isAt = selIdx === s.groupIdx && sf <= at && at < st;
+          return (
+            <g key={i} className={`tt-seg cat-${s.cat.cat ?? 'none'}${s.transition ? ' trans' : ''}${isAt ? ' at' : ''}`}
+              onPointerDown={e => { e.stopPropagation(); onSelect(s.groupIdx, Math.max(sf, Math.min(at, st - 1))); }}>
+              <title>{taf.groups[s.groupIdx]?.raw ?? ''}{'\n'}{s.cat.cat ?? ''}</title>
+              <rect x={x(sf)} y={rowY('p') + 5} width={Math.max(2, x(st) - x(sf) - 1.5)} height={RH - 10} rx={4} />
+              {x(st) - x(sf) > 38 && <text x={x(sf) + 6} y={rowY('p') + 21}>{s.transition ? 'BECMG' : s.cat.cat ?? '—'}</text>}
+            </g>
+          );
+        })}
+        {[...tempo, ...prob].map(g => {
+          const k = g.kind === 'TEMPO' ? 't' : 'b';
+          const gf = Date.parse(g.from), gt = Date.parse(g.to);
+          const wd = Math.max(3, x(gt) - x(gf) - 1.5);
+          return (
+            <g key={g.idx} className={`tt-ovl ${g.kind === 'PROB' ? 'prob' : 'tempo'} cat-${g.cat.cat ?? 'none'}${selIdx === g.idx && activeIdx.includes(g.idx) ? ' at' : ''}`}
+              onPointerDown={e => { e.stopPropagation(); onSelect(g.idx, Math.max(gf, Math.min(at, gt - 1))); }}>
+              <title>{g.raw}</title>
+              <rect x={x(gf)} y={rowY(k) + 6} width={wd} height={RH - 12} rx={4} />
+              {wd > 44 && <text x={x(gf) + 6} y={rowY(k) + 21}>{g.kind === 'PROB' ? `${g.prob}%${g.probTempo ? ' T' : ''} ` : ''}{g.cat.cat ?? ''}</text>}
+            </g>
+          );
+        })}
+        {now > t0 && now < t1 && <line className="tt-now" x1={x(now)} x2={x(now)} y1={TOP - 8} y2={H} />}
+        <line className="tt-cursor" x1={x(at)} x2={x(at)} y1={TOP - 6} y2={H} />
+        <circle className="tt-cursor-head" cx={x(at)} cy={TOP - 6} r={5} />
+      </svg>
+    </div>
+  );
+}
+
+function TafPanel({ v }: { v: AirportView }) {
+  const t = useT();
+  const f = useFmt();
+  const lang = usePersist(s => s.prefs.lang);
+  const tafAt = useLive(s => s.ui.tafAt[v.icao]) ?? null;
+  const selRaw = useLive(s => s.ui.tafGroup[v.icao]) ?? null;
+  const setUi = useLive(s => s.setUi);
+  const taf = v.taf!;
+  const t0 = Date.parse(taf.validFrom), t1 = Date.parse(taf.validTo);
+  const now = Date.now();
+  const clamp = (ms: number) => Math.min(t1 - 60_000, Math.max(t0, ms));
+  const at = clamp(tafAt ?? now);
+  const following = tafAt == null && now >= t0 && now < t1;
+  const prev = prevailingAt(taf, new Date(at));
+  const overlays = overlaysAt(taf, new Date(at));
+  const activeIdx = [...(prev ? [prev.groupIdx] : []), ...overlays.map(g => g.idx)];
+  const selIdx = selRaw != null && activeIdx.includes(selRaw) ? selRaw : prev?.groupIdx ?? null;
+  const setAt = (ms: number | null) => setUi({ tafAt: { ...useLive.getState().ui.tafAt, [v.icao]: ms == null ? null : clamp(ms) } });
+  const select = (idx: number | null, ms?: number) => setUi({ tafGroup: { ...useLive.getState().ui.tafGroup, [v.icao]: idx }, ...(ms != null ? { tafAt: { ...useLive.getState().ui.tafAt, [v.icao]: clamp(ms) } } : {}) });
+  const nudge = (h: number) => setAt(at + h * HOUR);
+  const rel = Math.round((at - now) / (15 * 60_000)) * 15;
+  const relLabel = following || Math.abs(rel) < 15 ? t('wx.now') : rel > 0 ? t('wx.fromNow', { h: fmtRel(rel) }) : t('wx.ago', { h: fmtRel(-rel) });
+  const selGroup = selIdx != null ? taf.groups[selIdx] : null;
+  const isPrevSel = prev && selIdx === prev.groupIdx;
+  const cond = isPrevSel ? prev!.cond : selGroup?.cond ?? null;
+  const cat = isPrevSel ? prev!.cat : selGroup?.cat ?? null;
+  const kind = !selGroup ? 'prev' : selGroup.kind === 'TEMPO' ? 'tempo' : selGroup.kind === 'PROB' ? 'prob' : isPrevSel && prev?.transition ? 'becmg' : 'prev';
+  const elLabel = (g: TafGroup | null, segFrom?: string, segTo?: string) => {
+    if (!g) return '';
+    const head = g.kind === 'PROB' ? `PROB${g.prob}${g.probTempo ? ' TEMPO' : ''}` : g.kind === 'BASE' ? t('wx.base') : g.kind;
+    return `${head} ${f.timeDay(segFrom ?? g.from, v.tz, new Date(at).toISOString())}–${f.timeDay(segTo ?? g.to, v.tz, segFrom ?? g.from)}`;
+  };
+  const elements: Array<{ idx: number; k: string; label: string; cat: CatResult; cond: Conditions }> = [
+    ...(prev ? [{ idx: prev.groupIdx, k: prev.transition ? 'BECMG' : 'PREV', label: `${t('wx.prevailing')} · ${elLabel(taf.groups[prev.groupIdx], prev.from, prev.to)}`, cat: prev.cat, cond: prev.cond }] : []),
+    ...overlays.map(g => ({ idx: g.idx, k: g.kind, label: elLabel(g), cat: g.cat, cond: g.cond })),
+  ];
+  return (
+    <div style={{ display: 'grid', gap: 14 }}>
+      <div className="taf-meta">
+        <b style={{ color: 'var(--ink)' }}>TAF {taf.station}</b>
+        <span>{t('wx.issued', { t: f.timeDay(taf.issued, v.tz, null) })}</span>
+        <span>· {f.timeDay(taf.validFrom, v.tz, null)} → {f.timeDay(taf.validTo, v.tz, taf.validFrom)}</span>
+        {v.tafExpired && <span className="tag tag-warn">{t('wx.tafExpired')}</span>}
+        {taf.amended && <span className="tag tag-info">AMD</span>}
+        <SourceTag s={v.wx?.tafSource} />
+      </div>
+      <div className="cursor-row">
+        <div>
+          <div className="cursor-time">{f.timeDay(new Date(at).toISOString(), v.tz, new Date(now).toISOString())} <small className="muted" style={{ fontSize: 14 }}>{f.zone(new Date(at).toISOString(), v.tz)}</small></div>
+          <div className="cursor-sub">{relLabel} · {t('wx.withinTaf')}</div>
+        </div>
+        <div className="cursor-btns">
+          <button className="btn btn-sm" onClick={() => nudge(-1)} disabled={at <= t0}>−1 h</button>
+          <button className={`btn btn-sm${following ? ' btn-quiet' : ''}`} onClick={() => { setAt(null); select(null); }} disabled={now < t0 || now >= t1}>{t('wx.now')}</button>
+          <button className="btn btn-sm" onClick={() => nudge(1)} disabled={at >= t1 - HOUR / 2}>+1 h</button>
+        </div>
+      </div>
+      <input className="slider" type="range" min={t0} max={t1 - 60_000} step={30 * 60_000} value={at} onChange={e => setAt(Number(e.target.value))} aria-label={t('wx.tafTime')} aria-valuetext={f.timeDay(new Date(at).toISOString(), v.tz, null)} />
+      <TafTimeline taf={taf} tz={v.tz} at={at} activeIdx={activeIdx} selIdx={selIdx} onCursor={ms => setAt(ms)} onSelect={(idx, ms) => select(idx, ms)} />
+      <div className="cat-legend">
+        <span className="cat sm cat-VFR">VFR</span><span className="cat sm cat-MVFR">MVFR</span><span className="cat sm cat-IFR">IFR</span><span className="cat sm cat-LIFR">LIFR</span>
+        <span>· {t('wx.legendTimeline')}</span>
+      </div>
+      <div>
+        <span className="eyebrow">{t('wx.inForce')}</span>
+        <div className="elements" style={{ marginTop: 8 }}>
+          {elements.map(e => (
+            <button key={e.idx} className={`el-card cat-${e.cat.cat ?? 'none'} k-${e.k}${selIdx === e.idx ? ' on' : ''}`} onClick={() => select(e.idx)} aria-pressed={selIdx === e.idx}>
+              <b>{e.cat.cat ?? '—'}</b>
+              <span>{e.label}</span>
+              <span>{condSummary(e.cond, lang)}</span>
+            </button>
+          ))}
+          {!elements.length && <p className="muted">{t('noData')}</p>}
+        </div>
+      </div>
+      {cond && cat && (
+        <ConditionsBlock v={v} cond={cond} cat={cat} kind={kind as 'prev'} caption="TAF"
+          title={elements.find(e => e.idx === selIdx)?.label ?? ''}
+          kindTag={kind === 'tempo' ? t('wx.temporary') : kind === 'prob' ? t('wx.probability', { p: selGroup?.prob ?? '' }) : kind === 'becmg' ? t('wx.becmgNote') : undefined} />
+      )}
+      <div>
+        <span className="eyebrow">{t('wx.rawTaf')}</span>
+        <div className="taflines" style={{ marginTop: 8 }}>
+          {taf.groups.map(gr => (
+            <button key={gr.idx} className={`tafline k-${gr.kind}${activeIdx.includes(gr.idx) ? ' at' : ''}`} onClick={() => { const gf = Date.parse(gr.from), gt = Date.parse(gr.to); select(gr.idx, at >= gf && at < gt ? at : gf); }} aria-pressed={selIdx === gr.idx}>
+              <HighlightedRaw raw={gr.raw} tokens={tafGroupTokens(gr).map(tk => ({ ...tk, start: tk.start - gr.tokens[0].start, end: tk.end - gr.tokens[0].start }))} />
+              <CatBadge cat={gr.cat.cat} small />
+            </button>
+          ))}
+          {taf.remarks && <span className="mono small muted" style={{ padding: '4px 8px' }}>RMK {taf.remarks}</span>}
+        </div>
+        <p className="small muted">{t('wx.tafNever')}</p>
+      </div>
+    </div>
+  );
+}
+
+const fmtRel = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${String(min % 60).padStart(2, '0')}` : ''}`);
+
+// ---------------------------------------------------------------- detail
+function WxDetail({ v }: { v: AirportView }) {
+  const t = useT();
+  const f = useFmt();
+  const tab = usePersist(s => s.prefs.wxTab);
+  const setPref = usePersist(s => s.setPref);
+  const setUi = useLive(s => s.setUi);
+  const xwOpen = useLive(s => Boolean(s.ui.expanded[`wxw:${v.icao}`]));
+  const toggle = useLive(s => s.toggleExpanded);
+  const tafAt = useLive(s => s.ui.tafAt[v.icao]) ?? null;
+  const tafSel = useLive(s => s.ui.tafGroup[v.icao]) ?? null;
+  const m = v.metar, taf = v.taf;
+  // Wind used for the crosswind bar: METAR, or the selected TAF element at the cursor time.
+  const tafWind = useMemo(() => {
+    if (tab !== 'taf' || !taf) return null;
+    const t0 = Date.parse(taf.validFrom), t1 = Date.parse(taf.validTo);
+    const at = Math.min(t1 - 60_000, Math.max(t0, tafAt ?? Date.now()));
+    const p = prevailingAt(taf, new Date(at));
+    const ov = overlaysAt(taf, new Date(at));
+    const g = tafSel != null ? (ov.find(o => o.idx === tafSel) ?? null) : null;
+    return { wind: (g ? g.cond.wind : p?.cond.wind) ?? null, at };
+  }, [tab, taf, tafAt, tafSel]);
+  const wind = tafWind ? tafWind.wind : m?.wind ?? null;
+  const xw = tafWind ? xwFor(v, wind) : { worst: v.worstXw, tail: v.windsInUse ? v.tail : [] };
+  return (
+    <div className="wxd">
+      <header className="wxd-h">
+        <div>
+          <button className="btn btn-sm btn-quiet back-btn" onClick={() => setUi({ mobileDetail: false })}><Icon.back />{t('wx.allAirports')}</button>
+          <div className="name">{v.ap?.name ?? v.icao}</div>
+          <div className="big">{v.icao}<CatBadge cat={m?.cat.cat} partial={m?.cat.partial} large />{m?.type === 'SPECI' && <span className="tag tag-info">SPECI</span>}</div>
+        </div>
+        <div className="small" style={{ textAlign: 'right' }}>
+          {m ? <Fresh stale={v.metarStale} label={t('wx.obsAge', { t: `${f.time(m.time, v.tz)} ${f.zone(m.time, v.tz)}`, a: f.age(v.metarAge) })} /> : <span className="muted">{t('wx.noMetar')}</span>}
+          <div style={{ marginTop: 4 }}><SourceTag s={v.wx?.metarSource} /> {taf && v.wx?.tafSource !== v.wx?.metarSource && <SourceTag s={v.wx?.tafSource} />}</div>
+        </div>
+      </header>
+
+      <div>
+        <button className="xw-bar" aria-expanded={xwOpen} onClick={() => toggle(`wxw:${v.icao}`)}>
+          <XwSummary rw={xw.worst} tail={xw.tail} allEnds={!v.windsInUse} obsLabel={tafWind ? `TAF ${f.time(new Date(tafWind.at).toISOString(), v.tz)}` : m ? `METAR ${f.time(m.time, v.tz)}` : undefined} />
+        </button>
+        {xwOpen && <div className="xw-drop"><CrosswindDetail v={v} wind={wind} caption={tafWind ? 'TAF' : 'METAR'} /></div>}
+      </div>
+
+      <div className="pill-tabs" role="tablist" aria-label={t('wx.title')}>
+        <button role="tab" aria-selected={tab === 'metar'} className={tab === 'metar' ? 'on' : ''} onClick={() => setPref('wxTab', 'metar')}>{t('wx.tabMetar')}</button>
+        <button role="tab" aria-selected={tab === 'taf'} className={tab === 'taf' ? 'on' : ''} onClick={() => setPref('wxTab', 'taf')}>{t('wx.tabTaf')}</button>
+      </div>
+
+      {tab === 'metar' && (
+        m ? (
+          <>
+            <ConditionsBlock v={v} cond={m} cat={m.cat} kind="obs" caption="METAR" title={t('wx.observedAt', { t: `${f.time(m.time, v.tz)} ${f.zone(m.time, v.tz)}` })} extra={
+              <div className="kvs">
+                <Kv k={t('wx.temp')}>{m.tempC ?? '—'}° / {m.dewC ?? '—'}°C</Kv>
+                <Kv k={t('wx.altim')}><span className="mono">{m.altimInHg != null ? `${m.altimInHg.toFixed(2)} inHg` : '—'}{m.altimHpa != null ? ` · ${m.altimHpa} hPa` : ''}</span></Kv>
+                {m.rvr.length > 0 && <Kv k="RVR"><span className="mono">{m.rvr.join(' ')}</span></Kv>}
+                {(v.arr.length > 0 || v.dep.length > 0) && <Kv k={t('wx.rwys')}><span className="mono">{v.arr.join(' ')}{v.dep.length ? ` / ${v.dep.join(' ')}` : ''}</span> <span className="muted">ATIS {v.atis?.letter ?? ''}</span></Kv>}
+              </div>
+            } />
+            <div>
+              <span className="eyebrow">{t('wx.rawMetar')}</span>
+              <pre className="raw" style={{ marginTop: 8 }}><HighlightedRaw raw={m.raw} tokens={m.tokens} /></pre>
+              {v.wx && v.wx.recent.length > 1 && (
+                <Disclosure summary={<>{t('wx.recent')} ({v.wx.recent.length})</>}>
+                  <ul className="recent">{v.wx.recent.map(r => <li key={r.raw}><span className="mono small">{r.raw}</span> <SourceTag s={r.source} /></li>)}</ul>
+                </Disclosure>
+              )}
+            </div>
+          </>
+        ) : <p className="empty">{t('wx.noMetar')}</p>
+      )}
+      {tab === 'taf' && (taf ? <TafPanel v={v} /> : <p className="empty">{t('wx.noTaf')}</p>)}
+      <p className="small muted">{t('wx.catNote')}</p>
+    </div>
+  );
+}
+
+export function WeatherView({ views }: { views: AirportView[] }) {
+  const t = useT();
+  const selected = usePersist(s => s.prefs.selected);
+  const setPref = usePersist(s => s.setPref);
+  const mobileDetail = useLive(s => s.ui.mobileDetail);
+  const setUi = useLive(s => s.setUi);
+  const v = views.find(x => x.icao === selected) ?? views[0];
+  const counts = CAT_ORDER.map(c => [c, views.filter(x => x.metar?.cat.cat === c).length] as const).filter(([, n]) => n);
+  return (
+    <div className={`wx-layout${mobileDetail ? ' has-detail' : ''}`}>
+      <Panel id="wxlist" className="wxlist-panel" title={t('wx.title')} sub={<span className="tags">{counts.map(([c, n]) => <span key={c} className={`cat cat-${c} sm`}>{c} {n}</span>)}</span>}>
+        <div className="wx-list">
+          {views.map(x => <WxCard key={x.icao} v={x} on={x.icao === v?.icao} onSelect={() => { setPref('selected', x.icao); setUi({ mobileDetail: true }); }} />)}
+          {!views.length && <p className="empty">{t('side.noneMonitored')}</p>}
+        </div>
+      </Panel>
+      {v && (
+        <section className="panel wxd-panel" aria-label={`${v.icao} ${t('wx.title')}`}>
+          <div className="panel-b" style={{ paddingTop: 18 }}><WxDetail v={v} /></div>
+        </section>
+      )}
+    </div>
+  );
+}

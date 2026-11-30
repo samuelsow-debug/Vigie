@@ -1,0 +1,316 @@
+// ICAO-format NOTAM parser (as distributed by NAV CANADA CFPS), schedule expansion, classification,
+// and collection logic (replacement, cancellation, expiry).
+import { monthIndex, parseYYMMDDHHMM } from './time';
+import type { Notam, NotamCategory, NotamInterval, RscReport } from './types';
+
+const ITEM_RE = /(?:^|\s)([A-G])\)\s?/g;
+
+export function splitBilingual(raw: string): { en: string; fr: string | null } {
+  const idx = raw.search(/\n\s*FR:\s*\n?/);
+  if (idx < 0) return { en: raw, fr: null };
+  const en = raw.slice(0, idx);
+  const fr = raw.slice(idx).replace(/^\s*FR:\s*/, '');
+  return { en, fr };
+}
+
+const stripParens = (s: string) => s.replace(/^\s*\(/, '').replace(/\)\s*$/, '').trim();
+
+export interface ParseNotamOpts {
+  queriedFor: string;
+  source: string;
+  issued?: string | null;
+  /** FIR identifier(s) of the queried airport, used to decide relation */
+  airportFir?: string | null;
+}
+
+export function parseNotam(rawText: string, opts: ParseNotamOpts): Notam | null {
+  const errors: string[] = [];
+  const raw = rawText.replace(/\r/g, '');
+  const { en, fr } = splitBilingual(raw);
+  const body = stripParens(en);
+  const head = /^([A-Z]\d{3,4}\/\d{2})\s+NOTAM([NRC])(?:\s+([A-Z]\d{3,4}\/\d{2}))?/.exec(body);
+  if (!head) return null;
+  const id = head[1];
+  const kind = head[2] as 'N' | 'R' | 'C';
+  const ref = head[3];
+
+  // Q) line
+  let fir: string | null = null, qcode: string | null = null, scope: string | null = null;
+  const q = /Q\)\s*([A-Z]{4})\/Q([A-Z]{4,5})\/([A-Z]*)\/([A-Z]*)\/([A-Z]*)\/(\d{3})\/(\d{3})\/(\S*)/.exec(body);
+  if (q) { fir = q[1]; qcode = q[2].slice(0, 4); scope = q[5] || null; } else errors.push('no Q line');
+
+  // Items A)–G): find positions (only after the Q line)
+  const qEnd = q ? q.index + q[0].length : 0;
+  const items: Record<string, string> = {};
+  const positions: Array<{ key: string; start: number; contentStart: number }> = [];
+  ITEM_RE.lastIndex = qEnd;
+  let m: RegExpExecArray | null;
+  while ((m = ITEM_RE.exec(body))) {
+    const key = m[1];
+    // E) text may legitimately contain "A)" etc. — only accept items in order
+    if (positions.length && key <= positions[positions.length - 1].key) continue;
+    positions.push({ key, start: m.index, contentStart: m.index + m[0].length });
+  }
+  positions.forEach((p, k) => {
+    const end = k + 1 < positions.length ? positions[k + 1].start : body.length;
+    items[p.key] = body.slice(p.contentStart, end).trim();
+  });
+
+  const locations = (items.A || '').split(/\s+/).filter(x => /^[A-Z]{4}$/.test(x));
+  const startD = items.B ? parseYYMMDDHHMM(items.B.slice(0, 10)) : null;
+  let end: string | null = null, endEst = false, perm = false;
+  if (items.C) {
+    if (/PERM/.test(items.C)) perm = true;
+    else {
+      const d = parseYYMMDDHHMM(items.C.slice(0, 10));
+      if (d) end = d.toISOString(); else errors.push('unparsed C)');
+      endEst = /EST/.test(items.C);
+    }
+  }
+  if (!startD) errors.push('unparsed B)');
+  const start = startD ? startD.toISOString() : opts.issued ?? new Date(0).toISOString();
+  const text = (items.E || '').trim();
+  const textFr = fr ? stripParens(fr).trim() : null;
+  const schedule = items.D ? items.D.trim() : null;
+
+  const { intervals, parsed } = expandSchedule(schedule, start, end);
+  const { category, subjects } = classify(qcode, text);
+  const relation: Notam['relation'] = locations.includes(opts.queriedFor)
+    ? 'AD'
+    : locations.some(l => /^CZ[A-Z]{2}$/.test(l)) || (scope && /E|W/.test(scope) && !/A/.test(scope))
+      ? 'FIR'
+      : 'AREA';
+
+  return {
+    id, kind, ...(ref ? { ref } : {}), fir, qcode, scope, locations, start, end, endEst, perm,
+    schedule, scheduleParsed: parsed, intervals, text, textFr,
+    lower: items.F ?? null, upper: items.G ?? null, raw,
+    category, subjects, relation, queriedFor: opts.queriedFor, issued: opts.issued ?? null, source: opts.source, errors,
+  };
+}
+
+// ---------------------------------------------------------------- classification
+
+const RWY_SUBJECTS = new Set(['MR', 'MT', 'MD', 'MS', 'MU', 'MW', 'MB']);
+const TWY_SUBJECTS = new Set(['MX', 'MY', 'MG']);
+const APRON_SUBJECTS = new Set(['MN', 'MP', 'MK']);
+
+export function classify(qcode: string | null, text: string): { category: NotamCategory; subjects: string[] } {
+  const subjects = extractSubjects(text);
+  const subj = qcode?.slice(0, 2) ?? '';
+  const cond = qcode?.slice(2, 4) ?? '';
+  const T = text.toUpperCase();
+  let category: NotamCategory = 'OTHER';
+  if (/^RSC\b|\bRSC\s+\d{2}[LRC]?\s+\d\/\d\/\d/.test(T)) category = 'RSC';
+  else if (RWY_SUBJECTS.has(subj) || (subj === 'XX' && /\bRWY\b/.test(T) && !/\bTWY\b/.test(T))) {
+    category = isFullRunwayClosure(T, cond) ? 'RWY_CLOSURE' : 'RWY';
+  } else if (TWY_SUBJECTS.has(subj)) category = 'TWY';
+  else if (APRON_SUBJECTS.has(subj)) category = 'APRON';
+  else if (subj.startsWith('M')) category = 'AD';
+  else if (subj.startsWith('L')) category = 'LIGHTING';
+  else if (/^[INGC]/.test(subj)) category = 'NAV';
+  else if (/^[ARW]/.test(subj)) category = 'AIRSPACE';
+  else if (subj.startsWith('P')) category = 'PROC';
+  else if (subj === 'OB' || subj === 'OL') category = 'OBST';
+  else if (subj === 'OE') category = 'AIRSPACE';
+  else if (subj.startsWith('F')) category = /\bRWY\s+\d{2}[LRC]?(?:\/\d{2}[LRC]?)?\s+CLSD\b/.test(T) && !/\bCLSD TO\b/.test(T) ? 'RWY_CLOSURE' : 'AD';
+  else if (/\bRWY\s+\d{2}[LRC]?(?:\/\d{2}[LRC]?)?\s+CLSD\b/.test(T)) category = 'RWY_CLOSURE';
+  else if (/\bTWY\b.*\bCLSD\b/.test(T)) category = 'TWY';
+  else if (/\bCRANE|OBST/.test(T)) category = 'OBST';
+  return { category, subjects };
+}
+
+function isFullRunwayClosure(T: string, cond: string): boolean {
+  const closedPhrase = /\bRWY\s+\d{2}[LRC]?(?:\/\d{2}[LRC]?)?\s+(?:CLSD|CLOSED)\b/.test(T);
+  if (!closedPhrase && cond !== 'LC') return false;
+  // "CLSD TO ACFT ...", "CLSD EXC ..." with operational exceptions are restrictions, not closures
+  if (/\bCLSD\s+(TO|FOR)\b/.test(T)) return false;
+  if (/\bAVBL\s+FOR\b/.test(T)) return false;
+  return closedPhrase || cond === 'LC';
+}
+
+export function extractSubjects(text: string): string[] {
+  const out = new Set<string>();
+  let T = text.toUpperCase();
+  const NAV = /\b(ILS|LOC|GP|GS|DME|PAPI|ALS|RVR)\s+RWY\s+(\d{2}[LRC]?)/g;
+  for (const m of T.matchAll(NAV)) out.add(`${m[1]} ${m[2]}`);
+  T = T.replace(NAV, ' ');
+  for (const m of T.matchAll(/\bRWY\s+(\d{2}[LRC]?(?:\/\d{2}[LRC]?)?)/g)) out.add(`RWY ${m[1]}`);
+  for (const m of T.matchAll(/\bTWY\s+((?:[A-Z]{1,2}\d{0,2})(?:\s*(?:,|AND)\s*[A-Z]{1,2}\d{0,2})*)/g)) {
+    for (const t of m[1].split(/\s*(?:,|AND)\s*/)) if (t && !/^(BTN|AND|FM|TO|EXC|CLSD|NOT|ON|AT|S|N|E|W)$/.test(t)) out.add(`TWY ${t}`);
+  }
+  for (const m of T.matchAll(/\b(VOR|NDB|DME|ILS)\b(?!\s+RWY)/g)) out.add(m[1]);
+  return [...out].slice(0, 6);
+}
+
+// ---------------------------------------------------------------- schedule (D) expansion
+
+const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+
+/**
+ * Expand an item D) schedule into concrete UTC intervals within [start, end].
+ * Supported: "0500-1100", "DLY/DAILY 0500-1100", "DEC 01-04 08-09 0500-1100", "MON-FRI 0300-1100",
+ * "MON WED 0300-1100", "DEC 01 2300-DEC 02 0500", "H24", "EXC SAT SUN", comma/newline separated lists,
+ * windows crossing midnight. Anything else (SR/SS, unrecognised tokens) => parsed=false and the whole
+ * B–C period is returned so the notice is never hidden.
+ */
+export function expandSchedule(schedule: string | null, startIso: string, endIso: string | null): { intervals: NotamInterval[]; parsed: boolean } {
+  const whole: NotamInterval[] = [{ start: startIso, end: endIso }];
+  if (!schedule) return { intervals: whole, parsed: true };
+  const S = schedule.toUpperCase().replace(/\s+/g, ' ').trim();
+  if (/^H24$/.test(S)) return { intervals: whole, parsed: true };
+  const start = new Date(startIso);
+  // Without an end we cannot enumerate a schedule — show whole period, flagged.
+  if (!endIso) return { intervals: whole, parsed: false };
+  const end = new Date(endIso);
+  if (end.getTime() - start.getTime() > 400 * 86400_000) return { intervals: whole, parsed: false };
+
+  const out: NotamInterval[] = [];
+  const segments = S.split(/\s*[,;]\s*|\s+AND\s+(?=[A-Z]{3}\s|\d{4}-)/);
+  let month = start.getUTCMonth();
+  let year = start.getUTCFullYear();
+  for (const seg of segments) {
+    const toks = seg.split(' ').filter(Boolean);
+    let days: number[] | null = null; // day-of-month list
+    let weekdays: Set<number> | null = null;
+    let exclude: Set<number> | null = null;
+    let inExc = false;
+    const windows: Array<[number, number]> = []; // minutes from 00Z
+    let spanning: { from: Date; to: Date } | null = null;
+    for (let k = 0; k < toks.length; k++) {
+      const t = toks[k];
+      if (t === 'DLY' || t === 'DAILY') continue;
+      if (t === 'EXC') { inExc = true; continue; }
+      const mi = monthIndex(t);
+      if (mi >= 0) {
+        // "DEC 01 2300-DEC 02 0500" (spanning) form
+        const sp = /^(\d{2})$/.test(toks[k + 1] ?? '') && /^(\d{4})-([A-Z]{3})$/.exec(toks[k + 2] ?? '');
+        if (sp && /^\d{2}$/.test(toks[k + 3] ?? '') && /^\d{4}$/.test(toks[k + 4] ?? '')) {
+          const m2 = monthIndex(sp[2]);
+          const y1 = mi < month - 6 ? year + 1 : year;
+          const from = new Date(Date.UTC(y1, mi, Number(toks[k + 1]), Number(sp[1].slice(0, 2)), Number(sp[1].slice(2))));
+          const y2 = m2 < mi ? y1 + 1 : y1;
+          const to = new Date(Date.UTC(y2, m2, Number(toks[k + 3]), Number(toks[k + 4].slice(0, 2)), Number(toks[k + 4].slice(2))));
+          spanning = { from, to };
+          k += 4;
+          continue;
+        }
+        if (mi < month && month - mi > 6) year += 1;
+        month = mi;
+        continue;
+      }
+      let mm = /^(\d{2})-(\d{2})$/.exec(t);
+      if (mm && !/^\d{4}/.test(t)) {
+        days = days ?? [];
+        for (let d = Number(mm[1]); d <= Number(mm[2]); d++) days.push(d + month * 100 + (year - 2000) * 10000);
+        continue;
+      }
+      if (/^\d{2}$/.test(t)) { days = days ?? []; days.push(Number(t) + month * 100 + (year - 2000) * 10000); continue; }
+      mm = /^(\d{2})(\d{2})-(\d{2})(\d{2})$/.exec(t);
+      if (mm) {
+        const a = Number(mm[1]) * 60 + Number(mm[2]);
+        let b = Number(mm[3]) * 60 + Number(mm[4]);
+        if (b <= a) b += 1440; // crosses midnight
+        windows.push([a, b]);
+        continue;
+      }
+      const wd = /^(SUN|MON|TUE|WED|THU|FRI|SAT)(?:-(SUN|MON|TUE|WED|THU|FRI|SAT))?$/.exec(t);
+      if (wd) {
+        const set = new Set<number>();
+        const a = DAYS.indexOf(wd[1]);
+        const b = wd[2] ? DAYS.indexOf(wd[2]) : a;
+        for (let d = a; ; d = (d + 1) % 7) { set.add(d); if (d === b) break; }
+        if (inExc) exclude = new Set([...(exclude ?? []), ...set]);
+        else weekdays = new Set([...(weekdays ?? []), ...set]);
+        continue;
+      }
+      if (t === 'HJ' || t === 'HN' || t === 'SR' || t === 'SS' || /SR|SS/.test(t)) return { intervals: whole, parsed: false };
+      // Unknown token: refuse to guess.
+      return { intervals: whole, parsed: false };
+    }
+    if (spanning) { out.push({ start: spanning.from.toISOString(), end: spanning.to.toISOString() }); continue; }
+    if (!windows.length) return { intervals: whole, parsed: false };
+    // Enumerate days between start and end
+    const dayCursor = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate() - 1));
+    while (dayCursor <= end) {
+      const key = dayCursor.getUTCDate() + dayCursor.getUTCMonth() * 100 + (dayCursor.getUTCFullYear() - 2000) * 10000;
+      const wd = dayCursor.getUTCDay();
+      const okDay = (!days || days.includes(key)) && (!weekdays || weekdays.has(wd)) && (!exclude || !exclude.has(wd));
+      if (okDay) {
+        for (const [a, b] of windows) {
+          const s = new Date(dayCursor.getTime() + a * 60000);
+          const e = new Date(dayCursor.getTime() + b * 60000);
+          const cs = s < start ? start : s;
+          const ce = e > end ? end : e;
+          if (ce > cs) out.push({ start: cs.toISOString(), end: ce.toISOString() });
+        }
+      }
+      dayCursor.setUTCDate(dayCursor.getUTCDate() + 1);
+    }
+  }
+  if (!out.length) return { intervals: whole, parsed: false };
+  out.sort((a, b) => a.start.localeCompare(b.start));
+  // merge overlaps
+  const merged: NotamInterval[] = [];
+  for (const iv of out) {
+    const last = merged[merged.length - 1];
+    if (last && last.end && Date.parse(iv.start) <= Date.parse(last.end)) {
+      if (iv.end && Date.parse(iv.end) > Date.parse(last.end)) last.end = iv.end;
+    } else merged.push({ ...iv });
+  }
+  return { intervals: merged, parsed: true };
+}
+
+// ---------------------------------------------------------------- collections
+
+export interface NotamSetResult {
+  active: Notam[];
+  expired: string[];
+  cancelled: string[];
+  replaced: Array<{ old: string; by: string }>;
+}
+
+/**
+ * Apply NOTAMC / NOTAMR semantics and drop notices whose validity has ended.
+ * Notices without an end (PERM or missing C) are kept. Cancellation notices themselves are not shown.
+ */
+export function resolveNotamSet(list: Notam[], now: Date = new Date()): NotamSetResult {
+  const byId = new Map<string, Notam>();
+  for (const n of list) {
+    const prev = byId.get(n.id);
+    // same NOTAM retrieved for several airports: keep the AD-relation copy
+    if (!prev || (prev.relation !== 'AD' && n.relation === 'AD')) byId.set(n.id, n);
+  }
+  const cancelled: string[] = [];
+  const replaced: Array<{ old: string; by: string }> = [];
+  for (const n of byId.values()) {
+    if (n.kind === 'C' && n.ref) { if (byId.delete(n.ref)) cancelled.push(n.ref); else cancelled.push(n.ref); }
+    if (n.kind === 'R' && n.ref) { if (byId.has(n.ref)) byId.delete(n.ref); replaced.push({ old: n.ref, by: n.id }); }
+  }
+  const expired: string[] = [];
+  const active: Notam[] = [];
+  for (const n of byId.values()) {
+    if (n.kind === 'C') continue;
+    if (n.end && Date.parse(n.end) <= now.getTime()) { expired.push(n.id); continue; }
+    // drop past intervals but keep the notice if any interval remains
+    const iv = n.intervals.filter(i => i.end == null || Date.parse(i.end) > now.getTime());
+    if (!iv.length) { expired.push(n.id); continue; }
+    active.push({ ...n, intervals: iv });
+  }
+  return { active, expired, cancelled, replaced };
+}
+
+/** Runway surface condition reports embedded in RSC NOTAMs. */
+export function extractRsc(n: Notam): RscReport[] {
+  if (n.category !== 'RSC') return [];
+  const out: RscReport[] = [];
+  for (const m of n.text.matchAll(/RSC\s+(\d{2}[LRC]?)\s+(\d\/\d\/\d)\s+([^.]*)\.(?:\s*VALID\s+([^.]*)\.)?/g)) {
+    out.push({ rwy: m[1], codes: m[2], desc: m[3].trim(), validText: m[4]?.trim(), sourceId: n.id });
+  }
+  return out;
+}
+
+/** A stable signature to detect material changes of a notice between refreshes. */
+export const notamSignature = (n: Notam) => [n.start, n.end ?? 'PERM', n.endEst ? 'EST' : '', n.schedule ?? '', n.text.replace(/\s+/g, ' ')].join('|');
+
+export const isActiveAt = (n: Notam, t: number) => n.intervals.some(i => Date.parse(i.start) <= t && (i.end == null || Date.parse(i.end) > t));

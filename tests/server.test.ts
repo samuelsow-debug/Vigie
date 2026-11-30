@@ -1,0 +1,205 @@
+// Server pipeline tests with a mocked network. Payload shapes follow the live responses verified on 2026-11-30
+// (AWC JSON fields, CFPS {meta,data[]} with JSON-encoded NOTAM text, ECCC directory listing + citypage XML,
+// ARINC plain-text D-ATIS). These are SIMULATED network tests, not live verification.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const NOW = new Date('2026-11-30T01:10:00Z');
+let failHosts = new Set<string>();
+let calls: string[] = [];
+
+const CFPS_NOTAM_TEXT = JSON.stringify({
+  raw: '(E7504/26 NOTAMN\nQ) CZUL/QMRLC/IV/NBO/A/000/999/4528N07344W005\nA) CYUL B) 2612010500 C) 2612091100\nD) DEC 01-04 08-09 0500-1100\nE) RWY 06R/24L CLSD.\n\nFR:\nRWY 06R/24L CLSD.)',
+  english: 'RWY 06R/24L CLSD.', french: 'RWY 06R/24L CLSD.',
+});
+const CFPS_RSC_TEXT = JSON.stringify({ raw: '(S0920/26 NOTAMR S0873/26\nQ) CZUL/QFAXX/IV/NBO/A/000/999/4528N07344W005\nA) CYUL B) 2611292145 C) 2611300545\nE) RSC 06L 6/6/6 DRY, DRY, DRY. VALID NOV 29 2144 - NOV 30 0544.\n\nFR:\nRSC 06L 6/6/6 SECHE, SECHE, SECHE.)' });
+const CFPS_EXPIRED = JSON.stringify({ raw: '(E7000/26 NOTAMN\nQ) CZUL/QMXLC/IV/M/A/000/999/4528N07344W005\nA) CYUL B) 2611280000 C) 2611291200\nE) TWY K CLSD.)' });
+
+function respond(url: string): Response {
+  const u = new URL(url);
+  if (failHosts.has(u.hostname)) throw new TypeError('fetch failed');
+  if (u.hostname === 'aviationweather.gov' && u.pathname.endsWith('/metar')) {
+    return Response.json([{ icaoId: 'CYUL', rawOb: 'METAR CYUL 300000Z 14006KT 15SM FEW028 BKN170 06/05 A2989 RMK SC2AC5 SLP125', reportTime: '2026-11-30T00:00:00.000Z', obsTime: 1795996800 }]);
+  }
+  if (u.hostname === 'aviationweather.gov' && u.pathname.endsWith('/taf')) {
+    return Response.json([{ icaoId: 'CYUL', rawTAF: 'TAF CYUL 292340Z 3000/0106 14005KT P6SM FEW030 OVC140 BECMG 3003/3005 12012KT RMK NXT FCST BY 300300Z', issueTime: '2026-11-29T23:40:00.000Z' }]);
+  }
+  if (u.hostname === 'plan.navcanada.ca') {
+    const alpha = u.searchParams.get('alpha');
+    const site = u.searchParams.get('site');
+    if (alpha === 'metar') return Response.json({ meta: { now: '2026-11-30T01:01:45.525', count: { metar: 1 }, messages: [] }, data: [{ type: 'metar', pk: '813092048', location: site, startValidity: '2026-11-30T01:00:00', endValidity: null, text: 'METAR CYUL 300100Z 16007KT 15SM FEW030 BKN038 BKN180 BKN250 07/05 A2988 RMK CF1SC5AC1CI1 CF TR CI TR SLP122=', hasError: false, position: { pointReference: site, radialDistance: 0 } }] });
+    if (alpha === 'taf') return Response.json({ meta: { count: { taf: 1 } }, data: [{ type: 'taf', pk: '416626063-CYUL', location: site, startValidity: '2026-11-30T00:00:00', endValidity: '2026-12-01T06:00:00', text: 'TAF CYUL 292340Z 3000/0106 14005KT P6SM FEW030 OVC140\n     BECMG 3003/3005 12012KT\n     RMK NXT FCST BY 300300Z=' }] });
+    if (alpha === 'notam') return Response.json({ meta: { count: { notam: 3 } }, data: [
+      { type: 'notam', pk: '1831833', location: 'CYUL', startValidity: '2026-11-29T11:59:05.978', endValidity: '2026-12-09T11:00:00', text: CFPS_NOTAM_TEXT, hasError: false },
+      { type: 'notam', pk: '1832394', location: 'CYUL', startValidity: '2026-11-29T21:45:00', endValidity: '2026-11-30T05:45:00', text: CFPS_RSC_TEXT, hasError: false },
+      { type: 'notam', pk: '1832500', location: 'CYQB', startValidity: '2026-11-29T21:00:00', endValidity: '2026-11-30T05:00:00', text: JSON.stringify({ raw: '(S0911/26 NOTAMN\nQ) CZUL/QFAXX/IV/NBO/A/000/999/4648N07123W005\nA) CYQB B) 2611292100 C) 2611300500\nE) RSC 06 2/2/2 ICE, ICE, ICE.)' }), hasError: false },
+      { type: 'notam', pk: '1800000', location: 'CYUL', startValidity: '2026-11-28T00:00:00', endValidity: '2026-11-29T12:00:00', text: CFPS_EXPIRED, hasError: false },
+    ] });
+  }
+  if (u.hostname === 'webdatis.arinc.net') {
+    if (u.searchParams.get('sessionId') !== 'TESTSESSION') return new Response('Your session has expired. Please log in.', { status: 200 });
+    if (u.searchParams.get('station') === 'CYVR') return new Response('CYYC ARR ATIS H\n0200Z\nLDG RWY 35L DEP RWY 35R.'); // simulated cross-station answer
+    if (u.searchParams.get('station') !== 'CYEG') return new Response(`${u.searchParams.get('station')} ARR ATIS A\n0100Z\nLDG AND DEP RWY 06.`);
+    return new Response('CYEG ARR ATIS B\n0100Z 26002KT 20SM CIG\nBKN150 BKN250 M04/M05\nA2973 APCH RNAV Z OR Y\nRWYS 02 AND 30. LDG AND\nDEP RWY 02 AND 30. INFO B', { headers: { 'content-type': 'text/plain' } });
+  }
+  if (u.hostname === 'atis.guru') return new Response('<html><body><h1>D-ATIS for CYEG</h1><p><i>No ATIS available...</i></p></body></html>', { headers: { 'content-type': 'text/html' } });
+  if (u.hostname === 'dd.weather.gc.ca' && u.pathname.endsWith('/')) {
+    return new Response(`<html><a href="20261130T010052.452Z_MSC_CitypageWeather_s0000635_en.xml">x</a><a href="20261130T005052.452Z_MSC_CitypageWeather_s0000635_en.xml">y</a><a href="20261130T010052.746Z_MSC_CitypageWeather_s0000635_fr.xml">z</a></html>`);
+  }
+  if (u.hostname === 'dd.weather.gc.ca') {
+    return new Response(`<?xml version="1.0" encoding="UTF-8"?><siteData><license>https://dd.weather.gc.ca/doc/LICENCE_GENERAL.txt</license>
+<location><name code="s0000635" lat="45.52N" lon="73.65W">Montréal</name></location><warnings/>
+<forecastGroup><dateTime name="forecastIssue" zone="UTC" UTCOffset="0"><timeStamp>20261129203000</timeStamp></dateTime>
+<forecast><period textForecastName="Tonight">Sunday night</period><textSummary>Rain beginning this evening. Low plus 4.</textSummary><abbreviatedForecast><iconCode format="gif">12</iconCode><pop units="%">90</pop><textSummary>Rain</textSummary></abbreviatedForecast><temperatures><textSummary>Low plus 4.</textSummary><temperature unitType="metric" units="C" class="low">4</temperature></temperatures><winds><textSummary>Wind east 20 km/h.</textSummary><wind index="1" rank="major"><speed unitType="metric" units="km/h">20</speed><gust unitType="metric" units="km/h">40</gust><direction>E</direction><bearing units="degrees">9</bearing></wind></winds><precipitation><textSummary/><precipType start="20" end="35">rain</precipType><accumulation><name>rain</name><amount unitType="metric" units="mm">13</amount></accumulation></precipitation></forecast>
+<forecast><period textForecastName="Monday">Monday</period><textSummary>Rain. High 8.</textSummary><abbreviatedForecast><pop units="%">80</pop><textSummary>Rain</textSummary></abbreviatedForecast><temperatures><temperature unitType="metric" units="C" class="high">8</temperature></temperatures></forecast>
+</forecastGroup><hourlyForecastGroup><hourlyForecast dateTimeUTC="202611300200"><condition>Rain</condition><iconCode format="png">12</iconCode><temperature unitType="metric" units="C">7</temperature><lop category="High" units="%">100</lop><wind><speed unitType="metric" units="km/h">20</speed><direction windDirFull="East">E</direction><gust unitType="metric" units="km/h"/></wind></hourlyForecast></hourlyForecastGroup></siteData>`, { headers: { 'content-type': 'application/xml' } });
+  }
+  return new Response('not found', { status: 404 });
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
+  failHosts = new Set();
+  calls = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => { const url = String(input); calls.push(url); return respond(url); }));
+});
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); delete process.env.ARINC_SESSION_ID; delete process.env.VIGIE_PASSCODE; });
+
+const get = async (h: (r: Request) => Promise<Response>, path: string, init?: RequestInit) => {
+  const r = await h(new Request(`http://localhost${path}`, init));
+  return { status: r.status, headers: r.headers, body: await r.json() };
+};
+
+describe('/api/wx', () => {
+  it('merges AWC + CFPS and keeps the newest observation by observation time (not retrieval order)', async () => {
+    const { handleWx } = await import('../server/handlers');
+    const r = await get(handleWx, '/api/wx?ids=CYUL&fresh=1');
+    const st = r.body.stations.CYUL;
+    expect(st.metarSource).toBe('cfps');
+    expect(st.metar.time).toBe('2026-11-30T01:00:00.000Z');
+    expect(st.recent.map((x: { source: string }) => x.source)).toEqual(['cfps', 'awc']);
+    expect(st.taf.station).toBe('CYUL');
+    expect(st.tafSource).toBe('cfps'); // same issue time: NAV CANADA preferred
+    expect(st.alternates.some((a: { kind: string; source: string }) => a.kind === 'taf' && a.source === 'awc')).toBe(true);
+    expect(r.headers.get('cache-control')).toMatch(/s-maxage=30/);
+  });
+  it('a failing source is reported per source while the other still serves data', async () => {
+    vi.setSystemTime(new Date(NOW.getTime() + 2 * 60_000)); // CYUL cache entry (from the previous test) has expired
+    failHosts.add('plan.navcanada.ca');
+    const { handleWx } = await import('../server/handlers');
+    const r = await get(handleWx, '/api/wx?ids=CYYZ,CYUL&fresh=1');
+    const cf = r.body.sources.find((s: { source: string }) => s.source === 'cfps-wx');
+    expect(cf.ok).toBe(false);
+    expect(cf.error).toMatch(/fetch failed/);
+    // CYYZ was never fetched successfully: nothing from CFPS. CYUL keeps CFPS's last good copy, flagged as such;
+    // its observation time is the message's own time, so it cannot look newer than it is.
+    expect(r.body.stations.CYYZ.metar).toBeNull();
+    expect(cf.error).toMatch(/CYUL metar: upstream failed .*last good copy/);
+    expect(r.body.stations.CYUL.metar.time).toBe('2026-11-30T01:00:00.000Z');
+  });
+  it('rejects requests without valid ids', async () => {
+    const { handleWx } = await import('../server/handlers');
+    expect((await get(handleWx, '/api/wx?ids=../etc')).status).toBe(400);
+  });
+});
+
+describe('/api/notam', () => {
+  it('parses CFPS JSON-encoded text, drops expired notices, extracts RSC', async () => {
+    const { handleNotam } = await import('../server/handlers');
+    const r = await get(handleNotam, '/api/notam?ids=CYUL&fresh=1');
+    const ids = r.body.notams.map((n: { id: string }) => n.id);
+    expect(ids).toContain('E7504/26');
+    expect(ids).not.toContain('E7000/26');
+    expect(r.body.removed.expired).toContain('E7000/26');
+    expect(r.body.rsc.CYUL).toEqual([expect.objectContaining({ rwy: '06L', codes: '6/6/6' })]); // CYQB's RSC 06 2/2/2 is NOT attributed to CYUL
+    const q = r.body.notams.find((n: { id: string }) => n.id === 'S0911/26');
+    expect(q.relation).toBe('AREA');
+    const e = r.body.notams.find((n: { id: string }) => n.id === 'E7504/26');
+    expect(e.issued).toBe('2026-11-29T11:59:05.978Z'); // CFPS startValidity is the issue time, B) is the start
+    expect(e.start).toBe('2026-12-01T05:00:00.000Z');
+  });
+  it('a failed refresh serves the last good copy with its ORIGINAL retrieval time (old data never looks new)', async () => {
+    const { handleNotam } = await import('../server/handlers');
+    const first = await get(handleNotam, '/api/notam?ids=CYUL&fresh=1');
+    const t1 = first.body.perSite.CYUL.fetchedAt;
+    vi.setSystemTime(new Date(NOW.getTime() + 5 * 60_000));
+    failHosts.add('plan.navcanada.ca');
+    const second = await get(handleNotam, '/api/notam?ids=CYUL&fresh=1');
+    expect(second.body.perSite.CYUL.ok).toBe(false);
+    expect(second.body.perSite.CYUL.fetchedAt).toBe(t1);
+    expect(second.body.perSite.CYUL.error).toMatch(/last good copy/);
+  });
+});
+
+describe('/api/atis', () => {
+  it('ARINC: session id stays server-side; bulletin parsed; arrival runways from "LDG AND DEP"', async () => {
+    process.env.ARINC_SESSION_ID = 'TESTSESSION';
+    const { handleAtis } = await import('../server/handlers');
+    const r = await get(handleAtis, '/api/atis?ids=CYEG&src=arinc,atisguru&fresh=1');
+    const b = r.body.stations.CYEG.bulletins.find((x: { source: string }) => x.source === 'arinc');
+    expect(b).toMatchObject({ kind: 'ARR', letter: 'B', bothRunways: ['02', '30'], broadcastTime: '2026-11-30T01:00:00.000Z' });
+    expect(JSON.stringify(r.body)).not.toContain('TESTSESSION');
+    expect(r.headers.get('cache-control')).toBe('private, no-store'); // licensed data never cached by a shared CDN
+    expect(r.body.stations.CYEG.notes.atisguru).toMatch(/server-rendered/);
+  });
+  it('ARINC: expired session is reported clearly', async () => {
+    process.env.ARINC_SESSION_ID = 'OLD';
+    const { handleAtis } = await import('../server/handlers');
+    const r = await get(handleAtis, '/api/atis?ids=CYUL&src=arinc&fresh=1');
+    expect(r.body.stations.CYUL.bulletins).toEqual([]);
+    expect(r.body.stations.CYUL.notes.arinc).toMatch(/session/);
+  });
+  it('unconfigured sources are skipped and listed as not configured', async () => {
+    const { handleAtis } = await import('../server/handlers');
+    const r = await get(handleAtis, '/api/atis?ids=CYUL&src=aeroview,arinc');
+    expect(r.body.sources.find((s: { source: string }) => s.source === 'aeroview').configured).toBe(false);
+    expect(calls.some(c => c.includes('arinc'))).toBe(false);
+  });
+});
+
+describe('/api/atis — ARINC session safety', () => {
+  it('ARINC requests are strictly sequential and a cross-station answer is discarded, never shown', async () => {
+    process.env.ARINC_SESSION_ID = 'TESTSESSION';
+    let active = 0, maxActive = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      if (url.includes('arinc')) { active++; maxActive = Math.max(maxActive, active); await new Promise(r => setTimeout(r, 5)); active--; }
+      return respond(url);
+    }));
+    const { handleAtis } = await import('../server/handlers');
+    const r = await get(handleAtis, '/api/atis?ids=CYUL,CYYZ,CYVR,CYYC,CYEG&src=arinc&fresh=1');
+    expect(maxActive).toBe(1);
+    expect(r.body.stations.CYVR.bulletins).toEqual([]);
+    expect(r.body.stations.CYVR.notes.arinc).toMatch(/bulletin for CYYC when CYVR was requested/);
+    expect(r.body.stations.CYEG.bulletins[0].headerStation).toBe('CYEG');
+  });
+});
+
+describe('/api/outlook', () => {
+  it('picks the latest ECCC city page file and parses periods and hourly data', async () => {
+    const { handleOutlook } = await import('../server/handlers');
+    const r = await get(handleOutlook, '/api/outlook?ids=CYUL&fresh=1');
+    const c = r.body.city.CYUL.en;
+    expect(c.url).toContain('20261130T010052.452Z_MSC_CitypageWeather_s0000635_en.xml');
+    expect(c.periods[0]).toMatchObject({ label: 'Tonight', tempClass: 'low', temp: 4, pop: 90 });
+    expect(c.periods[0].winds[0]).toMatchObject({ speed: 20, gust: 40, dir: 'E' });
+    expect(c.hourly[0]).toMatchObject({ t: '2026-11-30T02:00:00Z', cond: 'Rain', lop: 100 });
+    expect(c.issued).toBe('2026-11-29T20:30:00Z');
+  });
+});
+
+describe('optional passcode', () => {
+  it('locks the API, issues an HttpOnly session cookie, disables shared caching', async () => {
+    process.env.VIGIE_PASSCODE = 'correct horse';
+    const { handleWx, handleAuthRoute } = await import('../server/handlers');
+    expect((await get(handleWx, '/api/wx?ids=CYUL')).status).toBe(401);
+    const bad = await handleAuthRoute(new Request('http://localhost/api/auth', { method: 'POST', body: JSON.stringify({ passcode: 'nope' }) }));
+    expect(bad.status).toBe(401);
+    const ok = await handleAuthRoute(new Request('http://localhost/api/auth', { method: 'POST', body: JSON.stringify({ passcode: 'correct horse' }) }));
+    const cookie = ok.headers.get('set-cookie')!;
+    expect(cookie).toMatch(/HttpOnly/);
+    const r = await get(handleWx, '/api/wx?ids=CYUL', { headers: { cookie: cookie.split(';')[0] } });
+    expect(r.status).toBe(200);
+    expect(r.headers.get('cache-control')).toBe('private, no-store');
+  });
+});

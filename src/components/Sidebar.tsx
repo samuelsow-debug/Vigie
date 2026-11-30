@@ -1,0 +1,108 @@
+// Side menu: sections, the monitoring scope (tick to monitor, drag / touch-and-hold to reorder), tools.
+import { closestCenter, DndContext, KeyboardSensor, MouseSensor, TouchSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import { getAirport } from '../airports';
+import type { AirportView } from '../derive';
+import { useT } from '../i18n';
+import { useLive, usePersist, type View } from '../store';
+import { BrandMark, Icon, NavIcon } from '../ui';
+
+function ScopeItem({ icao, v, selected }: { icao: string; v: AirportView | undefined; selected: boolean }) {
+  const t = useT();
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: icao });
+  const paused = usePersist(s => s.prefs.paused.includes(icao));
+  const toggle = usePersist(s => s.togglePaused);
+  const patch = usePersist(s => s.patchPrefs);
+  const ap = v?.ap ?? getAirport(icao);
+  const cat = v?.metar?.cat.cat ?? '';
+  const level = v?.attention.some(a => a.level === 'crit') ? 'crit' : v?.attention.some(a => a.level === 'warn') ? 'warn' : null;
+  const select = () => {
+    patch({ selected: icao });
+    useLive.getState().setUi({ menuOpen: false, mobileDetail: true });
+    const view = usePersist.getState().prefs.view;
+    if (view === 'ops') requestAnimationFrame(() => document.getElementById(`rw-${icao}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+  };
+  const title = `${ap?.name ?? icao}${v?.attention.length ? ' — ' + v.attention.map(a => t(`att.${a.code}`)).join(', ') : ''}`;
+  return (
+    <li ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={`${selected ? 'on' : ''}${isDragging ? ' dragging' : ''}${paused ? ' off' : ''}`}>
+      <input type="checkbox" checked={!paused} onChange={() => toggle(icao)} aria-label={t('side.monitor', { x: icao })} title={paused ? t('side.paused') : t('side.monitored')} />
+      <span className={`sc-dot ${paused ? '' : cat}`} aria-hidden />
+      <button className="sc-code" onClick={select} aria-pressed={selected} title={title}>
+        {icao}{level && !paused && <span className={`att ${level}`} aria-label={level} />}
+      </button>
+      <button className="sc-city" onClick={select} tabIndex={-1} title={title}>{paused ? t('side.paused') : ap?.city ?? ap?.name ?? ''}</button>
+      <button className="sc-grip" ref={setActivatorNodeRef} {...attributes} {...listeners} aria-label={t('side.reorder', { x: icao })} title={t('reorderHint')}><Icon.grip /></button>
+    </li>
+  );
+}
+
+export function Sidebar({ views }: { views: AirportView[] }) {
+  const t = useT();
+  const prefs = usePersist(s => s.prefs);
+  const patch = usePersist(s => s.patchPrefs);
+  const move = usePersist(s => s.moveAirport);
+  const alerts = usePersist(s => s.alerts.length);
+  const setUi = useLive(s => s.setUi);
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 280, tolerance: 8 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const onEnd = (e: DragEndEvent) => {
+    if (!e.over || e.active.id === e.over.id) return;
+    move(prefs.airports.indexOf(String(e.active.id)), prefs.airports.indexOf(String(e.over.id)));
+  };
+  const go = (view: View) => { patch({ view }); setUi({ menuOpen: false }); };
+  const nav: Array<{ v: View; on: boolean; icon: keyof typeof NavIcon; label: string; badge?: number }> = [
+    { v: 'ops', on: prefs.view === 'ops', icon: 'ops', label: t('nav.ops') },
+    { v: 'wx', on: prefs.view === 'wx', icon: 'wx', label: t('nav.wx') },
+    { v: 'outlook', on: prefs.view === 'outlook', icon: 'outlook', label: t('nav.outlook') },
+    { v: 'map', on: prefs.view === 'map', icon: 'map', label: t('nav.map') },
+  ];
+  const monitored = prefs.airports.length - prefs.paused.filter(p => prefs.airports.includes(p)).length;
+  return (
+    <aside className="sidebar" aria-label={t('side.menu')}>
+      <div className="brand">
+        <BrandMark />
+        <div>
+          <div className="brand-name">Vigie</div>
+          <div className="brand-sub">{t('app.tagline')}</div>
+        </div>
+      </div>
+      <nav className="nav" aria-label={t('side.sections')}>
+        {nav.map(n => {
+          const I = NavIcon[n.icon];
+          return (
+            <button key={n.v} className={n.on ? 'on' : ''} aria-current={n.on ? 'page' : undefined} onClick={() => go(n.v)}>
+              <I />{n.label}
+            </button>
+          );
+        })}
+      </nav>
+      <div className="side-sep" />
+      <div className="scope-h">
+        <span className="eyebrow">{t('side.scope')} <span className="scope-n">{monitored}/{prefs.airports.length}</span></span>
+        <button onClick={() => setUi({ modal: 'add', menuOpen: false })} aria-label={t('add')} title={t('add')}>+ {t('side.add')}</button>
+      </div>
+      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onEnd}>
+        <SortableContext items={prefs.airports} strategy={verticalListSortingStrategy}>
+          <ul className="scope">
+            {prefs.airports.map(icao => <ScopeItem key={icao} icao={icao} v={views.find(v => v.icao === icao)} selected={prefs.selected === icao} />)}
+          </ul>
+        </SortableContext>
+      </DndContext>
+      <p className="scope-hint">{t('side.hint')}</p>
+      <div className="side-foot">
+        <div className="side-sep" />
+        <button className="side-link" onClick={() => setUi({ modal: 'alerts', menuOpen: false })}>
+          <span style={{ display: 'flex', gap: 12, alignItems: 'center' }}><NavIcon.bell />{t('alerts')}</span>
+          {alerts > 0 && <span className="nav-badge">{alerts}</span>}
+        </button>
+        <button className="side-link" onClick={() => setUi({ modal: 'settings', menuOpen: false })}><span style={{ display: 'flex', gap: 12, alignItems: 'center' }}><NavIcon.gear />{t('settings')}</span></button>
+        <button className="side-link" onClick={() => setUi({ modal: 'about', menuOpen: false })}><span style={{ display: 'flex', gap: 12, alignItems: 'center' }}><NavIcon.info />{t('side.sources')}</span></button>
+        <a className="side-link" href="https://plan.navcanada.ca/" target="_blank" rel="noreferrer"><span style={{ display: 'flex', gap: 12, alignItems: 'center' }}><NavIcon.ext />{t('side.cfps')}</span></a>
+      </div>
+    </aside>
+  );
+}
