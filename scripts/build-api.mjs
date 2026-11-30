@@ -3,7 +3,7 @@
 import { build } from 'esbuild';
 import fs from 'node:fs';
 
-const routes = { wx: 'handleWx', notam: 'handleNotam', atis: 'handleAtis', outlook: 'handleOutlook', demand: 'handleDemand', airspace: 'handleAirspace', 'wms-times': 'handleWmsTimes', health: 'handleHealth', auth: 'handleAuthRoute' };
+const routes = { wx: 'handleWx', notam: 'handleNotam', atis: 'handleAtis', outlook: 'handleOutlook', demand: 'handleDemand', airspace: 'handleAirspace', tracks: 'handleTracks', 'wms-times': 'handleWmsTimes', health: 'handleHealth', auth: 'handleAuthRoute' };
 fs.mkdirSync('api', { recursive: true });
 for (const [route, fn] of Object.entries(routes)) {
   const entry = `server/entries/${route}.ts`;

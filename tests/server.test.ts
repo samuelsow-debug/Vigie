@@ -2,6 +2,7 @@
 // (AWC JSON fields, CFPS {meta,data[]} with JSON-encoded NOTAM text, ECCC directory listing + citypage XML,
 // ARINC plain-text D-ATIS). These are SIMULATED network tests, not live verification.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NAT_FEED } from './fixtures/nat-feed';
 
 const NOW = new Date('2026-11-30T01:10:00Z');
 let failHosts = new Set<string>();
@@ -47,6 +48,7 @@ function respond(url: string): Response {
     return Response.json({ name: id, totalFlightCount: '10', cancelledFlightCount: 0, dateTime: '300105', month: '11', day: '30', year: '2026', defaultAarRate: '48', control: 'No GDP', rates: ['48', '48'], fixes: ['IMEBA'],
       timeBuckets: [{ day: '30', time: '0100', counts: [{ type: 'STATUS', name: 'Arrived', count: 4 }, { type: 'STATUS', name: 'Departing', count: 6 }, { type: 'FIX', name: 'IMEBA', count: 10 }], flights: [] }] });
   }
+  if (u.hostname === 'nms.aim.faa.gov' && u.pathname === '/datanat/nat.json') return Response.json(NAT_FEED);
   if (u.hostname === 'atis.guru') return new Response('<html><body><h1>D-ATIS for CYEG</h1><p><i>No ATIS available...</i></p></body></html>', { headers: { 'content-type': 'text/html' } });
   if (u.hostname === 'dd.weather.gc.ca' && u.pathname.endsWith('/')) {
     return new Response(`<html><a href="20261130T010052.452Z_MSC_CitypageWeather_s0000635_en.xml">x</a><a href="20261130T005052.452Z_MSC_CitypageWeather_s0000635_en.xml">y</a><a href="20261130T010052.746Z_MSC_CitypageWeather_s0000635_fr.xml">z</a></html>`);
@@ -229,5 +231,26 @@ describe('Demand endpoint (FAA AADC, mocked network)', () => {
     const body = await res.json() as any;
     expect(res.status).toBe(200);
     expect(body.airports.CYUL.ok).toBe(false);
+  });
+});
+
+describe('Tracks endpoint (FAA NMS NAT feed, mocked network)', () => {
+  it('returns parsed NAT sets with their validity and says PACOTS has no public feed', async () => {
+    const { handleTracks } = await import('../server/handlers');
+    const r = await get(handleTracks, '/api/tracks');
+    expect(r.status).toBe(200);
+    expect(r.body.nat.map((s: any) => [s.issuer, s.tracks.length, s.validFrom])).toEqual([['CZQX', 7, '2026-11-30T01:00:00.000Z'], ['EGGX', 5, '2026-11-30T11:30:00.000Z']]);
+    expect(r.body.stale).toBe(false);
+    expect(r.body.pacots.available).toBe(false);
+    expect(r.headers.get('cache-control')).toMatch(/s-maxage=120/);
+  });
+  it('serves the last good copy, marked stale, when the feed fails', async () => {
+    failHosts.add('nms.aim.faa.gov');
+    vi.setSystemTime(new Date(NOW.getTime() + 10 * 60_000));
+    const { handleTracks } = await import('../server/handlers');
+    const r = await get(handleTracks, '/api/tracks?fresh=1');
+    expect(r.status).toBe(200);
+    expect(r.body.stale).toBe(true);
+    expect(r.body.nat).toHaveLength(2);
   });
 });

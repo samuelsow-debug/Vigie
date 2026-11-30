@@ -8,7 +8,7 @@ import type { AtisBulletin, Metar, Notam, RscReport, SourceStatus, Taf } from '.
 import { cached, env, errorJson, handleAuth, json, mapLimit, parseIds, status, VERSION, wrap } from './http';
 import {
   ATIS_SOURCES, atisSourceConfigured, AtisSourceId, awcMetars, awcTafs, cfpsMetar, cfpsNotam, cfpsTaf, ECCC_CITY, ecccCity,
-  faaBoundaries, fetchAtis, RawWx, wmsTimes, aadcAirport, aadcList,
+  faaBoundaries, NAT_FEED_URL, natTracks, fetchAtis, RawWx, wmsTimes, aadcAirport, aadcList,
 } from './sources';
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -205,6 +205,18 @@ export const handleAirspace = wrap(async (_req, url) => {
   return json({ kind, fetchedAt: new Date(r.fetchedAt).toISOString(), stale: r.stale, source: 'FAA Aeronautical Information Services — Boundary_Airspace (ArcGIS)', data: r.value }, { sMaxAge: 86400, swr: 86400 });
 });
 
+/** Organised oceanic tracks. NAT: FAA NOTAM Management Service public feed (Gander + Shanwick messages).
+ *  PACOTS has no public feed: the FAA publishes it through the NMS-API, which needs FAA-issued credentials. */
+export const handleTracks = wrap(async (_req, url) => {
+  const force = url.searchParams.get('fresh') === '1';
+  const r = await natTracks(force);
+  return json({
+    generatedAt: new Date().toISOString(), fetchedAt: new Date(r.fetchedAt).toISOString(), stale: r.stale, error: r.error,
+    source: `FAA NOTAM Management Service — NAT track messages (${NAT_FEED_URL})`, nat: r.value,
+    pacots: { available: false, reason: 'No public PACOTS feed. The FAA NMS-API (OAuth client credentials issued by the FAA) carries KZAK/RJJJ track messages; paste a message in the meantime.' },
+  }, { sMaxAge: 120, swr: 300 });
+});
+
 const WMS_ALLOWED = /^(RADAR_1KM_R(RAI|SNO)|HRDPS\.CONTINENTAL_(PR|RT|PN)|RDPS\.ETA_(PR|PN)|GDPS\.ETA_PN)$/;
 export const handleWmsTimes = wrap(async (_req, url) => {
   const layers = (url.searchParams.get('layers') ?? '').split(',').filter(l => WMS_ALLOWED.test(l)).slice(0, 6);
@@ -234,6 +246,6 @@ export const handleAuthRoute = async (req: Request) => {
 };
 
 export const ROUTES: Record<string, (req: Request) => Promise<Response>> = {
-  wx: handleWx, notam: handleNotam, atis: handleAtis, outlook: handleOutlook, demand: handleDemand, airspace: handleAirspace,
+  wx: handleWx, notam: handleNotam, atis: handleAtis, outlook: handleOutlook, demand: handleDemand, airspace: handleAirspace, tracks: handleTracks,
   'wms-times': handleWmsTimes, health: handleHealth, auth: handleAuthRoute,
 };

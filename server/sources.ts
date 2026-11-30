@@ -1,6 +1,7 @@
 // Upstream adapters. Each returns raw source messages plus metadata; parsing is done by shared/.
 import { XMLParser } from 'fast-xml-parser';
 import { parseAadc } from '../shared/aadc';
+import { parseNmsNat } from '../shared/tracks';
 import { cached, env, fetchUpstream, UpstreamError } from './http';
 
 // ---------------------------------------------------------------- aviationweather.gov (NOAA AWC) Data API
@@ -261,6 +262,20 @@ export async function faaBoundaries(kind: 'ARTCC' | 'FIR') {
     if (!gj || gj.type !== 'FeatureCollection') throw new UpstreamError('unexpected FAA response');
     return gj as GeoJSON.FeatureCollection;
   }, { staleMaxMs: 7 * 24 * 3600_000 });
+}
+
+// ---------------------------------------------------------------- Organised tracks (FAA NOTAM Management Service)
+
+export const NAT_FEED_URL = 'https://nms.aim.faa.gov/datanat/nat.json';
+
+/** Current NAT track messages (Gander and Shanwick) as published by the FAA NMS, parsed into tracks. */
+export async function natTracks(force = false) {
+  return cached('nms:nat', 5 * 60_000, async () => {
+    const r = await fetchUpstream(NAT_FEED_URL, { accept: 'application/json', timeoutMs: 10000 });
+    let j: unknown;
+    try { j = JSON.parse(r.text); } catch { throw new UpstreamError('NAT feed returned non-JSON'); }
+    try { return parseNmsNat(j); } catch (e) { throw new UpstreamError(e instanceof Error ? e.message : String(e)); }
+  }, { force, staleMaxMs: 12 * 3600_000 });
 }
 
 // ---------------------------------------------------------------- WMS time dimensions (ECCC GeoMet)

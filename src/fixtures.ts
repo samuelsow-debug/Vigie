@@ -7,6 +7,7 @@ import { parseAadc } from '../shared/aadc';
 import { parseMetar } from '../shared/metar';
 import { extractRsc, parseNotam, resolveNotamSet } from '../shared/notam';
 import { parseTaf } from '../shared/taf';
+import { parseTrackMessage, type TrackSet } from '../shared/tracks';
 import type { FeedKey } from './store';
 
 const pad = (n: number, w = 2) => String(n).padStart(w, '0');
@@ -205,4 +206,18 @@ function demoAadc(id: string, now: Date) {
   }
   const d = now;
   return { name: id, totalFlightCount: String(timeBuckets.length * 8), cancelledFlightCount: 3, dateTime: `${String(d.getUTCDate()).padStart(2, '0')}${String(d.getUTCHours()).padStart(2, '0')}${String(d.getUTCMinutes()).padStart(2, '0')}`, month: String(d.getUTCMonth() + 1), day: String(d.getUTCDate()), year: String(d.getUTCFullYear()), defaultAarRate: String(aar), control: id === 'CYYZ' ? 'GDP' : 'No GDP', rates, fixes: [...fixes, 'OTHER'], timeBuckets };
+}
+
+/** DEMO NAT set — invented tracks around the current time, labelled as demonstration data everywhere it shows. */
+export function demoTracks(now = new Date()): TrackSet[] {
+  const from = topOfHour(h(now, -2)), to = h(from, 7);
+  const v = (d: Date) => `${MON[d.getUTCMonth()]} ${pad(d.getUTCDate())}/${hhmm(d)}`;
+  const text = [
+    'NAT-1/1 TRACKS FLS 340/400 INCLUSIVE', `${v(from)} TO ${v(to)}`, 'PART ONE OF ONE PARTS-',
+    'P DEMOA 49/50 51/40 53/30 54/20 DEMOB', 'EAST LVLS 340 350 360 370 380 390 400', 'WEST LVLS NIL', 'EUR RTS EAST NIL', 'NAR NIL-',
+    'Q DEMOC 4730/50 4930/40 5130/30 5230/20 DEMOD', 'EAST LVLS 340 350 360 370 380 390 400', 'WEST LVLS NIL', 'EUR RTS EAST NIL', 'NAR NIL-',
+    'R DEMOE 46/50 48/40 50/30 51/20 DEMOF', 'EAST LVLS 350 360 370 380', 'WEST LVLS NIL', 'EUR RTS EAST NIL', 'NAR NIL-',
+    'REMARKS:', '1.TMI IS 999. DEMONSTRATION DATA - NOT A REAL TRACK MESSAGE.', 'END OF PART ONE OF ONE PARTS',
+  ].join('\n');
+  return [parseTrackMessage(text, { ref: now, issuer: 'DEMO', notam: 'DEMO', origin: 'demo', updated: from.toISOString() })];
 }

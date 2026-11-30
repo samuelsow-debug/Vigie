@@ -129,6 +129,10 @@ interface PersistedState {
     view?: { lat: number; lon: number; zoom: number };
     /** fly to the airport picked in the side menu (off by default) */
     follow?: boolean;
+    /** oceanic tracks: which directions to draw */
+    trkDir?: 'both' | 'east' | 'west';
+    /** track messages pasted by the user (kept in this browser only) */
+    pastedTracks?: Array<{ id: string; text: string; at: string }>;
   };
 }
 

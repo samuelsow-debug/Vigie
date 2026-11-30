@@ -10,6 +10,9 @@ import { usePersist } from '../store';
 import { getAirport } from '../airports';
 import { Icon, Panel, useFmt } from '../ui';
 import { CA_FIRS, canadianFirs, extractKml, firAt, firFromName, repPoint, type FirCode, type FirPoly, type KmlPart } from '../kml';
+import { demoTracks } from '../fixtures';
+import type { Track, TrackSet } from '../../shared/tracks';
+import { drawTracks, parsePasted, trackKey, TracksPanel, useTrackText, visibleSets, type DirFilter, type TracksFeed } from './MapTracks';
 
 const GEOMET = 'https://geo.weather.gc.ca/geomet';
 const ESRI_FAA = 'https://tiles.arcgis.com/tiles/ssFJjBXIUyZDrSYZ/arcgis/rest/services';
@@ -148,6 +151,9 @@ function collectVisible(fl: KmlFile, onIds: Set<string>, firOn: Set<string>, fir
 
 // ---------------------------------------------------------------- component
 
+/** Default opacity per raster layer (the user can change each one; kept in this browser). */
+const OPACITY_DEFAULT: Record<string, number> = { radar: 0.72, radarSnow: 0.72, model: 0.6, pressure: 0.9, fronts: 0.9, ifrHigh: 0.85, ifrLow: 0.85 };
+
 const LAYERS: Array<{ key: string; label: string; group: 'wx' | 'airspace'; timed?: 'obs' | 'fcst' }> = [
   { key: 'radar', label: 'map.radar', group: 'wx', timed: 'obs' },
   { key: 'radarSnow', label: 'map.radarSnow', group: 'wx', timed: 'obs' },
@@ -160,6 +166,13 @@ const LAYERS: Array<{ key: string; label: string; group: 'wx' | 'airspace'; time
   { key: 'ifrHigh', label: 'map.ifrHigh', group: 'airspace' },
   { key: 'ifrLow', label: 'map.ifrLow', group: 'airspace' },
 ];
+const OpacityRow = ({ k, label, value, set, t }: { k: string; label: string; value: number; set: (k: string, v: number) => void; t: (key: string) => string }) => (
+  <div className="opac">
+    <span className="small muted">{t('map.opacity')}</span>
+    <input type="range" min={10} max={100} step={5} value={Math.round(value * 100)} onChange={e => set(k, Number(e.target.value) / 100)} aria-label={`${t('map.opacity')} — ${label}`} />
+    <output className="small mono">{Math.round(value * 100)}%</output>
+  </div>
+);
 
 export function MapView({ views }: { views: AirportView[] }) {
   const t = useT();
@@ -185,6 +198,15 @@ export function MapView({ views }: { views: AirportView[] }) {
   const [openFirs, setOpenFirs] = useState<Set<string>>(new Set());
   const [kmlMsg, setKmlMsg] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(true);
+  const [trk, setTrk] = useState<TracksFeed | null>(null);
+  const [trkLoading, setTrkLoading] = useState(false);
+  const [trkTick, setTrkTick] = useState(0);
+  const tx = useTrackText();
+  const txRef = useRef(tx);
+  txRef.current = tx;
+  const lang = usePersist(s => s.prefs.lang);
+  const timeMode = usePersist(s => s.prefs.timeMode);
+  const opOf = (k: string) => lp.opacity?.[k] ?? OPACITY_DEFAULT[k] ?? 1;
 
   // init map
   useEffect(() => {
@@ -237,11 +259,11 @@ export function MapView({ views }: { views: AirportView[] }) {
       if (want(k)) { if (!layers.current[k]) { layers.current[k] = make(); layers.current[k].addTo(m); } }
       else if (layers.current[k]) { m.removeLayer(layers.current[k]); delete layers.current[k]; }
     };
-    const wms = (layer: string, extra: Record<string, string> = {}) => L.tileLayer.wms(GEOMET, { layers: layer, format: 'image/png', transparent: true, version: '1.3.0', opacity: 0.72, attribution: 'ECCC MSC GeoMet', ...extra } as L.WMSOptions);
-    ensure('radar', () => wms('RADAR_1KM_RRAI'));
-    ensure('radarSnow', () => wms('RADAR_1KM_RSNO'));
-    ensure('model', () => wms(times.fcstLayer ?? 'HRDPS.CONTINENTAL_RT', { opacity: '0.6' } as never));
-    ensure('pressure', () => wms('HRDPS.CONTINENTAL_PN', { styles: 'SeaLevelPressure_4mb' } as never));
+    const wms = (layer: string, k: string, extra: Record<string, string> = {}) => L.tileLayer.wms(GEOMET, { layers: layer, format: 'image/png', transparent: true, version: '1.3.0', opacity: opOf(k), attribution: 'ECCC MSC GeoMet', ...extra } as L.WMSOptions);
+    ensure('radar', () => wms('RADAR_1KM_RRAI', 'radar'));
+    ensure('radarSnow', () => wms('RADAR_1KM_RSNO', 'radarSnow'));
+    ensure('model', () => wms(times.fcstLayer ?? 'HRDPS.CONTINENTAL_RT', 'model'));
+    ensure('pressure', () => wms('HRDPS.CONTINENTAL_PN', 'pressure', { styles: 'SeaLevelPressure_4mb' } as never));
     ensure('fronts', () => {
       const Ex = L.TileLayer.extend({
         getTileUrl(c: L.Coords) {
@@ -250,10 +272,10 @@ export function MapView({ views }: { views: AirportView[] }) {
           return `${WPC}?bbox=${minx},${maxy - n},${minx + n},${maxy}&bboxSR=3857&imageSR=3857&size=${size},${size}&layers=show:1,2&format=png32&transparent=true&f=image`;
         },
       });
-      return new (Ex as unknown as new (u: string, o: L.TileLayerOptions) => L.TileLayer)('', { attribution: 'NOAA/NWS WPC', opacity: 0.9 });
+      return new (Ex as unknown as new (u: string, o: L.TileLayerOptions) => L.TileLayer)('', { attribution: 'NOAA/NWS WPC', opacity: opOf('fronts') });
     });
-    ensure('ifrHigh', () => L.tileLayer(`${ESRI_FAA}/IFR_High/MapServer/tile/{z}/{y}/{x}`, { minZoom: 5, maxZoom: 10, maxNativeZoom: 10, opacity: 0.85, attribution: 'FAA AIS' }));
-    ensure('ifrLow', () => L.tileLayer(`${ESRI_FAA}/IFR_AreaLow/MapServer/tile/{z}/{y}/{x}`, { minZoom: 5, maxZoom: 11, maxNativeZoom: 11, opacity: 0.85, attribution: 'FAA AIS' }));
+    ensure('ifrHigh', () => L.tileLayer(`${ESRI_FAA}/IFR_High/MapServer/tile/{z}/{y}/{x}`, { minZoom: 5, maxZoom: 10, maxNativeZoom: 10, opacity: opOf('ifrHigh'), attribution: 'FAA AIS' }));
+    ensure('ifrLow', () => L.tileLayer(`${ESRI_FAA}/IFR_AreaLow/MapServer/tile/{z}/{y}/{x}`, { minZoom: 5, maxZoom: 11, maxNativeZoom: 11, opacity: opOf('ifrLow'), attribution: 'FAA AIS' }));
     const boundary = (kind: 'ARTCC' | 'FIR', color: string) => {
       const g = L.geoJSON(undefined, { style: { color, weight: 1.4, fill: false, opacity: 0.85 }, onEachFeature: (ft, l) => l.bindTooltip(`${ft.properties?.IDENT ?? ''} ${ft.properties?.NAME ?? ''} ${ft.properties?.LEVEL_ ?? ''}`, { sticky: true }) });
       if (!demo) fetch(`/api/airspace?kind=${kind}`).then(r => r.json()).then(j => j.data && g.addData(j.data)).catch(() => {});
@@ -271,15 +293,76 @@ export function MapView({ views }: { views: AirportView[] }) {
     for (const k of ['radar', 'radarSnow']) {
       const l = layers.current[k] as L.TileLayer.WMS | undefined;
       if (!l) continue;
-      if (cur.k === 'obs') { l.setParams({ TIME: iso } as never); l.setOpacity(0.72); } else l.setOpacity(0);
+      if (cur.k === 'obs') l.setParams({ TIME: iso } as never);
     }
     for (const k of ['model', 'pressure']) {
       const l = layers.current[k] as L.TileLayer.WMS | undefined;
       if (!l) continue;
-      if (cur.k === 'fcst') { const hour = new Date(Math.round(cur.x / 3600_000) * 3600_000).toISOString().replace('.000Z', 'Z'); l.setParams({ TIME: hour } as never); l.setOpacity(k === 'model' ? 0.6 : 0.9); }
-      else l.setOpacity(k === 'pressure' ? 0.9 : 0);
+      if (cur.k === 'fcst') { const hour = new Date(Math.round(cur.x / 3600_000) * 3600_000).toISOString().replace('.000Z', 'Z'); l.setParams({ TIME: hour } as never); }
     }
   }, [cur?.x, cur?.k, lp.on]);
+
+  // opacity: the user's setting per layer; observed radar is hidden while the slider is on a forecast hour,
+  // and the precipitation forecast is hidden on observed hours
+  useEffect(() => {
+    for (const k of Object.keys(OPACITY_DEFAULT)) {
+      const l = layers.current[k] as L.TileLayer | undefined;
+      if (!l) continue;
+      const hidden = cur ? ((k === 'radar' || k === 'radarSnow') && cur.k !== 'obs') || (k === 'model' && cur.k !== 'fcst') : false;
+      l.setOpacity(hidden ? 0 : opOf(k));
+    }
+  }, [cur?.k, lp.opacity, lp.on, times.fcstLayer]);
+
+  // ---------------------------------------------------------------- oceanic tracks
+  useEffect(() => {
+    if (!lp.on.nat) return;
+    if (demo) { setTrk({ sets: demoTracks(), fetchedAt: new Date().toISOString(), stale: false, source: 'demo' }); return; }
+    let cancelled = false;
+    const load = (fresh: boolean) => {
+      setTrkLoading(true);
+      fetch(`/api/tracks${fresh ? '?fresh=1' : ''}`).then(async r => {
+        const j = await r.json().catch(() => ({}));
+        if (cancelled) return;
+        if (!r.ok) { setTrk(prev => ({ sets: prev?.sets ?? [], fetchedAt: prev?.fetchedAt ?? null, stale: Boolean(prev), error: j.error ?? `HTTP ${r.status}` })); return; }
+        setTrk({ sets: j.nat ?? [], fetchedAt: j.fetchedAt ?? null, stale: Boolean(j.stale), error: j.error, source: j.source });
+      }).catch(e => !cancelled && setTrk(prev => ({ sets: prev?.sets ?? [], fetchedAt: prev?.fetchedAt ?? null, stale: Boolean(prev), error: String(e) })))
+        .finally(() => !cancelled && setTrkLoading(false));
+    };
+    load(trkTick > 0);
+    const id = setInterval(() => load(false), 10 * 60_000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, [lp.on.nat, demo, trkTick]);
+
+  const pastedSets = useMemo(() => (lp.pastedTracks ?? []).map(p => parsePasted(p.text, p.at)), [lp.pastedTracks]);
+  const trkIndex = useRef(new Map<string, { bounds: L.LatLngBounds; line: L.Polyline }>());
+  const [clock, setClock] = useState(0);
+  useEffect(() => { const id = setInterval(() => setClock(c => c + 1), 60_000); return () => clearInterval(id); }, []);
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    if (layers.current.__trk) { m.removeLayer(layers.current.__trk); delete layers.current.__trk; }
+    const entries = [...(lp.on.nat && trk ? visibleSets(trk.sets) : []), ...pastedSets.map(set => ({ set, status: visibleSets([set])[0]?.status ?? 'unknown' as const }))];
+    if (!entries.length) { trkIndex.current = new Map(); return; }
+    const { group, index } = drawTracks(entries, (lp.trkDir ?? 'both') as DirFilter, { popup: (...a) => txRef.current.popup(...a), tip: (...a) => txRef.current.tip(...a) });
+    group.addTo(m);
+    layers.current.__trk = group;
+    trkIndex.current = index;
+  }, [trk, pastedSets, lp.on.nat, lp.trkDir, clock, lang, timeMode]);
+  const focusTrack = (set: TrackSet, tr: Track) => {
+    const hit = trkIndex.current.get(trackKey(set, tr));
+    const m = map.current;
+    if (!hit || !m) return;
+    m.flyToBounds(hit.bounds.pad(0.25), { duration: 0.5, maxZoom: 6 });
+    setTimeout(() => hit.line.openPopup(), 550);
+  };
+  const addPasted = (text: string): string | null => {
+    const at = new Date().toISOString();
+    const set = parsePasted(text, at);
+    const drawable = set.tracks.filter(x => x.points.length >= 2).length;
+    if (!drawable) return t('trk.pasteNone');
+    setLayerPrefs({ pastedTracks: [...(lp.pastedTracks ?? []), { id: at, text, at }].slice(-5) });
+    return null;
+  };
 
   useEffect(() => {
     if (!playing) return;
@@ -428,6 +511,8 @@ export function MapView({ views }: { views: AirportView[] }) {
     setSelName('');
   };
 
+  const setOpacity = (k: string, v: number) => setLayerPrefs({ opacity: { ...(lp.opacity ?? {}), [k]: v } });
+  const resetWxOpacity = () => { const o = { ...(lp.opacity ?? {}) }; for (const l of LAYERS) if (l.group === 'wx') delete o[l.key]; setLayerPrefs({ opacity: o }); };
   const sliderLabel = cur ? `${cur.k === 'obs' ? t('map.observed') : t('map.forecast')} · ${f.time(new Date(cur.x).toISOString(), homeTz)}${cur.k === 'fcst' ? ` (+${Math.round((cur.x - Date.now()) / 3600_000)} h)` : ''}` : t('map.noTimes');
   const timedOn = LAYERS.some(l => l.timed && lp.on[l.key]);
 
@@ -441,15 +526,29 @@ export function MapView({ views }: { views: AirportView[] }) {
           <aside className="layerpanel">
             <h4>{t('map.grp.wx')}</h4>
             {LAYERS.filter(l => l.group === 'wx').map(l => (
-              <label key={l.key} className="lyr"><input type="checkbox" checked={Boolean(lp.on[l.key])} onChange={e => setLayer(l.key, e.target.checked)} /><span>{t(l.label)}{l.timed && <span className={`tag ${l.timed === 'obs' ? 'tag-obs' : 'tag-fcst'}`}>{l.timed === 'obs' ? t('map.observed') : t('map.forecast')}</span>}</span></label>
+              <div key={l.key} className="lyrrow">
+                <label className="lyr"><input type="checkbox" checked={Boolean(lp.on[l.key])} onChange={e => setLayer(l.key, e.target.checked)} /><span>{t(l.label)}{l.timed && <span className={`tag ${l.timed === 'obs' ? 'tag-obs' : 'tag-fcst'}`}>{l.timed === 'obs' ? t('map.observed') : t('map.forecast')}</span>}</span></label>
+                {lp.on[l.key] && <OpacityRow k={l.key} label={t(l.label)} value={opOf(l.key)} set={setOpacity} t={t} />}
+              </div>
             ))}
+            {LAYERS.some(l => l.group === 'wx' && lp.on[l.key] && lp.opacity?.[l.key] != null) && <button className="btn btn-sm btn-quiet" onClick={resetWxOpacity}>{t('map.opacityReset')}</button>}
             <h4>{t('map.grp.airspace')}</h4>
             {LAYERS.filter(l => l.group === 'airspace').map(l => (
-              <label key={l.key} className="lyr"><input type="checkbox" checked={Boolean(lp.on[l.key])} onChange={e => setLayer(l.key, e.target.checked)} /> {t(l.label)}</label>
+              <div key={l.key} className="lyrrow">
+                <label className="lyr"><input type="checkbox" checked={Boolean(lp.on[l.key])} onChange={e => setLayer(l.key, e.target.checked)} /> {t(l.label)}</label>
+                {lp.on[l.key] && OPACITY_DEFAULT[l.key] != null && <OpacityRow k={l.key} label={t(l.label)} value={opOf(l.key)} set={setOpacity} t={t} />}
+              </div>
             ))}
             <label className="lyr"><input type="checkbox" checked={Boolean(lp.follow)} onChange={e => setLayerPrefs({ follow: e.target.checked })} /> {t('map.follow')}</label>
             <button className="btn btn-sm btn-quiet" onClick={() => map.current?.flyTo([52, -92], 4, { duration: 0.5 })}>{t('map.resetView')}</button>
             <p className="small muted">{t('map.licence')}</p>
+            <h4>{t('map.grp.tracks')}</h4>
+            <label className="lyr"><input type="checkbox" checked={Boolean(lp.on.nat)} onChange={e => setLayer('nat', e.target.checked)} /> {t('map.nat')}</label>
+            {(
+              <TracksPanel natOn={Boolean(lp.on.nat)} feed={lp.on.nat ? trk : null} loading={trkLoading} demo={demo} dir={(lp.trkDir ?? 'both') as DirFilter} setDir={d => setLayerPrefs({ trkDir: d })}
+                pasted={pastedSets} onPaste={addPasted} onRemovePasted={i => setLayerPrefs({ pastedTracks: (lp.pastedTracks ?? []).filter((_, k) => k !== i) })}
+                onFocus={focusTrack} onRefresh={() => setTrkTick(x => x + 1)} />
+            )}
             <h4>{t('map.grp.kml')}</h4>
             <div className="kml-add">
               <label className="btn btn-sm upload">{t('map.upload')}<input type="file" multiple onChange={e => { onUpload(e.target.files); e.target.value = ''; }} /></label>

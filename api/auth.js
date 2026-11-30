@@ -1035,7 +1035,7 @@ function parseTaf(rawIn, ref = /* @__PURE__ */ new Date()) {
 }
 
 // server/http.ts
-var VERSION = "1.3.1";
+var VERSION = "1.4.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -5454,6 +5454,279 @@ function parseAadc(json2, fallbackRef = /* @__PURE__ */ new Date()) {
   };
 }
 
+// shared/tracks.ts
+var MONTHS2 = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+function parseCoord(tok) {
+  const t = tok.trim().toUpperCase();
+  let m = /^(\d{2})(\d{2})?\/(\d{2,3})(\d{2})?$/.exec(t);
+  if (m) {
+    const lat = Number(m[1]) + Number(m[2] ?? 0) / 60, lon = Number(m[3]) + Number(m[4] ?? 0) / 60;
+    return lat <= 90 && lon <= 180 ? { lat, lon: -lon } : null;
+  }
+  m = /^(\d{2})(\d{2})?([NS])(\d{2,3})(\d{2})?([EW])$/.exec(t);
+  if (m) {
+    const lat = (Number(m[1]) + Number(m[2] ?? 0) / 60) * (m[3] === "S" ? -1 : 1);
+    const lon = (Number(m[4]) + Number(m[5] ?? 0) / 60) * (m[6] === "W" ? -1 : 1);
+    return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;
+  }
+  const sign = (c) => ({ N: [1, -1], E: [1, 1], S: [-1, 1], W: [-1, -1] })[c];
+  m = /^(\d{2})(\d{2})([NESW])$/.exec(t);
+  if (m) {
+    const [a, b] = sign(m[3]);
+    return { lat: a * Number(m[1]), lon: b * Number(m[2]) };
+  }
+  m = /^(\d{2})([NESW])(\d{2})$/.exec(t);
+  if (m) {
+    const [a, b] = sign(m[2]);
+    return { lat: a * Number(m[1]), lon: b * (100 + Number(m[3])) };
+  }
+  return null;
+}
+var isFix = (t) => /^[A-Z]{2,5}$/.test(t);
+function unwrap(pts) {
+  if (!pts.length) return pts;
+  const out = pts.map((p) => ({ ...p }));
+  for (let i = 1; i < out.length; i++) {
+    while (out[i].lon - out[i - 1].lon > 180) out[i].lon -= 360;
+    while (out[i].lon - out[i - 1].lon < -180) out[i].lon += 360;
+  }
+  const mean = out.reduce((a, p) => a + p.lon, 0) / out.length;
+  const k = Math.round((-100 - mean) / 360);
+  if (k) out.forEach((p) => {
+    p.lon += 360 * k;
+  });
+  return out;
+}
+function nums(s) {
+  return s.split(/\s+/).map((x) => /^F?(\d{3})$/.exec(x)).filter(Boolean).map((m) => Number(m[1]));
+}
+function natTime(mon, day, hhmm, ref) {
+  const mi = MONTHS2.indexOf(mon.toUpperCase());
+  if (mi < 0) return null;
+  const y = ref.getUTCFullYear();
+  const cands = [y - 1, y, y + 1].map((yy) => Date.UTC(yy, mi, Number(day), Number(hhmm.slice(0, 2)), Number(hhmm.slice(2, 4))));
+  const best = cands.reduce((a, b) => Math.abs(b - ref.getTime()) < Math.abs(a - ref.getTime()) ? b : a);
+  return new Date(best).toISOString();
+}
+var tdmTime = (s) => new Date(Date.UTC(2e3 + Number(s.slice(0, 2)), Number(s.slice(2, 4)) - 1, Number(s.slice(4, 6)), Number(s.slice(6, 8)), Number(s.slice(8, 10)))).toISOString();
+function parseTrackMessage(text, opts = {}) {
+  const ref = opts.ref ?? /* @__PURE__ */ new Date();
+  const lines = text.replace(/\r/g, "").split("\n").map((l) => l.trim());
+  const set = {
+    system: "OTHER",
+    issuer: opts.issuer ?? null,
+    notam: opts.notam ?? null,
+    validFrom: opts.validFrom ?? null,
+    validTo: opts.validTo ?? null,
+    tmi: null,
+    tracks: [],
+    remarks: [],
+    parts: opts.parts ?? 1,
+    partsExpected: null,
+    updated: opts.updated ?? null,
+    origin: opts.origin ?? "pasted",
+    raw: text
+  };
+  const pbcs = /* @__PURE__ */ new Set();
+  let cur = null;
+  let pendingId = null;
+  let mode = "tracks";
+  let routeOpen = false;
+  let tdm = false;
+  let pendingLevels = [];
+  const startTrack = (id, toks) => {
+    const t = { system: "OTHER", id, dir: "east", route: [], points: [], entry: [], exit: [], eastLevels: [], westLevels: [], levels: [], nar: [], eurRts: null, pbcs: false };
+    t.levels.push(...pendingLevels);
+    pendingLevels = [];
+    set.tracks.push(t);
+    cur = t;
+    routeOpen = true;
+    addRoute(t, toks);
+  };
+  const addRoute = (t, toks) => {
+    t.route.push(...toks.filter(Boolean));
+  };
+  for (const line of lines) {
+    if (!line) {
+      routeOpen = false;
+      if (mode === "rts") mode = "tracks";
+      continue;
+    }
+    const up = line.toUpperCase();
+    let m;
+    if (m = /^NAT-(\d+)\/(\d+)\s+TRACKS/.exec(up)) {
+      set.system = "NAT";
+      set.partsExpected = Number(m[2]);
+      continue;
+    }
+    if (m = /^([A-Z]{3})\s+(\d{1,2})\/(\d{4})Z\s+TO\s+([A-Z]{3})\s+(\d{1,2})\/(\d{4})Z/.exec(up)) {
+      if (!opts.validFrom) set.validFrom = natTime(m[1], m[2], m[3], ref);
+      if (!opts.validTo) set.validTo = natTime(m[4], m[5], m[6], ref);
+      continue;
+    }
+    if (m = /^\(?TDM\s+TRK\s+([A-Z0-9]+)\b/.exec(up)) {
+      tdm = true;
+      pendingId = m[1];
+      pendingLevels = [];
+      cur = null;
+      mode = "tracks";
+      continue;
+    }
+    if (tdm && pendingId && (m = /^(?:LVLS|LEVELS)\s*[:/]?\s*(.*)$/.exec(up))) {
+      pendingLevels.push(...nums(m[1]));
+      continue;
+    }
+    if (tdm && (m = /^(\d{10})\s+(\d{10})\b/.exec(up))) {
+      if (!opts.validFrom) set.validFrom = set.validFrom ?? tdmTime(m[1]);
+      if (!opts.validTo) set.validTo = set.validTo ?? tdmTime(m[2]);
+      continue;
+    }
+    if (/^REMARKS\b/.test(up)) {
+      mode = "remarks";
+      routeOpen = false;
+      continue;
+    }
+    if (/^(END OF PART|PART [A-Z]+ OF [A-Z]+ PARTS)/.test(up)) {
+      routeOpen = false;
+      continue;
+    }
+    if (mode === "remarks" || mode === "pbcs") {
+      if (m = /TMI IS (\d+[A-Z]?)/.exec(up)) set.tmi = m[1];
+      if (/PBCS TRACKS AS FOLLOWS/.test(up)) mode = "pbcs";
+      else if (/END OF PBCS/.test(up)) mode = "remarks";
+      else if (mode === "pbcs" && (m = /^TRACK\s+([A-Z0-9]+)$/.exec(up))) pbcs.add(m[1]);
+      set.remarks.push(line);
+      continue;
+    }
+    if (m = /TMI IS (\d+[A-Z]?)/.exec(up)) set.tmi = m[1];
+    if (/^RTS\//.test(up)) {
+      mode = "rts";
+      routeOpen = false;
+      continue;
+    }
+    if (/^RMK\//.test(up)) {
+      mode = "tracks";
+      routeOpen = false;
+      set.remarks.push(line.replace(/\)\s*$/, ""));
+      continue;
+    }
+    if (mode === "rts") continue;
+    if (m = /^(?:TRACK|TRK)\s+([A-Z0-9]+)[.:]?$/.exec(up)) {
+      pendingId = m[1];
+      cur = null;
+      continue;
+    }
+    const toks = up.replace(/[-)]+$/, "").split(/\s+/);
+    const coordCount = toks.filter((x) => parseCoord(x)).length;
+    if (coordCount >= 2) {
+      if (/^[A-Z]$/.test(toks[0])) startTrack(toks[0], toks.slice(1));
+      else {
+        const lead = /^(?:FLEX\s+ROUTE|ROUTE)\s*:?\s*/.exec(up) ? toks.filter((x) => !/^(FLEX|ROUTE|:)$/.test(x)) : toks;
+        startTrack(pendingId ?? String(set.tracks.length + 1), lead);
+      }
+      pendingId = null;
+      continue;
+    }
+    const c = cur;
+    if (c) {
+      if (m = /^(EAST|WEST)\s+(?:LVLS|LEVELS)\s*(.*)$/.exec(up)) {
+        routeOpen = false;
+        (m[1] === "EAST" ? c.eastLevels : c.westLevels).push(...nums(m[2]));
+        continue;
+      }
+      if (m = /^(?:LVLS|LEVELS|FLS?)\s*[:/]?\s*(.*)$/.exec(up)) {
+        routeOpen = false;
+        c.levels.push(...nums(m[1]));
+        continue;
+      }
+      if (m = /^EUR RTS\s+(.*)$/.exec(up)) {
+        routeOpen = false;
+        c.eurRts = m[1].trim();
+        continue;
+      }
+      if (m = /^NAR\s+(.*)$/.exec(up)) {
+        routeOpen = false;
+        c.nar = m[1].replace(/-+$/, "").split(/\s+/).filter((x) => x && x !== "NIL");
+        continue;
+      }
+      if (routeOpen && toks.every((x) => isFix(x) || parseCoord(x))) {
+        addRoute(c, toks);
+        continue;
+      }
+    }
+    routeOpen = false;
+  }
+  for (const t of set.tracks) {
+    const pts = [];
+    let via = [];
+    let seenCoord = false;
+    for (const tok of t.route) {
+      const c = parseCoord(tok);
+      if (c) {
+        pts.push({ ...c, token: tok, via: seenCoord ? via : [] });
+        if (!seenCoord) t.entry = via;
+        via = [];
+        seenCoord = true;
+      } else if (isFix(tok)) via.push(tok);
+    }
+    t.exit = via;
+    t.points = unwrap(pts);
+    t.pbcs = pbcs.has(t.id);
+    const e = t.eastLevels.length, w = t.westLevels.length;
+    if (e && !w) t.dir = "east";
+    else if (w && !e) t.dir = "west";
+    else t.dir = t.points.length >= 2 && t.points[t.points.length - 1].lon < t.points[0].lon ? "west" : "east";
+    t.system = set.system !== "OTHER" ? set.system : systemOf(set.issuer, t, tdm);
+  }
+  if (set.system === "OTHER" && set.tracks.length) set.system = set.tracks[0].system;
+  return set;
+}
+function systemOf(issuer, t, tdm) {
+  if (issuer && /^(CZQX|EGGX|BIRD|LPPO|KZNY|CZQM)$/.test(issuer)) return "NAT";
+  if (issuer && /^(KZAK|RJJJ|KZOA|KZAN|PAZA|KZSE)$/.test(issuer)) return "PACOTS";
+  if (t.route.some((x) => /^\d{2}(\d{2})?\/\d{2,3}(\d{2})?$/.test(x))) return "NAT";
+  if (t.points.some((p) => {
+    const l = (p.lon + 540) % 360 - 180;
+    return l > 120 || l < -150;
+  })) return "PACOTS";
+  return tdm ? "PACOTS" : "OTHER";
+}
+function ddhhmm(s, ref) {
+  if (!s || !/^\d{6}$/.test(s)) return null;
+  const d = Number(s.slice(0, 2)), h = Number(s.slice(2, 4)), mi = Number(s.slice(4, 6));
+  let t = Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), d, h, mi);
+  if (t - ref.getTime() > 2 * 864e5) t = Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth() - 1, d, h, mi);
+  return new Date(t).toISOString();
+}
+function parseNmsNat(records, now = /* @__PURE__ */ new Date()) {
+  if (!Array.isArray(records)) throw new Error("unexpected NAT feed (not an array)");
+  const groups = /* @__PURE__ */ new Map();
+  for (const r of records) {
+    if (!r || typeof r.condition_message !== "string") continue;
+    if (r.transaction_type && r.transaction_type !== "NAT_TRACK") continue;
+    const k = [r.icao_id ?? r.location_code ?? "", r.notam_number_formatted ?? "", r.start_datetime ?? "", r.end_datetime ?? ""].join("|");
+    groups.set(k, [...groups.get(k) ?? [], r]);
+  }
+  const out = [];
+  for (const recs of groups.values()) {
+    recs.sort((a, b) => (a.part_no ?? 0) - (b.part_no ?? 0));
+    const first = recs[0];
+    const vf = first.start_datetime ? new Date(first.start_datetime) : now;
+    const updated = recs.map((r) => ddhhmm(r.last_updated, vf)).filter(Boolean).sort().pop() ?? null;
+    out.push(parseTrackMessage(recs.map((r) => r.condition_message).join("\n"), {
+      ref: vf,
+      issuer: first.icao_id ?? first.location_code ?? null,
+      notam: first.notam_number_formatted ?? null,
+      validFrom: first.start_datetime ? new Date(first.start_datetime).toISOString() : null,
+      validTo: first.end_datetime ? new Date(first.end_datetime).toISOString() : null,
+      updated,
+      parts: recs.length,
+      origin: "feed"
+    }));
+  }
+  return out.sort((a, b) => (a.validFrom ?? "").localeCompare(b.validFrom ?? ""));
+}
+
 // server/sources.ts
 async function awcMetars(ids, force = false) {
   const url = `https://aviationweather.gov/api/data/metar?ids=${ids.join(",")}&format=json&hours=3`;
@@ -5675,6 +5948,23 @@ async function faaBoundaries(kind) {
     return gj;
   }, { staleMaxMs: 7 * 24 * 36e5 });
 }
+var NAT_FEED_URL = "https://nms.aim.faa.gov/datanat/nat.json";
+async function natTracks(force = false) {
+  return cached("nms:nat", 5 * 6e4, async () => {
+    const r = await fetchUpstream(NAT_FEED_URL, { accept: "application/json", timeoutMs: 1e4 });
+    let j;
+    try {
+      j = JSON.parse(r.text);
+    } catch {
+      throw new UpstreamError("NAT feed returned non-JSON");
+    }
+    try {
+      return parseNmsNat(j);
+    } catch (e) {
+      throw new UpstreamError(e instanceof Error ? e.message : String(e));
+    }
+  }, { force, staleMaxMs: 12 * 36e5 });
+}
 async function wmsTimes(layer) {
   const url = `https://geo.weather.gc.ca/geomet?service=WMS&version=1.3.0&request=GetCapabilities&layer=${encodeURIComponent(layer)}`;
   return cached(`wms:${layer}`, 3 * 6e4, async () => {
@@ -5890,6 +6180,19 @@ var handleAirspace = wrap(async (_req, url) => {
   const kind = url.searchParams.get("kind") === "FIR" ? "FIR" : "ARTCC";
   const r = await faaBoundaries(kind);
   return json({ kind, fetchedAt: new Date(r.fetchedAt).toISOString(), stale: r.stale, source: "FAA Aeronautical Information Services \u2014 Boundary_Airspace (ArcGIS)", data: r.value }, { sMaxAge: 86400, swr: 86400 });
+});
+var handleTracks = wrap(async (_req, url) => {
+  const force = url.searchParams.get("fresh") === "1";
+  const r = await natTracks(force);
+  return json({
+    generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    fetchedAt: new Date(r.fetchedAt).toISOString(),
+    stale: r.stale,
+    error: r.error,
+    source: `FAA NOTAM Management Service \u2014 NAT track messages (${NAT_FEED_URL})`,
+    nat: r.value,
+    pacots: { available: false, reason: "No public PACOTS feed. The FAA NMS-API (OAuth client credentials issued by the FAA) carries KZAK/RJJJ track messages; paste a message in the meantime." }
+  }, { sMaxAge: 120, swr: 300 });
 });
 var WMS_ALLOWED = /^(RADAR_1KM_R(RAI|SNO)|HRDPS\.CONTINENTAL_(PR|RT|PN)|RDPS\.ETA_(PR|PN)|GDPS\.ETA_PN)$/;
 var handleWmsTimes = wrap(async (_req, url) => {

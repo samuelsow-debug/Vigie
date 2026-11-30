@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.3.1 (2026-11-30)
+# Validation report — Vigie 1.4.0 (2026-11-30)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -17,6 +17,8 @@ Checked from my research tools, **not yet from the deployed app server**.
 | FAA `Boundary_Airspace` FeatureServer | Schema verified (GeoJSON supported). TYPE_CODE values not sampled. |
 | FAA `IFR_High`, `IFR_AreaLow` tile services; NOAA WPC `natl_fcst_wx_chart` | Services exist; fronts layers 2/14/26 identified. Individual tiles/exports not fetched. |
 | FAA AADC `fly.faa.gov/aadc/api/airports` and `/{ICAO}` (2026-11-30 ~0325Z) | List: 160 airports incl. 11 Canadian (CYEG, CYHU, CYHZ, CYLW, CYOW, CYQB, CYTZ, CYUL, CYVR, CYYC, CYYZ). CYYZ: keys `name, totalFlightCount, cancelledFlightCount, dateTime (DDHHMM UTC), month, day, year, defaultAarRate, control, rates[16], fixes, timeBuckets[]`; 64 buckets of 15 min (0200Z–1745Z); STATUS counts (Past Dept Time, Departing, EDCT Issued, Irregular, Flight Active, Arrived), CENTER and FIX counts; flight records with A/E/P/S/L-prefixed times. |
+| FAA NMS `datanat/nat.json` (2026-11-30 ~0435Z, from a Vercel sandbox in iad1) | 5 records: CZQX1130/26 parts 1–3 (eastbound T–Z, 0100–0800Z, TMI 334, PBCS T–X) and EGGX1130/26 parts 1–2 (westbound A–E, 1130–1900Z). Fields `icao_id, notam_number_formatted, last_updated (DDHHMM), start/end_datetime, part_no, transaction_type NAT_TRACK, condition_message`. The full text is the unit-test fixture `tests/fixtures/nat-feed.ts`. Seen on 2026-11-23 holding only a stale set. |
+| PACOTS | No public source found: FAA NMS-API (credentials on request) or DoD DAIP only. Not integrated; paste supported. |
 | NAV CANADA AeroView | Sign-in SPA; no documented interface → not integrated. |
 | atis.guru | Bulletins are not in server-rendered HTML (client-side Blazor) → no extraction possible server-side. |
 | Time zones | Runtime tz database 2026e confirms permanent daylight time from 2026-11-01 in B.C. (UTC−7), Alberta (UTC−6) and Manitoba (UTC−5); confirmed against official/press sources. |
@@ -45,7 +47,7 @@ Checked from my research tools, **not yet from the deployed app server**.
 
 ## 2. Simulated tests (automated)
 
-### Unit and server tests — `npm test` → **97 passed**
+### Unit and server tests — `npm test` → **109 passed**
 | Area | Cases |
 |---|---|
 | METAR | real samples; SCT/FEW never a ceiling; multiple BKN; VV ceiling; fractions `1 1/2SM`, `M1/4SM`; calm; `VRB`; `dddVddd`; month-boundary day resolution; tokens that drive the category are flagged. |
@@ -57,6 +59,7 @@ Checked from my research tools, **not yet from the deployed app server**.
 | Server (mocked network, live-verified shapes) | AWC+CFPS merge by observation time; per-source failure with other source still serving; last good copy keeps original retrieval time; expired NOTAM dropped; CFPS issue time vs B) start; ARINC session never echoed, licensed data `private, no-store`; **ARINC requests serialised (max 1 in flight)**; **cross-station bulletin discarded**; RSC from a nearby aerodrome not attributed to the monitored one; expired ARINC session reported; ECCC latest-file selection and parsing; passcode gate (401, HttpOnly cookie, no shared cache). |
 | FAA AADC | identity, DDHHMM update time, control, AAR; 15-min buckets to UTC with FSM status mapping (Departing → Departing (No CTD), Past Dept Time → Departing (Past EDT), EDCT Issued → Departing (EDCT Issued), Irregular kept apart); 30-minute bins; fixes carried per period for the AFIX tab; hourly rates aligned to the first bucket; month and year roll-over; malformed response rejected; hourly/15-min periods (AAR/4); time-frame analysis (demand, capacity, peak, hours over, excess, carry-over queue, firmness, fixes); a user-entered rate replaces the FAA AAR; endpoint coverage/not-covered and per-airport upstream failure. |
 | Map imports | plain KML; KMZ holding several KML (one folder each); single-KML KMZ keeps its name; ZIP with folders, nested KMZ and nested ZIP, macOS junk and other files ignored; archive or KML recognised by content when the extension is wrong; unusable files reported; FIR read from codes anywhere and city names in file/folder names only; FIR polygons taken from FAA boundary data (FIR type only); point-in-polygon and representative points. |
+| Oceanic tracks | coordinate forms 48/50, 4730/50 (half degree), 46N050W, 4630N05030W, 40N160E, ARINC 5720N / 57N20; the live NAT message: parts joined in order, 7 + 5 tracks, entry/exit fixes kept apart from drawn points, levels by direction, NAR, EUR RTS, PBCS list from remarks (none for Shanwick), TMI, validity from the feed, DDHHMM update time; in force / next / expired; a missing part flagged; non-array feed rejected; pasted NAT with year resolved; a constructed TDM-style Pacific message (levels before the route, wrapped route line, RTS lines ignored, continuous across 180°, named fix between coordinates reported); text without coordinates gives no track; endpoint with parsed sets and PACOTS "no public feed", stale last copy when the feed fails. |
 | EN/FR | every literal UI key exists; both languages filled; placeholders match; dynamic families (categories, attention codes, alert kinds, windows, periods, views, ATIS sources) complete. |
 
 ### Browser tests — demo fixtures, headless Chrome (1.0 interface)
@@ -80,6 +83,8 @@ Checked from my research tools, **not yet from the deployed app server**.
 - Selected segmented state distinct; **first visit opens in the dark theme**; on a phone the side menu is a drawer that opens from ☰ and closes on tap outside.
 
 `e2e/map_kml.py` → **18/18** (FIR boundaries mocked; tiles blocked in the sandbox): a ZIP with a FIR-named folder, a mixed file, a nested KMZ and junk becomes one entry; unusable files reported; content grouped CZYZ (by folder name and position), CZUL (by position) and outside; counts per FIR; ticking a FIR draws only its features; single features can be ticked inside a FIR, the FIR checkbox then shows partly ticked; assigning the file to Gander by hand moves everything there; by-file view intact; dragging a KML named CZQM onto the map adds it under Moncton; files and grouping kept after reload. **Map position (1.3.1)**: after panning away, a data refresh, picking an airport in the side menu, leaving and returning to the map, and reloading all keep the position; with "Fly to the airport I pick" on, picking CYVR flies there.
+
+`e2e/map_tracks.py` → **27/27** (clock fixed at 2026-11-30 0440Z; `/api/tracks` answered with the parser's output for the live message): opacity slider under each weather layer that is on, radar at its 72% default, slider changes the layer at once and shows a percentage, each layer keeps its own value, kept after reload, reset restores defaults, chart layers have a slider; demo tracks labelled as invented; no track request while the layer is off; Gander set "in force now" and Shanwick "next" with validity and TMI; chips T–Z with 5 PBCS marks; 12 tracks drawn (7 in force, 5 next, next ones dashed), letters at both ends; westbound filter; clicking T opens route, PBCS, NAR and the note that named fixes are not placed; a pasted PACOTS message listed and drawn with one dotted segment for the unplaced fix; text without coordinates refused with a reason; pasted messages kept after reload and removable; feed failure stated in French with the PACOTS note; no page errors.
 
 **Live check still to do on the deployed site**: the FAA FIR boundary request (`/api/airspace?kind=FIR`) feeding the grouping — the FAA data was verified to contain the Montréal, Moncton, Vancouver, Toronto, Edmonton and Winnipeg FIR polygons (2026-11-30), not Gander.
 
