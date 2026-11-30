@@ -125,6 +125,10 @@ interface PersistedState {
     kmlFirOn: string[];
     /** per file: "FIR|nodeId" ticked inside a FIR */
     kmlFirNodes: Record<string, string[]>;
+    /** last map position, restored when the map is reopened */
+    view?: { lat: number; lon: number; zoom: number };
+    /** fly to the airport picked in the side menu (off by default) */
+    follow?: boolean;
   };
 }
 

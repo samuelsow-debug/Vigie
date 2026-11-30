@@ -282,6 +282,8 @@ export const DICT: Record<string, Entry> = {
   'map.firNote': ['FIR taken from file or folder names (CZYZ, “Toronto”…), otherwise from where each feature lies inside the FAA-published FIR boundaries. Gander (CZQX) is not in that data: name it in the file or set it with the FIR menu.', 'FIR tirée du nom du fichier ou du dossier (CZYZ, « Toronto »…), sinon de la position de chaque élément dans les limites de FIR publiées par la FAA. Gander (CZQX) n’y figure pas : nommez-la dans le fichier ou choisissez-la dans le menu FIR.'],
   'map.firNoBounds': ['FIR boundaries could not be loaded: grouping uses names and your FIR choices only.', 'Limites de FIR indisponibles : regroupement d’après les noms et vos choix de FIR seulement.'],
   'map.labels': ['Labels', 'Étiquettes'],
+  'map.follow': ['Fly to the airport I pick in the side menu', 'Aller à l’aéroport choisi dans le menu latéral'],
+  'map.resetView': ['Back to the Canada view', 'Revenir à la vue du Canada'],
   'map.kmlHelp': ['KML, KMZ and ZIP archives (with KML/KMZ inside, any folder depth) — or drag them onto the map. Files stay in this browser; nothing is drawn until you tick it.', 'KML, KMZ et archives ZIP (contenant des KML/KMZ, à toute profondeur) — ou glissez-les sur la carte. Les fichiers restent dans ce navigateur ; rien n’est affiché avant d’être coché.'],
   'map.kmlRemove': ['Remove file', 'Retirer le fichier'],
   'map.kmlFeatures': ['{n} features', '{n} éléments'],

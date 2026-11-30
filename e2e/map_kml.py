@@ -77,3 +77,38 @@ with sync_playwright() as p:
     check('No page errors', not errs, errs[:2])
     b.close()
 print(json.dumps({'pass': sum(r[1] for r in res), 'fail': sum(not r[1] for r in res)}))
+
+# ---- The map stays where the user leaves it (no jump back to the selected airport)
+res2 = []
+with sync_playwright() as p:
+    b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+    page = b.new_page(viewport={'width': 1440, 'height': 1000})
+    errs = []
+    page.on('pageerror', lambda e: errs.append(str(e)))
+    st = {'state': {'prefs': {'demo': True, 'lang': 'en', 'view': 'map', 'timeMode': 'utc', 'selected': 'CYUL', 'refreshSec': 60}}, 'version': 2}
+    page.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ localStorage.setItem('vigie.v1', {json.dumps(json.dumps(st))}); sessionStorage.setItem('seeded', '1'); }}")
+    page.goto(BASE + '/', wait_until='networkidle'); time.sleep(1)
+    center = lambda: page.evaluate("(() => { const v = JSON.parse(localStorage.getItem('vigie.v1')).state.layerPrefs.view; return v ? [v.lat, v.lon, v.zoom] : null; })()")
+    # pan far away (Vancouver area) with the mouse
+    box = page.locator('.mapbox').bounding_box()
+    page.mouse.move(box['x'] + 300, box['y'] + 300); page.mouse.down(); page.mouse.move(box['x'] + 650, box['y'] + 320, steps=14); page.mouse.up()
+    for _ in range(20):  # wait for the pan (and its inertia) to finish and be saved
+        time.sleep(.3); c0 = center()
+        if c0: time.sleep(.6); c0 = center(); break
+    page.locator('.topbar button:has-text("Refresh")').click(); time.sleep(2.5)  # data refresh must not move the map
+    c1 = center()
+    check('A data refresh does not move the map back to the selected airport', c0 is not None and c1 == c0, f'{c0} → {c1}')
+    page.locator('.scope li:has-text("CYYZ") .sc-code').click(); time.sleep(1.2)
+    check('Picking an airport in the side menu does not move the map (unless asked)', center() == c0, center())
+    page.locator('.nav button:has-text("Airport weather")').click(); time.sleep(.6)
+    page.locator('.nav button:has-text("Map")').click(); time.sleep(1.2)
+    check('Leaving and coming back to the map keeps the position', center() == c0)
+    page.reload(wait_until='networkidle'); time.sleep(1.5)
+    check('The position is kept after reloading', center() == c0)
+    page.locator('.layerpanel label:has-text("Fly to the airport") input').check()
+    page.locator('.scope li:has-text("CYVR") .sc-code').click(); time.sleep(1.8)
+    c2 = center()
+    check('With the option on, picking an airport flies to it', c2 is not None and abs(c2[0] - 49.19) < 1.5 and abs(c2[1] + 123.18) < 2.5, c2)
+    check('No page errors (position checks)', not errs, errs[:2])
+    b.close()
+print(json.dumps({'pass': sum(r[1] for r in res), 'fail': sum(not r[1] for r in res)}))

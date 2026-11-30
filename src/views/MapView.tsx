@@ -7,6 +7,7 @@ import { del, get, set } from 'idb-keyval';
 import type { AirportView } from '../derive';
 import { useT } from '../i18n';
 import { usePersist } from '../store';
+import { getAirport } from '../airports';
 import { Icon, Panel, useFmt } from '../ui';
 import { CA_FIRS, canadianFirs, extractKml, firAt, firFromName, repPoint, type FirCode, type FirPoly, type KmlPart } from '../kml';
 
@@ -188,7 +189,10 @@ export function MapView({ views }: { views: AirportView[] }) {
   // init map
   useEffect(() => {
     if (!box.current || map.current) return;
-    const m = L.map(box.current, { center: [52, -92], zoom: 4, minZoom: 3, worldCopyJump: true, zoomControl: true, attributionControl: true });
+    // reopen where the user left the map (kept in this browser)
+    const v = usePersist.getState().layerPrefs.view;
+    const m = L.map(box.current, { center: v ? [v.lat, v.lon] : [52, -92], zoom: v?.zoom ?? 4, minZoom: 3, worldCopyJump: true, zoomControl: true, attributionControl: true });
+    m.on('moveend', () => { const c = m.getCenter(); usePersist.getState().setLayerPrefs({ view: { lat: Math.round(c.lat * 1e4) / 1e4, lon: Math.round(c.lng * 1e4) / 1e4, zoom: m.getZoom() } }); });
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 12, attribution: '© OpenStreetMap contributors' }).addTo(m);
     map.current = m;
     const ro = new ResizeObserver(() => m.invalidateSize());
@@ -302,16 +306,18 @@ export function MapView({ views }: { views: AirportView[] }) {
     layers.current.__ap = g;
   }, [views, lp.on.airports]);
 
-  // follow the airport selected in the side menu
+  // Optional: fly to an airport when the user picks it in the side menu while on the map.
+  // Only a change of selection moves the map — data refreshes never do — and it is off unless the user turns it on.
   const selected = usePersist(s => s.prefs.selected);
-  const firstSel = useRef(true);
+  const prevSel = useRef(selected);
   useEffect(() => {
+    if (prevSel.current === selected) return;
+    prevSel.current = selected;
     const m = map.current;
-    const ap = views.find(v => v.icao === selected)?.ap;
-    if (!m || !ap) return;
-    if (firstSel.current) { firstSel.current = false; return; } // keep the overview on first open
+    const ap = getAirport(selected);
+    if (!m || !ap || !usePersist.getState().layerPrefs.follow) return;
     m.flyTo([ap.lat, ap.lon], Math.max(m.getZoom(), 7), { duration: 0.6 });
-  }, [selected, views]);
+  }, [selected]);
 
   // Canadian FIR boundaries (FAA-published) for grouping KML content by FIR
   useEffect(() => {
@@ -441,6 +447,8 @@ export function MapView({ views }: { views: AirportView[] }) {
             {LAYERS.filter(l => l.group === 'airspace').map(l => (
               <label key={l.key} className="lyr"><input type="checkbox" checked={Boolean(lp.on[l.key])} onChange={e => setLayer(l.key, e.target.checked)} /> {t(l.label)}</label>
             ))}
+            <label className="lyr"><input type="checkbox" checked={Boolean(lp.follow)} onChange={e => setLayerPrefs({ follow: e.target.checked })} /> {t('map.follow')}</label>
+            <button className="btn btn-sm btn-quiet" onClick={() => map.current?.flyTo([52, -92], 4, { duration: 0.5 })}>{t('map.resetView')}</button>
             <p className="small muted">{t('map.licence')}</p>
             <h4>{t('map.grp.kml')}</h4>
             <div className="kml-add">

@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.3.0 (2026-11-30)
+# Validation report — Vigie 1.3.1 (2026-11-30)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -79,7 +79,7 @@ Checked from my research tools, **not yet from the deployed app server**.
 - **Demand & capacity**: key **4** opens it; one mini chart per covered airport and the uncovered airports named; hourly stacked bars with the AAR line; analysis lists busiest hour and hours above the rate; changing the time frame recomputes it; entering your own rate replaces the FAA AAR; clicking a bar lists that hour's flights; 15-minute bars available; key **1** returns to runways.
 - Selected segmented state distinct; **first visit opens in the dark theme**; on a phone the side menu is a drawer that opens from ☰ and closes on tap outside.
 
-`e2e/map_kml.py` → **12/12** (FIR boundaries mocked; tiles blocked in the sandbox): a ZIP with a FIR-named folder, a mixed file, a nested KMZ and junk becomes one entry; unusable files reported; content grouped CZYZ (by folder name and position), CZUL (by position) and outside; counts per FIR; ticking a FIR draws only its features; single features can be ticked inside a FIR, the FIR checkbox then shows partly ticked; assigning the file to Gander by hand moves everything there; by-file view intact; dragging a KML named CZQM onto the map adds it under Moncton; files and grouping kept after reload.
+`e2e/map_kml.py` → **18/18** (FIR boundaries mocked; tiles blocked in the sandbox): a ZIP with a FIR-named folder, a mixed file, a nested KMZ and junk becomes one entry; unusable files reported; content grouped CZYZ (by folder name and position), CZUL (by position) and outside; counts per FIR; ticking a FIR draws only its features; single features can be ticked inside a FIR, the FIR checkbox then shows partly ticked; assigning the file to Gander by hand moves everything there; by-file view intact; dragging a KML named CZQM onto the map adds it under Moncton; files and grouping kept after reload. **Map position (1.3.1)**: after panning away, a data refresh, picking an airport in the side menu, leaving and returning to the map, and reloading all keep the position; with "Fly to the airport I pick" on, picking CYVR flies there.
 
 **Live check still to do on the deployed site**: the FAA FIR boundary request (`/api/airspace?kind=FIR`) feeding the grouping — the FAA data was verified to contain the Montréal, Moncton, Vancouver, Toronto, Edmonton and Winnipeg FIR polygons (2026-11-30), not Gander.
 
