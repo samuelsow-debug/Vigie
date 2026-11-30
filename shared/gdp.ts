@@ -52,6 +52,8 @@ export interface GdpParams {
   afterRate: (hourMs: number) => number | null;
   /** slots held back each program hour for flights not yet in the data (pop-ups) */
   popups: number;
+  /** pop-ups as a share of each hour's program rate (Low / Medium / High); used instead of `popups` when set */
+  popupShare?: number | null;
   scope: Scope;
   now: number;
 }
@@ -90,6 +92,9 @@ export interface GdpResult {
 
 const H = 3600_000;
 
+/** Pop-up slots held back in an hour at this program rate. */
+export const popupsFor = (p: Pick<GdpParams, 'popups' | 'popupShare'>, rate: number) => (p.popupShare != null && p.popupShare > 0 ? Math.round(rate * p.popupShare) : p.popups);
+
 /** Slots during the program at the hourly program rate, then after it at the AAR. Pop-up slots are held back
  *  evenly in each program hour. */
 function makeSlots(p: GdpParams, until: number): number[] {
@@ -105,7 +110,8 @@ function makeSlots(p: GdpParams, until: number): number[] {
     }
   };
   for (let h = h0, i = 0; h < until; h += H, i++) {
-    if (h < p.end) add(h, p.rates[Math.min(i, p.rates.length - 1)] ?? 0, Math.max(h, p.start), Math.min(h + H, p.end), p.popups);
+    const rate = p.rates[Math.min(i, p.rates.length - 1)] ?? 0;
+    if (h < p.end) add(h, rate, Math.max(h, p.start), Math.min(h + H, p.end), popupsFor(p, rate));
     if (h + H > p.end) add(h, p.afterRate(h) ?? p.rates[p.rates.length - 1] ?? 0, Math.max(h, p.end), h + H, 0);
   }
   return out.sort((a, b) => a - b);
@@ -201,7 +207,7 @@ export function modelGdp(d: DemandAirport, p: GdpParams): GdpResult {
   const seen = new Set(all.map(f => f.center.toUpperCase()));
   const unseen = [...p.scope.centers].filter(c => !seen.has(c) && !p.scope.all);
   if (unseen.length && !p.scope.all) warnings.push({ code: 'noTraffic', x: unseen.join(' ') });
-  if (!p.popups) warnings.push({ code: 'noPopups' });
+  if (!p.popups && !p.popupShare) warnings.push({ code: 'noPopups' });
   if (unplaced) warnings.push({ code: 'unplaced', n: unplaced });
 
   return {

@@ -2,7 +2,7 @@
 // ETA; impact classified with the GDP evaluator's table. A planning model — FSM remains the system of record.
 import { useEffect, useMemo, useState } from 'react';
 import { periods, type DemandAirport } from '../../shared/aadc';
-import { impactOf, modelGdp, modelPeriods, parseScope, parseTiers, type GdpParams, type GdpResult, type GdpTiers } from '../../shared/gdp';
+import { impactOf, modelGdp, modelPeriods, parseScope, parseTiers, popupsFor, type GdpParams, type GdpResult, type GdpTiers } from '../../shared/gdp';
 import { useT } from '../i18n';
 import { usePersist, type GdpForm } from '../store';
 import { Disclosure, Icon, useFmt } from '../ui';
@@ -67,8 +67,12 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
   const scopeText = form.tier && !stored ? tierScope ?? form.scopeText : form.scopeText;
   const edited = tierScope != null && scopeText.trim().replace(/\s+/g, ' ') !== tierScope.trim().replace(/\s+/g, ' ');
   const scope = useMemo(() => parseScope(scopeText), [scopeText]);
-  const params: GdpParams = { start, end, rates: progHours.map(rateAt), afterRate: aarAt, popups: form.popups, scope, now };
-  const r: GdpResult | null = useMemo(() => (end > start && scopeText.trim() ? modelGdp(d, params) : null), [d, form, scopeText, override, Math.floor(now / 60_000)]);
+  const level = form.popupLevel ?? (form.popups > 0 ? 'custom' : 'none');
+  const pct = level === 'low' || level === 'medium' || level === 'high' ? prefs.popupPct[level] : null;
+  const params: GdpParams = { start, end, rates: progHours.map(rateAt), afterRate: aarAt, popups: level === 'custom' ? form.popups : 0, popupShare: pct != null ? pct / 100 : null, scope, now };
+  const r: GdpResult | null = useMemo(() => (end > start && scopeText.trim() ? modelGdp(d, params) : null), [d, form, scopeText, override, prefs.popupPct, Math.floor(now / 60_000)]);
+  const popupsPerHour = popupsFor(params, form.rate);
+  const popupText = level === 'none' ? t('gdp.pu.none') : level === 'custom' ? t('gdp.pu.customText', { n: form.popups }) : t('gdp.pu.levelText', { l: t(`gdp.pu.${level}`), p: pct ?? 0, n: popupsPerHour });
   const impact = impactOf(r?.avgDelay ?? null);
 
   // data window and selectable hours
@@ -94,7 +98,7 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
   const summary = r ? t('gdp.summary', {
     a: icao, tier: tierLabel, s: z(start), e: zEnd(end), z: zone ? ` ${zone}` : '', rate: rateText, n: r.controlled,
     avg: r.avgDelay != null ? Math.round(r.avgDelay) : 0, lvl: impact ? t(`gdp.lvl.${impact.name}`) : '—', max: r.maxDelay,
-  }) + (r.spill ? ` ${t('gdp.summarySpill', { n: r.spill, e: zEnd(end) })}` : '') + ` ${t('gdp.summaryModel')}` : '';
+  }) + ` ${t('gdp.summaryPopups', { x: popupText })}` + (r.spill ? ` ${t('gdp.summarySpill', { n: r.spill, e: zEnd(end) })}` : '') + ` ${t('gdp.summaryModel')}` : '';
 
   const shown = r ? r.flights.filter(x => x.controlled).filter(x => !pickedP || ((x.slot ?? x.eta) >= Date.parse(pickedP.start) && (x.slot ?? x.eta) < Date.parse(pickedP.start) + pickedP.minutes * 60_000)) : [];
   shown.sort((a, b) => (sortBy === 'delay' ? b.delay - a.delay || a.eta - b.eta : a.eta - b.eta));
@@ -128,8 +132,19 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
         </label>
         <label className="gdp-f">
           <span>{t('gdp.popups')}</span>
-          <input type="number" min={0} max={30} inputMode="numeric" value={form.popups} onChange={e => set({ popups: Math.max(0, Number(e.target.value) || 0) })} />
+          <select value={level} onChange={e => set({ popupLevel: e.target.value as GdpForm['popupLevel'], popups: e.target.value === 'custom' ? Math.max(1, form.popups) : form.popups })}>
+            <option value="none">{t('gdp.pu.none')}</option>
+            {(['low', 'medium', 'high'] as const).map(k => <option key={k} value={k}>{t(`gdp.pu.${k}`)} ({prefs.popupPct[k]} %)</option>)}
+            <option value="custom">{t('gdp.pu.custom')}</option>
+          </select>
         </label>
+        {level === 'custom' && (
+          <label className="gdp-f sm">
+            <span>{t('gdp.pu.perHour')}</span>
+            <input type="number" min={0} max={30} inputMode="numeric" value={form.popups} onChange={e => set({ popups: Math.max(0, Number(e.target.value) || 0) })} />
+          </label>
+        )}
+        {level !== 'none' && level !== 'custom' && <span className="small muted gdp-pu-n">{t('gdp.pu.held', { n: popupsPerHour, r: form.rate })}</span>}
         <button className="btn btn-sm btn-quiet" onClick={() => patch({ gdpForm: Object.fromEntries(Object.entries(prefs.gdpForm).filter(([k]) => k !== icao)) })}>{t('gdp.resetForm')}</button>
       </div>
       <div className="gdp-scope">
@@ -143,6 +158,18 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
           {tiersResp?.error ? ` (${tiersResp.error})` : ''} {t('gdp.scopeHelp')}
         </p>
       </div>
+      <Disclosure summary={t('gdp.pu.levels')}>
+        <div className="gdp-hours">
+          {(['low', 'medium', 'high'] as const).map(k => (
+            <label key={k} className="gdp-f sm">
+              <span>{t(`gdp.pu.${k}`)} (%)</span>
+              <input type="number" min={0} max={100} inputMode="numeric" value={prefs.popupPct[k]} onChange={e => { const n = Number(e.target.value); if (n >= 0 && n <= 100) patch({ popupPct: { ...prefs.popupPct, [k]: n } }); }} />
+            </label>
+          ))}
+          <button className="btn btn-sm btn-quiet" onClick={() => patch({ popupPct: { low: 5, medium: 10, high: 20 } })}>{t('gdp.pu.resetLevels')}</button>
+        </div>
+        <p className="small muted">{t('gdp.pu.help')}</p>
+      </Disclosure>
       {progHours.length > 1 && (
         <Disclosure summary={t('gdp.byHour')}>
           <div className="gdp-hours">

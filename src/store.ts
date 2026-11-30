@@ -30,6 +30,8 @@ export interface GdpForm {
   /** program rate for every hour, and per-hour changes keyed by hour ISO */
   rate: number; byHour: Record<string, number>;
   tier: string | null; scopeText: string; popups: number;
+  /** pop-up allowance: a level (share of the program rate) or a custom count per hour */
+  popupLevel?: 'none' | 'low' | 'medium' | 'high' | 'custom';
 }
 
 export interface Prefs {
@@ -76,6 +78,8 @@ export interface Prefs {
   demandMode: 'demand' | 'gdp' | 'eval';
   /** GDP evaluation inputs per airport */
   gdpEval: Record<string, GdpEvalForm>;
+  /** pop-up levels for the GDP model, in % of each hour's program rate */
+  popupPct: { low: number; medium: number; high: number };
   /** GDP model inputs per airport (kept so a reload does not lose a modelled program) */
   gdpForm: Record<string, GdpForm>;
 }
@@ -114,6 +118,7 @@ export const defaultPrefs: Prefs = {
   demandColor: 'status',
   aarOverride: {},
   demandMode: 'demand',
+  popupPct: { low: 5, medium: 10, high: 20 },
   gdpEval: {},
   gdpForm: {},
 };

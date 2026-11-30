@@ -77,6 +77,14 @@ describe('model', () => {
     expect(r.flights.map(f => f.slot)).toEqual([T('1200'), T('1230')]);
   });
 
+  it('holds back a share of each hour\'s rate for the Low / Medium / High pop-up levels', () => {
+    const d = aadc({ '1200': [{ acid: 'G1', etd: 'P30/1100', eta: 'E30/1200', c: 'CZY' }, { acid: 'G2', etd: 'P30/1100', eta: 'E30/1200', c: 'CZY' }] });
+    // 50 % of a rate of 4 = 2 held back, same as above; the count follows the hour's rate
+    expect(modelGdp(d, base({ popupShare: 0.5 })).flights.map(f => f.slot)).toEqual([T('1200'), T('1230')]);
+    expect(modelGdp(d, base({ popupShare: 0.1 })).flights.map(f => f.slot)).toEqual([T('1200'), T('1215')]); // round(0.4) = 0
+    expect(modelGdp(d, base({ popupShare: 0.1 })).warnings.map(w => w.code)).not.toContain('noPopups');
+  });
+
   it('uses the hourly program rates and leaves flights before the start alone', () => {
     const fl = (i: number, hh: string): F => ({ acid: `F${i}`, etd: 'P30/1000', eta: `E30/${hh}`, c: 'CZU' });
     const d = aadc({ '1145': [fl(0, '1150')], '1200': [fl(1, '1200'), fl(2, '1200'), fl(3, '1200')], '1300': [fl(4, '1300')] });
