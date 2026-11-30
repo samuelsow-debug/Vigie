@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.8.0 (2026-11-30)
+# Validation report — Vigie 1.8.1 (2026-11-30)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -72,6 +72,8 @@ Checked from my research tools, **not yet from the deployed app server**.
 `e2e/screens.py` → **17/17**: no horizontal page overflow at desktop 1440×900 (dark, light, FR/local, compact runways, demand dark/light), iPad portrait 1024×1366 (runways, demand), iPad landscape 1366×1024, phone 390×844 (runways, weather, demand); no page errors (map tile requests are blocked in the sandbox and excluded).
 
 `e2e/xw_calc.py` → **16/16** (1.8 crosswind calculator, demo fixtures): every runway end selectable with in-use ends marked; automatic surface *Wet* from CYYZ's METAR rain; manual 330°M 25G35 on 06R → crosswind tile red against CYYZ's 20 kt wet limit with the exceedance explained; *Dry* uses CYYZ's 30 kt, *Contaminated* 10 kt; 240°M 8 kt → tailwind red over 5 kt; *Edit limits* opens Settings at the limits section; lowering the wet limit puts **XWIND** for CYYC in *Needs attention*; French labels in the light theme; no horizontal overflow on a phone; Compact cards show the limit label; no page errors.
+
+`e2e/rw_fit.py` → **18/18** (1.8.1): runway cards lay out by their own width, not the screen's. At 3440, 2960, 2560, 1920, 1440, 1180, 1024 and 390 px, in Cards and Compact (one to four cards per row), no block, button, RSC/closure line or limit label ends outside its card and no block of the top row runs into another; the crosswind calculator fits inside a quarter-width card.
 
 `e2e/interact.py` → **68/68**:
 - Runway cards: large arrival/departure runways; *ATIS & details* shows the original bulletin and the selection reason; departures are not invented when the bulletin does not state them (CYYC). CAT II/III badge only where explicitly reported. Stale ATIS orange, current green.
