@@ -80,12 +80,20 @@ describe('procedures', () => {
     expect(restrictionAt(s, 'CCCCC')).toBe('B4000 A3000 S210');
     expect(rwyDir('24L')).toBe('24');
   });
+  it("a route's own restriction (its chart page) wins over the runway-direction and general ones", () => {
+    const s = { ...P.stars[0], routes: [{ ...P.stars[0].routes[0], restr: { BBBBB: '@7000 S=220' } }, P.stars[0].routes[1]] };
+    expect(restrictionAt(s, 'BBBBB', s.routes[0])).toBe('@7000 S=220');
+    expect(restrictionAt(s, 'BBBBB', s.routes[1])).toBe('A11000');
+    expect(restrictionAt(s, 'CCCCC', s.routes[0])).toBe('B4000 A3000 S210');
+  });
   it('writes restrictions in each language', () => {
     expect(restrictionText('B4000 A3000 S210', 'en')).toBe('≤ 4,000 · ≥ 3,000 · max 210 kt');
     expect(restrictionText('@11000', 'en')).toBe('at 11,000');
     expect(restrictionText('BFL250', 'fr')).toBe('≤ FL250');
     expect(restrictionText('GP1520 A1500', 'fr')).toBe('alignement de descente 1 520 · ≥ 1 500');
     expect(restrictionText('3000', 'en')).toBe('3000');
+    expect(restrictionText('@6000 S=210', 'en')).toBe('at 6,000 · at 210 kt');
+    expect(restrictionText('B13000 A10000 S=250', 'fr')).toBe('≤ 13 000 · ≥ 10 000 · à 250 kt');
   });
 });
 

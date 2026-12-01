@@ -3,7 +3,8 @@
 // knows its shape and how to draw it. Display only — not for navigation.
 
 export type LatLon = [number, number];
-export interface StarRoute { rwys: string[]; pts: string[]; trk?: number }
+/** `restr`: restrictions printed on this route's own chart page (CYYZ has one page per runway group); they win over the STAR's. */
+export interface StarRoute { rwys: string[]; pts: string[]; trk?: number; restr?: Record<string, string> }
 export interface Star {
   id: string; name: string; code: string; chart: string;
   trans: Array<{ name: string; pts: string[] }>;
@@ -13,7 +14,7 @@ export interface Star {
   restrRwy?: Record<string, Record<string, string>>;
   note?: string;
 }
-export interface IapFix { n: string; role: 'IF' | 'SD' | 'FAF'; alt: string }
+export interface IapFix { n: string; role: 'IF' | 'FACF' | 'SD' | 'FAF'; alt: string }
 export interface Iap { rwy: string; crs: number; fixes: IapFix[]; procs: Array<{ name: string; missed: string }> }
 export interface AirportProcedures {
   source: string;
@@ -76,23 +77,25 @@ export function withoutHidden(sel: ReturnType<typeof selectProcedures>, icao: st
 /** "ILS RWY 06L" → "ILS"; "RNAV (GNSS) Z RWY 06L" → "RNAV (GNSS) Z": the approach names without the runway. */
 export const approachShortName = (name: string) => name.replace(/\s+RWY\s+\S+.*$/i, '').trim() || name;
 
-/** Restrictions at a point for a STAR route (runway-direction ones win). */
+/** Restrictions at a point for a STAR route: the route's own first, then the runway direction's, then the STAR's. */
 export function restrictionAt(star: Star, pt: string, route?: StarRoute): string | undefined {
   const dir = route ? rwyDir(route.rwys[0]) : undefined;
-  return (dir && star.restrRwy?.[dir]?.[pt]) ?? star.restr[pt];
+  return route?.restr?.[pt] ?? (dir && star.restrRwy?.[dir]?.[pt]) ?? star.restr[pt];
 }
 
 /**
- * 'A11000' at or above · 'B9000' at or below · '@11000' at · 'B4000 A3000' window · 'S210' max speed · 'GP1520' glidepath
+ * 'A11000' at or above · 'B9000' at or below · '@11000' at · 'B4000 A3000' window · 'S210' max speed · 'S=210' speed to fly
+ * (the chart's figure ruled above and below) · 'GP1520' glidepath
  * altitude · flight levels 'BFL250'. Returned as short words in the app language.
  */
 export function restrictionText(code: string, lang: 'en' | 'fr'): string {
   const fmt = (v: string) => (v.startsWith('FL') ? v : Number(v).toLocaleString(lang === 'fr' ? 'fr-CA' : 'en-CA'));
   const parts = code.split(/\s+/).filter(Boolean).map(tok => {
-    const m = /^(A|B|@|S|GP)(FL\d{2,3}|\d+)$/.exec(tok);
+    const m = /^(A|B|@|S=|S|GP)(FL\d{2,3}|\d+)$/.exec(tok);
     if (!m) return tok;
     const [, k, v] = m;
-    if (k === 'S') return lang === 'fr' ? `max ${v} kt` : `max ${v} kt`;
+    if (k === 'S') return `max ${v} kt`;
+    if (k === 'S=') return lang === 'fr' ? `à ${v} kt` : `at ${v} kt`;
     if (k === 'GP') return lang === 'fr' ? `alignement de descente ${fmt(v)}` : `glidepath ${fmt(v)}`;
     if (k === '@') return lang === 'fr' ? `à ${fmt(v)}` : `at ${fmt(v)}`;
     return `${k === 'A' ? '≥' : '≤'} ${fmt(v)}`;

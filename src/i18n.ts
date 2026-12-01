@@ -456,6 +456,7 @@ export const DICT: Record<string, Entry> = {
   'map.pr.missed': ['Missed approach', 'Approche interrompue'],
   'map.pr.computed': ['placed from the charted distance', 'placé d’après la distance de la carte'],
   'map.pr.role.IF': ['IF', 'IF'],
+  'map.pr.role.FACF': ['FACF', 'FACF'],
   'map.pr.role.SD': ['Step-down', 'Palier'],
   'map.pr.role.FAF': ['FAF', 'FAF'],
   'map.follow': ['Fly to the airport I pick in the side menu', 'Aller à l’aéroport choisi dans le menu latéral'],
