@@ -171,6 +171,20 @@ with sync_playwright() as p:
     fsm = page.evaluate("""(() => { const c = s => getComputedStyle(document.querySelector(s)); return [c('.fsm-seg.fsm-arrived').fill, c('.fsm-seg.fsm-active').fill, c('.fsm-seg.fsm-departing').fill, c('.fsm-aar').stroke, c('.fsm-now').stroke]; })()""")
     check('FSM Status colours: Arrived black, Flight Active red, Departing (No CTD) light green; AAR white; current time orange', fsm == ['rgb(0, 0, 0)', 'rgb(224, 0, 0)', 'rgb(144, 238, 144)', 'rgb(255, 255, 255)', 'rgb(255, 140, 0)'], fsm)
     check('FSM-style title and AAR/demand per hour above the bars', 'Arrivals' in page.locator('.d-ctitle').inner_text() and page.locator('.fsm-head').count() >= 6)
+    cols = page.evaluate("""(() => {
+      const sv = document.querySelector('.dchart svg');
+      const bands = [...sv.querySelectorAll('.d-hband')].map(r => [+r.getAttribute('x'), +r.getAttribute('width')]);
+      const seps = [...sv.querySelectorAll('.d-hsep')].map(l => +l.getAttribute('x1'));
+      const lbls = [...sv.querySelectorAll('.d-x text:first-child')].map(t => +t.getAttribute('x'));
+      const heads = [...sv.querySelectorAll('.fsm-head')].map(t => +t.getAttribute('x'));
+      const bars = [...sv.querySelectorAll('.d-bar rect')].map(r => [+r.getAttribute('x'), +r.getAttribute('width')]);
+      // every bar sits inside one hour column (no separator crosses a bar)
+      const clean = bars.every(([x, w]) => !seps.some(s => s > x + 0.5 && s < x + w - 0.5));
+      return { bands: bands.length, seps: seps.length, day: sv.querySelectorAll('.d-hsep.day').length, lbls, heads, clean, w: bands[0] ? bands[0][1] : 0, b0: bands[0] ? bands[0][0] : 0 };
+    })()""")
+    centred = all(any(abs(l - h) < 0.6 for h in cols['heads']) for l in cols['lbls'])
+    check('Hour columns: every other hour shaded, a rule at each hour (heavier at midnight), hour labels centred under the AAR/demand heads, no rule through a bar',
+          cols['bands'] >= 6 and cols['seps'] >= 12 and cols['day'] == 1 and centred and cols['clean'], cols)
     page.locator('.fsm-tabs button:has-text("AFIX")').click(); time.sleep(.3)
     check('AFIX tab colours the bars by arrival fix', 'BOXUM' in page.locator('.d-legend').inner_text() or 'IMEBA' in page.locator('.d-legend').inner_text())
     page.locator('.fsm-tabs button:has-text("Status")').click(); time.sleep(.2)

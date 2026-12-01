@@ -695,6 +695,9 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .dchart svg .fsm-head-k { text-anchor: end; font: 500 9.5px var(--font); fill: var(--muted); }
 .dchart svg .fsm-head.over { fill: var(--crit); font-weight: 700; }
 .d-grid line { stroke: rgba(0, 0, 0, .2); }
+.d-hband { fill: rgba(0, 0, 0, .085); }
+.d-hsep { stroke: rgba(0, 0, 0, .3); stroke-width: 1; shape-rendering: crispEdges; }
+.d-hsep.day { stroke: rgba(0, 0, 0, .62); stroke-width: 2; }
 .dchart svg .d-over { fill: #fff; font: 700 11.5px var(--font); text-anchor: middle; paint-order: stroke; stroke: rgba(0, 0, 0, .65); stroke-width: 3px; }
 .dchart svg .d-aar-l.model { font-style: italic; }
 .dchart { position: relative; }
@@ -703,6 +706,7 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .d-bar.picked rect, .d-bar.picked path { stroke: var(--ink); stroke-width: 1.5; }
 .d-aar-l { fill: var(--ink) !important; font-weight: 600; }
 .d-x text { text-anchor: middle; }
+.dchart svg .d-x text:first-child { fill: var(--ink-2); font-weight: 600; }
 .d-x .d-day { fill: var(--ink) !important; font-family: var(--font) !important; font-weight: 600; }
 .d-hit { fill: transparent; cursor: pointer; }
 .d-hit:hover { fill: rgba(255, 255, 255, .04); }

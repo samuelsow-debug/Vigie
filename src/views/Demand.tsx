@@ -126,11 +126,21 @@ export function DemandChart({ list, series, frame, now, tz, onPick, picked, over
   const hourHeads = list.map((p, i) => ({ p, i })).filter(({ p }) => p.start.slice(14, 16) === '00');
   const hourTotals = (i: number) => list.slice(i, i + 60 / mins).reduce((a, p) => a + p.total, 0);
   const hourCap = (p: DemandPeriod) => (p.cap == null ? null : (p.cap * 60) / mins);
+  // hour columns: consecutive bins of the same hour, shaded every other hour and ruled at each hour (heavier at midnight),
+  // so 15- and 30-minute bins read as parts of their hour
+  const bands: { h: number; i: number; n: number; start: string }[] = [];
+  list.forEach((p, i) => {
+    const h = Math.floor(Date.parse(p.start) / 3_600_000), b = bands[bands.length - 1];
+    if (b && b.h === h) b.n++; else bands.push({ h, i, n: 1, start: p.start });
+  });
+  const isMidnight = (iso: string) => (f.mode === 'utc' ? iso.slice(11, 13) === '00' : hourLbl(iso) === '00');
+  const colW = slot * (60 / mins);
   return (
     <div className="dchart" ref={ref}>
       <div className="d-ctitle">{title}</div>
       <svg width={w} height={HGT} role="img" aria-label={t('dc.chartLabel')}>
         <rect className="fsm-plot" x={ML} y={MT} width={iw} height={ih} />
+        {bands.map(b => (b.h % 2 ? <rect key={'hb' + b.h} className="d-hband" x={ML + b.i * slot} y={MT} width={b.n * slot} height={ih} /> : null))}
         {fx1 > fx0 && <rect className="fsm-frame" x={fx0} y={MT} width={fx1 - fx0} height={ih} />}
         {fx1 > fx0 && <path className="fsm-bracket" d={`M${fx0},${MT - 4}L${fx0},${MT - 9}L${fx1},${MT - 9}L${fx1},${MT - 4}`} />}
         {Array.from({ length: top / step + 1 }, (_, k) => k * step).map(v => (
@@ -139,6 +149,10 @@ export function DemandChart({ list, series, frame, now, tz, onPick, picked, over
             <text x={ML - 6} y={y(v) + 4}>{v}</text>
           </g>
         ))}
+        {bands.slice(1).map(b => {
+          const x = ML + b.i * slot;
+          return <line key={'hs' + b.h} className={`d-hsep${isMidnight(b.start) ? ' day' : ''}`} x1={x} x2={x} y1={MT} y2={MT + ih + 6} />;
+        })}
         {list.map((p, i) => {
           const x = xOf(i) - bw / 2;
           let acc = 0;
@@ -169,17 +183,16 @@ export function DemandChart({ list, series, frame, now, tz, onPick, picked, over
           if (Number(p.start.slice(11, 13)) % every) return null;
           return <text key={'h' + p.start} className={`fsm-head${cap != null && tot > cap ? ' over' : ''}`} x={ML + i * slot + (slot * 60) / mins / 2} y={MT - 14}>{cap != null ? Math.round(cap) : '—'}/{tot}</text>;
         })}
-        {list.map((p, i) => {
-          if (p.start.slice(14, 16) !== '00') return null;
-          const lbl = hourLbl(p.start);
-          const midnight = f.mode === 'utc' ? p.start.slice(11, 13) === '00' : lbl === '00';
-          const every = slot * (60 / mins) < 34 ? 2 : 1;
-          if (Number(p.start.slice(11, 13)) % every && !midnight) return null;
-          const cx = ML + i * slot + (mins === 60 ? slot / 2 : 0);
+        {bands.map(b => {
+          // label each hour in the middle of its column; every other hour when columns are narrow; a cut first or last hour only when there is room
+          const lbl = hourLbl(b.start), midnight = isMidnight(b.start), wpx = b.n * slot;
+          if (wpx < 18) return null;
+          if (colW < 34 && Number(b.start.slice(11, 13)) % 2 && !midnight) return null;
+          const cx = ML + b.i * slot + wpx / 2;
           return (
-            <g key={'x' + p.start} className="d-x">
-              <text x={cx} y={MT + ih + 16}>{lbl}</text>
-              {midnight && <text className="d-day" x={cx} y={MT + ih + 32}>{f.date(p.start, tz, { weekday: 'short', day: 'numeric' })}</text>}
+            <g key={'x' + b.h} className={`d-x${midnight ? ' day' : ''}`}>
+              <text x={cx} y={MT + ih + 18}>{lbl}</text>
+              {midnight && <text className="d-day" x={cx} y={MT + ih + 33}>{f.date(b.start, tz, { weekday: 'short', day: 'numeric' })}</text>}
             </g>
           );
         })}
