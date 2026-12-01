@@ -138,8 +138,8 @@ function NowTag({ c0, c1, pxh, lw }: { c0: number; c1: number; pxh: number; lw: 
   return <span className="tl-nowtag" style={{ left: lw + ((now - c0) / H) * pxh }}>{t('nt.nowTag')}</span>;
 }
 
-const Chart = memo(function Chart({ groups, c0, c1, pxh, lw, vx, mode, axisTz, lang, onOpen, collapsed, onToggle, cats, rows, now, emptyMsg }: {
-  groups: Group[]; c0: number; c1: number; pxh: number; lw: number; vx: number; mode: TimeMode; axisTz: string; lang: Lang; onOpen: (id: string) => void;
+const Chart = memo(function Chart({ groups, c0, c1, pxh, lw, vx, vw, mode, axisTz, lang, onOpen, collapsed, onToggle, cats, rows, now, emptyMsg }: {
+  groups: Group[]; c0: number; c1: number; pxh: number; lw: number; vx: number; vw: number; mode: TimeMode; axisTz: string; lang: Lang; onOpen: (id: string) => void;
   collapsed: string[]; onToggle: (key: string) => void; cats: Record<string, FlightCat | null>; rows: RowsMode; now: number; emptyMsg: string;
 }) {
   const t = useT();
@@ -147,10 +147,12 @@ const Chart = memo(function Chart({ groups, c0, c1, pxh, lw, vx, mode, axisTz, l
   const W = x(c1);
   const locale = lang === 'fr' ? 'fr-CA' : 'en-CA';
   const zone = mode === 'utc' ? 'UTC' : tzAbbrev(now, axisTz, locale);
-  const days: Array<{ s: number; e: number; k: string }> = [];
+  const days: Array<{ s: number; e: number; k: string; alt: boolean }> = [];
   for (let d = startOfDay(c0, mode, axisTz); d.getTime() < c1; d = addDays(d, 1, mode, axisTz)) {
     const e = addDays(d, 1, mode, axisTz).getTime();
-    days.push({ s: Math.max(d.getTime(), c0), e: Math.min(e, c1), k: dayKey(d.getTime() + H, mode, axisTz) });
+    const k = dayKey(d.getTime() + H, mode, axisTz);
+    // every other calendar day shaded (fixed by the date, so the shading never swaps while panning)
+    days.push({ s: Math.max(d.getTime(), c0), e: Math.min(e, c1), k, alt: Math.round(Date.parse(`${k}T00:00:00Z`) / 86_400_000) % 2 === 1 });
   }
   const step = tickStep(pxh);
   const wideTicks = step * pxh >= 74;
@@ -171,7 +173,16 @@ const Chart = memo(function Chart({ groups, c0, c1, pxh, lw, vx, mode, axisTz, l
           {days.map(d => {
             const rd = relDays(d.s + H, now, mode, axisTz);
             const dateTxt = new Intl.DateTimeFormat(locale, { timeZone: mode === 'utc' ? 'UTC' : axisTz, day: '2-digit', month: 'short' }).format(new Date(d.s + H));
-            return <div key={d.k} className={`tl-day${rd === 0 ? ' today' : ''}`} style={{ left: x(d.s), width: x(d.e) - x(d.s) }}><span><b>{dayName(rd)}</b> · {dateTxt}</span></div>;
+            // day name centred in the part of the day that is on screen (the whole day when it is not on screen)
+            const x0 = x(d.s), x1 = x(d.e), a = Math.max(x0, vx), b = Math.min(x1, vx + vw);
+            const [l, r] = b - a >= 90 ? [a, b] : [x0, x1];
+            // a narrow day (7–14 day ranges) keeps its name; the date moves to the hover text
+            const narrow = r - l < 170;
+            return (
+              <div key={d.k} className={`tl-day${rd === 0 ? ' today' : ''}${d.alt ? ' alt' : ''}${narrow ? ' narrow' : ''}`} style={{ left: x0, width: x1 - x0 }} title={`${dayName(rd)} · ${dateTxt}`}>
+                <span className="dl" style={{ left: l - x0, width: r - l }}><span className="dt"><b>{dayName(rd)}</b>{!narrow && <> · {dateTxt}</>}</span></span>
+              </div>
+            );
           })}
         </div>
         <div className="tl-hours" style={{ left: lw, width: W }}>
@@ -181,6 +192,7 @@ const Chart = memo(function Chart({ groups, c0, c1, pxh, lw, vx, mode, axisTz, l
       </div>
       <div className="tl-body">
         <div className="tl-grid" style={{ left: lw, width: W }} aria-hidden>
+          {days.filter(d => d.alt).map(d => <i key={`b${d.k}`} className="dband" style={{ left: x(d.s), width: x(d.e) - x(d.s) }} />)}
           {ticks.map(k => <i key={k.h} className={k.mid ? 'mid' : 'g'} style={{ left: x(k.h) }} />)}
           {days.slice(1).filter(d => !ticks.some(k => k.h === d.s)).map(d => <i key={d.s} className="mid" style={{ left: x(d.s) }} />)}
         </div>
@@ -664,7 +676,7 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
         style={{ ['--lw' as string]: `${lw}px`, ['--trackw' as string]: `${trackW}px` }}>
         {feed ? (
           <div className="tl-wrap">
-            <Chart groups={groups} c0={c0} c1={c1} pxh={pxh} lw={lw} vx={((settled - c0) / H) * pxh} mode={mode} axisTz={axisTz} lang={prefs.lang} onOpen={openNotam}
+            <Chart groups={groups} c0={c0} c1={c1} pxh={pxh} lw={lw} vx={((settled - c0) / H) * pxh} vw={trackW} mode={mode} axisTz={axisTz} lang={prefs.lang} onOpen={openNotam}
               collapsed={collapsed} onToggle={onToggle} cats={cats} rows={rows} now={now} emptyMsg={t('nt.emptyView')} />
           </div>
         ) : <p className="empty">{t('loading')}</p>}

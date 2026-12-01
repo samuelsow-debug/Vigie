@@ -1,0 +1,139 @@
+// Arrival fixes ("bedposts") of the hubs, for the map.
+// WHICH fixes: the FAA AADC list for each airport (live with the demand data; the lists below are the AADC lists
+// read on 2026-12-01 ~1215Z, used when no live list is at hand). WHERE: public-domain FAA data only, as published:
+//   - FAA NASR 28-day subscription, FIX_BASE.csv, effective 2026-11-26 (current cycle when read);
+//   - FAA AIS "DesignatedPoint" feature service (records loaded 2015 from the ADDE source; still served in 2026).
+// The official Canadian source for fix coordinates is the CFS (Section C), a licensed NAV CANADA product, so it is
+// not copied here: a position missing from the FAA data can be typed in by the user from their own CFS (kept in
+// that browser only). Positions are never guessed. Display only — not for navigation.
+
+export const AADC_FIXES_20261201: Record<string, string[]> = {
+  CYUL: ['IKLUK', 'VIDGO', 'LATTS', 'HABBS'],
+  CYYZ: ['BOXUM', 'LINNG', 'NUBER', 'RAGID', 'IMEBA'],
+  CYYC: ['EBGAL', 'BIRKO', 'ADVOX', 'IGVEP'],
+  CYVR: ['CASDY', 'LIBOG', 'EGRET', 'VITEV', 'KEINN'],
+};
+
+export type FixSource = 'nasr' | 'dp';
+export const FIX_SOURCE_LABEL: Record<FixSource | 'user', string> = {
+  nasr: 'FAA NASR, 26 NOV 2026',
+  dp: 'FAA AIS Designated Points (2015 record)',
+  user: 'user', // translated in the app
+};
+
+/** Coordinates exactly as the FAA publishes them (DD-MM-SS.ssH DDD-MM-SS.ssH). */
+export const FAA_FIXES: Record<string, { dms: string; src: FixSource }> = {
+  // CYUL
+  VIDGO: { dms: '46-02-45.62N 074-29-46.93W', src: 'nasr' },
+  LATTS: { dms: '44-51-29.78N 073-32-29.26W', src: 'nasr' },
+  HABBS: { dms: '45-12-19.00N 074-25-02.00W', src: 'nasr' },
+  // CYYZ
+  IMEBA: { dms: '44-14-58.00N 079-03-16.00W', src: 'nasr' },
+  LINNG: { dms: '43-18-09.89N 079-21-17.27W', src: 'dp' },
+  NUBER: { dms: '43-27-28.00N 080-22-39.00W', src: 'dp' },
+  // CYYC
+  EBGAL: { dms: '50-41-49.20N 113-22-19.20W', src: 'dp' },
+  BIRKO: { dms: '51-28-33.00N 113-15-49.20W', src: 'dp' },
+  ADVOX: { dms: '51-34-40.80N 114-35-15.00W', src: 'dp' },
+  IGVEP: { dms: '50-42-28.20N 114-39-28.80W', src: 'dp' },
+  // CYVR
+  CASDY: { dms: '49-04-25.44N 123-58-19.88W', src: 'dp' },
+  LIBOG: { dms: '49-27-48.00N 123-58-60.00W', src: 'dp' },
+  EGRET: { dms: '48-42-41.86N 122-30-34.01W', src: 'nasr' },
+  VITEV: { dms: '49-28-15.00N 122-10-24.60W', src: 'dp' },
+  KEINN: { dms: '49-48-58.50N 123-43-56.01W', src: 'dp' },
+};
+
+const r6 = (x: number) => Math.round(x * 1e6) / 1e6;
+
+/** FAA "DD-MM-SS.ssH DDD-MM-SS.ssH" → { lat, lon }. */
+export function faaDms(s: string): { lat: number; lon: number } {
+  const m = /^(\d{1,2})-(\d{1,2})-(\d{1,2}(?:\.\d+)?)([NS])\s+(\d{1,3})-(\d{1,2})-(\d{1,2}(?:\.\d+)?)([EW])$/.exec(s.trim());
+  if (!m) throw new Error(`bad FAA coordinate: ${s}`);
+  const lat = (Number(m[1]) + Number(m[2]) / 60 + Number(m[3]) / 3600) * (m[4] === 'S' ? -1 : 1);
+  const lon = (Number(m[5]) + Number(m[6]) / 60 + Number(m[7]) / 3600) * (m[8] === 'W' ? -1 : 1);
+  return { lat: r6(lat), lon: r6(lon) };
+}
+
+/** A five-letter fix name (AADC also lists "OTHER" and short codes, which are not fixes). */
+export const isFixName = (s: string) => /^[A-Z]{5}$/.test(s) && s !== 'OTHER';
+
+/**
+ * A position typed by the user: decimal degrees ("45.2053 -74.4172", "45.2053, -74.4172") or degrees/minutes/seconds
+ * with hemisphere letters in the usual forms ("N45 12 19 W074 25 02", "451219N 0742502W", "45°12'19\"N 74°25'02\"W",
+ * "4512.3N 07425.0W"). Returns null when it cannot be read unambiguously.
+ */
+export function parseLatLon(input: string): { lat: number; lon: number } | null {
+  const s = input.toUpperCase().replace(/[°º'’′"”″]/g, ' ').replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
+  const dec = /^(-?\d{1,2}(?:\.\d+)?) (-?\d{1,3}(?:\.\d+)?)$/.exec(s);
+  if (dec) return ok(Number(dec[1]), Number(dec[2]));
+  // split into a latitude part and a longitude part around the hemisphere letters
+  const m = /^([NS])?\s?([\d. ]+?)\s?([NS])? ([EW])?\s?([\d. ]+?)\s?([EW])?$/.exec(s);
+  if (!m) return null;
+  const hLat = m[1] ?? m[3], hLon = m[4] ?? m[6];
+  if (!hLat || !hLon || (m[1] && m[3]) || (m[4] && m[6])) return null;
+  const lat = part(m[2], 'lat'), lon = part(m[5], 'lon');
+  if (lat == null || lon == null) return null;
+  return ok(lat * (hLat === 'S' ? -1 : 1), lon * (hLon === 'W' ? -1 : 1));
+}
+
+/** "45 12 19" | "45 12.3" | "451219" | "4512.3" | "45.2053" → degrees. Packed forms are read by their length
+ *  (latitude: DDMM, DDMMSS; longitude: DDMM, DDDMM, DDMMSS, DDDMMSS). */
+function part(txt: string, kind: 'lat' | 'lon'): number | null {
+  const t = txt.trim();
+  const sp = t.split(' ');
+  if (sp.length >= 2 && sp.length <= 3) {
+    const [d, mi, se = 0] = sp.map(Number);
+    if ([d, mi, se].some(x => !Number.isFinite(x)) || mi >= 60 || se >= 60) return null;
+    return d + mi / 60 + se / 3600;
+  }
+  if (sp.length !== 1 || !/^\d+(\.\d+)?$/.test(t)) return null;
+  const [int, frac] = t.split('.');
+  const f = frac ? `.${frac}` : '';
+  if (int.length <= (kind === 'lat' ? 2 : 3)) return Number(t); // decimal degrees
+  const forms: Record<number, [number, 'dm' | 'dms']> = kind === 'lat' ? { 4: [2, 'dm'], 6: [2, 'dms'] } : { 4: [2, 'dm'], 5: [3, 'dm'], 6: [2, 'dms'], 7: [3, 'dms'] };
+  const form = forms[int.length];
+  if (!form) return null;
+  const [dd, how] = form, d = Number(int.slice(0, dd));
+  if (how === 'dm') { const mi = Number(int.slice(dd) + f); return mi < 60 ? d + mi / 60 : null; }
+  const mi = Number(int.slice(dd, dd + 2)), se = Number(int.slice(dd + 2) + f);
+  return mi < 60 && se < 60 ? d + mi / 60 + se / 3600 : null;
+}
+
+function ok(lat: number, lon: number) {
+  return Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat: r6(lat), lon: r6(lon) } : null;
+}
+
+/** Great-circle distance in nautical miles. */
+export function distNm(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+  const r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLon = (b.lon - a.lon) * r;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
+  return 2 * 3440.065 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+export interface PlacedFix { name: string; lat: number; lon: number; src: FixSource | 'user' }
+
+/** Where each fix goes: the user's own entry first, then the FAA data; names with neither are returned as missing. */
+export function placeFixes(names: string[], user: Record<string, { lat: number; lon: number }> = {}): { placed: PlacedFix[]; missing: string[] } {
+  const placed: PlacedFix[] = [], missing: string[] = [];
+  for (const n of names.filter(isFixName)) {
+    const u = user[n];
+    if (u) { placed.push({ name: n, lat: u.lat, lon: u.lon, src: 'user' }); continue; }
+    const f = FAA_FIXES[n];
+    if (f) placed.push({ name: n, ...faaDms(f.dms), src: f.src });
+    else missing.push(n);
+  }
+  return { placed, missing };
+}
+
+/** Arrivals over each fix in the `minutes` starting with the current 15-minute AADC bucket. */
+export function fixCounts(buckets: Array<{ start: string; fix: Record<string, number> }>, fromMs: number, minutes = 60): Record<string, number> {
+  const out: Record<string, number> = {};
+  const from15 = Math.floor(fromMs / 900_000) * 900_000, to = from15 + minutes * 60_000; // whole quarters, current one included
+  for (const b of buckets) {
+    const t = Date.parse(b.start);
+    if (t < from15 || t >= to) continue;
+    for (const [k, v] of Object.entries(b.fix)) out[k] = (out[k] ?? 0) + v;
+  }
+  return out;
+}

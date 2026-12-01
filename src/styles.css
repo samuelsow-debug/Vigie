@@ -1,6 +1,7 @@
 /* Vigie 1.0 — night ops console. Dark by default; a matching day theme.
    Colour is reserved for meaning: flight category, freshness, closures, CAT II/III, changes. */
 :root, :root[data-theme='dark'] {
+  --tl-dayband: color-mix(in srgb, #8fb7e6 13%, transparent);
   --font: 'IBM Plex Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --mono: 'IBM Plex Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
   --bg: #0e1b20; --sidebar: #11232a; --panel: #152a31; --panel-2: #1a333b; --raised: #1f3b44; --line: #27454e; --grid: #1c353c;
@@ -17,6 +18,7 @@
 /* FSM Bar Graph palette (FSM User's Guide v13, Status tab) — identical in both themes, like the FSM client */
 :root { --fsm-plot: #9ea3a8; --fsm-arrived: #000000; --fsm-active: #e00000; --fsm-edct: #8b4513; --fsm-pastDept: #006400; --fsm-departing: #90ee90; --fsm-irregular: #d9d9d9; --fsm-now: #ff8c00; }
 :root[data-theme='light'] {
+  --tl-dayband: color-mix(in srgb, #2f5f93 9%, transparent);
   --bg: #e9efef; --sidebar: #dfe7e8; --panel: #ffffff; --panel-2: #f3f7f7; --raised: #e8f0f0; --line: #d3dfe0; --grid: #e6eded;
   --ink: #102227; --ink-2: #2d4248; --muted: #56696e; --midnight: #8a9ca0;
   --accent: #0b6b62; --accent-ink: #ffffff; --accent-soft: rgba(11, 107, 98, .1); --focus: #0b6b62;
@@ -421,9 +423,12 @@ textarea.paste { width: 100%; font: 13px var(--mono); border: 1px solid var(--li
 .tl-corner { position: sticky; left: 0; z-index: 7; width: var(--lw); height: 52px; background: var(--panel-2); border-right: 2px solid var(--line); display: flex; align-items: flex-end; padding: 0 12px 8px; font: 600 11px var(--font); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .tl-days { position: absolute; top: 0; height: 26px; }
 .tl-day { position: absolute; top: 0; height: 26px; border-left: 2px solid var(--midnight); padding: 5px 9px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; overflow: clip; color: var(--ink-2); }
-/* overflow: clip (not hidden) so the day name stays pinned to the left of the visible track while the day scrolls by */
+/* the day name is centred in the on-screen part of its day; overflow: clip (not hidden) keeps it sticky while the day scrolls by */
 .tl-day b { color: var(--ink); }
-.tl-day span { position: sticky; left: calc(var(--lw) + 8px); }
+.tl-day .dl { position: absolute; top: 0; bottom: 0; margin-left: -2px; /* measured from the day's border edge */ display: flex; align-items: center; justify-content: center; overflow: hidden; overflow: clip; }
+.tl-day .dt { position: sticky; left: calc(var(--lw) + 8px); right: 8px; padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-day.alt { background: var(--tl-dayband); }
+.tl-day.narrow .dt { font-size: 11px; letter-spacing: .02em; padding: 0 3px; }
 .tl-day.today { background: var(--accent-soft); }
 .tl-hours { position: absolute; top: 26px; height: 26px; }
 .tl-hours span { position: absolute; top: 6px; transform: translateX(-50%); font: 11px var(--mono); color: var(--muted); white-space: nowrap; }
@@ -432,6 +437,7 @@ textarea.paste { width: 100%; font: 13px var(--mono); border: 1px solid var(--li
 .tl-body { position: relative; }
 .tl-grid { position: absolute; top: 0; bottom: 0; pointer-events: none; z-index: 0; }
 .tl-grid .g { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--grid); }
+.tl-grid .dband { position: absolute; top: 0; bottom: 0; background: var(--tl-dayband); }
 .tl-grid .mid { position: absolute; top: 0; bottom: 0; border-left: 2px solid var(--midnight); opacity: .85; }
 .tl-none { position: relative; z-index: 3; height: 120px; display: flex; align-items: center; }
 .tl-none span { position: sticky; left: 16px; max-width: min(560px, 90vw); color: var(--ink-2); font-size: 14px; background: var(--panel-2); padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); }
@@ -457,7 +463,7 @@ textarea.paste { width: 100%; font: 13px var(--mono); border: 1px solid var(--li
 .g-strip { position: absolute; left: 0; right: 0; bottom: 5px; height: 6px; }
 .g-strip i { position: absolute; top: 0; height: 6px; border-radius: 3px; background: var(--band); opacity: .9; }
 .tl-row { display: flex; position: relative; }
-.tl-row:nth-child(odd) .tl-track { background: color-mix(in srgb, var(--panel-2) 94%, var(--ink)); }
+.tl-row:nth-child(odd) .tl-track { background: color-mix(in srgb, var(--ink) 5%, transparent); } /* see-through, so the day shading shows */
 .tl-nrow { border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
 .tl-label { position: sticky; left: 0; z-index: 3; width: var(--lw); flex: none; background: var(--panel-2); padding: 0 10px 0 14px; font-size: 13px; display: flex; align-items: center; gap: 7px; border-right: 2px solid var(--line); overflow: hidden; white-space: nowrap; color: var(--ink-2); }
 .tl-label .rdot { width: 8px; height: 8px; border-radius: 2px; background: var(--band); flex: none; }
@@ -1068,3 +1074,19 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .fir-edge.artcc { color: #5b21b6; }
 .mapbox.dark-map .fir-edge { color: #e8eef4; text-shadow: 0 0 3px #000, 0 0 2px #000, 0 0 1px #000; }
 .mapbox.dark-map .fir-edge.artcc { color: #ddd6fe; }
+
+/* arrival fixes (bedposts) */
+.bp { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 5px; transform: translate(-6px, -50%); white-space: nowrap; cursor: default; }
+.bp i { width: 10px; height: 10px; flex: none; background: #f59e0b; border: 1.5px solid #3b2400; transform: rotate(45deg); box-shadow: 0 0 0 2px rgba(245, 158, 11, .35); }
+.bp.user i { background: #fbbf24; border-style: dashed; }
+.bp b { font: 700 11px/1 var(--mono); color: #3b2400; text-shadow: 0 0 3px #fff, 0 0 2px #fff, 0 0 1px #fff; letter-spacing: .03em; }
+.bp em { font: 700 10px/1 var(--mono); font-style: normal; color: #1a1200; background: #f59e0b; border-radius: 8px; padding: 2px 5px; }
+.mapbox.dark-map .bp b { color: #fde68a; text-shadow: 0 0 3px #000, 0 0 2px #000, 0 0 1px #000; }
+.leaflet-overlay-pane path.bp-line { stroke: #f59e0b; stroke-opacity: .7; }
+.bp-panel { margin: 4px 0 8px 24px; }
+.bp-panel p { margin: 4px 0; }
+.bp-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; }
+.bp-entry input { flex: 1 1 110px; min-width: 0; font: 12px var(--mono); padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
+.bp-err { flex-basis: 100%; color: var(--crit); }
+.bp-mine { list-style: none; margin: 0; padding: 0; }
+.bp-mine li { display: flex; align-items: center; gap: 6px; }

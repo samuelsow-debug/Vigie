@@ -29,6 +29,11 @@ def scroll_by_hours(page, h):
     page.evaluate("""(h) => { const sc = document.querySelector('.tl-scroll'); const lw = parseFloat(getComputedStyle(sc).getPropertyValue('--lw'));
       const span = JSON.parse(localStorage.getItem('vigie.v1')).state.prefs.notamWindow === 'tt' ? 48 : 48; sc.scrollLeft += (sc.clientWidth - lw) / span * h; }""", h)
     time.sleep(.6)
+# distance between a day name's centre and the centre of the on-screen part of its day (px)
+CENTRED = """(name) => { const sc = document.querySelector('.tl-scroll'), lw = parseFloat(getComputedStyle(sc).getPropertyValue('--lw'));
+  const r = sc.getBoundingClientRect(), d = [...document.querySelectorAll('.tl-day')].find(e => e.innerText.startsWith(name)); if (!d) return null;
+  const b = d.getBoundingClientRect(), a0 = Math.max(b.left, r.left + lw), a1 = Math.min(b.right, r.left + sc.clientWidth);
+  const t = d.querySelector('.dt').getBoundingClientRect(); return (t.left + t.right) / 2 - (a0 + a1) / 2; }"""
 SCROLLER_X = """(sel) => { const sc = document.querySelector('.tl-scroll'); const lw = parseFloat(getComputedStyle(sc).getPropertyValue('--lw'));
   const el = document.querySelector(sel); return el ? el.getBoundingClientRect().left - sc.getBoundingClientRect().left - lw : null; }"""
 
@@ -75,6 +80,14 @@ with sync_playwright() as p:
     # ---- axis
     days = page.locator('.tl-day').all_inner_texts()
     check('Day bands: TODAY / TOMORROW / +N DAYS with the date', any(d.startswith('TODAY') and 'DEC 01' in d for d in days) and any(d.startswith('TOMORROW') for d in days) and any(d.startswith('+2 DAYS') for d in days), days[:4])
+    x = page.evaluate(CENTRED, 'TODAY')
+    check('Day names centred in their day section', x is not None and abs(x) <= 3, x)
+    alts = page.evaluate("[...document.querySelectorAll('.tl-day')].map(e => e.classList.contains('alt'))")
+    bands = page.evaluate("[...document.querySelectorAll('.tl-grid .dband')].map(e => [parseFloat(e.style.left), parseFloat(e.style.width)])")
+    days_x = page.evaluate("[...document.querySelectorAll('.tl-day')].map(e => [parseFloat(e.style.left), parseFloat(e.style.width)])")
+    check('Every other day shaded, header and rows alike', len(alts) > 3 and all(alts[i] != alts[i + 1] for i in range(len(alts) - 1)) and bands == [d for d, a in zip(days_x, alts) if a], (alts[:4], len(bands)))
+    bg = page.evaluate("getComputedStyle(document.querySelector('.tl-grid .dband')).backgroundColor")
+    check('Shading is a see-through tint (rows stay readable over it)', bg.startswith('color(srgb') or bg.startswith('rgba'), bg)
     check('Red NOW line with a NOW tag', page.locator('.tl-now').count() == 1 and page.locator('.tl-nowtag').inner_text() == 'NOW')
     mids = page.evaluate("""(() => { const xs = [...document.querySelectorAll('.tl-grid .mid')].map(e => parseFloat(e.style.left)).sort((a, b) => a - b); return xs[1] - xs[0]; })()""")
     tw = page.evaluate("(() => { const sc = document.querySelector('.tl-scroll'); return sc.clientWidth - parseFloat(getComputedStyle(sc).getPropertyValue('--lw')); })()")
@@ -87,9 +100,8 @@ with sync_playwright() as p:
     check('…rows and count follow the visible range (Q1201, today only, drops out)', row(page, 'Q1201/26').count() == 0 and count(page) < 13, count(page))
     x = page.evaluate(SCROLLER_X, '.tl-nrow[data-id="E7441/26"] .band .bt')
     check('Text of a bar that began earlier stays readable at the left edge', x is not None and 0 <= x <= 20, x)
-    x = page.evaluate("""(() => { const sc = document.querySelector('.tl-scroll'); const lw = parseFloat(getComputedStyle(sc).getPropertyValue('--lw'));
-      const d = [...document.querySelectorAll('.tl-day')].find(e => e.innerText.startsWith('TOMORROW')); return d.querySelector('span').getBoundingClientRect().left - sc.getBoundingClientRect().left - lw; })()""")
-    check('Day name stays pinned at the left while its day scrolls by', x is not None and 0 <= x <= 20, x)
+    x = page.evaluate(CENTRED, 'TOMORROW')
+    check('Day name centred in the part of its day that is on screen (after a pan)', x is not None and abs(x) <= 3, x)
     page.locator('.tl-nav button[aria-label^="Later"]').click(); time.sleep(.5)
     check('› steps one range later', re.match(r'^.*\(\+3 days\) — .*\(\+5 days\) · UTC · Custom$', label(page)) is not None, label(page))
     page.locator('.tl-nav button[aria-label^="Earlier"]').click(); time.sleep(.5)
@@ -100,8 +112,8 @@ with sync_playwright() as p:
     # ---- range presets
     page.locator('.tl-select').select_option('6h'); time.sleep(.5)
     check('Next 6 hours', label(page) == '02:00Z — 08:00Z · UTC · Next 6 hours' and prefs(page)['notamWindow'] == '6h', label(page))
-    x = page.evaluate(SCROLLER_X, '.tl-day.today span')
-    check('…today’s name pinned at the left even though the day began hours earlier', x is not None and 0 <= x <= 20, x)
+    x = page.evaluate(CENTRED, 'TODAY')
+    check('…today’s name centred in the 6 hours on screen, though the day began hours earlier', x is not None and abs(x) <= 3, x)
     page.locator('.tl-select').select_option('12h'); time.sleep(.4)
     check('Next 12 hours', label(page) == '02:00Z — 14:00Z · UTC · Next 12 hours', label(page))
     page.locator('.tl-select').select_option('7d'); time.sleep(.4)

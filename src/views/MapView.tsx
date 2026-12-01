@@ -6,7 +6,10 @@ import { kmlWithFolders } from '@tmcw/togeojson';
 import { del, get, set } from 'idb-keyval';
 import type { AirportView } from '../derive';
 import { useT } from '../i18n';
-import { usePersist } from '../store';
+import { useLive, usePersist } from '../store';
+import { refreshDemand } from '../api';
+import { BedpostsPanel, bedpostAirports, drawBedposts } from './MapBedposts';
+import type { DemandAirport } from '../../shared/aadc';
 import { getAirport } from '../airports';
 import { Icon, Panel, useFmt } from '../ui';
 import { CA_FIRS, canadianFirs, extractKml, firAt, firFromName, repPoint, type FirCode, type FirPoly, type KmlPart } from '../kml';
@@ -164,6 +167,7 @@ const LAYERS: Array<{ key: string; label: string; group: 'wx' | 'airspace'; time
   { key: 'pressure', label: 'map.pressure', group: 'wx', timed: 'fcst' },
   { key: 'fronts', label: 'map.fronts', group: 'wx' },
   { key: 'airports', label: 'map.airports', group: 'airspace' },
+  { key: 'bedposts', label: 'map.bedposts', group: 'airspace' },
   { key: 'artcc', label: 'map.artcc', group: 'airspace' },
   { key: 'firFaa', label: 'map.firFaa', group: 'airspace' },
   { key: 'ifrHigh', label: 'map.ifrHigh', group: 'airspace' },
@@ -461,6 +465,23 @@ export function MapView({ views }: { views: AirportView[] }) {
     layers.current.__ap = g;
   }, [views, lp.on.airports]);
 
+  // arrival fixes (bedposts) of the airports in scope, with the AADC count for the next hour
+  const demandFeed = useLive(s => s.feeds.demand);
+  const [bpNow, setBpNow] = useState(() => Date.now());
+  useEffect(() => { if (!lp.on.bedposts) return; const id = setInterval(() => setBpNow(Date.now()), 60_000); return () => clearInterval(id); }, [lp.on.bedposts]);
+  useEffect(() => { if (lp.on.bedposts && !demandFeed.data && !demandFeed.loading) refreshDemand(); }, [lp.on.bedposts]); // eslint-disable-line react-hooks/exhaustive-deps
+  const bpItems = useMemo(() => bedpostAirports(views, (demandFeed.data as { airports?: Record<string, { ok: boolean; data?: DemandAirport }> } | null)?.airports, lp.fixPos ?? {}, !demo, bpNow),
+    [views, demandFeed.data, lp.fixPos, demo, bpNow]);
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    if (layers.current.__bp) { m.removeLayer(layers.current.__bp); delete layers.current.__bp; }
+    if (!lp.on.bedposts) return;
+    const g = drawBedposts(bpItems, t);
+    g.addTo(m);
+    layers.current.__bp = g;
+  }, [bpItems, lp.on.bedposts, lang]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Optional: fly to an airport when the user picks it in the side menu while on the map.
   // Only a change of selection moves the map — data refreshes never do — and it is off unless the user turns it on.
   const selected = usePersist(s => s.prefs.selected);
@@ -623,6 +644,7 @@ export function MapView({ views }: { views: AirportView[] }) {
               <div key={l.key} className="lyrrow">
                 <label className="lyr"><input type="checkbox" checked={Boolean(lp.on[l.key])} onChange={e => setLayer(l.key, e.target.checked)} /> {t(l.label)}</label>
                 {lp.on[l.key] && OPACITY_DEFAULT[l.key] != null && <OpacityRow k={l.key} label={t(l.label)} value={opOf(l.key)} set={setOpacity} t={t} />}
+                {l.key === 'bedposts' && lp.on.bedposts && <BedpostsPanel items={bpItems} user={lp.fixPos ?? {}} setUser={u => setLayerPrefs({ fixPos: u })} t={t} />}
               </div>
             ))}
             <label className="lyr"><input type="checkbox" checked={Boolean(lp.follow)} onChange={e => setLayerPrefs({ follow: e.target.checked })} /> {t('map.follow')}</label>
