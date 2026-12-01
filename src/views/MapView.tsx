@@ -470,8 +470,8 @@ export function MapView({ views }: { views: AirportView[] }) {
   const [bpNow, setBpNow] = useState(() => Date.now());
   useEffect(() => { if (!lp.on.bedposts) return; const id = setInterval(() => setBpNow(Date.now()), 60_000); return () => clearInterval(id); }, [lp.on.bedposts]);
   useEffect(() => { if (lp.on.bedposts && !demandFeed.data && !demandFeed.loading) refreshDemand(); }, [lp.on.bedposts]); // eslint-disable-line react-hooks/exhaustive-deps
-  const bpItems = useMemo(() => bedpostAirports(views, (demandFeed.data as { airports?: Record<string, { ok: boolean; data?: DemandAirport }> } | null)?.airports, lp.fixPos ?? {}, !demo, bpNow),
-    [views, demandFeed.data, lp.fixPos, demo, bpNow]);
+  const bpItems = useMemo(() => bedpostAirports(views, (demandFeed.data as { airports?: Record<string, { ok: boolean; data?: DemandAirport }> } | null)?.airports, lp.fixPos ?? {}, lp.bpLists ?? {}, !demo, bpNow),
+    [views, demandFeed.data, lp.fixPos, lp.bpLists, demo, bpNow]);
   useEffect(() => {
     const m = map.current;
     if (!m) return;
@@ -644,7 +644,7 @@ export function MapView({ views }: { views: AirportView[] }) {
               <div key={l.key} className="lyrrow">
                 <label className="lyr"><input type="checkbox" checked={Boolean(lp.on[l.key])} onChange={e => setLayer(l.key, e.target.checked)} /> {t(l.label)}</label>
                 {lp.on[l.key] && OPACITY_DEFAULT[l.key] != null && <OpacityRow k={l.key} label={t(l.label)} value={opOf(l.key)} set={setOpacity} t={t} />}
-                {l.key === 'bedposts' && lp.on.bedposts && <BedpostsPanel items={bpItems} user={lp.fixPos ?? {}} setUser={u => setLayerPrefs({ fixPos: u })} t={t} />}
+                {l.key === 'bedposts' && lp.on.bedposts && <BedpostsPanel items={bpItems} userPos={lp.fixPos ?? {}} setUserPos={u => setLayerPrefs({ fixPos: u })} userLists={lp.bpLists ?? {}} setUserLists={u => setLayerPrefs({ bpLists: u })} t={t} />}
               </div>
             ))}
             <label className="lyr"><input type="checkbox" checked={Boolean(lp.follow)} onChange={e => setLayerPrefs({ follow: e.target.checked })} /> {t('map.follow')}</label>

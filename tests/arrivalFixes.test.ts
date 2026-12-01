@@ -1,6 +1,6 @@
 // Arrival fixes ("bedposts"): FAA public coordinates, the user's own entries, AADC counts.
 import { describe, expect, it } from 'vitest';
-import { AADC_FIXES_20261201, distNm, FAA_FIXES, faaDms, fixCounts, isFixName, parseLatLon, placeFixes } from '../shared/arrivalFixes';
+import { AADC_FIXES_20261201, bedpostList, distNm, FAA_FIXES, faaDms, fixCounts, isFixName, NOC_BEDPOSTS, parseLatLon, parseNameList, parsePositionLines, placeFixes } from '../shared/arrivalFixes';
 import { getAirport } from '../src/airports';
 
 describe('arrival fixes', () => {
@@ -11,7 +11,8 @@ describe('arrival fixes', () => {
   });
 
   it('every FAA position sits where a bedpost should: 25–60 NM from its airport', () => {
-    for (const [icao, names] of Object.entries(AADC_FIXES_20261201)) {
+    const lists = Object.entries(AADC_FIXES_20261201).concat(Object.entries(NOC_BEDPOSTS).map(([k, v]) => [k, v.map(b => b.name)] as [string, string[]]));
+    for (const [icao, names] of lists) {
       const ap = getAirport(icao)!;
       for (const n of names.filter(x => FAA_FIXES[x])) {
         const d = distNm({ lat: ap.lat, lon: ap.lon }, faaDms(FAA_FIXES[n].dms));
@@ -19,6 +20,35 @@ describe('arrival fixes', () => {
         expect(d, `${icao} ${n}`).toBeLessThan(60);
       }
     }
+  });
+
+  it('NOC bedposts (1 Dec 2026): CYYZ ten, CYUL six with spoken names and directions; CARTR not taken from the US fix of that name', () => {
+    expect(NOC_BEDPOSTS.CYYZ.map(b => b.name)).toEqual(['BOXUM', 'DUVOS', 'IMEBA', 'LINNG', 'NAKBO', 'NUBER', 'RAGID', 'UDNOX', 'VERKO', 'VIBLI']);
+    expect(NOC_BEDPOSTS.CYUL.map(b => `${b.name}${b.spoken ? '/' + b.spoken : ''}${b.dir ? ' ' + b.dir : ''}`)).toEqual(['ALOET NW', 'CARTR/CARTER S/SE', 'HABBS W', 'IMPAC/IMPACT SW', 'LFLER/LAFLEUR N/NW', 'OMBRE']);
+    const yyz = placeFixes(NOC_BEDPOSTS.CYYZ.map(b => b.name)), yul = placeFixes(NOC_BEDPOSTS.CYUL.map(b => b.name));
+    expect(yyz.placed.map(p => p.name)).toEqual(['IMEBA', 'LINNG', 'NUBER']);
+    expect(yyz.missing).toEqual(['BOXUM', 'DUVOS', 'NAKBO', 'RAGID', 'UDNOX', 'VERKO', 'VIBLI']);
+    expect(yul.placed.map(p => p.name)).toEqual(['ALOET', 'HABBS', 'OMBRE']);
+    expect(yul.missing).toEqual(['CARTR', 'IMPAC', 'LFLER']);
+    expect(FAA_FIXES.CARTR).toBeUndefined();
+  });
+
+  it('which list: the user’s own › NOC › live AADC › AADC of 1 Dec 2026', () => {
+    expect(bedpostList('CYYZ', {}, ['LINNG'])!.from).toBe('noc');
+    expect(bedpostList('CYYZ', { CYYZ: ['LINNG', 'BOXUM'] }, null)).toEqual({ list: [{ name: 'LINNG' }, { name: 'BOXUM' }], from: 'user' });
+    expect(bedpostList('CYUL', { CYUL: ['CARTR'] }, null)!.list).toEqual([{ name: 'CARTR', spoken: 'CARTER', dir: 'S/SE' }]); // keeps what the NOC list says about it
+    expect(bedpostList('CYVR', {}, ['EGRET', 'AP', 'OTHER'])).toEqual({ list: [{ name: 'EGRET' }], from: 'live' });
+    expect(bedpostList('CYVR', {}, null)!.from).toBe('snapshot');
+    expect(bedpostList('CYOW', {}, null)).toBeNull();
+  });
+
+  it('reads an edited list and pasted CFS lines', () => {
+    expect(parseNameList('boxum, DUVOS;imeba  BOXUM')).toEqual({ names: ['BOXUM', 'DUVOS', 'IMEBA'], bad: [] });
+    expect(parseNameList('BOX UM LINNG').bad).toEqual(['BOX', 'UM']);
+    expect(parsePositionLines('BOXUM 43 55 00N 079 00 00W\n\nduvos: N44 10 00 W079 50 00\nRAGID somewhere\nIMEBA 44.25 -79.05')).toEqual({
+      ok: [{ name: 'BOXUM', lat: 43.916667, lon: -79 }, { name: 'DUVOS', lat: 44.166667, lon: -79.833333 }, { name: 'IMEBA', lat: 44.25, lon: -79.05 }],
+      bad: ['RAGID somewhere'],
+    });
   });
 
   it('places the user’s entry first, then the FAA data; never guesses the rest', () => {

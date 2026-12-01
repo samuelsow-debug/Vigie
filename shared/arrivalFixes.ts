@@ -1,11 +1,28 @@
 // Arrival fixes ("bedposts") of the hubs, for the map.
-// WHICH fixes: the FAA AADC list for each airport (live with the demand data; the lists below are the AADC lists
-// read on 2026-12-01 ~1215Z, used when no live list is at hand). WHERE: public-domain FAA data only, as published:
+// WHICH fixes: the user's own list for an airport if they edited it; else the NOC bedposts below (CYYZ, CYUL); else
+// the FAA AADC list (live with the demand data, or the lists read on 2026-12-01 ~1215Z).
+// WHERE: public-domain FAA data only, as published:
 //   - FAA NASR 28-day subscription, FIX_BASE.csv, effective 2026-11-26 (current cycle when read);
 //   - FAA AIS "DesignatedPoint" feature service (records loaded 2015 from the ADDE source; still served in 2026).
 // The official Canadian source for fix coordinates is the CFS (Section C), a licensed NAV CANADA product, so it is
 // not copied here: a position missing from the FAA data can be typed in by the user from their own CFS (kept in
 // that browser only). Positions are never guessed. Display only — not for navigation.
+
+/** Bedposts as used by the NOC — given by Sammy on 2026-12-01 (CYYZ, CYUL). Other airports fall back to the AADC
+ *  list. `spoken` is the name said on frequency where it differs; `dir` the arrivals the fix serves. */
+export type BedpostDir = 'NW' | 'S/SE' | 'W' | 'SW' | 'N/NW';
+export interface Bedpost { name: string; spoken?: string; dir?: BedpostDir }
+export const NOC_BEDPOSTS: Record<string, Bedpost[]> = {
+  CYYZ: ['BOXUM', 'DUVOS', 'IMEBA', 'LINNG', 'NAKBO', 'NUBER', 'RAGID', 'UDNOX', 'VERKO', 'VIBLI'].map(name => ({ name })),
+  CYUL: [
+    { name: 'ALOET', dir: 'NW' },
+    { name: 'CARTR', spoken: 'CARTER', dir: 'S/SE' },
+    { name: 'HABBS', dir: 'W' },
+    { name: 'IMPAC', spoken: 'IMPACT', dir: 'SW' },
+    { name: 'LFLER', spoken: 'LAFLEUR', dir: 'N/NW' },
+    { name: 'OMBRE' },
+  ],
+};
 
 export const AADC_FIXES_20261201: Record<string, string[]> = {
   CYUL: ['IKLUK', 'VIDGO', 'LATTS', 'HABBS'],
@@ -23,7 +40,10 @@ export const FIX_SOURCE_LABEL: Record<FixSource | 'user', string> = {
 
 /** Coordinates exactly as the FAA publishes them (DD-MM-SS.ssH DDD-MM-SS.ssH). */
 export const FAA_FIXES: Record<string, { dms: string; src: FixSource }> = {
-  // CYUL
+  // CYUL (NOC bedposts ALOET, HABBS, OMBRE; AADC also lists VIDGO, LATTS). CARTR is NOT here: the only CARTR in the
+  // FAA data is a US fix in Utah (41-33N 112-02W), a different point with the same name.
+  ALOET: { dms: '45-46-24.143N 074-29-04.711W', src: 'dp' },
+  OMBRE: { dms: '45-44-46.00N 072-45-41.00W', src: 'dp' },
   VIDGO: { dms: '46-02-45.62N 074-29-46.93W', src: 'nasr' },
   LATTS: { dms: '44-51-29.78N 073-32-29.26W', src: 'nasr' },
   HABBS: { dms: '45-12-19.00N 074-25-02.00W', src: 'nasr' },
@@ -136,4 +156,39 @@ export function fixCounts(buckets: Array<{ start: string; fix: Record<string, nu
     for (const [k, v] of Object.entries(b.fix)) out[k] = (out[k] ?? 0) + v;
   }
   return out;
+}
+
+export type ListSource = 'user' | 'noc' | 'live' | 'snapshot';
+
+/** The bedpost list for an airport and where it comes from. */
+export function bedpostList(icao: string, userLists: Record<string, string[]>, liveAadc: string[] | null): { list: Bedpost[]; from: ListSource } | null {
+  const u = userLists[icao];
+  if (u && u.length) return { list: u.map(name => NOC_BEDPOSTS[icao]?.find(b => b.name === name) ?? { name }), from: 'user' };
+  if (NOC_BEDPOSTS[icao]) return { list: NOC_BEDPOSTS[icao], from: 'noc' };
+  const live = (liveAadc ?? []).filter(isFixName);
+  if (live.length) return { list: live.map(name => ({ name })), from: 'live' };
+  const snap = AADC_FIXES_20261201[icao];
+  return snap ? { list: snap.map(name => ({ name })), from: 'snapshot' } : null;
+}
+
+/** "BOXUM, DUVOS IMEBA;linng" → ['BOXUM','DUVOS','IMEBA','LINNG']; anything that is not a five-letter name → bad. */
+export function parseNameList(input: string): { names: string[]; bad: string[] } {
+  const toks = input.toUpperCase().split(/[\s,;/]+/).filter(Boolean);
+  const names: string[] = [], bad: string[] = [];
+  for (const t of toks) (isFixName(t) ? (names.includes(t) ? null : names.push(t)) : bad.push(t));
+  return { names, bad };
+}
+
+/** Pasted lines "NAME position" (one per line, e.g. from the CFS) → positions, with the lines that could not be read. */
+export function parsePositionLines(text: string): { ok: Array<{ name: string; lat: number; lon: number }>; bad: string[] } {
+  const ok: Array<{ name: string; lat: number; lon: number }> = [], bad: string[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const m = /^([A-Za-z]{5})\b[\s:,;-]*(.+)$/.exec(line);
+    const p = m ? parseLatLon(m[2]) : null;
+    if (m && p && isFixName(m[1].toUpperCase())) ok.push({ name: m[1].toUpperCase(), ...p });
+    else bad.push(line);
+  }
+  return { ok, bad };
 }

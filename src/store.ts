@@ -182,6 +182,8 @@ interface PersistedState {
     follow?: boolean;
     /** arrival-fix positions typed by the user from their own CFS (kept in this browser only) */
     fixPos?: Record<string, { lat: number; lon: number }>;
+    /** bedpost lists edited by the user, per airport (kept in this browser only) */
+    bpLists?: Record<string, string[]>;
     /** oceanic tracks: which directions to draw */
     trkDir?: 'both' | 'east' | 'west';
     /** track messages pasted by the user (kept in this browser only) */
