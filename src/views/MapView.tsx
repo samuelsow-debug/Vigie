@@ -333,9 +333,12 @@ export function MapView({ views }: { views: AirportView[] }) {
         onEachFeature: (ft, l) => {
           const id = String(ft.properties?.IDENT ?? '');
           const text = boundaryLabel(ft.properties ?? {}, kind);
-          if (text) {
+          // ARTCCs come twice (low and high strata): name the first one only; FIR pieces are named once each
+          if (text && !(kind === 'ARTCC' && seen.has(text))) {
+            if (kind === 'ARTCC') seen.add(text);
             const rings = outer((l as L.Polygon).getLatLngs()).filter(r => {
-              const key = kind === 'ARTCC' ? text : `${text}|${r.length}|${r[0]?.lat.toFixed(2)},${r[0]?.lng.toFixed(2)}`;
+              if (kind === 'ARTCC') return true;
+              const key = `${text}|${r.length}|${r[0]?.lat.toFixed(2)},${r[0]?.lng.toFixed(2)}`;
               if (seen.has(key)) return false;
               seen.add(key);
               return true;
