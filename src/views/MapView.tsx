@@ -9,9 +9,12 @@ import { useT } from '../i18n';
 import { usePersist } from '../store';
 import { getAirport } from '../airports';
 import { Icon, Panel, useFmt } from '../ui';
-import { CA_FIRS, canadianFirs, extractKml, firAt, firFromName, labelPoint, repPoint, type FirCode, type FirPoly, type KmlPart } from '../kml';
+import { CA_FIRS, canadianFirs, extractKml, firAt, firFromName, repPoint, type FirCode, type FirPoly, type KmlPart } from '../kml';
 import { demoTracks } from '../fixtures';
 import type { Track, TrackSet } from '../../shared/tracks';
+import { aviationBase } from './MapBase';
+import { boundaryLabel, edgeLabelLayer, type Labelled } from './firLabels';
+import { FLTPLAN_URL, fr24Url, skyVectorUrl } from '../extLinks';
 import { drawTracks, parsePasted, trackKey, TracksPanel, useTrackText, visibleSets, type DirFilter, type TracksFeed } from './MapTracks';
 
 const GEOMET = 'https://geo.weather.gc.ca/geomet';
@@ -198,6 +201,10 @@ export function MapView({ views }: { views: AirportView[] }) {
   const [openFirs, setOpenFirs] = useState<Set<string>>(new Set());
   const [kmlMsg, setKmlMsg] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(true);
+  const baseTiles = useRef<L.TileLayer | null>(null);
+  const aviLayer = useRef<L.LayerGroup | null>(null);
+  const [mapReady, setMapReady] = useState(false);
+  const [baseErr, setBaseErr] = useState(false);
   const [trk, setTrk] = useState<TracksFeed | null>(null);
   const [trkLoading, setTrkLoading] = useState(false);
   const [trkTick, setTrkTick] = useState(0);
@@ -215,11 +222,13 @@ export function MapView({ views }: { views: AirportView[] }) {
     const v = usePersist.getState().layerPrefs.view;
     const m = L.map(box.current, { center: v ? [v.lat, v.lon] : [52, -92], zoom: v?.zoom ?? 4, minZoom: 3, worldCopyJump: true, zoomControl: true, attributionControl: true });
     m.on('moveend', () => { const c = m.getCenter(); usePersist.getState().setLayerPrefs({ view: { lat: Math.round(c.lat * 1e4) / 1e4, lon: Math.round(c.lng * 1e4) / 1e4, zoom: m.getZoom() } }); });
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 12, attribution: '© OpenStreetMap contributors' }).addTo(m);
+    // OSM stays the bottom tile layer (zIndex 0) and is marked so the dark theme can filter it alone
+    baseTiles.current = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 12, attribution: '© OpenStreetMap contributors', className: 'base-osm', zIndex: 0 }).addTo(m);
     map.current = m;
+    setMapReady(true);
     const ro = new ResizeObserver(() => m.invalidateSize());
     ro.observe(box.current);
-    return () => { ro.disconnect(); m.remove(); map.current = null; };
+    return () => { ro.disconnect(); m.remove(); map.current = null; baseTiles.current = null; aviLayer.current = null; setMapReady(false); };
   }, []);
 
   // time dimensions from GeoMet (via API to avoid CORS on XML)
@@ -244,11 +253,38 @@ export function MapView({ views }: { views: AirportView[] }) {
   const all = useMemo(() => [...times.obs.map(x => ({ x, k: 'obs' as const })), ...times.fcst.map(x => ({ x, k: 'fcst' as const }))], [times]);
   const cur = idx != null ? all[Math.min(idx, all.length - 1)] : undefined;
 
-  // base map dark filter
+  // base map: OpenStreetMap (light, or inverted for the dark theme) or the vector "aviation dark" map
   const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  const base = lp.base ?? 'auto';
   useEffect(() => {
-    box.current?.classList.toggle('dark-tiles', lp.base === 'dark' || (lp.base === 'auto' && dark));
-  }, [lp.base, dark]);
+    const m = map.current, el = box.current;
+    if (!m || !el) return;
+    const aviation = base === 'aviation';
+    const invert = !aviation && (base === 'dark' || (base === 'auto' && dark));
+    el.classList.toggle('dark-tiles', invert);
+    el.classList.toggle('dark-map', invert || aviation);
+    el.classList.toggle('map-aviation', aviation);
+    if (aviation) {
+      if (baseTiles.current && m.hasLayer(baseTiles.current)) m.removeLayer(baseTiles.current);
+      if (!aviLayer.current) {
+        const { layer, ready } = aviationBase(m);
+        aviLayer.current = layer;
+        setBaseErr(false);
+        ready.catch(() => { setBaseErr(true); aviLayer.current = null; });
+      }
+      if (!m.hasLayer(aviLayer.current)) aviLayer.current.addTo(m);
+    } else {
+      if (aviLayer.current && m.hasLayer(aviLayer.current)) m.removeLayer(aviLayer.current);
+      if (baseTiles.current && !m.hasLayer(baseTiles.current)) baseTiles.current.addTo(m);
+    }
+  }, [base, dark, mapReady]);
+  // open the current view in an outside viewer (read at click time, so the link follows the map)
+  const openExt = (e: React.MouseEvent<HTMLAnchorElement>, make: (lat: number, lon: number, z: number) => string) => {
+    const m = map.current;
+    if (!m) return;
+    const c = m.getCenter();
+    e.currentTarget.href = make(c.lat, c.lng, m.getZoom());
+  };
 
   // manage layers
   useEffect(() => {
@@ -277,24 +313,44 @@ export function MapView({ views }: { views: AirportView[] }) {
     ensure('ifrHigh', () => L.tileLayer(`${ESRI_FAA}/IFR_High/MapServer/tile/{z}/{y}/{x}`, { minZoom: 5, maxZoom: 10, maxNativeZoom: 10, opacity: opOf('ifrHigh'), attribution: 'FAA AIS' }));
     ensure('ifrLow', () => L.tileLayer(`${ESRI_FAA}/IFR_AreaLow/MapServer/tile/{z}/{y}/{x}`, { minZoom: 5, maxZoom: 11, maxNativeZoom: 11, opacity: opOf('ifrLow'), attribution: 'FAA AIS' }));
     // Canadian FIRs: FIR polygons only (the FAA data also holds Canadian CTAs, transition areas and the domestic
-    // airspace outline), each labelled with its code alone (CZEG…). Other FIR/CTA keep a code-only tooltip.
+    // airspace outline).
     const isCanada = (ft: GeoJSON.Feature) => /canada/i.test(String(ft.properties?.COUNTRY ?? '')) || /^CZ/.test(String(ft.properties?.IDENT ?? ''));
     const boundary = (kind: 'ARTCC' | 'FIR', color: string) => {
-      const labels = L.layerGroup();
+      // Canada and the US: name and code written along each boundary, inside the area ("EDMONTON (CZEG)",
+      // "SEATTLE (KZSE)") as on ForeFlight. Other FIR/OCA keep a code-only tooltip.
+      const edge = edgeLabelLayer();
+      const pending: Labelled[] = [];
+      const seen = new Set<string>();
+      const outer = (lls: unknown): L.LatLng[][] => {
+        if (!Array.isArray(lls) || !lls.length) return [];
+        if (lls[0] instanceof L.LatLng) return [lls as L.LatLng[]];
+        if (Array.isArray(lls[0]) && lls[0][0] instanceof L.LatLng) return [lls[0] as L.LatLng[]];
+        return lls.flatMap(outer);
+      };
       const g = L.geoJSON(undefined, {
         filter: ft => kind !== 'FIR' || !isCanada(ft) || ft.properties?.TYPE_CODE === 'FIR',
-        style: { color, weight: 1.4, fill: false, opacity: 0.85 },
+        style: { color, weight: 1.4, fill: false, opacity: 0.85, className: `bnd-${kind.toLowerCase()}` },
         onEachFeature: (ft, l) => {
           const id = String(ft.properties?.IDENT ?? '');
-          if (kind === 'FIR' && isCanada(ft)) {
-            const c = labelPoint(ft.geometry as never);
-            if (c) L.marker([c[1], c[0]], { icon: L.divIcon({ className: '', html: `<span class="fir-code">${id.replace(/[^A-Z0-9]/gi, '')}</span>`, iconSize: [56, 22], iconAnchor: [28, 11] }), interactive: false, keyboard: false }).addTo(labels);
-            l.bindTooltip(id, { sticky: true });
-          } else l.bindTooltip(kind === 'FIR' ? id : `${id} ${ft.properties?.NAME ?? ''} ${ft.properties?.LEVEL_ ?? ''}`, { sticky: true });
+          const text = boundaryLabel(ft.properties ?? {}, kind);
+          // ARTCCs come twice (low and high strata): name the first one only; FIR pieces are named once each
+          if (text && !(kind === 'ARTCC' && seen.has(text))) {
+            if (kind === 'ARTCC') seen.add(text);
+            const rings = outer((l as L.Polygon).getLatLngs()).filter(r => {
+              if (kind === 'ARTCC') return true;
+              const key = `${text}|${r.length}|${r[0]?.lat.toFixed(2)},${r[0]?.lng.toFixed(2)}`;
+              if (seen.has(key)) return false;
+              seen.add(key);
+              return true;
+            });
+            if (rings.length) pending.push({ text, kind: kind === 'ARTCC' ? 'artcc' : 'fir', code: text.replace(/^.*\(|\)$/g, ''), rings });
+          }
+          if (kind === 'FIR' && isCanada(ft)) l.bindTooltip(id, { sticky: true });
+          else l.bindTooltip(kind === 'FIR' ? id : `${id} ${ft.properties?.NAME ?? ''} ${ft.properties?.LEVEL_ ?? ''}`, { sticky: true });
         },
       });
-      if (!demo) fetch(`/api/airspace?kind=${kind}`).then(r => r.json()).then(j => j.data && g.addData(j.data)).catch(() => {});
-      return L.layerGroup([g, labels]);
+      if (!demo) fetch(`/api/airspace?kind=${kind}`).then(r => r.json()).then(j => { if (j.data) { g.addData(j.data); edge.add(pending.splice(0)); } }).catch(() => {});
+      return L.layerGroup([g, edge.group]);
     };
     ensure('artcc', () => boundary('ARTCC', '#7c3aed'));
     ensure('firFaa', () => boundary('FIR', '#0e7490'));
@@ -536,9 +592,23 @@ export function MapView({ views }: { views: AirportView[] }) {
       <div className="mapwrap" onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDragging(true); } }}
         onDragLeave={e => { if (e.currentTarget === e.target || !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setDragging(false); }} onDrop={onDrop}>
         <div ref={box} className="mapbox" role="application" aria-label={t('nav.map')} />
+        <nav className="map-ext" aria-label={t('map.ext')}>
+          <span className="map-ext-l">{t('map.ext')}</span>
+          <a href="https://skyvector.com/" target="_blank" rel="noopener noreferrer" data-ext="sv-hi" title={t('map.ext.svHi')} onClick={e => openExt(e, (a, b, z) => skyVectorUrl(a, b, z, 'hi'))}>SkyVector Hi</a>
+          <a href="https://skyvector.com/" target="_blank" rel="noopener noreferrer" data-ext="sv-lo" title={t('map.ext.svLo')} onClick={e => openExt(e, (a, b, z) => skyVectorUrl(a, b, z, 'lo'))}>SkyVector Lo</a>
+          <a href="https://www.flightradar24.com/" target="_blank" rel="noopener noreferrer" data-ext="fr24" title={t('map.ext.fr24')} onClick={e => openExt(e, fr24Url)}>FR24</a>
+          <a href={FLTPLAN_URL} target="_blank" rel="noopener noreferrer" data-ext="fltplan" title={t('map.ext.fltplan')}>FltPlan</a>
+        </nav>
         {dragging && <div className="drop-zone" aria-hidden><span>{t('map.drop')}</span></div>}
         {panelOpen && (
           <aside className="layerpanel">
+            <h4>{t('map.base')}</h4>
+            <div className="seg sm base-seg" role="radiogroup" aria-label={t('map.base')}>
+              {(['auto', 'light', 'dark', 'aviation'] as const).map(b => (
+                <button key={b} role="radio" aria-checked={base === b} className={base === b ? 'on' : ''} title={t(`map.base.${b}`)} onClick={() => setLayerPrefs({ base: b })}>{t(`map.base.${b}.short`)}</button>
+              ))}
+            </div>
+            {base === 'aviation' && <p className={`small ${baseErr ? 'note warn' : 'muted'}`}>{baseErr ? t('map.base.err') : t('map.base.aviationNote')}</p>}
             <h4>{t('map.grp.wx')}</h4>
             {LAYERS.filter(l => l.group === 'wx').map(l => (
               <div key={l.key} className="lyrrow">

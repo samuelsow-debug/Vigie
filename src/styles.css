@@ -732,8 +732,17 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .mappanel .panel-b { padding: 0; }
 .mapwrap { position: relative; height: calc(100dvh - 160px); min-height: 440px; }
 .mapbox { position: absolute; inset: 0; border-radius: 0 0 var(--r) var(--r); background: #1b2c31; }
-.mapbox.dark-tiles .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.88) contrast(.9) saturate(.55); }
-.mapbox.dark-tiles .leaflet-tile-pane .leaflet-layer:not(:first-child) { filter: invert(1) hue-rotate(180deg); }
+.mapbox.dark-tiles .leaflet-tile-pane .base-osm { filter: invert(1) hue-rotate(180deg) brightness(.88) contrast(.9) saturate(.55); }
+/* aviation dark base (ForeFlight style): vector land/water drawn under the tiles; boundaries in light grey */
+.mapbox.map-aviation { background: #020e15; }
+.mapbox.map-aviation path.bnd-fir { stroke: #d3d9df; stroke-opacity: .8; }
+.mapbox.map-aviation path.bnd-artcc { stroke: #b9a8ff; stroke-opacity: .75; }
+.base-seg { width: 100%; }
+.base-seg button { flex: 1; }
+.map-ext { position: absolute; top: 10px; left: 56px; z-index: 499; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: calc(100% - 410px); padding: 5px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 6px 18px rgba(0, 0, 0, .25); }
+.map-ext a { display: inline-flex; align-items: center; min-height: 30px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); text-decoration: none; font: 600 12.5px var(--font); white-space: nowrap; }
+.map-ext a:hover, .map-ext a:focus-visible { border-color: var(--accent); color: var(--accent); }
+.map-ext-l { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .layerpanel { position: absolute; top: 12px; right: 12px; z-index: 500; width: 320px; max-height: calc(100% - 96px); overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, .3); }
 .layerpanel h4 { margin: 12px 0 4px; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
 .upload { position: relative; overflow: hidden; margin: 4px 0; }
@@ -870,6 +879,8 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
   .vc-tiles { grid-template-columns: 1fr; }
   .timebar { right: 12px; bottom: 10px; }
   .layerpanel { width: min(320px, calc(100% - 24px)); }
+  .map-ext { max-width: calc(100% - 68px); }
+  .map-ext-l { display: none; }
   .tb-label { min-width: 0; font-size: 12px; }
   .wxd-h .big { font-size: 28px; }
 }
@@ -890,7 +901,7 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .leaflet-overlay-pane path.trk-west { stroke: var(--trk-west); }
 .leaflet-overlay-pane path.trk-expired { stroke: #8b939c; }
 .leaflet-overlay-pane path.trk-halo { stroke: #ffffff; }
-.mapbox.dark-tiles .leaflet-overlay-pane path.trk-halo { stroke: #0b0f14; }
+.mapbox.dark-map .leaflet-overlay-pane path.trk-halo { stroke: #0b0f14; }
 .trk-id { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 700 11px/1 var(--mono); color: #fff; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .45); }
 .trk-id.trk-east { background: var(--trk-east); }
 .trk-id.trk-west { background: var(--trk-west); }
@@ -1053,5 +1064,7 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 }
 
 /* ---------------------------------------------------------------- map: FIR code labels */
-.fir-code { display: inline-block; font: 700 13px/1 var(--mono); letter-spacing: .04em; color: #0e7490; background: rgba(255, 255, 255, .85); border: 1.5px solid #0e7490; border-radius: 6px; padding: 3px 6px; white-space: nowrap; transform: translateX(-50%); position: relative; left: 50%; }
-.mapbox.dark-tiles .fir-code { color: #67e8f9; background: rgba(11, 15, 20, .82); border-color: #22a3c4; }
+.fir-edge { position: absolute; left: 0; top: 0; white-space: nowrap; pointer-events: none; font: 700 10.5px/1 var(--font); letter-spacing: .07em; color: #0b4f63; text-shadow: 0 0 3px #fff, 0 0 2px #fff, 0 0 1px #fff; }
+.fir-edge.artcc { color: #5b21b6; }
+.mapbox.dark-map .fir-edge { color: #e8eef4; text-shadow: 0 0 3px #000, 0 0 2px #000, 0 0 1px #000; }
+.mapbox.dark-map .fir-edge.artcc { color: #ddd6fe; }

@@ -122,8 +122,9 @@ with sync_playwright() as p:
     st3 = {'state': {'prefs': {'demo': False, 'lang': 'en', 'view': 'map', 'timeMode': 'utc'}, 'layerPrefs': {'base': 'auto', 'on': {'firFaa': True}, 'opacity': {}, 'saved': [], 'kmlOn': {}, 'kmlGroup': 'fir', 'kmlFirOn': [], 'kmlFirNodes': {}, 'view': {'lat': 50, 'lon': -80, 'zoom': 4}}}, 'version': 2}
     pg.add_init_script(f"localStorage.setItem('vigie.v1', {json.dumps(json.dumps(st3))});")
     pg.goto(BASE + '/', wait_until='networkidle'); time.sleep(1.5)
-    codes = sorted(x.inner_text().strip() for x in pg.locator('.fir-code').all())
-    check('Canadian FIRs labelled with the code only', codes == ['CZUL', 'CZYZ'], codes)
+    codes = sorted({x.get_attribute('data-code') for x in pg.locator('.fir-edge').all()})
+    texts = {x.inner_text().strip() for x in pg.locator('.fir-edge').all()}
+    check('Canadian FIRs named along their boundaries, ForeFlight style (CTA and OCA records not named)', codes == ['CZUL', 'CZYZ'] and texts == {'MONTREAL (CZUL)', 'TORONTO (CZYZ)'}, (codes, sorted(texts)))
     n_paths = pg.evaluate("document.querySelectorAll('.leaflet-overlay-pane path[stroke=\"#0e7490\"]').length")
     check('Canadian CTAs/transition areas left out; other FIR/OCA kept', n_paths == 3, n_paths)
     pg.screenshot(path='/tmp/fir-labels.png')
