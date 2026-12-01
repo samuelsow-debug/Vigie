@@ -9,18 +9,18 @@ export function screenArea(ring: P[]): number {
   return a / 2;
 }
 
-/** Point and running length along a polyline at arc length s. */
+/** Point along a polyline at arc length s (binary search on the running lengths). */
 function along(ring: P[], cum: number[], s: number): P {
-  let i = 1;
-  while (i < cum.length - 1 && cum[i] < s) i++;
-  const seg = cum[i] - cum[i - 1] || 1, t = Math.min(1, Math.max(0, (s - cum[i - 1]) / seg));
+  let lo = 1, hi = cum.length - 1;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] < s) lo = mid + 1; else hi = mid; }
+  const i = lo, seg = cum[i] - cum[i - 1] || 1, t = Math.min(1, Math.max(0, (s - cum[i - 1]) / seg));
   return [ring[i - 1][0] + (ring[i][0] - ring[i - 1][0]) * t, ring[i - 1][1] + (ring[i][1] - ring[i - 1][1]) * t];
 }
 
 /**
  * Where to write a label of `width` px along a closed ring (screen pixels): on each stretch of the boundary that is
- * on screen, about every `spacing` px, only where the line is nearly straight over the label's length, offset
- * `inset` px towards the inside, text kept upright.
+ * on screen, at the straightest places (chord ≥ 90 % of the path over the label's length), at least `spacing` px
+ * apart, offset `inset` px towards the inside, text kept upright.
  */
 export function edgeLabelPositions(ring: P[], width: number, opts: { spacing?: number; inset?: number; visible?: (x: number, y: number) => boolean; max?: number } = {}): EdgeLabel[] {
   const { spacing = 520, inset = 9, visible = () => true, max = 12 } = opts;
@@ -33,7 +33,7 @@ export function edgeLabelPositions(ring: P[], width: number, opts: { spacing?: n
   if (total < 2 * half * 1.3) return [];
   const cw = screenArea(pts) > 0;
   // stretches of the ring that are on screen
-  const step = 24, runs: Array<[number, number]> = [];
+  const step = 20, runs: Array<[number, number]> = [];
   let start: number | null = null;
   for (let s = 0; s <= total; s += step) {
     const [x, y] = along(pts, cum, s);
@@ -42,28 +42,28 @@ export function edgeLabelPositions(ring: P[], width: number, opts: { spacing?: n
   }
   if (start != null) runs.push([start, total]);
   const out: EdgeLabel[] = [];
-  const tryAt = (s: number, lo: number, hi: number): EdgeLabel | null => {
-    for (const d of [0, 40, -40, 80, -80, 130, -130, 190, -190]) {
-      const c = s + d;
-      if (c - half < lo || c + half > hi) continue;
-      const a = along(pts, cum, c - half), b = along(pts, cum, c + half), m = along(pts, cum, c);
-      const chord = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      if (chord < 0.93 * 2 * half) continue;
-      const dx = (b[0] - a[0]) / chord, dy = (b[1] - a[1]) / chord;
+  for (const [lo, hi] of runs) {
+    if (hi - lo < 2 * half) continue;
+    // score every candidate centre by straightness, then keep the best ones far enough apart
+    const cands: Array<{ c: number; q: number; a: P; b: P }> = [];
+    for (let c = lo + half; c <= hi - half; c += step) {
+      const a = along(pts, cum, c - half), b = along(pts, cum, c + half);
+      const q = Math.hypot(b[0] - a[0], b[1] - a[1]) / (2 * half);
+      if (q >= 0.9) cands.push({ c, q, a, b });
+    }
+    cands.sort((x, y) => y.q - x.q || Math.abs(x.c - (lo + hi) / 2) - Math.abs(y.c - (lo + hi) / 2));
+    const taken: number[] = [];
+    for (const k of cands) {
+      if (out.length >= max) break;
+      if (taken.some(t => Math.abs(t - k.c) < spacing)) continue;
+      taken.push(k.c);
+      const chord = Math.hypot(k.b[0] - k.a[0], k.b[1] - k.a[1]) || 1;
+      const dx = (k.b[0] - k.a[0]) / chord, dy = (k.b[1] - k.a[1]) / chord;
       const nx = cw ? -dy : dy, ny = cw ? dx : -dx; // towards the inside
+      const m = along(pts, cum, k.c);
       let angle = (Math.atan2(dy, dx) * 180) / Math.PI;
       if (angle > 90) angle -= 180; else if (angle < -90) angle += 180;
-      return { x: m[0] + nx * inset, y: m[1] + ny * inset, angle: Math.round(angle * 10) / 10 };
-    }
-    return null;
-  };
-  for (const [lo, hi] of runs) {
-    const len = hi - lo;
-    if (len < 2 * half) continue;
-    const n = Math.max(1, Math.floor(len / spacing));
-    for (let k = 0; k < n && out.length < max; k++) {
-      const l = tryAt(lo + (len * (k + 0.5)) / n, lo, hi);
-      if (l) out.push(l);
+      out.push({ x: m[0] + nx * inset, y: m[1] + ny * inset, angle: Math.round(angle * 10) / 10 });
     }
   }
   return out;
