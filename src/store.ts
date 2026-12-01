@@ -167,7 +167,7 @@ interface PersistedState {
   notamBaseline: Record<string, Record<string, string>>; // icao -> id -> signature
   manualAtis: ManualAtis[];
   layerPrefs: {
-    base: 'auto' | 'light' | 'dark'; on: Record<string, boolean>; opacity: Record<string, number>;
+    base: 'auto' | 'light' | 'dark' | 'aviation'; on: Record<string, boolean>; opacity: Record<string, number>;
     saved: Array<{ name: string; on: Record<string, boolean>; kml: Record<string, string[]>; firOn?: string[]; firNodes?: Record<string, string[]> }>;
     kmlOn: Record<string, string[]>;
     /** KML/KMZ grouping in the layer panel */
