@@ -82,7 +82,7 @@ with sync_playwright() as p:
     ctx, page = new_page({'demo': False})
     page.route('**/api/demand**', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'generatedAt': '2026-12-01T12:04:00Z', 'airports': {'CYYZ': {'ok': True, 'covered': True, 'fetchedAt': '2026-12-01T12:04:00Z', 'data': LIVE_YYZ}}})))
     NOC = {'BOXUM': {'lat': 44.15, 'lon': -80.15}, 'RAGID': {'lat': 44.05, 'lon': -78.8}, 'VERKO': {'lat': 43.6, 'lon': -79.55}}  # test values
-    page.route('**/api/bedposts', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'configured': True, 'positions': NOC})))
+    page.route('**/api/tiers?what=bedposts', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'configured': True, 'positions': NOC})))
     page.goto(BASE + '/', wait_until='networkidle'); time.sleep(1.5)
     bp = lambda fix: page.locator(f'.bp[data-fix="{fix}"]').get_attribute('data-bp')
     check('Live: NOC positions from the server place BOXUM (+DUVOS) and RAGID (+UDNOX); nothing unknown', fixes(page, 'CYYZ') == ['BOXUM', 'IMEBA', 'LINNG', 'NUBER', 'RAGID'] and bp('RAGID') == 'RAGID UDNOX' and page.locator('.bp-miss').count() == 0, fixes(page, 'CYYZ'))

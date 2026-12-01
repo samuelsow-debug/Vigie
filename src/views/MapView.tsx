@@ -475,7 +475,7 @@ export function MapView({ views }: { views: AirportView[] }) {
   useEffect(() => {
     if (!lp.on.bedposts) return;
     let gone = false;
-    fetch('/api/bedposts').then(r => (r.ok ? r.json() : null)).then(j => { if (!gone && j?.positions) setNocPos(j.positions); }).catch(() => {});
+    fetch('/api/tiers?what=bedposts').then(r => (r.ok ? r.json() : null)).then(j => { if (!gone && j?.positions) setNocPos(j.positions); }).catch(() => {});
     return () => { gone = true; };
   }, [lp.on.bedposts]);
   const bpItems = useMemo(() => bedpostAirports(views, (demandFeed.data as { airports?: Record<string, { ok: boolean; data?: DemandAirport }> } | null)?.airports, lp.fixPos ?? {}, nocPos, lp.bpLists ?? {}, !demo, bpNow),

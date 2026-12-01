@@ -6335,7 +6335,8 @@ ${lines[lines.length - 1] ?? ""}`;
   }
   return json({ configured: true, text: lines.join("\n"), parts, complete, model });
 });
-var handleTiers = wrap(async () => {
+var handleTiers = wrap(async (_req, url) => {
+  if (url.searchParams.get("what") === "bedposts") return bedposts();
   const raw = env("VIGIE_GDP_TIERS");
   if (!raw) return json({ configured: false, tiers: {} });
   try {
@@ -6344,7 +6345,7 @@ var handleTiers = wrap(async () => {
     return json({ configured: false, tiers: {}, error: `VIGIE_GDP_TIERS is not valid: ${e instanceof Error ? e.message : String(e)}` });
   }
 });
-var handleBedposts = wrap(async () => {
+function bedposts() {
   const raw = env("VIGIE_BEDPOST_POS");
   if (!raw) return json({ configured: false, positions: {} });
   try {
@@ -6352,7 +6353,7 @@ var handleBedposts = wrap(async () => {
   } catch (e) {
     return json({ configured: false, positions: {}, error: `VIGIE_BEDPOST_POS is not valid: ${e instanceof Error ? e.message : String(e)}` });
   }
-});
+}
 var handleTracks = wrap(async (_req, url) => {
   const force = url.searchParams.get("fresh") === "1";
   const r = await natTracks(force);

@@ -256,22 +256,24 @@ export const handleOcr = wrap(async req => {
 /** GDP scope tiers (ATFM Policy Manual). They are NAV CANADA internal content, so they are not in the code
  *  repository: they come from the VIGIE_GDP_TIERS environment variable and are only served behind the passcode,
  *  never cached by the CDN. */
-export const handleTiers = wrap(async () => {
+export const handleTiers = wrap(async (_req, url) => {
+  // NOC bedpost positions ride on this function (?what=bedposts): the Hobby plan allows 12 functions per deployment
+  if (url.searchParams.get('what') === 'bedposts') return bedposts();
   const raw = env('VIGIE_GDP_TIERS');
   if (!raw) return json({ configured: false, tiers: {} });
   try { return json({ configured: true, tiers: parseTiers(JSON.parse(raw)) }); }
   catch (e) { return json({ configured: false, tiers: {}, error: `VIGIE_GDP_TIERS is not valid: ${e instanceof Error ? e.message : String(e)}` }); }
 });
 
-/** NOC bedpost positions read from NAV CANADA charts (CAP / CFS). Licensed NAV CANADA data, so not in the public code
- *  repository: they come from the VIGIE_BEDPOST_POS environment variable and are only served behind the passcode,
- *  never cached by the CDN. */
-export const handleBedposts = wrap(async () => {
+/** NOC bedpost positions read from NAV CANADA charts (CAP / CFS), served at /api/tiers?what=bedposts. Licensed
+ *  NAV CANADA data, so not in the public code repository: they come from the VIGIE_BEDPOST_POS environment variable
+ *  and are only served behind the passcode, never cached by the CDN. */
+function bedposts(): Response {
   const raw = env('VIGIE_BEDPOST_POS');
   if (!raw) return json({ configured: false, positions: {} });
   try { return json({ configured: true, positions: parseNocPositions(JSON.parse(raw)) }); }
   catch (e) { return json({ configured: false, positions: {}, error: `VIGIE_BEDPOST_POS is not valid: ${e instanceof Error ? e.message : String(e)}` }); }
-});
+}
 
 /** Organised oceanic tracks. NAT: FAA NOTAM Management Service public feed (Gander + Shanwick messages).
  *  PACOTS has no public feed: the FAA publishes it through the NMS-API, which needs FAA-issued credentials. */
@@ -314,6 +316,6 @@ export const handleAuthRoute = async (req: Request) => {
 };
 
 export const ROUTES: Record<string, (req: Request) => Promise<Response>> = {
-  wx: handleWx, notam: handleNotam, atis: handleAtis, outlook: handleOutlook, demand: handleDemand, airspace: handleAirspace, tracks: handleTracks, tiers: handleTiers, bedposts: handleBedposts, ocr: handleOcr,
+  wx: handleWx, notam: handleNotam, atis: handleAtis, outlook: handleOutlook, demand: handleDemand, airspace: handleAirspace, tracks: handleTracks, tiers: handleTiers, ocr: handleOcr,
   'wms-times': handleWmsTimes, health: handleHealth, auth: handleAuthRoute,
 };
