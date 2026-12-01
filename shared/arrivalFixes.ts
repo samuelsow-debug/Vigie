@@ -230,7 +230,7 @@ export function placeBedposts(list: Bedpost[], user: Record<string, { lat: numbe
   return { placed, missing };
 }
 
-/** NOC positions from the server setting: { "BOXUM": { "lat": 44.178, "lon": -80.201667 }, … } — names checked. */
+/** NOC positions from the server setting: { "NAME": { "lat": 44.0, "lon": -80.0 }, … } — names and numbers checked. */
 export function parseNocPositions(raw: unknown): Record<string, { lat: number; lon: number }> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('expected an object of NAME: { lat, lon }');
   const out: Record<string, { lat: number; lon: number }> = {};
