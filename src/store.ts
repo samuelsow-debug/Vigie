@@ -77,6 +77,8 @@ export interface Prefs {
   wxStackSort: 'scope' | 'worst';
   /** demand & capacity */
   demandSel: string;
+  /** airports on the Demand page, in order (unset: the monitored airports without CYHZ, CYEG, CYOW) */
+  demandAirports?: string[];
   demandFrame: 'next3' | 'next6' | 'all' | 'custom';
   demandCustom: [number, number]; // hours from the current hour
   demandGran: 60 | 30 | 15;
@@ -144,6 +146,12 @@ export const defaultPrefs: Prefs = {
 
 /** Airports in the monitoring scope (listed and not paused), in the user's order. */
 export const activeAirports = (p: Pick<Prefs, 'airports' | 'paused'>) => p.airports.filter(a => !p.paused.includes(a));
+/** Left off the Demand page unless added there (NOC request, 2026-12-01). */
+export const DEMAND_LEFT_OUT = ['CYHZ', 'CYEG', 'CYOW'];
+export const DEMAND_MAX = 12;
+/** Airports with a graph on the Demand page: the page's own list once edited, else the monitored ones without DEMAND_LEFT_OUT. */
+export const demandAirports = (p: Pick<Prefs, 'airports' | 'paused' | 'demandAirports'>) =>
+  p.demandAirports ?? activeAirports(p).filter(a => !DEMAND_LEFT_OUT.includes(a));
 
 export interface Alert {
   id: string;

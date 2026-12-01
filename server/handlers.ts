@@ -185,7 +185,7 @@ export const handleOutlook = wrap(async (_req, url) => {
 // ---------------------------------------------------------------- Demand & capacity (FAA AADC)
 
 export const handleDemand = wrap(async (_req, url) => {
-  const ids = parseIds(url);
+  const ids = parseIds(url, 32); // monitored airports plus the Demand page's own (up to 12)
   if (!ids.length) return errorJson('ids required');
   const force = url.searchParams.get('fresh') === '1';
   let coverage: string[] | null = null;

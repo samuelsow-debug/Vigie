@@ -8,7 +8,7 @@ import { getAirport } from '../airports';
 import type { AirportView } from '../derive';
 import { useNow } from '../derive';
 import { useT } from '../i18n';
-import { useLive, usePersist, type Lang } from '../store';
+import { DEMAND_MAX, demandAirports, useLive, usePersist, type Lang } from '../store';
 import { CatBadge, Disclosure, Fresh, Icon, Panel, Seg, useFmt } from '../ui';
 import { GdpModel } from './GdpModel';
 import { GdpEval } from './GdpEval';
@@ -304,6 +304,55 @@ function Mini({ icao, d, now, on, onClick, override }: { icao: string; d: Demand
   );
 }
 
+// ---------------------------------------------------------------- the Demand page's own airport list
+
+/** Add or remove the airports that get a graph here; other pages keep the monitored list. Codes are checked against the AADC list. */
+function DemandAirportsEditor({ shown, coverage, uncovered, onDone }: { shown: string[]; coverage: string[] | null; uncovered: string[]; onDone: () => void }) {
+  const t = useT();
+  const patch = usePersist(s => s.patchPrefs);
+  const edited = usePersist(s => s.prefs.demandAirports != null);
+  const [q, setQ] = useState('');
+  const [msg, setMsg] = useState<string | null>(null);
+  const set = (list: string[]) => { patch({ demandAirports: list }); setMsg(null); };
+  const add = (e: React.FormEvent) => {
+    e.preventDefault();
+    const code = q.trim().toUpperCase();
+    if (!/^[A-Z]{4}$/.test(code)) return setMsg(t('dc.badIcao'));
+    if (shown.includes(code)) return setMsg(t('dc.already', { x: code }));
+    if (shown.length >= DEMAND_MAX) return setMsg(t('dc.maxAp', { n: DEMAND_MAX }));
+    if (coverage && !coverage.includes(code)) return setMsg(t('dc.notAadc', { x: code }));
+    set([...shown, code]);
+    patch({ demandSel: code });
+    setQ('');
+    refreshDemand();
+  };
+  const suggestions = (coverage ?? []).filter(c => !shown.includes(c)).sort();
+  return (
+    <div className="d-edit" role="group" aria-label={t('dc.editAp')}>
+      <p className="small muted">{t('dc.editHint')}</p>
+      <ul className="d-chips">
+        {shown.map(i => (
+          <li key={i} data-ap={i} className={uncovered.includes(i) ? 'off' : undefined}><b>{i}</b><span className="muted">{getAirport(i)?.city ?? ''}{uncovered.includes(i) ? ` · ${t('dc.noAadc')}` : ''}</span>
+            <button className="icon-btn" onClick={() => set(shown.filter(x => x !== i))} aria-label={t('dc.remove', { x: i })} title={t('dc.remove', { x: i })}><Icon.x /></button></li>
+        ))}
+        {!shown.length && <li className="muted">{t('dc.noneShown')}</li>}
+      </ul>
+      <form className="d-add" onSubmit={add}>
+        <input value={q} onChange={e => { setQ(e.target.value.toUpperCase()); setMsg(null); }} list="d-aadc-list" maxLength={4} autoCapitalize="characters" autoComplete="off" spellCheck={false}
+          placeholder={t('dc.addPh')} aria-label={t('dc.addAp')} />
+        <button className="btn btn-sm" type="submit" disabled={!q.trim()}><Icon.plus />{t('dc.add')}</button>
+        <datalist id="d-aadc-list">{suggestions.map(c => <option key={c} value={c} />)}</datalist>
+        <span className="d-edit-end">
+          {edited && <button type="button" className="btn btn-sm btn-quiet" onClick={() => { patch({ demandAirports: undefined }); setMsg(null); }}>{t('dc.resetAp')}</button>}
+          <button type="button" className="btn btn-sm" onClick={onDone}>{t('dc.doneAp')}</button>
+        </span>
+      </form>
+      {msg && <p className="small src-warn" role="alert">{msg}</p>}
+      {coverage && <p className="small muted">{t('dc.aadcCount', { n: coverage.length })}</p>}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- view
 
 export function DemandView({ views }: { views: AirportView[] }) {
@@ -315,10 +364,14 @@ export function DemandView({ views }: { views: AirportView[] }) {
   const feed = feedState.data as DemandFeed | null;
   const now = useNow(30_000);
   const [picked, setPicked] = useState<number | null>(null);
-  const covered = views.filter(v => feed?.airports[v.icao]?.ok);
-  const notCovered = views.filter(v => feed && feed.airports[v.icao] && feed.airports[v.icao].covered === false).map(v => v.icao);
-  const failed = views.filter(v => feed && feed.airports[v.icao] && !feed.airports[v.icao].ok && feed.airports[v.icao].covered !== false);
-  const sel = covered.find(v => v.icao === prefs.demandSel)?.icao ?? covered[0]?.icao ?? null;
+  const [editing, setEditing] = useState(false);
+  // the Demand page's own list (see demandAirports); airports not monitored elsewhere still get a graph
+  const shown = demandAirports(prefs);
+  const covered = shown.filter(i => feed?.airports[i]?.ok);
+  const notCovered = shown.filter(i => feed?.airports[i] && feed.airports[i].covered === false);
+  const failed = shown.filter(i => feed?.airports[i] && !feed.airports[i].ok && feed.airports[i].covered !== false);
+  const pending = shown.filter(i => feed && !feed.airports[i]);
+  const sel = covered.find(i => i === prefs.demandSel) ?? covered[0] ?? null;
   const entry = sel ? feed?.airports[sel] : null;
   const d = entry?.data ?? null;
   const tz = f.mode === 'utc' ? 'UTC' : getAirport(sel ?? '')?.tz ?? 'UTC';
@@ -343,6 +396,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
     <Panel id="demand" title={t('dc.title')} sub={t('dc.sub')} actions={
       <>
         {d?.updated && <Fresh stale={Date.now() - Date.parse(d.updated) > 20 * 60_000} label={t('dc.updated', { t: f.time(d.updated, tz) })} />}
+        <button className={`btn btn-sm${editing ? ' on' : ''}`} onClick={() => setEditing(e => !e)} aria-expanded={editing} data-edit-ap>{t('dc.editAp')}</button>
         <button className={`btn btn-sm${feedState.loading ? ' spin' : ''}`} onClick={() => refreshDemand(true)} disabled={feedState.loading}><Icon.refresh />{t('ol.retrieve')}</button>
       </>
     }>
@@ -350,13 +404,15 @@ export function DemandView({ views }: { views: AirportView[] }) {
       {!feed && <p className="empty">{t('loading')}</p>}
       {feed && (
         <>
+          {editing && <DemandAirportsEditor shown={shown} coverage={feed.coverage} uncovered={notCovered} onDone={() => setEditing(false)} />}
           <div className="d-minis">
-            {covered.map(x => <Mini key={x.icao} icao={x.icao} d={feed.airports[x.icao].data!} now={now} on={x.icao === sel} override={prefs.aarOverride[x.icao] ?? null} onClick={() => patch({ demandSel: x.icao })} />)}
+            {covered.map(x => <Mini key={x} icao={x} d={feed.airports[x].data!} now={now} on={x === sel} override={prefs.aarOverride[x] ?? null} onClick={() => patch({ demandSel: x })} />)}
           </div>
-          {(notCovered.length > 0 || failed.length > 0) && (
+          {(notCovered.length > 0 || failed.length > 0 || pending.length > 0) && (
             <p className="small muted d-cover">
               {notCovered.length > 0 && t('dc.notCovered', { x: notCovered.join(', ') })}
-              {failed.length > 0 && <span className="src-warn"> {t('dc.failed', { x: failed.map(x => `${x.icao} (${feed.airports[x.icao].error})`).join(', ') })}</span>}
+              {failed.length > 0 && <span className="src-warn"> {t('dc.failed', { x: failed.map(x => `${x} (${feed.airports[x].error})`).join(', ') })}</span>}
+              {pending.length > 0 && <span> {t('dc.fetching', { x: pending.join(', ') })}</span>}
             </p>
           )}
           {!covered.length && <p className="empty">{t('dc.none')}</p>}

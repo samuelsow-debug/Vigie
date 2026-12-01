@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.17.1 (2026-12-01)
+# Validation report — Vigie 1.18.0 (2026-12-01)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -90,7 +90,7 @@ Checked from my research tools, **not yet from the deployed app server**.
 
 `e2e/rw_fit.py` → **18/18** (1.8.1): runway cards lay out by their own width, not the screen's. At 3440, 2960, 2560, 1920, 1440, 1180, 1024 and 390 px, in Cards and Compact (one to four cards per row), no block, button, RSC/closure line or limit label ends outside its card and no block of the top row runs into another; the crosswind calculator fits inside a quarter-width card.
 
-`e2e/interact.py` → **69/69** (1.17.1 adds: demand graph hour columns — every other hour shaded, a rule at each hour with one heavier rule at midnight, each hour label centred exactly under its AAR/demand head, and no rule crossing a bar):
+`e2e/interact.py` → **76/76** (1.18 adds: Demand page airport list — CYHZ / CYEG / CYOW left off by default, editor lists the page's airports with uncovered ones marked, adding a lower-case AADC code gives it a graph and selects it, a code outside the AADC list and a duplicate are refused with a reason, removing takes a graph off this page while the airport stays monitored, the list is saved, *Default list* restores it and *Done* closes the editor; 1.17.1 adds: demand graph hour columns — every other hour shaded, a rule at each hour with one heavier rule at midnight, each hour label centred exactly under its AAR/demand head, and no rule crossing a bar):
 - Runway cards: large arrival/departure runways; *ATIS & details* shows the original bulletin and the selection reason; departures are not invented when the bulletin does not state them (CYYC). CAT II/III badge only where explicitly reported. Stale ATIS orange, current green.
 - Crosswind bar: one tap opens the runway graphic and table inline; tapping a runway selects it in both; tailwind shown in the summary and the table; **switching true/magnetic changes headings only, the components stay identical**; tapping again collapses it.
 - NOTAM bar opens the original NOTAM with validity; closure end reads "reopening not confirmed"; French text available. **Timeline: 0 DOM mutations while scrolling horizontally.** Filter hiding is announced. **Runways and NOTAM panels have independent full-screen.**

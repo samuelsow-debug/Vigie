@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { configSignature, parseAtis, selectArrivalBulletin, arrivalRunways, departureRunways } from '../shared/atis';
 import { notamSignature } from '../shared/notam';
 import type { AtisBulletin, Notam } from '../shared/types';
-import { activeAirports, HUBS, useLive, usePersist, type Alert, type FeedKey } from './store';
+import { activeAirports, demandAirports, HUBS, useLive, usePersist, type Alert, type FeedKey } from './store';
 import { demoFeed } from './fixtures';
 import { recordReading } from './etaStore';
 import type { DemandAirport } from '../shared/aadc';
@@ -67,7 +67,9 @@ export async function refreshOutlook(force = false) {
 }
 
 export async function refreshDemand(force = false) {
-  const list = activeAirports(usePersist.getState().prefs);
+  // the monitored airports (map, GDP tabs, ETA log) and the Demand page's own graphs
+  const prefs = usePersist.getState().prefs;
+  const list = [...new Set([...activeAirports(prefs), ...demandAirports(prefs)])];
   if (!list.length) return;
   const feed = await load('demand', `/api/demand?ids=${list.join(',')}${force ? '&fresh=1' : ''}`, { ids: list }) as { airports?: Record<string, { ok: boolean; data?: DemandAirport; fetchedAt?: string }> } | null;
   // live readings feed the ETA log used to measure program delays (demo data never does)
@@ -88,6 +90,7 @@ export function useLiveData() {
   const demo = usePersist(s => s.prefs.demo);
   const srcKey = usePersist(s => JSON.stringify(s.prefs.atisSources));
   const view = usePersist(s => s.prefs.view);
+  const demandKey = usePersist(s => demandAirports(s.prefs).join(','));
   useEffect(() => {
     refreshAll();
     loadHealth();
@@ -111,7 +114,7 @@ export function useLiveData() {
     const every = onDemand ? Math.max(120, refreshSec || 120) * 1000 : 300_000;
     const id = window.setInterval(() => refreshDemand(), every);
     return () => window.clearInterval(id);
-  }, [view, demo, airports, refreshSec]);
+  }, [view, demo, airports, demandKey, refreshSec]);
   useEffect(() => {
     if (view !== 'outlook') return;
     const last = useLive.getState().feeds.outlook.lastOk ?? 0;
