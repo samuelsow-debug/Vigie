@@ -61,6 +61,12 @@ function respond(url: string): Response {
 <forecast><period textForecastName="Monday">Monday</period><textSummary>Rain. High 8.</textSummary><abbreviatedForecast><pop units="%">80</pop><textSummary>Rain</textSummary></abbreviatedForecast><temperatures><temperature unitType="metric" units="C" class="high">8</temperature></temperatures></forecast>
 </forecastGroup><hourlyForecastGroup><hourlyForecast dateTimeUTC="202611300200"><condition>Rain</condition><iconCode format="png">12</iconCode><temperature unitType="metric" units="C">7</temperature><lop category="High" units="%">100</lop><wind><speed unitType="metric" units="km/h">20</speed><direction windDirFull="East">E</direction><gust unitType="metric" units="km/h"/></wind></hourlyForecast></hourlyForecastGroup></siteData>`, { headers: { 'content-type': 'application/xml' } });
   }
+  if (u.hostname === 'services6.arcgis.com' && u.pathname.includes('/Boundary_Airspace/')) {
+    const fir = /FIR/.test(u.searchParams.get('where') ?? '');
+    return Response.json({ type: 'FeatureCollection', features: [fir
+      ? { type: 'Feature', properties: { IDENT: 'CZQM', NAME: 'MONCTON FIR', TYPE_CODE: 'FIR', COUNTRY: 'CANADA' }, geometry: { type: 'Polygon', coordinates: [[[-70, 44], [-60, 44], [-60, 50], [-70, 44]]] } }
+      : { type: 'Feature', properties: { IDENT: 'ZBW', NAME: 'BOSTON', TYPE_CODE: 'ARTCC', LEVEL_: 'L' }, geometry: { type: 'Polygon', coordinates: [[[-73, 41], [-67, 41], [-67, 45], [-73, 41]]] } }] });
+  }
   return new Response('not found', { status: 404 });
 }
 
@@ -231,6 +237,22 @@ describe('Demand endpoint (FAA AADC, mocked network)', () => {
     const body = await res.json() as any;
     expect(res.status).toBe(200);
     expect(body.airports.CYUL.ok).toBe(false);
+  });
+});
+
+describe('Airspace endpoint (FAA Boundary_Airspace mocked + DAH Gander)', () => {
+  it('FIR layer: FAA records plus Gander Oceanic and Gander Domestic from the DAH, with both sources named', async () => {
+    const { handleAirspace } = await import('../server/handlers');
+    const r = await get(handleAirspace, '/api/airspace?kind=FIR');
+    expect(r.status).toBe(200);
+    expect(r.body.data.features.map((f: any) => `${f.properties.IDENT} ${f.properties.NAME}`)).toEqual(['CZQM MONCTON FIR', 'CZQX GANDER OCEANIC FIR', 'CZQX GANDER DOMESTIC FIR']);
+    expect(r.body.source).toMatch(/FAA .*Boundary_Airspace.*Gander CZQX: .*Designated Airspace Handbook/);
+  });
+  it('ARTCC layer is the FAA data alone', async () => {
+    const { handleAirspace } = await import('../server/handlers');
+    const r = await get(handleAirspace, '/api/airspace?kind=ARTCC');
+    expect(r.body.data.features.map((f: any) => f.properties.IDENT)).toEqual(['ZBW']);
+    expect(r.body.source).not.toMatch(/Gander/);
   });
 });
 

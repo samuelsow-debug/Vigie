@@ -313,7 +313,7 @@ export function MapView({ views }: { views: AirportView[] }) {
     ensure('ifrHigh', () => L.tileLayer(`${ESRI_FAA}/IFR_High/MapServer/tile/{z}/{y}/{x}`, { minZoom: 5, maxZoom: 10, maxNativeZoom: 10, opacity: opOf('ifrHigh'), attribution: 'FAA AIS' }));
     ensure('ifrLow', () => L.tileLayer(`${ESRI_FAA}/IFR_AreaLow/MapServer/tile/{z}/{y}/{x}`, { minZoom: 5, maxZoom: 11, maxNativeZoom: 11, opacity: opOf('ifrLow'), attribution: 'FAA AIS' }));
     // Canadian FIRs: FIR polygons only (the FAA data also holds Canadian CTAs, transition areas and the domestic
-    // airspace outline).
+    // airspace outline). Gander Oceanic and Gander Domestic (CZQX) are added by the server from the DAH.
     const isCanada = (ft: GeoJSON.Feature) => /canada/i.test(String(ft.properties?.COUNTRY ?? '')) || /^CZ/.test(String(ft.properties?.IDENT ?? ''));
     const boundary = (kind: 'ARTCC' | 'FIR', color: string) => {
       // Canada and the US: name and code written along each boundary, inside the area ("EDMONTON (CZEG)",
@@ -345,7 +345,8 @@ export function MapView({ views }: { views: AirportView[] }) {
             });
             if (rings.length) pending.push({ text, kind: kind === 'ARTCC' ? 'artcc' : 'fir', code: text.replace(/^.*\(|\)$/g, ''), rings });
           }
-          if (kind === 'FIR' && isCanada(ft)) l.bindTooltip(id, { sticky: true });
+          // Gander (CZQX) comes from NAV CANADA's Designated Airspace Handbook, not the FAA: say so on hover
+          if (kind === 'FIR' && isCanada(ft)) l.bindTooltip(ft.properties?.SOURCE ? `${id} — ${ft.properties.SOURCE}` : id, { sticky: true });
           else l.bindTooltip(kind === 'FIR' ? id : `${id} ${ft.properties?.NAME ?? ''} ${ft.properties?.LEVEL_ ?? ''}`, { sticky: true });
         },
       });

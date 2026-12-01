@@ -1149,8 +1149,85 @@ function parseTiers(raw) {
   return out;
 }
 
+// shared/ganderFir.ts
+var GANDER_SOURCE = "NAV CANADA DAH (TP 1820), 29 OCT 2026";
+var GANDER_SOURCE_LONG = "Transport Canada / NAV CANADA \u2014 Designated Airspace Handbook (TP 1820E), effective 0901Z 29 OCT 2026 to 0901Z 24 DEC 2026, \xA73.7.1-1 and \xA73.7.2-1";
+var GANDER_OCEANIC_DAH = [
+  `N45\xB000'00.00" W030\xB000'00.00"`,
+  // thence westerly along latitude N45°00'00.00"
+  `N45\xB000'00.00" W051\xB000'00.00"`,
+  `N49\xB000'00.00" W051\xB000'00.00"`,
+  `N53\xB000'00.00" W054\xB000'00.00"`,
+  `N57\xB000'00.00" W059\xB000'00.00"`,
+  `N58\xB028'16.00" W060\xB021'04.00"`,
+  `N61\xB000'00.00" W063\xB000'00.00"`,
+  `N64\xB000'00.00" W063\xB000'00.00"`,
+  `N65\xB000'00.00" W060\xB000'00.00"`,
+  `N65\xB000'00.00" W057\xB045'00.00"`,
+  `N58\xB030'00.00" W050\xB000'00.00"`,
+  // thence easterly along latitude N58°30'00.00"
+  `N58\xB030'00.00" W043\xB000'00.00"`,
+  `N63\xB030'00.00" W039\xB000'00.00"`,
+  `N61\xB000'00.00" W030\xB000'00.00"`,
+  `N45\xB000'00.00" W030\xB000'00.00"`
+  // point of beginning
+];
+var GANDER_DOMESTIC_DAH = [
+  `N45\xB000'00.00" W051\xB000'00.00"`,
+  `N45\xB000'00.00" W053\xB000'00.00"`,
+  `N44\xB026'48.00" W056\xB003'06.00"`,
+  `N45\xB036'43.00" W056\xB028'25.00"`,
+  `N48\xB030'00.00" W062\xB000'00.00"`,
+  `N49\xB018'00.00" W061\xB000'00.00"`,
+  // thence northerly along longitude W061°00'00.00"
+  `N49\xB032'00.00" W061\xB000'00.00"`,
+  `N51\xB000'00.00" W058\xB000'00.00"`,
+  `N51\xB017'00.00" W057\xB000'00.00"`,
+  // thence northerly along longitude W057°00'00.00"
+  `N51\xB044'06.00" W057\xB000'00.00"`,
+  `N52\xB011'47.00" W058\xB008'34.00"`,
+  `N51\xB038'00.00" W059\xB030'00.00"`,
+  `N51\xB020'00.00" W059\xB030'00.00"`,
+  `N50\xB050'00.00" W060\xB000'00.00"`,
+  `N50\xB050'00.00" W062\xB005'00.00"`,
+  `N51\xB025'00.00" W064\xB000'00.00"`,
+  `N53\xB042'00.00" W064\xB055'00.00"`,
+  `N54\xB025'00.00" W065\xB020'00.00"`,
+  `N55\xB005'00.00" W065\xB005'00.00"`,
+  `N55\xB021'20.00" W064\xB000'00.00"`,
+  // thence northerly along longitude W064°00'00.00"
+  `N57\xB033'00.00" W064\xB000'00.00"`,
+  `N58\xB028'16.00" W060\xB021'04.00"`,
+  `N57\xB000'00.00" W059\xB000'00.00"`,
+  `N53\xB000'00.00" W054\xB000'00.00"`,
+  `N49\xB000'00.00" W051\xB000'00.00"`,
+  `N45\xB000'00.00" W051\xB000'00.00"`
+  // point of beginning
+];
+var DMS = /^([NS])(\d{2})°(\d{2})'(\d{2}(?:\.\d+)?)"\s+([EW])(\d{3})°(\d{2})'(\d{2}(?:\.\d+)?)"$/;
+function dahPoint(s) {
+  const m = DMS.exec(s.trim());
+  if (!m) throw new Error(`bad DAH coordinate: ${s}`);
+  const dd = (d, mi, se) => Number(d) + Number(mi) / 60 + Number(se) / 3600;
+  const lat = dd(m[2], m[3], m[4]) * (m[1] === "S" ? -1 : 1);
+  const lon = dd(m[6], m[7], m[8]) * (m[5] === "W" ? -1 : 1);
+  return [Math.round(lon * 1e6) / 1e6, Math.round(lat * 1e6) / 1e6];
+}
+var feature = (name, pts) => ({
+  type: "Feature",
+  properties: { IDENT: "CZQX", NAME: name, TYPE_CODE: "FIR", COUNTRY: "CANADA", SOURCE: GANDER_SOURCE },
+  geometry: { type: "Polygon", coordinates: [pts.map(dahPoint)] }
+});
+function ganderFirFeatures() {
+  return [feature("GANDER OCEANIC FIR", GANDER_OCEANIC_DAH), feature("GANDER DOMESTIC FIR", GANDER_DOMESTIC_DAH)];
+}
+function withGander(fc) {
+  const keep = (fc.features ?? []).filter((f) => !(String(f.properties?.IDENT ?? "").toUpperCase() === "CZQX" && f.properties?.TYPE_CODE === "FIR"));
+  return { ...fc, features: [...keep, ...ganderFirFeatures()] };
+}
+
 // server/http.ts
-var VERSION = "1.10.0";
+var VERSION = "1.11.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -6172,7 +6249,8 @@ var handleDemand = wrap(async (_req, url) => {
 var handleAirspace = wrap(async (_req, url) => {
   const kind = url.searchParams.get("kind") === "FIR" ? "FIR" : "ARTCC";
   const r = await faaBoundaries(kind);
-  return json({ kind, fetchedAt: new Date(r.fetchedAt).toISOString(), stale: r.stale, source: "FAA Aeronautical Information Services \u2014 Boundary_Airspace (ArcGIS)", data: r.value }, { sMaxAge: 86400, swr: 86400 });
+  const source = "FAA Aeronautical Information Services \u2014 Boundary_Airspace (ArcGIS)" + (kind === "FIR" ? `; Gander CZQX: ${GANDER_SOURCE_LONG}` : "");
+  return json({ kind, fetchedAt: new Date(r.fetchedAt).toISOString(), stale: r.stale, source, data: kind === "FIR" ? withGander(r.value) : r.value }, { sMaxAge: 86400, swr: 86400 });
 });
 var OCR_PROMPT = `Transcribe the flight table in this image as tab-separated values.
 First line: the column headers exactly as shown. Then one line per flight row, in the same column order as shown.

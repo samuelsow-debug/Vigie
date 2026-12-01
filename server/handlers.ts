@@ -5,6 +5,7 @@ import { extractRsc, parseNotam, resolveNotamSet } from '../shared/notam';
 import { parseTaf } from '../shared/taf';
 import { parseTiers } from '../shared/gdp';
 import { parseUtcLoose } from '../shared/time';
+import { GANDER_SOURCE_LONG, withGander } from '../shared/ganderFir';
 import type { AtisBulletin, Metar, Notam, RscReport, SourceStatus, Taf } from '../shared/types';
 import { cached, env, errorJson, handleAuth, json, mapLimit, parseIds, status, VERSION, wrap } from './http';
 import {
@@ -203,7 +204,9 @@ export const handleDemand = wrap(async (_req, url) => {
 export const handleAirspace = wrap(async (_req, url) => {
   const kind = url.searchParams.get('kind') === 'FIR' ? 'FIR' : 'ARTCC';
   const r = await faaBoundaries(kind);
-  return json({ kind, fetchedAt: new Date(r.fetchedAt).toISOString(), stale: r.stale, source: 'FAA Aeronautical Information Services — Boundary_Airspace (ArcGIS)', data: r.value }, { sMaxAge: 86400, swr: 86400 });
+  // FIR: Gander (CZQX) is not in the FAA data — added from NAV CANADA's Designated Airspace Handbook
+  const source = 'FAA Aeronautical Information Services — Boundary_Airspace (ArcGIS)' + (kind === 'FIR' ? `; Gander CZQX: ${GANDER_SOURCE_LONG}` : '');
+  return json({ kind, fetchedAt: new Date(r.fetchedAt).toISOString(), stale: r.stale, source, data: kind === 'FIR' ? withGander(r.value) : r.value }, { sMaxAge: 86400, swr: 86400 });
 });
 
 // ---------------------------------------------------------------- FSM table photo → text (Anthropic API)

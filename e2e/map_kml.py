@@ -1,6 +1,6 @@
 """Map import checks: ZIP/KMZ/folder/drop and grouping by FIR (demo data, FIR boundaries mocked).
 Usage: python3 e2e/map_kml.py [base_url]"""
-import io, json, sys, time, zipfile
+import io, json, subprocess, sys, time, zipfile
 from playwright.sync_api import sync_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8787'
@@ -129,5 +129,41 @@ with sync_playwright() as p:
     check('Canadian CTAs/transition areas left out; other FIR/OCA kept', n_paths == 3, n_paths)
     pg.screenshot(path='/tmp/fir-labels.png')
     ctx3.close()
+    # Gander (CZQX): not in the FAA data, added by the server from NAV CANADA's DAH. Same features as the server sends.
+    gander = json.loads(subprocess.run(['npx', 'tsx', '-e', "import { ganderFirFeatures } from './shared/ganderFir'; console.log(JSON.stringify(ganderFirFeatures()))"], capture_output=True, text=True, check=True).stdout)
+    # (the mock Montreal square would overlap Newfoundland, so it is left out here)
+    firs_g = {'type': 'FeatureCollection', 'features': [f for f in FIRS['features'] if f['properties']['IDENT'] != 'CZUL'] + gander}
+    ctx4 = b.new_context(viewport={'width': 1440, 'height': 1000})
+    pg = ctx4.new_page()
+    pg.on('pageerror', lambda e: errs.append(str(e)))
+    pg.route('**/api/airspace?kind=FIR', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'kind': 'FIR', 'data': firs_g})))
+    pg.route('**/api/airspace?kind=ARTCC', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'kind': 'ARTCC', 'data': {'type': 'FeatureCollection', 'features': []}})))
+    st4 = {'state': {'prefs': {'demo': False, 'lang': 'en', 'view': 'map', 'timeMode': 'utc'}, 'layerPrefs': {'base': 'aviation', 'on': {'firFaa': True}, 'opacity': {}, 'saved': [], 'kmlOn': {}, 'kmlGroup': 'fir', 'kmlFirOn': [], 'kmlFirNodes': {}, 'view': {'lat': 53, 'lon': -50, 'zoom': 4}}}, 'version': 2}
+    pg.add_init_script(f"localStorage.setItem('vigie.v1', {json.dumps(json.dumps(st4))});")
+    pg.goto(BASE + '/', wait_until='networkidle'); time.sleep(2.5)
+    gx = [x.inner_text().strip() for x in pg.locator('.fir-edge[data-code="CZQX"]').all()]
+    check('Atlantic: Gander Oceanic and Gander Domestic drawn and named along their boundaries', {'GANDER OCEANIC (CZQX)', 'GANDER DOMESTIC (CZQX)'} <= set(gx), gx)
+    n_g = pg.evaluate("document.querySelectorAll('.leaflet-overlay-pane path.bnd-fir').length")
+    check('Gander adds its two areas to the FIR layer (Toronto + New York Oceanic + 2 Gander)', n_g == 4, n_g)
+    hidden = pg.evaluate("""() => { const ctl = [...document.querySelectorAll('.timebar, .map-ext, .leaflet-control-zoom')].map(e => e.getBoundingClientRect());
+      return [...document.querySelectorAll('.fir-edge')].filter(e => { const r = e.getBoundingClientRect();
+        return ctl.some(c => r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top); }).map(e => e.textContent); }""")
+    check('No FIR name hidden under the time slider, the outside-viewer bar or the zoom buttons', not hidden, hidden)
+    # hover a point on each FIR line and read its tooltip
+    pts = pg.evaluate("""() => [...document.querySelectorAll('.leaflet-overlay-pane path.bnd-fir')].map(p => {
+      const L = p.getTotalLength(), m = p.getScreenCTM();
+      for (const f of [0.31, 0.47, 0.63, 0.12, 0.85]) { const q = p.getPointAtLength(L * f).matrixTransform(m);
+        if (q.x > 60 && q.x < innerWidth - 60 && q.y > 140 && q.y < innerHeight - 60) return [q.x, q.y]; }
+      return null; })""")
+    tips = []
+    for xy in [q for q in pts if q]:
+        pg.mouse.move(xy[0], xy[1]); time.sleep(.25)
+        tt = pg.locator('.leaflet-tooltip')
+        if tt.count(): tips.append(tt.first.inner_text().strip())
+        pg.mouse.move(5, 500); time.sleep(.15)
+    gt = [t for t in tips if 'CZQX' in t]
+    check('Gander hover names its source (NAV CANADA DAH), not the FAA', gt and all('NAV CANADA DAH' in t for t in gt), tips)
+    pg.screenshot(path='/tmp/gander.png')
+    ctx4.close()
     b.close()
 print(json.dumps({'pass': sum(r[1] for r in res), 'fail': sum(not r[1] for r in res)}))

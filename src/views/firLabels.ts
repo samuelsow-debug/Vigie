@@ -21,12 +21,24 @@ export function edgeLabelLayer(): { group: L.LayerGroup; add: (items: Labelled[]
     if (!map) return;
     const size = map.getSize(), pad = 24;
     const tl = map.containerPointToLayerPoint([0, 0]);
-    const vis = (x: number, y: number) => x > tl.x + pad && y > tl.y + pad && x < tl.x + size.x - pad && y < tl.y + size.y - pad;
     const placed: Array<{ x: number; y: number; w: number; h: number; angle: number }> = [];
+    // the map's own controls (time slider, "open this view in" bar, zoom buttons) count as names already written,
+    // so no label is hidden underneath them
+    const host = map.getContainer(), hr = host.getBoundingClientRect();
+    for (const el of (host.closest('.mapwrap') ?? host).querySelectorAll('.timebar, .map-ext, .leaflet-control-zoom')) {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const c = map.containerPointToLayerPoint([r.left - hr.left + r.width / 2, r.top - hr.top + r.height / 2]);
+      placed.push({ x: c.x, y: c.y, w: r.width + 8, h: r.height + 8, angle: 0 });
+    }
+    const reserved = placed.length;
+    // a boundary stretch under a control is not a place for a name: the name goes on the part that shows
+    const under = (x: number, y: number) => placed.slice(0, reserved).some(b => Math.abs(x - b.x) < b.w / 2 + 18 && Math.abs(y - b.y) < b.h / 2 + 18);
+    const vis = (x: number, y: number) => x > tl.x + pad && y > tl.y + pad && x < tl.x + size.x - pad && y < tl.y + size.y - pad && !under(x, y);
     for (const it of items) {
       const width = it.text.length * 6.6 + 8;
       for (const ring of it.rings) {
-        if (placed.length >= 160) return;
+        if (placed.length - reserved >= 160) return;
         const pts = ring.map(ll => { const p = map!.latLngToLayerPoint(ll); return [p.x, p.y] as P; });
         for (const l of edgeLabelPositions(pts, width, { visible: vis })) {
           const box = { x: l.x, y: l.y, w: width + 10, h: 16, angle: l.angle };
