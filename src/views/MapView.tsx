@@ -470,8 +470,16 @@ export function MapView({ views }: { views: AirportView[] }) {
   const [bpNow, setBpNow] = useState(() => Date.now());
   useEffect(() => { if (!lp.on.bedposts) return; const id = setInterval(() => setBpNow(Date.now()), 60_000); return () => clearInterval(id); }, [lp.on.bedposts]);
   useEffect(() => { if (lp.on.bedposts && !demandFeed.data && !demandFeed.loading) refreshDemand(); }, [lp.on.bedposts]); // eslint-disable-line react-hooks/exhaustive-deps
-  const bpItems = useMemo(() => bedpostAirports(views, (demandFeed.data as { airports?: Record<string, { ok: boolean; data?: DemandAirport }> } | null)?.airports, lp.fixPos ?? {}, lp.bpLists ?? {}, !demo, bpNow),
-    [views, demandFeed.data, lp.fixPos, lp.bpLists, demo, bpNow]);
+  // NOC bedpost positions (read from NAV CANADA charts) are kept on the server, behind the passcode
+  const [nocPos, setNocPos] = useState<Record<string, { lat: number; lon: number }>>({});
+  useEffect(() => {
+    if (!lp.on.bedposts) return;
+    let gone = false;
+    fetch('/api/bedposts').then(r => (r.ok ? r.json() : null)).then(j => { if (!gone && j?.positions) setNocPos(j.positions); }).catch(() => {});
+    return () => { gone = true; };
+  }, [lp.on.bedposts]);
+  const bpItems = useMemo(() => bedpostAirports(views, (demandFeed.data as { airports?: Record<string, { ok: boolean; data?: DemandAirport }> } | null)?.airports, lp.fixPos ?? {}, nocPos, lp.bpLists ?? {}, !demo, bpNow),
+    [views, demandFeed.data, lp.fixPos, nocPos, lp.bpLists, demo, bpNow]);
   useEffect(() => {
     const m = map.current;
     if (!m) return;

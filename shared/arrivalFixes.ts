@@ -11,15 +11,32 @@
 /** Bedposts as used by the NOC — given by Sammy on 2026-12-01 (CYYZ, CYUL). Other airports fall back to the AADC
  *  list. `spoken` is the name said on frequency where it differs; `dir` the arrivals the fix serves. */
 export type BedpostDir = 'NW' | 'S/SE' | 'W' | 'SW' | 'N/NW';
-export interface Bedpost { name: string; spoken?: string; dir?: BedpostDir }
+/** `fix`: the point actually drawn when the bedpost is an arrival procedure rather than a fix (CARTR = the CARTER
+ *  FIVE arrival, reference point LATTS); `proc`: that procedure; `code`: its chart code. */
+export interface Bedpost { name: string; spoken?: string; dir?: BedpostDir; fix?: string; proc?: string; code?: string }
 export const NOC_BEDPOSTS: Record<string, Bedpost[]> = {
-  CYYZ: ['BOXUM', 'DUVOS', 'IMEBA', 'LINNG', 'NAKBO', 'NUBER', 'RAGID', 'UDNOX', 'VERKO', 'VIBLI'].map(name => ({ name })),
+  // CYYZ: the ten are arrivals (STARs). The chart codes printed on the CAP charts the NOC linked (29 OCT 2026) tie
+  // five of them to one of the five AADC fixes: BOXUM.DUVOS4, NUBER.NAKBO6, RAGID.UDNOX5, LINNG.VERKO1, IMEBA.VIBLI6.
+  // They are drawn at that AADC fix; the points named DUVOS, NAKBO, UDNOX, VERKO and VIBLI lie elsewhere (VERKO is
+  // 6 NM from the airport) and are drawn as small secondary points when their position is known.
+  CYYZ: [
+    { name: 'BOXUM', proc: 'BOXUM SEVEN', code: 'BOXUM.BOXUM7' },
+    { name: 'DUVOS', proc: 'DUVOS FOUR', code: 'BOXUM.DUVOS4', fix: 'BOXUM' },
+    { name: 'IMEBA' },
+    { name: 'LINNG' },
+    { name: 'NAKBO', proc: 'NAKBO SIX', code: 'NUBER.NAKBO6', fix: 'NUBER' },
+    { name: 'NUBER' },
+    { name: 'RAGID', proc: 'RAGID SIX', code: 'RAGID.RAGID6' },
+    { name: 'UDNOX', proc: 'UDNOX FIVE', code: 'RAGID.UDNOX5', fix: 'RAGID' },
+    { name: 'VERKO', proc: 'VERKO ONE', code: 'LINNG.VERKO1', fix: 'LINNG' },
+    { name: 'VIBLI', proc: 'VIBLI SIX', code: 'IMEBA.VIBLI6', fix: 'IMEBA' },
+  ],
   CYUL: [
     { name: 'ALOET', dir: 'NW' },
-    { name: 'CARTR', spoken: 'CARTER', dir: 'S/SE' },
+    { name: 'CARTR', spoken: 'CARTER', dir: 'S/SE', proc: 'CARTER FIVE', fix: 'LATTS' },
     { name: 'HABBS', dir: 'W' },
-    { name: 'IMPAC', spoken: 'IMPACT', dir: 'SW' },
-    { name: 'LFLER', spoken: 'LAFLEUR', dir: 'N/NW' },
+    { name: 'IMPAC', spoken: 'IMPACT', dir: 'SW', proc: 'IMPACT FOUR', fix: 'ART' },
+    { name: 'LFLER', spoken: 'LAFLEUR', dir: 'N/NW', proc: 'LAFLEUR SEVEN', fix: 'EMPEK' },
     { name: 'OMBRE' },
   ],
 };
@@ -32,10 +49,11 @@ export const AADC_FIXES_20261201: Record<string, string[]> = {
 };
 
 export type FixSource = 'nasr' | 'dp';
-export const FIX_SOURCE_LABEL: Record<FixSource | 'user', string> = {
+export const FIX_SOURCE_LABEL: Record<FixSource | 'user' | 'noc', string> = {
   nasr: 'FAA NASR, 26 NOV 2026',
   dp: 'FAA AIS Designated Points (2015 record)',
   user: 'user', // translated in the app
+  noc: 'noc', // translated in the app (positions served from the VIGIE_BEDPOST_POS server setting)
 };
 
 /** Coordinates exactly as the FAA publishes them (DD-MM-SS.ssH DDD-MM-SS.ssH). */
@@ -43,6 +61,8 @@ export const FAA_FIXES: Record<string, { dms: string; src: FixSource }> = {
   // CYUL (NOC bedposts ALOET, HABBS, OMBRE; AADC also lists VIDGO, LATTS). CARTR is NOT here: the only CARTR in the
   // FAA data is a US fix in Utah (41-33N 112-02W), a different point with the same name.
   ALOET: { dms: '45-46-24.143N 074-29-04.711W', src: 'dp' },
+  EMPEK: { dms: '45-54-59.09N 074-20-41.15W', src: 'nasr' }, // start of LAFLEUR SEVEN (LFLER)
+  ART: { dms: '43-57-07.674N 076-03-52.657W', src: 'nasr' }, // Watertown VORTAC (NASR NAV_BASE), start of IMPACT FOUR (IMPAC)
   OMBRE: { dms: '45-44-46.00N 072-45-41.00W', src: 'dp' },
   VIDGO: { dms: '46-02-45.62N 074-29-46.93W', src: 'nasr' },
   LATTS: { dms: '44-51-29.78N 073-32-29.26W', src: 'nasr' },
@@ -131,7 +151,7 @@ export function distNm(a: { lat: number; lon: number }, b: { lat: number; lon: n
   return 2 * 3440.065 * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-export interface PlacedFix { name: string; lat: number; lon: number; src: FixSource | 'user' }
+export interface PlacedFix { name: string; lat: number; lon: number; src: FixSource | 'user' | 'noc' }
 
 /** Where each fix goes: the user's own entry first, then the FAA data; names with neither are returned as missing. */
 export function placeFixes(names: string[], user: Record<string, { lat: number; lon: number }> = {}): { placed: PlacedFix[]; missing: string[] } {
@@ -191,4 +211,42 @@ export function parsePositionLines(text: string): { ok: Array<{ name: string; la
     else bad.push(line);
   }
   return { ok, bad };
+}
+
+/** Where each bedpost goes, looked up by the point it stands for (`fix`, else its name): the user's own entry, then the
+ *  NOC positions from the server, then the FAA data. Bedposts with none of these are returned as missing. */
+export function placeBedposts(list: Bedpost[], user: Record<string, { lat: number; lon: number }> = {}, noc: Record<string, { lat: number; lon: number }> = {}):
+  { placed: Array<Bedpost & { point: string; lat: number; lon: number; src: PlacedFix['src'] }>; missing: string[] } {
+  const placed: Array<Bedpost & { point: string; lat: number; lon: number; src: PlacedFix['src'] }> = [], missing: string[] = [];
+  for (const b of list) {
+    if (!isFixName(b.name)) continue;
+    const point = b.fix ?? b.name;
+    const u = user[point], n = noc[point], f = FAA_FIXES[point];
+    if (u) placed.push({ ...b, point, ...u, src: 'user' });
+    else if (n) placed.push({ ...b, point, lat: n.lat, lon: n.lon, src: 'noc' });
+    else if (f) placed.push({ ...b, point, ...faaDms(f.dms), src: f.src });
+    else missing.push(b.name);
+  }
+  return { placed, missing };
+}
+
+/** NOC positions from the server setting: { "BOXUM": { "lat": 44.178, "lon": -80.201667 }, … } — names checked. */
+export function parseNocPositions(raw: unknown): Record<string, { lat: number; lon: number }> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('expected an object of NAME: { lat, lon }');
+  const out: Record<string, { lat: number; lon: number }> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const name = k.toUpperCase();
+    const o = v as { lat?: unknown; lon?: unknown };
+    if (!/^[A-Z]{2,5}$/.test(name) || typeof o?.lat !== 'number' || typeof o?.lon !== 'number' || Math.abs(o.lat) > 90 || Math.abs(o.lon) > 180) throw new Error(`bad entry ${k}`);
+    out[name] = { lat: r6(o.lat), lon: r6(o.lon) };
+  }
+  return out;
+}
+
+/** Position of a named waypoint (the user's entry › NOC server positions › FAA data), or null. */
+export function pointPos(name: string, user: Record<string, { lat: number; lon: number }> = {}, noc: Record<string, { lat: number; lon: number }> = {}): { lat: number; lon: number; src: PlacedFix['src'] } | null {
+  if (user[name]) return { ...user[name], src: 'user' };
+  if (noc[name]) return { ...noc[name], src: 'noc' };
+  const f = FAA_FIXES[name];
+  return f ? { ...faaDms(f.dms), src: f.src } : null;
 }

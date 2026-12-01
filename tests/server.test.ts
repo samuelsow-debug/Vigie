@@ -306,6 +306,28 @@ describe('GDP tiers endpoint', () => {
   });
 });
 
+describe('NOC bedpost positions endpoint', () => {
+  afterEach(() => { delete process.env.VIGIE_BEDPOST_POS; });
+  it('says when none are configured', async () => {
+    const { handleBedposts } = await import('../server/handlers');
+    expect((await get(handleBedposts, '/api/bedposts')).body).toEqual({ configured: false, positions: {} });
+  });
+  it('serves the positions from the environment (test values), never cached by the CDN', async () => {
+    process.env.VIGIE_BEDPOST_POS = JSON.stringify({ boxum: { lat: 44.1, lon: -80.2 } });
+    const { handleBedposts } = await import('../server/handlers');
+    const r = await get(handleBedposts, '/api/bedposts');
+    expect(r.body).toEqual({ configured: true, positions: { BOXUM: { lat: 44.1, lon: -80.2 } } });
+    expect(r.headers.get('cache-control')).toBe('private, no-store');
+  });
+  it('reports a malformed variable, and is behind the passcode', async () => {
+    process.env.VIGIE_BEDPOST_POS = '{"BOXUM": {"lat": "44"}}';
+    const { handleBedposts } = await import('../server/handlers');
+    expect((await get(handleBedposts, '/api/bedposts')).body.error).toMatch(/not valid/);
+    process.env.VIGIE_PASSCODE = 'correct horse';
+    expect((await get(handleBedposts, '/api/bedposts')).status).toBe(401);
+  });
+});
+
 describe('FSM photo reading (/api/ocr, Anthropic API mocked)', () => {
   const post = (body: unknown) => new Request('http://localhost/api/ocr', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   it('says when the API key is not configured', async () => {

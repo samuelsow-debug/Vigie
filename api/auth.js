@@ -1226,8 +1226,22 @@ function withGander(fc) {
   return { ...fc, features: [...keep, ...ganderFirFeatures()] };
 }
 
+// shared/arrivalFixes.ts
+var r6 = (x) => Math.round(x * 1e6) / 1e6;
+function parseNocPositions(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("expected an object of NAME: { lat, lon }");
+  const out = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const name = k.toUpperCase();
+    const o = v;
+    if (!/^[A-Z]{2,5}$/.test(name) || typeof o?.lat !== "number" || typeof o?.lon !== "number" || Math.abs(o.lat) > 90 || Math.abs(o.lon) > 180) throw new Error(`bad entry ${k}`);
+    out[name] = { lat: r6(o.lat), lon: r6(o.lon) };
+  }
+  return out;
+}
+
 // server/http.ts
-var VERSION = "1.13.0";
+var VERSION = "1.14.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -6328,6 +6342,15 @@ var handleTiers = wrap(async () => {
     return json({ configured: true, tiers: parseTiers(JSON.parse(raw)) });
   } catch (e) {
     return json({ configured: false, tiers: {}, error: `VIGIE_GDP_TIERS is not valid: ${e instanceof Error ? e.message : String(e)}` });
+  }
+});
+var handleBedposts = wrap(async () => {
+  const raw = env("VIGIE_BEDPOST_POS");
+  if (!raw) return json({ configured: false, positions: {} });
+  try {
+    return json({ configured: true, positions: parseNocPositions(JSON.parse(raw)) });
+  } catch (e) {
+    return json({ configured: false, positions: {}, error: `VIGIE_BEDPOST_POS is not valid: ${e instanceof Error ? e.message : String(e)}` });
   }
 });
 var handleTracks = wrap(async (_req, url) => {

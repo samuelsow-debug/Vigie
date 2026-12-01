@@ -1080,6 +1080,11 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .bp i { width: 10px; height: 10px; flex: none; background: #f59e0b; border: 1.5px solid #3b2400; transform: rotate(45deg); box-shadow: 0 0 0 2px rgba(245, 158, 11, .35); }
 .bp.user i { background: #fbbf24; border-style: dashed; }
 .bp b { font: 700 11px/1 var(--mono); color: #3b2400; text-shadow: 0 0 3px #fff, 0 0 2px #fff, 0 0 1px #fff; letter-spacing: .03em; }
+.bp small { font: 600 9.5px/1 var(--mono); color: #3b2400; text-shadow: 0 0 3px #fff, 0 0 2px #fff; opacity: .85; }
+.mapbox.dark-map .bp small { color: #fde68a; text-shadow: 0 0 3px #000, 0 0 2px #000; }
+.bp.wpt i { width: 7px; height: 7px; background: transparent; border: 1.5px solid #f59e0b; box-shadow: none; }
+.bp.wpt b { font-size: 9.5px; font-weight: 600; opacity: .9; }
+.bp-names small { font-size: 9.5px; color: var(--muted); margin-left: 1px; }
 .bp em { font: 700 10px/1 var(--mono); font-style: normal; color: #1a1200; background: #f59e0b; border-radius: 8px; padding: 2px 5px; }
 .mapbox.dark-map .bp b { color: #fde68a; text-shadow: 0 0 3px #000, 0 0 2px #000, 0 0 1px #000; }
 .leaflet-overlay-pane path.bp-line { stroke: #f59e0b; stroke-opacity: .7; }

@@ -6,6 +6,7 @@ import { parseTaf } from '../shared/taf';
 import { parseTiers } from '../shared/gdp';
 import { parseUtcLoose } from '../shared/time';
 import { GANDER_SOURCE_LONG, withGander } from '../shared/ganderFir';
+import { parseNocPositions } from '../shared/arrivalFixes';
 import type { AtisBulletin, Metar, Notam, RscReport, SourceStatus, Taf } from '../shared/types';
 import { cached, env, errorJson, handleAuth, json, mapLimit, parseIds, status, VERSION, wrap } from './http';
 import {
@@ -262,6 +263,16 @@ export const handleTiers = wrap(async () => {
   catch (e) { return json({ configured: false, tiers: {}, error: `VIGIE_GDP_TIERS is not valid: ${e instanceof Error ? e.message : String(e)}` }); }
 });
 
+/** NOC bedpost positions read from NAV CANADA charts (CAP / CFS). Licensed NAV CANADA data, so not in the public code
+ *  repository: they come from the VIGIE_BEDPOST_POS environment variable and are only served behind the passcode,
+ *  never cached by the CDN. */
+export const handleBedposts = wrap(async () => {
+  const raw = env('VIGIE_BEDPOST_POS');
+  if (!raw) return json({ configured: false, positions: {} });
+  try { return json({ configured: true, positions: parseNocPositions(JSON.parse(raw)) }); }
+  catch (e) { return json({ configured: false, positions: {}, error: `VIGIE_BEDPOST_POS is not valid: ${e instanceof Error ? e.message : String(e)}` }); }
+});
+
 /** Organised oceanic tracks. NAT: FAA NOTAM Management Service public feed (Gander + Shanwick messages).
  *  PACOTS has no public feed: the FAA publishes it through the NMS-API, which needs FAA-issued credentials. */
 export const handleTracks = wrap(async (_req, url) => {
@@ -303,6 +314,6 @@ export const handleAuthRoute = async (req: Request) => {
 };
 
 export const ROUTES: Record<string, (req: Request) => Promise<Response>> = {
-  wx: handleWx, notam: handleNotam, atis: handleAtis, outlook: handleOutlook, demand: handleDemand, airspace: handleAirspace, tracks: handleTracks, tiers: handleTiers, ocr: handleOcr,
+  wx: handleWx, notam: handleNotam, atis: handleAtis, outlook: handleOutlook, demand: handleDemand, airspace: handleAirspace, tracks: handleTracks, tiers: handleTiers, bedposts: handleBedposts, ocr: handleOcr,
   'wms-times': handleWmsTimes, health: handleHealth, auth: handleAuthRoute,
 };
