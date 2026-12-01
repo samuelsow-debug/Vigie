@@ -11,16 +11,16 @@ import { refreshDemand } from '../api';
 import { BedpostsPanel, bedpostAirports, drawBedposts } from './MapBedposts';
 import { drawRunways } from './MapRunways';
 import { drawProcedures } from './MapProcedures';
-import type { AirportProcedures } from '../../shared/procedures';
 import type { DemandAirport } from '../../shared/aadc';
 import { getAirport } from '../airports';
-import { Icon, Panel, Seg, useFmt } from '../ui';
+import { Icon, Panel, useFmt } from '../ui';
 import { CA_FIRS, canadianFirs, extractKml, firAt, firFromName, repPoint, type FirCode, type FirPoly, type KmlPart } from '../kml';
 import { demoTracks } from '../fixtures';
 import type { Track, TrackSet } from '../../shared/tracks';
 import { aviationBase } from './MapBase';
 import { boundaryLabel, edgeLabelLayer, type Labelled } from './firLabels';
 import { FLTPLAN_URL, fr24Url, skyVectorUrl } from '../extLinks';
+import { ProcPanel, type ProcFeed } from './ProcPanel';
 import { drawTracks, parsePasted, trackKey, TracksPanel, useTrackText, visibleSets, type DirFilter, type TracksFeed } from './MapTracks';
 
 const GEOMET = 'https://geo.weather.gc.ca/geomet';
@@ -507,7 +507,7 @@ export function MapView({ views }: { views: AirportView[] }) {
   }, [views, lp.on.runways, lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // STARs and approaches from the NOC's chart readings, kept on the server behind the passcode
-  const [procs, setProcs] = useState<{ state: 'idle' | 'loading' | 'ok' | 'none' | 'error'; airports: Record<string, AirportProcedures>; error?: string }>({ state: 'idle', airports: {} });
+  const [procs, setProcs] = useState<ProcFeed>({ state: 'idle', airports: {} });
   useEffect(() => {
     if (!lp.on.procs || procs.state !== 'idle') return;
     setProcs({ state: 'loading', airports: {} });
@@ -519,7 +519,8 @@ export function MapView({ views }: { views: AirportView[] }) {
       })
       .catch(e => setProcs({ state: 'error', airports: {}, error: e instanceof Error ? e.message : String(e) }));
   }, [lp.on.procs, procs.state]);
-  const procOpts = { all: Boolean(lp.proc?.all), stars: lp.proc?.stars !== false, iaps: lp.proc?.iaps !== false };
+  const procOpts = { all: Boolean(lp.proc?.all), stars: lp.proc?.stars !== false, iaps: lp.proc?.iaps !== false, off: lp.proc?.off ?? [] };
+  const procOffKey = procOpts.off.join(',');
   useEffect(() => {
     const m = map.current;
     if (!m) return;
@@ -528,7 +529,7 @@ export function MapView({ views }: { views: AirportView[] }) {
     const g = drawProcedures(procs.airports, views, procOpts, t, lang);
     g.addTo(m);
     layers.current.__pr = g;
-  }, [views, lp.on.procs, procs, procOpts.all, procOpts.stars, procOpts.iaps, lang]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [views, lp.on.procs, procs, procOpts.all, procOpts.stars, procOpts.iaps, procOffKey, lang]); // eslint-disable-line react-hooks/exhaustive-deps
   // point names only once zoomed in enough to read them
   useEffect(() => {
     const m = map.current;
@@ -702,15 +703,7 @@ export function MapView({ views }: { views: AirportView[] }) {
                 <label className="lyr"><input type="checkbox" checked={Boolean(lp.on[l.key])} onChange={e => setLayer(l.key, e.target.checked)} /> {t(l.label)}</label>
                 {lp.on[l.key] && OPACITY_DEFAULT[l.key] != null && <OpacityRow k={l.key} label={t(l.label)} value={opOf(l.key)} set={setOpacity} t={t} />}
                 {l.key === 'runways' && lp.on.runways && <p className="muted small bp-panel">{t('map.rw.note', { n: 10, m: 15 })}</p>}
-                {l.key === 'procs' && lp.on.procs && (
-                  <div className="bp-panel small pr-panel">
-                    <p className="muted">{procs.state === 'ok' ? t('map.pr.note', { list: Object.keys(procs.airports).join(', ') || '—' }) : procs.state === 'none' ? t('map.pr.none') : procs.state === 'error' ? t('map.pr.err', { e: procs.error ?? '' }) : t('map.pr.loading')}</p>
-                    {procs.state === 'ok' && Object.values(procs.airports).map((p, i) => <p key={i} className="muted">{p.source}</p>)}
-                    <label className="lyr"><input type="checkbox" checked={procOpts.stars} onChange={e => setLayerPrefs({ proc: { ...lp.proc, stars: e.target.checked } })} /> {t('map.pr.stars')}</label>
-                    <label className="lyr"><input type="checkbox" checked={procOpts.iaps} onChange={e => setLayerPrefs({ proc: { ...lp.proc, iaps: e.target.checked } })} /> {t('map.pr.iaps')}</label>
-                    <Seg label={t('map.procs')} value={procOpts.all ? 'all' : 'use'} onChange={v => setLayerPrefs({ proc: { ...lp.proc, all: v === 'all' } })} options={[{ v: 'use', label: t('map.pr.inUse') }, { v: 'all', label: t('map.pr.all') }]} />
-                  </div>
-                )}
+                {l.key === 'procs' && lp.on.procs && <ProcPanel procs={procs} views={views} prefs={lp.proc ?? {}} set={proc => setLayerPrefs({ proc })} t={t} />}
                 {l.key === 'bedposts' && lp.on.bedposts && <BedpostsPanel items={bpItems} userPos={lp.fixPos ?? {}} setUserPos={u => setLayerPrefs({ fixPos: u })} userLists={lp.bpLists ?? {}} setUserLists={u => setLayerPrefs({ bpLists: u })} t={t} />}
               </div>
             ))}

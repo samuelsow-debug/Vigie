@@ -60,6 +60,22 @@ export function selectProcedures(p: AirportProcedures, arr: string[], all: boole
   };
 }
 
+/** Key of one STAR (by id) or one runway's approaches (by runway), as kept in the list of procedures the user hid. */
+export const procKey = (kind: 'star' | 'iap', icao: string, id: string) => `${kind}:${icao}:${id}`;
+
+/** Drops the procedures the user unticked (`off`: keys from procKey). */
+export function withoutHidden(sel: ReturnType<typeof selectProcedures>, icao: string, off: readonly string[]): ReturnType<typeof selectProcedures> {
+  if (!off.length) return sel;
+  const hidden = new Set(off);
+  return {
+    stars: sel.stars.filter(s => !hidden.has(procKey('star', icao, s.star.id))),
+    iaps: sel.iaps.filter(i => !hidden.has(procKey('iap', icao, i.rwy))),
+  };
+}
+
+/** "ILS RWY 06L" → "ILS"; "RNAV (GNSS) Z RWY 06L" → "RNAV (GNSS) Z": the approach names without the runway. */
+export const approachShortName = (name: string) => name.replace(/\s+RWY\s+\S+.*$/i, '').trim() || name;
+
 /** Restrictions at a point for a STAR route (runway-direction ones win). */
 export function restrictionAt(star: Star, pt: string, route?: StarRoute): string | undefined {
   const dir = route ? rwyDir(route.rwys[0]) : undefined;

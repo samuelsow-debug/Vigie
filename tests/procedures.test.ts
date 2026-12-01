@@ -2,7 +2,7 @@
 // Test data only: invented points near a made-up airport — the real chart data never appears in this repository.
 import { describe, expect, it } from 'vitest';
 import { createCipheriv, randomBytes } from 'node:crypto';
-import { centreline, destination, distBrg, restrictionAt, restrictionText, rwyDir, selectProcedures, trackEnd, type AirportProcedures } from '../shared/procedures';
+import { approachShortName, centreline, destination, distBrg, procKey, restrictionAt, restrictionText, rwyDir, selectProcedures, trackEnd, withoutHidden, type AirportProcedures } from '../shared/procedures';
 import { unseal } from '../server/privateData';
 
 const P: AirportProcedures = {
@@ -55,6 +55,23 @@ describe('procedures', () => {
     expect(selectProcedures(P, ['06L'], true).stars[0].routes).toHaveLength(2);
     expect(selectProcedures(P, [], false).stars[0].routes).toHaveLength(2);
     expect(selectProcedures(P, ['15'], false).stars).toEqual([]);
+  });
+  it('leaves out the STARs and runway approaches the user unticked, for that airport only', () => {
+    const sel = selectProcedures(P, [], true);
+    expect(withoutHidden(sel, 'CTST', [])).toBe(sel);
+    const a = withoutHidden(sel, 'CTST', [procKey('star', 'CTST', 'TEST1'), procKey('iap', 'CTST', '24R')]);
+    expect(a.stars).toEqual([]);
+    expect(a.iaps.map(i => i.rwy)).toEqual(['06L']);
+    const other = withoutHidden(sel, 'CTST', [procKey('star', 'CXXX', 'TEST1'), procKey('iap', 'CXXX', '06L')]);
+    expect(other.stars).toHaveLength(1);
+    expect(other.iaps).toHaveLength(2);
+    expect(procKey('star', 'CYUL', 'CARTR5')).toBe('star:CYUL:CARTR5');
+  });
+  it('names approaches without their runway', () => {
+    expect(approachShortName('ILS RWY 06L')).toBe('ILS');
+    expect(approachShortName('ILS CAT II RWY 06L')).toBe('ILS CAT II');
+    expect(approachShortName('RNAV (GNSS) Z RWY 24R')).toBe('RNAV (GNSS) Z');
+    expect(approachShortName('LOC BC')).toBe('LOC BC');
   });
   it('a runway-direction restriction wins over the general one', () => {
     const s = P.stars[0];

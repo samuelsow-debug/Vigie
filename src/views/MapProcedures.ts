@@ -1,11 +1,13 @@
 // STARs and approaches from the NOC's chart readings (served behind the passcode; see server/privateData.ts).
 // STAR routes are drawn for the arrival runways in use (ATIS) unless "all" is chosen; approaches the same way.
+// Each STAR and each runway's approaches can be unticked in the layer panel (ProcPanel).
 import L from 'leaflet';
-import { restrictionAt, restrictionText, selectProcedures, trackEnd, type AirportProcedures, type LatLon } from '../../shared/procedures';
+import { restrictionAt, restrictionText, selectProcedures, trackEnd, withoutHidden, type AirportProcedures, type LatLon } from '../../shared/procedures';
 import type { AirportView } from '../derive';
 
 type T = (k: string, v?: Record<string, string | number>) => string;
-export interface ProcOpts { all: boolean; stars: boolean; iaps: boolean }
+/** `off`: the STARs and runway approaches the user unticked (keys from procKey). */
+export interface ProcOpts { all: boolean; stars: boolean; iaps: boolean; off: string[] }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
@@ -14,7 +16,7 @@ export function drawProcedures(data: Record<string, AirportProcedures>, views: A
   for (const v of views) {
     const p = data[v.icao];
     if (!p || !v.ap) continue;
-    const sel = selectProcedures(p, v.arr, o.all);
+    const sel = withoutHidden(selectProcedures(p, v.arr, o.all), v.icao, o.off);
     const pos = (n: string): LatLon | null => p.wpts[n] ?? null;
     // one marker per point, with every line that uses it
     const pts = new Map<string, { roles: string[]; iap: boolean }>();

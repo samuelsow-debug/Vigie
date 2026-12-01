@@ -1,0 +1,85 @@
+// Layer panel for STARs and approaches: runways in use / all, and a checkbox for each STAR and each runway's approaches.
+// What is unticked is kept in this browser (layerPrefs.proc.off), so a STAR added to the data later shows by default.
+import { approachShortName, procKey, selectProcedures, type AirportProcedures } from '../../shared/procedures';
+import type { AirportView } from '../derive';
+import { Seg } from '../ui';
+
+type T = (k: string, v?: Record<string, string | number>) => string;
+export interface ProcPrefs { all?: boolean; stars?: boolean; iaps?: boolean; off?: string[] }
+export type ProcFeed = { state: 'idle' | 'loading' | 'ok' | 'none' | 'error'; airports: Record<string, AirportProcedures>; error?: string };
+
+export function ProcPanel({ procs, views, prefs, set, t }: { procs: ProcFeed; views: AirportView[]; prefs: ProcPrefs; set: (p: ProcPrefs) => void; t: T }) {
+  const all = Boolean(prefs.all), starsOn = prefs.stars !== false, iapsOn = prefs.iaps !== false;
+  const off = new Set(prefs.off ?? []);
+  const airports = procs.state === 'ok' ? Object.entries(procs.airports) : [];
+  const many = airports.length > 1;
+  const keysOf = (kind: 'star' | 'iap') => airports.flatMap(([icao, p]) => kind === 'star' ? p.stars.map(s => procKey('star', icao, s.id)) : p.iaps.map(i => procKey('iap', icao, i.rwy)));
+  const toggle = (k: string, show: boolean) => { const n = new Set(off); if (show) n.delete(k); else n.add(k); set({ ...prefs, off: [...n] }); };
+  const showAll = (kind: 'star' | 'iap') => set({ ...prefs, off: [...off].filter(k => !k.startsWith(kind + ':')) });
+  const hideAll = (kind: 'star' | 'iap') => set({ ...prefs, off: [...new Set([...off, ...keysOf(kind)])] });
+  // which ones serve the arrival runways in use (to say why a ticked one is not drawn while "Runways in use" is chosen)
+  const inUse = (icao: string, p: AirportProcedures) => {
+    const v = views.find(x => x.icao === icao);
+    const s = selectProcedures(p, v?.arr ?? [], false);
+    return { stars: new Set(s.stars.map(x => x.star.id)), iaps: new Set(s.iaps.map(x => x.rwy)) };
+  };
+
+  const head = (kind: 'star' | 'iap', on: boolean, label: string) => {
+    const keys = keysOf(kind), shown = keys.filter(k => !off.has(k)).length;
+    return (
+      <div className="pr-gh">
+        <label className="lyr"><input type="checkbox" data-group={kind} checked={on} onChange={e => set({ ...prefs, [kind === 'star' ? 'stars' : 'iaps']: e.target.checked })} />
+          <span><i className={`pr-sw ${kind}`} aria-hidden="true" />{label} <span className="muted">({shown}/{keys.length})</span></span></label>
+        <button className="btn btn-sm btn-quiet" data-all={kind} disabled={!on || shown === keys.length} onClick={() => showAll(kind)} aria-label={`${t('map.pr.allBtn')} — ${label}`}>{t('map.pr.allBtn')}</button>
+        <button className="btn btn-sm btn-quiet" data-none={kind} disabled={!on || shown === 0} onClick={() => hideAll(kind)} aria-label={`${t('map.pr.noneBtn')} — ${label}`}>{t('map.pr.noneBtn')}</button>
+      </div>
+    );
+  };
+  const notInUse = <small className="pr-off">{t('map.pr.notInUse')}</small>;
+
+  return (
+    <div className="bp-panel small pr-panel">
+      <p className="muted">{procs.state === 'ok' ? t('map.pr.note', { list: airports.map(([i]) => i).join(', ') || '—' }) : procs.state === 'none' ? t('map.pr.none') : procs.state === 'error' ? t('map.pr.err', { e: procs.error ?? '' }) : t('map.pr.loading')}</p>
+      {airports.map(([icao, p]) => <p key={icao} className="muted">{p.source}</p>)}
+      <Seg label={t('map.procs')} value={all ? 'all' : 'use'} onChange={v => set({ ...prefs, all: v === 'all' })} options={[{ v: 'use', label: t('map.pr.inUse') }, { v: 'all', label: t('map.pr.all') }]} />
+      {airports.length > 0 && <>
+        {head('star', starsOn, t('map.pr.stars'))}
+        {airports.map(([icao, p]) => {
+          const use = inUse(icao, p);
+          return (
+            <ul key={icao} className={`pr-list${starsOn ? '' : ' dim'}`} aria-label={`${icao} ${t('map.pr.stars')}`}>
+              {many && <li className="pr-ap">{icao}</li>}
+              {p.stars.map(s => {
+                const k = procKey('star', icao, s.id);
+                return (
+                  <li key={k} data-proc={k}>
+                    <label><input type="checkbox" checked={!off.has(k)} disabled={!starsOn} onChange={e => toggle(k, e.target.checked)} />
+                      <span>{s.name} <small className="mono">{s.code}</small>{!all && !use.stars.has(s.id) && notInUse}</span></label>
+                  </li>
+                );
+              })}
+            </ul>
+          );
+        })}
+        {head('iap', iapsOn, t('map.pr.iaps'))}
+        {airports.map(([icao, p]) => {
+          const use = inUse(icao, p);
+          return (
+            <ul key={icao} className={`pr-list${iapsOn ? '' : ' dim'}`} aria-label={`${icao} ${t('map.pr.iaps')}`}>
+              {many && <li className="pr-ap">{icao}</li>}
+              {p.iaps.map(i => {
+                const k = procKey('iap', icao, i.rwy);
+                return (
+                  <li key={k} data-proc={k}>
+                    <label><input type="checkbox" checked={!off.has(k)} disabled={!iapsOn} onChange={e => toggle(k, e.target.checked)} />
+                      <span>{t('map.pr.rwyLbl', { rwy: i.rwy })} <small>{[...new Set(i.procs.map(x => approachShortName(x.name)))].join(' · ')}</small>{!all && !use.iaps.has(i.rwy) && notInUse}</span></label>
+                  </li>
+                );
+              })}
+            </ul>
+          );
+        })}
+      </>}
+    </div>
+  );
+}
