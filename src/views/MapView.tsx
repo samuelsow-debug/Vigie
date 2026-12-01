@@ -9,9 +9,12 @@ import { useT } from '../i18n';
 import { useLive, usePersist } from '../store';
 import { refreshDemand } from '../api';
 import { BedpostsPanel, bedpostAirports, drawBedposts } from './MapBedposts';
+import { drawRunways } from './MapRunways';
+import { drawProcedures } from './MapProcedures';
+import type { AirportProcedures } from '../../shared/procedures';
 import type { DemandAirport } from '../../shared/aadc';
 import { getAirport } from '../airports';
-import { Icon, Panel, useFmt } from '../ui';
+import { Icon, Panel, Seg, useFmt } from '../ui';
 import { CA_FIRS, canadianFirs, extractKml, firAt, firFromName, repPoint, type FirCode, type FirPoly, type KmlPart } from '../kml';
 import { demoTracks } from '../fixtures';
 import type { Track, TrackSet } from '../../shared/tracks';
@@ -168,6 +171,8 @@ const LAYERS: Array<{ key: string; label: string; group: 'wx' | 'airspace'; time
   { key: 'fronts', label: 'map.fronts', group: 'wx' },
   { key: 'airports', label: 'map.airports', group: 'airspace' },
   { key: 'bedposts', label: 'map.bedposts', group: 'airspace' },
+  { key: 'runways', label: 'map.runways', group: 'airspace' },
+  { key: 'procs', label: 'map.procs', group: 'airspace' },
   { key: 'artcc', label: 'map.artcc', group: 'airspace' },
   { key: 'firFaa', label: 'map.firFaa', group: 'airspace' },
   { key: 'ifrHigh', label: 'map.ifrHigh', group: 'airspace' },
@@ -490,6 +495,50 @@ export function MapView({ views }: { views: AirportView[] }) {
     layers.current.__bp = g;
   }, [bpItems, lp.on.bedposts, lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // runways with extended centrelines (arrival runways in use highlighted)
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    if (layers.current.__rw) { m.removeLayer(layers.current.__rw); delete layers.current.__rw; }
+    if (!lp.on.runways) return;
+    const g = drawRunways(views, t);
+    g.addTo(m);
+    layers.current.__rw = g;
+  }, [views, lp.on.runways, lang]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // STARs and approaches from the NOC's chart readings, kept on the server behind the passcode
+  const [procs, setProcs] = useState<{ state: 'idle' | 'loading' | 'ok' | 'none' | 'error'; airports: Record<string, AirportProcedures>; error?: string }>({ state: 'idle', airports: {} });
+  useEffect(() => {
+    if (!lp.on.procs || procs.state !== 'idle') return;
+    setProcs({ state: 'loading', airports: {} });
+    fetch('/api/tiers?what=procedures')
+      .then(async r => {
+        if (!r.ok) { setProcs({ state: 'error', airports: {}, error: `HTTP ${r.status}` }); return; }
+        const j = await r.json();
+        setProcs(j.configured ? { state: 'ok', airports: j.airports ?? {} } : { state: j.error ? 'error' : 'none', airports: {}, error: j.error });
+      })
+      .catch(e => setProcs({ state: 'error', airports: {}, error: e instanceof Error ? e.message : String(e) }));
+  }, [lp.on.procs, procs.state]);
+  const procOpts = { all: Boolean(lp.proc?.all), stars: lp.proc?.stars !== false, iaps: lp.proc?.iaps !== false };
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    if (layers.current.__pr) { m.removeLayer(layers.current.__pr); delete layers.current.__pr; }
+    if (!lp.on.procs || procs.state !== 'ok') return;
+    const g = drawProcedures(procs.airports, views, procOpts, t, lang);
+    g.addTo(m);
+    layers.current.__pr = g;
+  }, [views, lp.on.procs, procs, procOpts.all, procOpts.stars, procOpts.iaps, lang]); // eslint-disable-line react-hooks/exhaustive-deps
+  // point names only once zoomed in enough to read them
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    const upd = () => { const z = m.getZoom(), c = m.getContainer().classList; c.toggle('z-lo', z < 8); c.toggle('z-mid', z < 10); };
+    upd();
+    m.on('zoomend', upd);
+    return () => { m.off('zoomend', upd); };
+  }, [mapReady]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Optional: fly to an airport when the user picks it in the side menu while on the map.
   // Only a change of selection moves the map — data refreshes never do — and it is off unless the user turns it on.
   const selected = usePersist(s => s.prefs.selected);
@@ -652,6 +701,16 @@ export function MapView({ views }: { views: AirportView[] }) {
               <div key={l.key} className="lyrrow">
                 <label className="lyr"><input type="checkbox" checked={Boolean(lp.on[l.key])} onChange={e => setLayer(l.key, e.target.checked)} /> {t(l.label)}</label>
                 {lp.on[l.key] && OPACITY_DEFAULT[l.key] != null && <OpacityRow k={l.key} label={t(l.label)} value={opOf(l.key)} set={setOpacity} t={t} />}
+                {l.key === 'runways' && lp.on.runways && <p className="muted small bp-panel">{t('map.rw.note', { n: 10, m: 15 })}</p>}
+                {l.key === 'procs' && lp.on.procs && (
+                  <div className="bp-panel small pr-panel">
+                    <p className="muted">{procs.state === 'ok' ? t('map.pr.note', { list: Object.keys(procs.airports).join(', ') || '—' }) : procs.state === 'none' ? t('map.pr.none') : procs.state === 'error' ? t('map.pr.err', { e: procs.error ?? '' }) : t('map.pr.loading')}</p>
+                    {procs.state === 'ok' && Object.values(procs.airports).map((p, i) => <p key={i} className="muted">{p.source}</p>)}
+                    <label className="lyr"><input type="checkbox" checked={procOpts.stars} onChange={e => setLayerPrefs({ proc: { ...lp.proc, stars: e.target.checked } })} /> {t('map.pr.stars')}</label>
+                    <label className="lyr"><input type="checkbox" checked={procOpts.iaps} onChange={e => setLayerPrefs({ proc: { ...lp.proc, iaps: e.target.checked } })} /> {t('map.pr.iaps')}</label>
+                    <Seg label={t('map.procs')} value={procOpts.all ? 'all' : 'use'} onChange={v => setLayerPrefs({ proc: { ...lp.proc, all: v === 'all' } })} options={[{ v: 'use', label: t('map.pr.inUse') }, { v: 'all', label: t('map.pr.all') }]} />
+                  </div>
+                )}
                 {l.key === 'bedposts' && lp.on.bedposts && <BedpostsPanel items={bpItems} userPos={lp.fixPos ?? {}} setUserPos={u => setLayerPrefs({ fixPos: u })} userLists={lp.bpLists ?? {}} setUserLists={u => setLayerPrefs({ bpLists: u })} t={t} />}
               </div>
             ))}

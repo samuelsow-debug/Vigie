@@ -328,6 +328,24 @@ describe('NOC bedpost positions endpoint', () => {
   });
 });
 
+describe('Procedures endpoint (sealed data)', () => {
+  afterEach(() => { delete process.env.VIGIE_DATA_KEY; });
+  it('says when the key is not set', async () => {
+    const { handleTiers } = await import('../server/handlers');
+    expect((await get(handleTiers, '/api/tiers?what=procedures')).body).toEqual({ configured: false, airports: {} });
+  });
+  it('reports a wrong key instead of failing, never cached, behind the passcode', async () => {
+    process.env.VIGIE_DATA_KEY = Buffer.alloc(32, 7).toString('base64');
+    const { handleTiers } = await import('../server/handlers');
+    const r = await get(handleTiers, '/api/tiers?what=procedures');
+    expect(r.body.configured).toBe(false);
+    expect(r.body.error).toMatch(/could not be read/);
+    expect(r.headers.get('cache-control')).toBe('private, no-store');
+    process.env.VIGIE_PASSCODE = 'correct horse';
+    expect((await get(handleTiers, '/api/tiers?what=procedures')).status).toBe(401);
+  });
+});
+
 describe('FSM photo reading (/api/ocr, Anthropic API mocked)', () => {
   const post = (body: unknown) => new Request('http://localhost/api/ocr', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   it('says when the API key is not configured', async () => {

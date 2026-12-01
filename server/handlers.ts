@@ -7,6 +7,8 @@ import { parseTiers } from '../shared/gdp';
 import { parseUtcLoose } from '../shared/time';
 import { GANDER_SOURCE_LONG, withGander } from '../shared/ganderFir';
 import { parseNocPositions } from '../shared/arrivalFixes';
+import { unseal, type Sealed } from './privateData';
+import sealedProcedures from '../data/procedures.sealed.json';
 import type { AtisBulletin, Metar, Notam, RscReport, SourceStatus, Taf } from '../shared/types';
 import { cached, env, errorJson, handleAuth, json, mapLimit, parseIds, status, VERSION, wrap } from './http';
 import {
@@ -259,6 +261,7 @@ export const handleOcr = wrap(async req => {
 export const handleTiers = wrap(async (_req, url) => {
   // NOC bedpost positions ride on this function (?what=bedposts): the Hobby plan allows 12 functions per deployment
   if (url.searchParams.get('what') === 'bedposts') return bedposts();
+  if (url.searchParams.get('what') === 'procedures') return procedures();
   const raw = env('VIGIE_GDP_TIERS');
   if (!raw) return json({ configured: false, tiers: {} });
   try { return json({ configured: true, tiers: parseTiers(JSON.parse(raw)) }); }
@@ -268,6 +271,14 @@ export const handleTiers = wrap(async (_req, url) => {
 /** NOC bedpost positions read from NAV CANADA charts (CAP / CFS), served at /api/tiers?what=bedposts. Licensed
  *  NAV CANADA data, so not in the public code repository: they come from the VIGIE_BEDPOST_POS environment variable
  *  and are only served behind the passcode, never cached by the CDN. */
+/** SIDs/STARs/approaches read by the NOC from NAV CANADA charts, stored sealed in data/procedures.sealed.json. */
+function procedures(): Response {
+  const key = env('VIGIE_DATA_KEY');
+  if (!key) return json({ configured: false, airports: {} });
+  try { return json({ configured: true, airports: unseal(sealedProcedures as Sealed, key) }); }
+  catch (e) { return json({ configured: false, airports: {}, error: `procedure data could not be read: ${e instanceof Error ? e.message : String(e)}` }); }
+}
+
 function bedposts(): Response {
   const raw = env('VIGIE_BEDPOST_POS');
   if (!raw) return json({ configured: false, positions: {} });

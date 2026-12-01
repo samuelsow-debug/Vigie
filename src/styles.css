@@ -1102,3 +1102,36 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .bp-paste { width: 100%; box-sizing: border-box; font: 12px var(--mono); padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); resize: vertical; margin: 4px 0; }
 .bp-result p { margin: 3px 0; }
 .bp-mine li { display: flex; align-items: center; gap: 6px; }
+
+/* runways and extended centrelines */
+.leaflet-overlay-pane path.rw-body { stroke: #6b7280; stroke-linecap: butt; }
+.leaflet-overlay-pane path.rw-body.used { stroke: #111827; }
+.mapbox.dark-map .leaflet-overlay-pane path.rw-body { stroke: #cbd5e1; }
+.mapbox.dark-map .leaflet-overlay-pane path.rw-body.used { stroke: #ffffff; }
+.leaflet-overlay-pane path.rw-cl { stroke: #64748b; stroke-opacity: .85; }
+.leaflet-overlay-pane path.rw-cl.arr { stroke: #0ea5e9; stroke-opacity: 1; }
+.mapbox.dark-map .leaflet-overlay-pane path.rw-cl { stroke: #94a3b8; }
+.mapbox.dark-map .leaflet-overlay-pane path.rw-cl.arr { stroke: #38bdf8; }
+.rw-id { position: absolute; transform: translate(-50%, -50%); font: 700 10px/1 var(--mono); color: #334155; text-shadow: 0 0 3px #fff, 0 0 2px #fff; white-space: nowrap; }
+.rw-id.arr { color: #0369a1; }
+.mapbox.dark-map .rw-id { color: #e2e8f0; text-shadow: 0 0 3px #000, 0 0 2px #000; }
+.mapbox.dark-map .rw-id.arr { color: #7dd3fc; }
+.mapbox.z-mid .rw-id { display: none; }
+
+/* STARs and approaches */
+.leaflet-overlay-pane path.pr-star { stroke: #7c3aed; stroke-opacity: .9; }
+.leaflet-overlay-pane path.pr-star.trans { stroke-opacity: .65; }
+.leaflet-overlay-pane path.pr-iap { stroke: #16a34a; }
+.mapbox.dark-map .leaflet-overlay-pane path.pr-star { stroke: #c4b5fd; }
+.mapbox.dark-map .leaflet-overlay-pane path.pr-iap { stroke: #4ade80; }
+.pw { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 4px; transform: translate(-5px, -50%); white-space: nowrap; }
+.pw i { width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-bottom: 9px solid #7c3aed; flex: none; }
+.pw.iap i { border-bottom-color: #16a34a; }
+.pw b { font: 600 9.5px/1 var(--mono); color: #4c1d95; text-shadow: 0 0 3px #fff, 0 0 2px #fff; }
+.pw.iap b { color: #14532d; }
+.mapbox.dark-map .pw i { border-bottom-color: #c4b5fd; }
+.mapbox.dark-map .pw.iap i { border-bottom-color: #4ade80; }
+.mapbox.dark-map .pw b { color: #ede9fe; text-shadow: 0 0 3px #000, 0 0 2px #000; }
+.mapbox.dark-map .pw.iap b { color: #dcfce7; }
+.mapbox.z-lo .pw b, .mapbox.z-mid .pw.iap b { display: none; } /* approach fix names once zoomed in */
+.pr-panel .seg { margin-top: 4px; }

@@ -184,6 +184,8 @@ interface PersistedState {
     fixPos?: Record<string, { lat: number; lon: number }>;
     /** bedpost lists edited by the user, per airport (kept in this browser only) */
     bpLists?: Record<string, string[]>;
+    /** procedures layer: every runway direction (else the arrival runways in use), STARs and approaches shown */
+    proc?: { all?: boolean; stars?: boolean; iaps?: boolean };
     /** oceanic tracks: which directions to draw */
     trkDir?: 'both' | 'east' | 'west';
     /** track messages pasted by the user (kept in this browser only) */

@@ -1,0 +1,88 @@
+// Procedures and runway geometry (shared/procedures.ts) and the sealed private data (server/privateData.ts).
+// Test data only: invented points near a made-up airport — the real chart data never appears in this repository.
+import { describe, expect, it } from 'vitest';
+import { createCipheriv, randomBytes } from 'node:crypto';
+import { centreline, destination, distBrg, restrictionAt, restrictionText, rwyDir, selectProcedures, trackEnd, type AirportProcedures } from '../shared/procedures';
+import { unseal } from '../server/privateData';
+
+const P: AirportProcedures = {
+  source: 'test', var: -15,
+  wpts: { AAAAA: [45, -74], BBBBB: [45.1, -73.9], CCCCC: [45.2, -73.8], DDDDD: [45.3, -73.9], EEEEE: [45.05, -73.95] },
+  computed: ['EEEEE'],
+  stars: [{
+    id: 'TEST1', name: 'TEST ONE', code: 'AAAAA.TEST1', chart: 'X',
+    trans: [{ name: 'AAAAA', pts: ['AAAAA', 'BBBBB'] }],
+    routes: [{ rwys: ['06L', '06R'], pts: ['BBBBB', 'CCCCC'], trk: 237 }, { rwys: ['24L', '24R'], pts: ['BBBBB', 'DDDDD'], trk: 57 }],
+    restr: { BBBBB: 'A11000', CCCCC: 'B4000 A3000 S210' }, restrRwy: { '06': { BBBBB: 'B9000 S220' } },
+  }],
+  iaps: [{ rwy: '06L', crs: 57, fixes: [{ n: 'EEEEE', role: 'FAF', alt: 'GP1520 A1500' }], procs: [{ name: 'ILS RWY 06L', missed: 'Climb.' }] },
+    { rwy: '24R', crs: 237, fixes: [{ n: 'DDDDD', role: 'IF', alt: '3000' }], procs: [{ name: 'ILS RWY 24R', missed: 'Climb.' }] }],
+};
+
+describe('geodesy', () => {
+  it('destination and distance/bearing agree both ways', () => {
+    const a: [number, number] = [45.4678, -73.7423];
+    const b = destination(a, 42.4, 12.5);
+    const r = distBrg(a, b);
+    expect(r.nm).toBeCloseTo(12.5, 6);
+    expect(r.brg).toBeCloseTo(42.4, 4);
+  });
+  it('a charted magnetic track is drawn on its true bearing (variation 15°W)', () => {
+    const a: [number, number] = [45, -74];
+    expect(distBrg(a, trackEnd(a, 237, -15, 6)).brg).toBeCloseTo(222, 4);
+  });
+});
+
+describe('extended centrelines', () => {
+  it('leave the threshold opposite the landing heading, one tick per NM, longer every 5', () => {
+    const thr: [number, number] = [45.461, -73.765];
+    const c = centreline(thr, 42.6, 10);
+    expect(distBrg(thr, c.line[1]).nm).toBeCloseTo(10, 6);
+    expect(distBrg(thr, c.line[1]).brg).toBeCloseTo(222.6, 3);
+    expect(c.ticks).toHaveLength(10);
+    const len = (k: number) => distBrg(c.ticks[k][0], c.ticks[k][1]).nm;
+    expect(len(0)).toBeCloseTo(0.36, 2);
+    expect(len(4)).toBeCloseTo(0.7, 2);
+  });
+});
+
+describe('procedures', () => {
+  it('shows the routes and approaches of the arrival runways in use; all of them when asked or when the ATIS is unknown', () => {
+    const use06 = selectProcedures(P, ['06L', '06R'], false);
+    expect(use06.stars[0].routes.map(r => r.rwys.join())).toEqual(['06L,06R']);
+    expect(use06.iaps.map(i => i.rwy)).toEqual(['06L']);
+    expect(selectProcedures(P, ['24R'], false).iaps.map(i => i.rwy)).toEqual(['24R']);
+    expect(selectProcedures(P, ['06L'], true).stars[0].routes).toHaveLength(2);
+    expect(selectProcedures(P, [], false).stars[0].routes).toHaveLength(2);
+    expect(selectProcedures(P, ['15'], false).stars).toEqual([]);
+  });
+  it('a runway-direction restriction wins over the general one', () => {
+    const s = P.stars[0];
+    expect(restrictionAt(s, 'BBBBB', s.routes[0])).toBe('B9000 S220');
+    expect(restrictionAt(s, 'BBBBB', s.routes[1])).toBe('A11000');
+    expect(restrictionAt(s, 'CCCCC')).toBe('B4000 A3000 S210');
+    expect(rwyDir('24L')).toBe('24');
+  });
+  it('writes restrictions in each language', () => {
+    expect(restrictionText('B4000 A3000 S210', 'en')).toBe('≤ 4,000 · ≥ 3,000 · max 210 kt');
+    expect(restrictionText('@11000', 'en')).toBe('at 11,000');
+    expect(restrictionText('BFL250', 'fr')).toBe('≤ FL250');
+    expect(restrictionText('GP1520 A1500', 'fr')).toBe('alignement de descente 1 520 · ≥ 1 500');
+    expect(restrictionText('3000', 'en')).toBe('3000');
+  });
+});
+
+describe('sealed private data', () => {
+  const seal = (obj: unknown, key: Buffer) => {
+    const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', key, iv);
+    const data = Buffer.concat([c.update(Buffer.from(JSON.stringify(obj))), c.final()]);
+    return { v: 1 as const, alg: 'aes-256-gcm' as const, iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: data.toString('base64') };
+  };
+  it('opens with the right key only, and refuses a tampered file', () => {
+    const key = randomBytes(32), s = seal({ TEST: P }, key);
+    expect(unseal(s, key.toString('base64'))).toEqual({ TEST: P });
+    expect(() => unseal(s, randomBytes(32).toString('base64'))).toThrow();
+    expect(() => unseal({ ...s, data: Buffer.from('x' + s.data).toString('base64') }, key.toString('base64'))).toThrow();
+    expect(() => unseal(s, 'short')).toThrow(/32 bytes/);
+  });
+});
