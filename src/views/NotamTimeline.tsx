@@ -1,210 +1,224 @@
-// Horizontally scrollable NOTAM timeline. The chart is memoised and only re-renders when data, window or
-// filters change (never during a scroll gesture); the "now" line updates on its own timer.
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+// NOTAM restriction timeline. One row per notice under each airport (or, in compact mode, rows packed by
+// category), bars coloured by category on a pannable time axis. The visible range is a window onto a 16-day
+// canvas: swiping / scrolling pans it, ‹ › step by one range, and the header, range label and count follow what is
+// on screen. The chart is memoised and re-renders only when data, filters, size or the settled range change —
+// never during a scroll gesture (the range label and count update through a tiny store of their own).
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { create } from 'zustand';
 import { isActiveAt } from '../../shared/notam';
+import {
+  canvasBounds, clampSpan, clampStart, clock, fromLocalInput, inRange, liveIntervals, presetStart, RANGES, relClock, relDays,
+  SPAN_H, spanHours, tickStep, toLocalInput, type TimelineRange,
+} from '../../shared/notamTimeline';
 import { addDays, dayKey, shortTime, startOfDay, tzAbbrev, type TimeMode } from '../../shared/tz';
-import type { Notam, NotamCategory, NotamInterval } from '../../shared/types';
+import type { FlightCat, Notam, NotamCategory, NotamInterval } from '../../shared/types';
 import { airportTz, getAirport } from '../airports';
 import type { AirportView } from '../derive';
 import type { NotamFeed } from '../api';
 import { translate, useT } from '../i18n';
-import { activeAirports, NOTAM_CATS, useLive, usePersist, type Lang, type NotamWindow } from '../store';
+import { activeAirports, NOTAM_CATS, useLive, usePersist, type Lang } from '../store';
 import { CatBadge, Drawer, Icon, Kv, Panel, Seg, SourceTag, useFmt } from '../ui';
-import type { FlightCat } from '../../shared/types';
 
-const LABEL_W = 196;
-const ROW_H = 30;
-const GROUP_H = 48;
-const PX_PER_H: Record<NotamWindow, number> = { tt: 30, '6h': 140, '24h': 52, '48h': 30, '72h': 22, '7d': 9 };
-const TICK_H: Record<NotamWindow, number> = { tt: 3, '6h': 1, '24h': 3, '48h': 3, '72h': 6, '7d': 12 };
+const H = 3600_000;
+const ROW_C = 30; // compact row
+const ROW_N = 58; // one-NOTAM row (id + tags, two lines of text)
+const GROUP_H = 54;
 const CAT_ORDER: NotamCategory[] = ['RWY_CLOSURE', 'RWY', 'TWY', 'APRON', 'NAV', 'LIGHTING', 'AD', 'PROC', 'RSC', 'OBST', 'AIRSPACE', 'OTHER'];
+const catIdx = (c: NotamCategory) => CAT_ORDER.indexOf(c);
+type RowsMode = 'notam' | 'compact';
 
-export function windowBounds(w: NotamWindow, now: number, mode: TimeMode, tz: string): [Date, Date] {
-  const hour = 3600_000;
-  if (w === 'tt') { const s = startOfDay(now, mode, tz); return [s, addDays(s, 2, mode, tz)]; }
-  if (w === '7d') { const s = startOfDay(now, mode, tz); return [s, addDays(s, 7, mode, tz)]; }
-  const n = { '6h': 6, '24h': 24, '48h': 48, '72h': 72 }[w];
-  const s = Math.floor(now / hour) * hour - (w === '6h' ? 1 : 2) * hour;
-  return [new Date(s), new Date(s + (n + (w === '6h' ? 1 : 2)) * hour)];
-}
+/** Live view position (start of the visible range), updated every animation frame while panning. */
+const useTlView = create<{ start: number; span: number }>(() => ({ start: 0, span: 48 }));
 
 interface Band { n: Notam; iv: NotamInterval; x0: number; x1: number; clipL: boolean; clipR: boolean; tz: string; }
-interface Row { key: string; label: string; near?: boolean; cat: NotamCategory; bands: Band[]; }
+interface NRow { kind: 'n'; key: string; n: Notam; cat: NotamCategory; bands: Band[]; tz: string; active: boolean; }
+interface CRow { kind: 'c'; key: string; label: string; near?: boolean; cat: NotamCategory; bands: Band[]; }
+type Row = NRow | CRow;
 interface Group { key: string; title: string; city: string; tz: string; rows: Row[]; count: number; activeNow: number; closedNow: string[]; nextClosure: { rwy: string; at: string } | null; }
-
-function relDay(k: string, todayK: string, lang: Lang, t: (k: string) => string): string | null {
-  const d = (Date.parse(k) - Date.parse(todayK)) / 86400_000;
-  if (d === 0) return t('nt.today');
-  if (d === 1) return t('nt.tomorrow');
-  if (d === -1) return t('nt.yesterday');
-  return null;
-}
 
 const shortSubject = (n: Notam) => {
   const s = n.subjects[0];
   if (s) return s;
   return n.text.split(/[.\n]/)[0].slice(0, 28);
 };
+const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
+const notamText = (n: Notam, lang: Lang) => oneLine(lang === 'fr' && n.textFr ? n.textFr : n.text);
 
-function buildGroups(notams: Notam[], airports: string[], t0: number, t1: number, x: (ms: number) => number, mode: TimeMode, homeTz: string, catLabel: (c: NotamCategory) => string): Group[] {
+function buildGroups(notams: Notam[], airports: string[], c0: number, c1: number, x: (ms: number) => number, mode: TimeMode, homeTz: string,
+  catLabel: (c: NotamCategory) => string, rows: RowsMode, now: number, vEnd: number): Group[] {
   const groups: Group[] = [];
   const mkBands = (n: Notam, tz: string): Band[] =>
-    n.intervals
-      .filter(iv => Date.parse(iv.start) < t1 && (iv.end == null || Date.parse(iv.end) > t0))
+    liveIntervals(n, now)
+      .filter(iv => Date.parse(iv.start) < c1 && (iv.end == null || Date.parse(iv.end) > c0))
       .map(iv => {
-        const s = Date.parse(iv.start), e = iv.end ? Date.parse(iv.end) : t1;
-        return { n, iv, x0: x(Math.max(s, t0)), x1: x(Math.min(e, t1)), clipL: s < t0, clipR: e > t1 || iv.end == null, tz };
+        const s = Date.parse(iv.start), e = iv.end ? Date.parse(iv.end) : c1;
+        return { n, iv, x0: x(Math.max(s, c0)), x1: x(Math.min(e, c1)), clipL: s < c0, clipR: iv.end == null || e > c1, tz };
       });
-  const pack = (items: Band[], cat: NotamCategory, keyBase: string, label: string, near = false): Row[] => {
+  const firstStart = (n: Notam) => Math.min(...liveIntervals(n, now).map(iv => Date.parse(iv.start)));
+  const byCat = (a: Notam, b: Notam) => catIdx(a.category) - catIdx(b.category) || firstStart(a) - firstStart(b) || a.id.localeCompare(b.id);
+  const nRow = (n: Notam, tz: string, keyBase: string): NRow => ({ kind: 'n', key: `${keyBase}:${n.id}`, n, cat: n.category, bands: mkBands(n, tz), tz, active: isActiveAt(n, now) });
+  const pack = (items: Band[], cat: NotamCategory, keyBase: string, label: string, near = false): CRow[] => {
     const lanes: Band[][] = [];
     for (const b of items.sort((a, c) => a.x0 - c.x0)) {
       const lane = lanes.find(l => l[l.length - 1].x1 + 90 < b.x0);
       if (lane) lane.push(b); else lanes.push([b]);
     }
-    return lanes.map((l, i) => ({ key: `${keyBase}:${i}`, label: i === 0 ? label : '', near, cat, bands: l }));
+    return lanes.map((l, i) => ({ kind: 'c', key: `${keyBase}:${i}`, label: i === 0 ? label : '', near, cat, bands: l }));
   };
-  const now = Date.now();
   for (const ap of airports) {
     const tz = mode === 'utc' ? 'UTC' : airportTz(ap);
     const mine = notams.filter(n => n.relation !== 'FIR' && n.queriedFor === ap);
     if (!mine.length) continue;
-    const rows: Row[] = [];
-    // Notices for nearby aerodromes (CFPS returns them with an airport query) are kept apart and always
-    // labelled with their own location, so they can never be read as this airport's runways.
+    const out: Row[] = [];
+    // Notices for nearby aerodromes (CFPS returns them with an airport query) are kept after the airport's own and
+    // always carry their own location, so they can never be read as this airport's runways.
     const own = mine.filter(n => n.relation === 'AD');
     const nearby = mine.filter(n => n.relation === 'AREA');
-    for (const cat of CAT_ORDER) {
-      const ofCat = own.filter(n => n.category === cat);
-      if (!ofCat.length) continue;
-      if (cat === 'RWY_CLOSURE' || cat === 'RWY') {
-        const bySubj = new Map<string, Notam[]>();
-        for (const n of ofCat) { const k = n.subjects.find(s => s.startsWith('RWY')) ?? shortSubject(n); bySubj.set(k, [...(bySubj.get(k) ?? []), n]); }
-        for (const [k, list] of bySubj) rows.push(...pack(list.flatMap(n => mkBands(n, tz)), cat, `${ap}:${cat}:${k}`, k));
-      } else {
-        rows.push(...pack(ofCat.flatMap(n => mkBands(n, tz)), cat, `${ap}:${cat}`, catLabel(cat)));
-      }
-    }
-    const byLoc = new Map<string, Notam[]>();
-    for (const n of nearby) { const loc = n.locations.join(' ') || 'AREA'; byLoc.set(loc, [...(byLoc.get(loc) ?? []), n]); }
-    for (const [loc, list] of byLoc) {
+    if (rows === 'notam') {
+      out.push(...[...own].sort(byCat).map(n => nRow(n, tz, ap)));
+      out.push(...[...nearby].sort((a, b) => a.locations.join(' ').localeCompare(b.locations.join(' ')) || byCat(a, b)).map(n => nRow(n, tz, `${ap}:near`)));
+    } else {
       for (const cat of CAT_ORDER) {
+        const ofCat = own.filter(n => n.category === cat);
+        if (!ofCat.length) continue;
+        if (cat === 'RWY_CLOSURE' || cat === 'RWY') {
+          const bySubj = new Map<string, Notam[]>();
+          for (const n of ofCat) { const k = n.subjects.find(s => s.startsWith('RWY')) ?? shortSubject(n); bySubj.set(k, [...(bySubj.get(k) ?? []), n]); }
+          for (const [k, list] of bySubj) out.push(...pack(list.flatMap(n => mkBands(n, tz)), cat, `${ap}:${cat}:${k}`, k));
+        } else out.push(...pack(ofCat.flatMap(n => mkBands(n, tz)), cat, `${ap}:${cat}`, catLabel(cat)));
+      }
+      const byLoc = new Map<string, Notam[]>();
+      for (const n of nearby) { const loc = n.locations.join(' ') || 'AREA'; byLoc.set(loc, [...(byLoc.get(loc) ?? []), n]); }
+      for (const [loc, list] of byLoc) for (const cat of CAT_ORDER) {
         const ofCat = list.filter(n => n.category === cat);
-        if (ofCat.length) rows.push(...pack(ofCat.flatMap(n => mkBands(n, tz)), cat, `${ap}:near:${loc}:${cat}`, `${loc} · ${catLabel(cat)}`, true));
+        if (ofCat.length) out.push(...pack(ofCat.flatMap(n => mkBands(n, tz)), cat, `${ap}:near:${loc}:${cat}`, `${loc} · ${catLabel(cat)}`, true));
       }
     }
-    const closedNow = [...new Set(own.filter(n => n.category === 'RWY_CLOSURE' && isActiveAt(n, now)).flatMap(n => n.subjects.filter(x => x.startsWith('RWY')).map(x => x.slice(4))))];
+    const closedNow = [...new Set(own.filter(n => n.category === 'RWY_CLOSURE' && isActiveAt(n, now)).flatMap(n => n.subjects.filter(s => s.startsWith('RWY')).map(s => s.slice(4))))];
     let nextClosure: Group['nextClosure'] = null;
-    for (const n of own.filter(x => x.category === 'RWY_CLOSURE')) for (const iv of n.intervals) {
+    for (const n of own.filter(o => o.category === 'RWY_CLOSURE')) for (const iv of n.intervals) {
       const st = Date.parse(iv.start);
-      if (st > now && st < t1 && (!nextClosure || iv.start < nextClosure.at)) nextClosure = { rwy: n.subjects.find(x => x.startsWith('RWY'))?.slice(4) ?? '', at: iv.start };
+      if (st > now && st < vEnd && (!nextClosure || iv.start < nextClosure.at)) nextClosure = { rwy: n.subjects.find(s => s.startsWith('RWY'))?.slice(4) ?? '', at: iv.start };
     }
-    groups.push({ key: ap, title: ap, city: getAirport(ap)?.city ?? getAirport(ap)?.name ?? '', tz: mode === 'utc' ? 'UTC' : airportTz(ap), rows: rows.filter(r => r.bands.length), count: mine.length, activeNow: mine.filter(n => isActiveAt(n, now)).length, closedNow, nextClosure });
+    groups.push({ key: ap, title: ap, city: getAirport(ap)?.city ?? getAirport(ap)?.name ?? '', tz, rows: out.filter(r => r.bands.length), count: new Set(mine.map(n => n.id)).size, activeNow: mine.filter(n => isActiveAt(n, now)).length, closedNow, nextClosure });
   }
-  const fir = notams.filter(n => n.relation === 'FIR');
+  // FIR-wide notices: one group, each notice once even when it came back for several airports.
+  const firMap = new Map<string, Notam>();
+  for (const n of notams) if (n.relation === 'FIR' && !firMap.has(n.id)) firMap.set(n.id, n);
+  const fir = [...firMap.values()];
   if (fir.length) {
     const tz = mode === 'utc' ? 'UTC' : homeTz;
-    const byFir = new Map<string, Notam[]>();
-    for (const n of fir) { const k = n.fir ?? 'FIR'; byFir.set(k, [...(byFir.get(k) ?? []), n]); }
-    const rows: Row[] = [];
-    for (const [k, list] of byFir) rows.push(...pack(list.flatMap(n => mkBands(n, tz)), 'AIRSPACE', `FIR:${k}`, k));
-    groups.push({ key: 'FIR', title: 'FIR', city: '', tz, rows: rows.filter(r => r.bands.length), count: fir.length, activeNow: fir.filter(n => isActiveAt(n, now)).length, closedNow: [], nextClosure: null });
+    const out: Row[] = [];
+    if (rows === 'notam') out.push(...fir.sort(byCat).map(n => nRow(n, tz, 'FIR')));
+    else {
+      const byFir = new Map<string, Notam[]>();
+      for (const n of fir) { const k = n.fir ?? 'FIR'; byFir.set(k, [...(byFir.get(k) ?? []), n]); }
+      for (const [k, list] of byFir) out.push(...pack(list.flatMap(n => mkBands(n, tz)), 'AIRSPACE', `FIR:${k}`, k));
+    }
+    groups.push({ key: 'FIR', title: 'FIR', city: '', tz, rows: out.filter(r => r.bands.length), count: fir.length, activeNow: fir.filter(n => isActiveAt(n, now)).length, closedNow: [], nextClosure: null });
   }
   return groups.filter(g => g.rows.length);
 }
 
-const Chart = memo(function Chart({ groups, t0, t1, pxh, tickH, mode, axisTz, lang, onOpen, collapsed, onToggle, cats }: {
-  groups: Group[]; t0: number; t1: number; pxh: number; tickH: number; mode: TimeMode; axisTz: string; lang: Lang; onOpen: (id: string) => void;
-  collapsed: string[]; onToggle: (key: string) => void; cats: Record<string, FlightCat | null>;
+function useNow(everyMs: number) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const id = setInterval(() => setNow(Date.now()), everyMs); return () => clearInterval(id); }, [everyMs]);
+  return now;
+}
+
+function NowLine({ c0, c1, pxh, lw }: { c0: number; c1: number; pxh: number; lw: number }) {
+  const now = useNow(30_000);
+  if (now < c0 || now > c1) return null;
+  return <i className="tl-now" style={{ left: lw + ((now - c0) / H) * pxh }} aria-hidden />;
+}
+function NowTag({ c0, c1, pxh, lw }: { c0: number; c1: number; pxh: number; lw: number }) {
+  const t = useT();
+  const now = useNow(30_000);
+  if (now < c0 || now > c1) return null;
+  return <span className="tl-nowtag" style={{ left: lw + ((now - c0) / H) * pxh }}>{t('nt.nowTag')}</span>;
+}
+
+const Chart = memo(function Chart({ groups, c0, c1, pxh, lw, vx, mode, axisTz, lang, onOpen, collapsed, onToggle, cats, rows, now, emptyMsg }: {
+  groups: Group[]; c0: number; c1: number; pxh: number; lw: number; vx: number; mode: TimeMode; axisTz: string; lang: Lang; onOpen: (id: string) => void;
+  collapsed: string[]; onToggle: (key: string) => void; cats: Record<string, FlightCat | null>; rows: RowsMode; now: number; emptyMsg: string;
 }) {
   const t = useT();
-  const x = (ms: number) => ((ms - t0) / 3600_000) * pxh;
-  const W = x(t1);
+  const x = (ms: number) => ((ms - c0) / H) * pxh;
+  const W = x(c1);
   const locale = lang === 'fr' ? 'fr-CA' : 'en-CA';
-  // day segments in axis zone
+  const zone = mode === 'utc' ? 'UTC' : tzAbbrev(now, axisTz, locale);
   const days: Array<{ s: number; e: number; k: string }> = [];
-  for (let d = startOfDay(t0, mode, axisTz); d.getTime() < t1; d = addDays(d, 1, mode, axisTz)) {
+  for (let d = startOfDay(c0, mode, axisTz); d.getTime() < c1; d = addDays(d, 1, mode, axisTz)) {
     const e = addDays(d, 1, mode, axisTz).getTime();
-    days.push({ s: Math.max(d.getTime(), t0), e: Math.min(e, t1), k: dayKey(d.getTime() + 3600_000, mode, axisTz) });
+    days.push({ s: Math.max(d.getTime(), c0), e: Math.min(e, c1), k: dayKey(d.getTime() + H, mode, axisTz) });
   }
-  const todayK = dayKey(Date.now(), mode, axisTz);
-  const ticks: number[] = [];
-  for (let h = Math.ceil(t0 / 3600_000) * 3600_000; h < t1; h += 3600_000) {
-    const hh = mode === 'utc' ? new Date(h).getUTCHours() : Number(shortTime(h, 'local', axisTz).slice(0, 2));
-    if (hh % tickH === 0) ticks.push(h);
+  const step = tickStep(pxh);
+  const wideTicks = step * pxh >= 74;
+  const ticks: Array<{ h: number; mid: boolean; lbl: string }> = [];
+  for (let h = Math.ceil(c0 / H) * H; h < c1; h += H) {
+    const lbl = clock(h, mode, axisTz);
+    const hh = Number(lbl.slice(0, 2));
+    if (hh % step !== 0) continue;
+    ticks.push({ h, mid: hh === 0, lbl: wideTicks ? lbl : mode === 'utc' ? `${lbl.slice(0, 2)}Z` : lbl.slice(0, 2) });
   }
-  const midnights = days.slice(1).map(d => d.s);
+  const dayName = (rd: number) => rd === 0 ? t('nt.today') : rd === 1 ? t('nt.tomorrow') : rd === -1 ? t('nt.yesterday') : `${rd > 0 ? '+' : '−'}${t('nt.nDays', { n: Math.abs(rd) })}`;
+  const nN = (n: number) => `${n} NOTAM${n === 1 || lang === 'fr' ? '' : 's'}`;
   return (
-    <div className="tl" style={{ width: LABEL_W + W }}>
-      <div className="tl-axis" style={{ width: LABEL_W + W }}>
-        <div className="tl-corner"><span>{mode === 'utc' ? 'UTC' : tzAbbrev(t0, axisTz, locale)}</span></div>
-        <div className="tl-days" style={{ left: LABEL_W, width: W }}>
+    <div className={`tl tl-${rows}`} style={{ width: lw + W }}>
+      <div className="tl-axis" style={{ width: lw + W }}>
+        <div className="tl-corner"><span>NOTAM · {zone}</span></div>
+        <div className="tl-days" style={{ left: lw, width: W }}>
           {days.map(d => {
-            const rel = relDay(d.k, todayK, lang, t);
-            const dateTxt = new Intl.DateTimeFormat(locale, { timeZone: mode === 'utc' ? 'UTC' : axisTz, weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(d.s + 3600_000));
-            return <div key={d.k} className={`tl-day${rel === t('nt.today') ? ' today' : ''}`} style={{ left: x(d.s), width: x(d.e) - x(d.s) }}><span>{rel ? <b>{rel}</b> : null}{rel ? ' · ' : ''}{dateTxt}</span></div>;
+            const rd = relDays(d.s + H, now, mode, axisTz);
+            const dateTxt = new Intl.DateTimeFormat(locale, { timeZone: mode === 'utc' ? 'UTC' : axisTz, day: '2-digit', month: 'short' }).format(new Date(d.s + H));
+            return <div key={d.k} className={`tl-day${rd === 0 ? ' today' : ''}`} style={{ left: x(d.s), width: x(d.e) - x(d.s) }}><span><b>{dayName(rd)}</b> · {dateTxt}</span></div>;
           })}
         </div>
-        <div className="tl-hours" style={{ left: LABEL_W, width: W }}>
-          {ticks.map(h => <span key={h} style={{ left: x(h) }}>{mode === 'utc' ? `${String(new Date(h).getUTCHours()).padStart(2, '0')}Z` : shortTime(h, 'local', axisTz).slice(0, 2)}</span>)}
+        <div className="tl-hours" style={{ left: lw, width: W }}>
+          {ticks.map(k => <span key={k.h} className={k.mid ? 'mid' : ''} style={{ left: x(k.h) }}>{k.lbl}</span>)}
         </div>
+        <NowTag c0={c0} c1={c1} pxh={pxh} lw={lw} />
       </div>
       <div className="tl-body">
-        <div className="tl-grid" style={{ left: LABEL_W, width: W }} aria-hidden>
-          {ticks.map(h => <i key={h} className="g" style={{ left: x(h) }} />)}
-          {midnights.map(m => <i key={m} className="mid" style={{ left: x(m) }} />)}
+        <div className="tl-grid" style={{ left: lw, width: W }} aria-hidden>
+          {ticks.map(k => <i key={k.h} className={k.mid ? 'mid' : 'g'} style={{ left: x(k.h) }} />)}
+          {days.slice(1).filter(d => !ticks.some(k => k.h === d.s)).map(d => <i key={d.s} className="mid" style={{ left: x(d.s) }} />)}
         </div>
+        <NowLine c0={c0} c1={c1} pxh={pxh} lw={lw} />
+        {groups.length === 0 && <div className="tl-none" style={{ width: lw + W }}><span>{emptyMsg}</span></div>}
         {groups.map(g => {
           const isCollapsed = collapsed.includes(g.key);
           const cat = cats[g.key] ?? null;
           return (
-          <div className={`tl-group${isCollapsed ? ' collapsed' : ''}`} key={g.key} data-g={g.key}>
-            <div className={`tl-ghead${cat ? ` gc-${cat}` : ''}`} style={{ height: GROUP_H, width: LABEL_W + W }}>
-              <button className="tl-glabel" onClick={() => onToggle(g.key)} aria-expanded={!isCollapsed} title={t(isCollapsed ? 'nt.expand' : 'nt.collapse')}>
-                <span className="g-chev" aria-hidden><Icon.chevron /></span>
-                <span className="g-id">
-                  <span className="g-line"><b className="g-code">{g.title}</b>{g.key !== 'FIR' && <CatBadge cat={cat} small />}</span>
-                  <span className="g-city">{g.key === 'FIR' ? t('nt.rel.FIR') : g.city}{mode === 'local' && g.tz !== axisTz ? ` · ${tzAbbrev(t0, g.tz, locale)}` : ''}</span>
-                </span>
-              </button>
-              <div className="tl-gtrack" style={{ width: W }}>
-                <span className="g-sum">
-                  <span>{t('nt.gCount', { n: g.count })}</span>
-                  <span className="muted">· {t('nt.gActive', { n: g.activeNow })}</span>
-                  {g.closedNow.length > 0 && <span className="g-closed">{t('nt.gClosed', { r: g.closedNow.join(', ') })}</span>}
-                  {g.nextClosure && <span className="g-next">{t('nt.gNext', { r: g.nextClosure.rwy, t: shortTimeDay(g.nextClosure.at, mode, g.tz, dayKey(Date.now(), mode, g.tz)) })}</span>}
-                  {isCollapsed && <span className="muted">· {t('nt.rowsCollapsed', { n: g.rows.length })}</span>}
-                </span>
-                {isCollapsed && (
-                  <span className="g-strip" aria-hidden>
-                    {g.rows.flatMap(r => r.bands.map((b, i) => <i key={r.key + i} className={`cat-${b.n.category}`} style={{ left: b.x0, width: Math.max(3, b.x1 - b.x0) }} />))}
+            <div className={`tl-group${isCollapsed ? ' collapsed' : ''}`} key={g.key} data-g={g.key}>
+              <div className={`tl-ghead${cat ? ` gc-${cat}` : ''}`} style={{ height: GROUP_H, width: lw + W }}>
+                <button className="tl-glabel" onClick={() => onToggle(g.key)} aria-expanded={!isCollapsed} title={t(isCollapsed ? 'nt.expand' : 'nt.collapse')}>
+                  <span className="g-chev" aria-hidden><Icon.chevron /></span>
+                  <span className="g-id">
+                    <span className="g-line"><b className="g-code">{g.title}</b>{g.key !== 'FIR' && <CatBadge cat={cat} small />}</span>
+                    <span className="g-city">{g.key === 'FIR' ? t('nt.rel.FIR') : g.city}{mode === 'local' && g.tz !== axisTz ? ` · ${tzAbbrev(c0 + 36 * H, g.tz, locale)}` : ''}</span>
                   </span>
-                )}
-              </div>
-            </div>
-            {!isCollapsed && g.rows.map(r => (
-              <div className={`tl-row cat-${r.cat}`} key={r.key} style={{ height: ROW_H }}>
-                <div className={`tl-label${r.near ? ' near' : ''}`} title={r.label}>{r.label && <><i className="rdot" aria-hidden /><span className="rl">{r.label}</span></>}</div>
-                <div className="tl-track" style={{ width: W }}>
-                  {r.bands.map((b, i) => {
-                    const w = Math.max(3, b.x1 - b.x0);
-                    const narrow = w < 96;
-                    const refDay = dayKey(Date.parse(b.iv.start), mode, b.tz);
-                    const sLbl = b.clipL ? `${t('nt.since')} ${shortTimeDay(b.iv.start, mode, b.tz, null)}` : shortTime(b.iv.start, mode, b.tz);
-                    const eLbl = b.iv.end == null ? 'PERM' : shortTimeDay(b.iv.end, mode, b.tz, refDay);
-                    return (
-                      <button key={b.n.id + i} className={`band cat-${b.n.category}${b.n.scheduleParsed ? '' : ' unparsed'}${b.n.endEst ? ' est' : ''}${b.clipR ? ' clipr' : ''}${narrow ? ' narrow' : ''}`}
-                        style={{ left: b.x0, width: w }} onClick={() => onOpen(b.n.id)}
-                        title={`${b.n.id} · ${shortSubject(b.n)}\n${sLbl} → ${eLbl}${b.n.endEst ? ' EST' : ''}\n${b.n.text.slice(0, 160)}`}>
-                        <span className="bl s">{sLbl}</span>
-                        {!narrow && w > 200 && <span className="bl m">{b.n.relation === 'AREA' ? `${b.n.locations.join(' ')} ${shortSubject(b.n)}` : b.n.category === 'RWY_CLOSURE' || b.n.category === 'RWY' ? b.n.text.replace(/^RWY\s+\S+\s*/, '').slice(0, 30) : shortSubject(b.n)}</span>}
-                        <span className="bl e">{eLbl}{b.n.endEst ? ' EST' : ''}</span>
-                      </button>
-                    );
-                  })}
+                  {lw >= 230 && <span className="g-n">{nN(g.count)}</span>}
+                </button>
+                <div className="tl-gtrack" style={{ width: W }}>
+                  <span className="g-sum">
+                    {lw < 230 && <span>{nN(g.count)} ·</span>}
+                    <span className="muted">{t('nt.gActive', { n: g.activeNow })}</span>
+                    {g.closedNow.length > 0 && <span className="g-closed">{t('nt.gClosed', { r: g.closedNow.join(', ') })}</span>}
+                    {g.nextClosure && <span className="g-next">{t('nt.gNext', { r: g.nextClosure.rwy, t: relClock(Date.parse(g.nextClosure.at), now, mode, g.tz, lang) })}</span>}
+                    {isCollapsed && <span className="muted">· {t('nt.rowsCollapsed', { n: g.rows.length })}</span>}
+                  </span>
+                  {isCollapsed && (
+                    <span className="g-strip" aria-hidden>
+                      {g.rows.flatMap(r => r.bands.map((b, i) => <i key={r.key + i} className={`cat-${b.n.category}`} style={{ left: b.x0, width: Math.max(3, b.x1 - b.x0) }} />))}
+                    </span>
+                  )}
                 </div>
               </div>
-            ))}
-          </div>
+              {!isCollapsed && g.rows.map(r => r.kind === 'n'
+                ? <NotamRow key={r.key} r={r} W={W} vx={vx} mode={mode} lang={lang} now={now} onOpen={onOpen} />
+                : <CompactRow key={r.key} r={r} W={W} mode={mode} onOpen={onOpen} />)}
+            </div>
           );
         })}
       </div>
@@ -212,18 +226,87 @@ const Chart = memo(function Chart({ groups, t0, t1, pxh, tickH, mode, axisTz, la
   );
 });
 
+// Bars and row labels are divs acting as buttons: WebKit does not reliably honour position: sticky (the pinned
+// notice text) or a two-line clamp inside a <button>.
+const pressable = (fn: () => void) => ({
+  role: 'button', tabIndex: 0, onClick: fn,
+  onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } },
+});
+
+function NotamRow({ r, W, vx, mode, lang, now, onOpen }: { r: NRow; W: number; vx: number; mode: TimeMode; lang: Lang; now: number; onOpen: (id: string) => void }) {
+  const t = useT();
+  const n = r.n;
+  const text = notamText(n, lang);
+  const rwy = n.category === 'RWY_CLOSURE' || n.category === 'RWY';
+  return (
+    <div className={`tl-row tl-nrow cat-${r.cat}`} style={{ height: ROW_N }} data-id={n.id}>
+      <div className="tl-label tl-nlabel" {...pressable(() => onOpen(n.id))} title={`${n.id} — ${t('nt.lg.tap')}`}>
+        <span className="nl-top">
+          <i className="rdot" aria-hidden />
+          <b className="nl-id">{n.id}</b>
+          {n.relation === 'AREA' && <span className="ntag" title={t('nt.rel.AREA')}>{t('nt.tag.AREA')} {n.locations.join(' ')}</span>}
+          {n.relation === 'FIR' && n.locations.length > 0 && <span className="ntag" title={t('nt.rel.FIR')}>{n.locations.join(' ')}</span>}
+          {n.endEst && <span className="ntag est" title={t('nt.est')}>EST</span>}
+          {n.perm && <span className="ntag" title={t('nt.perm')}>PERM</span>}
+          {!n.scheduleParsed && <span className="ntag warn" title={t('nt.schedUnparsed')}>D) ?</span>}
+          <i className={`nl-st${r.active ? ' on' : ''}`} title={t(r.active ? 'nt.st.on' : 'nt.st.later')} aria-label={t(r.active ? 'nt.st.on' : 'nt.st.later')} />
+        </span>
+        <span className="nl-txt">{text}</span>
+      </div>
+      <div className="tl-track" style={{ width: W }}>
+        {r.bands.map((b, i) => {
+          const w = Math.max(4, b.x1 - b.x0);
+          const s = Date.parse(b.iv.start), e = b.iv.end ? Date.parse(b.iv.end) : null;
+          const sLbl = relClock(s, now, mode, b.tz, lang);
+          const eLbl = e == null ? 'PERM' : `${relClock(e, now, mode, b.tz, lang)}${n.endEst ? ' EST' : ''}`;
+          // a bar that began before the visible range starts its text at the range's left edge (sticky keeps it there while panning on)
+          const off = b.x0 < vx ? Math.max(0, Math.min(vx - b.x0, w - 60)) : 0;
+          return (
+            <div key={i} className={`band nb cat-${n.category}${n.endEst ? ' est' : ''}${n.scheduleParsed ? '' : ' unparsed'}${b.clipR ? ' clipr' : ''}${b.clipL ? ' clipl' : ''}`}
+              style={{ left: b.x0, width: w }} {...pressable(() => onOpen(n.id))} aria-label={`${n.id} ${sLbl} → ${eLbl}`} title={`${n.id}\n${sLbl} → ${eLbl}\n${text.slice(0, 220)}`}>
+              {w >= 28 && <span className="bt" style={off ? { marginLeft: off, maxWidth: `min(calc(100% - ${off}px), calc(var(--trackw) - 24px))` } : undefined}>{text}</span>}
+              {rwy && !b.clipL && <span className="bts">{sLbl}</span>}
+              {rwy && !b.clipR && <span className="bte">{eLbl}</span>}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function CompactRow({ r, W, mode, onOpen }: { r: CRow; W: number; mode: TimeMode; onOpen: (id: string) => void }) {
+  const t = useT();
+  return (
+    <div className={`tl-row cat-${r.cat}`} style={{ height: ROW_C }}>
+      <div className={`tl-label${r.near ? ' near' : ''}`} title={r.label}>{r.label && <><i className="rdot" aria-hidden /><span className="rl">{r.label}</span></>}</div>
+      <div className="tl-track" style={{ width: W }}>
+        {r.bands.map((b, i) => {
+          const w = Math.max(3, b.x1 - b.x0);
+          const narrow = w < 96;
+          const refDay = dayKey(Date.parse(b.iv.start), mode, b.tz);
+          const sLbl = b.clipL ? `${t('nt.since')} ${shortTimeDay(b.iv.start, mode, b.tz, null)}` : shortTime(b.iv.start, mode, b.tz);
+          const eLbl = b.iv.end == null ? 'PERM' : shortTimeDay(b.iv.end, mode, b.tz, refDay);
+          return (
+            <button key={b.n.id + i} className={`band cat-${b.n.category}${b.n.scheduleParsed ? '' : ' unparsed'}${b.n.endEst ? ' est' : ''}${b.clipR ? ' clipr' : ''}${narrow ? ' narrow' : ''}`}
+              style={{ left: b.x0, width: w }} onClick={() => onOpen(b.n.id)}
+              title={`${b.n.id} · ${shortSubject(b.n)}\n${sLbl} → ${eLbl}${b.n.endEst ? ' EST' : ''}\n${b.n.text.slice(0, 160)}`}>
+              <span className="bl s">{sLbl}</span>
+              {!narrow && w > 200 && <span className="bl m">{b.n.relation === 'AREA' ? `${b.n.locations.join(' ')} ${shortSubject(b.n)}` : b.n.category === 'RWY_CLOSURE' || b.n.category === 'RWY' ? b.n.text.replace(/^RWY\s+\S+\s*/, '').slice(0, 30) : shortSubject(b.n)}</span>}
+              <span className="bl e">{eLbl}{b.n.endEst ? ' EST' : ''}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function shortTimeDay(iso: string, mode: TimeMode, tz: string, refDay: string | null) {
   const k = dayKey(iso, mode, tz);
   const tm = shortTime(iso, mode, tz);
   if (refDay && k === refDay) return tm;
   return `${k.slice(8, 10)}/${tm}`;
-}
-
-function NowLine({ t0, t1, pxh }: { t0: number; t1: number; pxh: number }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => { const id = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(id); }, []);
-  if (now < t0 || now > t1) return null;
-  return <i className="tl-now" style={{ left: LABEL_W + ((now - t0) / 3600_000) * pxh }} aria-hidden />;
 }
 
 export function NotamDrawer({ id, onClose }: { id: string; onClose: () => void }) {
@@ -258,6 +341,87 @@ export function NotamDrawer({ id, onClose }: { id: string; onClose: () => void }
   );
 }
 
+// ---------------------------------------------------------------- header pieces that follow the live range
+
+/** Number of distinct notices with a period in the visible range. */
+function InViewCount({ list, now }: { list: Notam[]; now: number }) {
+  const t = useT();
+  const { start, span } = useTlView();
+  const n = useMemo(() => new Set(list.filter(x => inRange(x, start, start + span * H, now)).map(x => x.id)).size, [list, start, span, now]);
+  return <span className="tl-count" title={t('nt.inView', { n })} aria-label={t('nt.inView', { n })}>{n}</span>;
+}
+
+const viewTol = (pxh: number) => Math.max(60_000, (2 / pxh) * H);
+
+function RangeLabel({ range, preset, pxh, mode, tz, lang }: { range: TimelineRange; preset: number; pxh: number; mode: TimeMode; tz: string; lang: Lang }) {
+  const t = useT();
+  const { start, span } = useTlView();
+  const now = Date.now();
+  const custom = range === 'custom' || Math.abs(start - preset) > viewTol(pxh);
+  const zone = mode === 'utc' ? 'UTC' : tzAbbrev(start, tz, lang === 'fr' ? 'fr-CA' : 'en-CA');
+  return (
+    <span className="tl-range" aria-live="polite">
+      {relClock(start, now, mode, tz, lang)} — {relClock(start + span * H, now, mode, tz, lang)} · {zone} · {t(`nt.window.${custom ? 'custom' : range}`)}
+    </span>
+  );
+}
+
+function RangeSelect({ range, preset, pxh, onPick }: { range: TimelineRange; preset: number; pxh: number; onPick: (r: TimelineRange) => void }) {
+  const t = useT();
+  const start = useTlView(s => s.start);
+  const value = range === 'custom' || Math.abs(start - preset) > viewTol(pxh) ? 'custom' : range;
+  return (
+    <select className="tl-select" value={value} onChange={e => onPick(e.target.value as TimelineRange)} aria-label={t('nt.rangeLbl')}>
+      {RANGES.map(r => <option key={r} value={r}>{t(`nt.window.${r}`)}</option>)}
+    </select>
+  );
+}
+
+function CustomRange({ mode, tz, c0, c1, onApply, onClose }: { mode: TimeMode; tz: string; c0: number; c1: number; onApply: (from: number, to: number) => void; onClose: () => void }) {
+  const t = useT();
+  const [from, setFrom] = useState(() => toLocalInput(useTlView.getState().start, mode, tz));
+  const [to, setTo] = useState(() => { const v = useTlView.getState(); return toLocalInput(v.start + v.span * H, mode, tz); });
+  const a = fromLocalInput(from, mode, tz), b = fromLocalInput(to, mode, tz);
+  const bad = a == null || b == null || b <= a ? t('nt.rangeBad') : (b - a) / H > 14 * 24 ? t('nt.rangeLong') : a < c0 || b > c1 ? t('nt.rangeOut') : '';
+  const zone = mode === 'utc' ? 'UTC' : tzAbbrev(Date.now(), tz);
+  return (
+    <form className="tl-custom" onSubmit={e => { e.preventDefault(); if (!bad && a != null && b != null) onApply(a, b); }}>
+      <label>{t('nt.from')} <input type="datetime-local" value={from} min={toLocalInput(c0, mode, tz)} max={toLocalInput(c1, mode, tz)} onChange={e => setFrom(e.target.value)} /></label>
+      <label>{t('nt.to')} <input type="datetime-local" value={to} min={toLocalInput(c0, mode, tz)} max={toLocalInput(c1, mode, tz)} onChange={e => setTo(e.target.value)} /></label>
+      <span className="muted small">{zone}</span>
+      <button type="submit" className="btn btn-sm tl-apply" disabled={!!bad}>{t('nt.apply')}</button>
+      <button type="button" className="btn btn-sm btn-quiet" onClick={onClose}>{t('nt.cancel')}</button>
+      {bad && <span className="small warn-text">{bad}</span>}
+    </form>
+  );
+}
+
+function SourceBanner({ feed, scope, demo }: { feed: NotamFeed; scope: string[]; demo: boolean }) {
+  const t = useT();
+  const prefs = usePersist(s => s.prefs);
+  const alerts = usePersist(s => s.alerts);
+  const setUi = useLive(s => s.setUi);
+  const mode = prefs.timeMode;
+  const tz = mode === 'utc' ? 'UTC' : prefs.homeTz;
+  const times = scope.map(a => feed.perSite[a]).filter(s => s?.ok && s.fetchedAt).map(s => Date.parse(s!.fetchedAt!));
+  const oldest = times.length ? Math.min(...times) : null;
+  const failed = scope.filter(a => feed.perSite[a] && !feed.perSite[a].ok).length;
+  const removed = alerts.filter(a => a.kind === 'notam-removed' && scope.includes(a.icao)).length;
+  const fixture = demo || (feed as NotamFeed & { fixture?: boolean }).fixture === true;
+  return (
+    <div className={`tl-src${fixture ? ' demo' : ''}`} role="status">
+      <b>{fixture ? t('nt.src.demo') : 'CFPS'}</b>
+      {!fixture && <span>{t('nt.src.cfps')}</span>}
+      {oldest != null && <span>{t('nt.src.checked', { t: `${clock(oldest, mode, tz)}${mode === 'local' ? ` ${tzAbbrev(oldest, tz)}` : ''}` })}</span>}
+      <span>{prefs.refreshSec > 0 ? t('nt.src.refresh', { n: Math.max(1, Math.round(prefs.refreshSec / 60)) }) : t('nt.src.manual')}</span>
+      {failed > 0 && <span className="warn-text">{t('nt.src.failed', { n: failed })}</span>}
+      {removed > 0 && <span className="warn-text">{t('nt.src.removed', { n: removed })} <button type="button" className="linkish" onClick={() => setUi({ modal: 'alerts' })}>{t('nt.src.review')}</button></span>}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- panel
+
 export function NotamPanel({ views }: { views: AirportView[] }) {
   const t = useT();
   const prefs = usePersist(s => s.prefs);
@@ -266,43 +430,151 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
   const feed = feedState.data as NotamFeed | null;
   const setUi = useLive(s => s.setUi);
   const [bucket, setBucket] = useState(() => Math.floor(Date.now() / 300_000));
-  useEffect(() => { const id = setInterval(() => setBucket(Math.floor(Date.now() / 300_000)), 60_000); return () => clearInterval(id); }, []);
+  useEffect(() => { const id = setInterval(() => setBucket(Math.floor(Date.now() / 300_000)), 30_000); return () => clearInterval(id); }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const now = useMemo(() => Date.now(), [bucket, feed]);
   const mode = prefs.timeMode;
   const axisTz = mode === 'utc' ? 'UTC' : prefs.homeTz;
-  const [t0d, t1d] = windowBounds(prefs.notamWindow, bucket * 300_000, mode, axisTz);
-  const t0 = t0d.getTime(), t1 = t1d.getTime();
-  const pxh = PX_PER_H[prefs.notamWindow];
+  const todayKey = dayKey(now, mode, axisTz);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const [c0, c1] = useMemo(() => canvasBounds(now, mode, axisTz), [todayKey, mode, axisTz]);
+  const range = prefs.notamWindow;
+  const span = spanHours(range, prefs.notamSpanH);
+  const presetOf = useCallback((r: TimelineRange, at: number) => presetStart(r === 'custom' ? '6h' : r, at, mode, axisTz), [mode, axisTz]);
+  const preset = presetOf(range, now);
+  const rows: RowsMode = prefs.notamRows === 'compact' ? 'compact' : 'notam';
+
+  // ---- size: the visible track always shows exactly one range
+  const scroller = useRef<HTMLDivElement>(null);
+  const [boxW, setBoxW] = useState(0);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setBoxW(el.clientWidth));
+    ro.observe(el);
+    setBoxW(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+  const lw = boxW > 0 && boxW < 720 ? 172 : rows === 'compact' ? 196 : 264;
+  const trackW = Math.max(200, (boxW || 1100) - lw);
+  const pxh = trackW / span;
+
+  // ---- position
+  const startRef = useRef(clampStart(preset, span, c0, c1));
+  const [settled, setSettled] = useState(startRef.current);
+  const [pos, setPos] = useState(0);
+  const expectLeft = useRef<number | null>(null);
+  const goTo = useCallback((s: number, spanH: number) => {
+    const c = clampStart(s, spanH, c0, c1);
+    startRef.current = c;
+    useTlView.setState({ start: c, span: spanH });
+    setSettled(c);
+    setPos(p => p + 1);
+  }, [c0, c1]);
+  const hasChart = feed != null;
+  useLayoutEffect(() => {
+    const sc = scroller.current;
+    const s = clampStart(startRef.current, span, c0, c1);
+    startRef.current = s;
+    useTlView.setState({ start: s, span });
+    setSettled(s);
+    if (!sc) return;
+    const left = ((s - c0) / H) * pxh;
+    expectLeft.current = Math.round(left);
+    sc.scrollLeft = left;
+  }, [pos, pxh, c0, c1, span, hasChart]);
+
+  // follow the clock while the view sits on its preset (e.g. "Next 6 hours" moves on each hour)
+  const lastPreset = useRef(preset);
+  useEffect(() => {
+    const prev = lastPreset.current;
+    lastPreset.current = preset;
+    if (prev !== preset && range !== 'custom' && Math.abs(startRef.current - prev) <= viewTol(pxh)) goTo(preset, span);
+  }, [preset, range, pxh, span, goTo]);
+
+  const raf = useRef(0);
+  const settleT = useRef(0);
+  const onScroll = useCallback(() => {
+    if (raf.current) return;
+    raf.current = requestAnimationFrame(() => {
+      raf.current = 0;
+      const sc = scroller.current;
+      if (!sc) return;
+      if (expectLeft.current != null && Math.abs(sc.scrollLeft - expectLeft.current) <= 1) return; // our own positioning
+      expectLeft.current = null;
+      const s = c0 + (sc.scrollLeft / pxh) * H;
+      startRef.current = s;
+      useTlView.setState({ start: s });
+      window.clearTimeout(settleT.current);
+      settleT.current = window.setTimeout(() => setSettled(startRef.current), 180);
+    });
+  }, [c0, pxh]);
+  useEffect(() => () => { cancelAnimationFrame(raf.current); window.clearTimeout(settleT.current); }, []);
+
+  // mouse drag to pan (touch and trackpads pan natively)
+  const drag = useRef<{ x: number; y: number; sl: number; st: number; moved: boolean } | null>(null);
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0 || !scroller.current) return;
+    if ((e.target as HTMLElement).closest('.tl-glabel, .tl-label')) return;
+    drag.current = { x: e.clientX, y: e.clientY, sl: scroller.current.scrollLeft, st: scroller.current.scrollTop, moved: false };
+    const move = (ev: PointerEvent) => {
+      const d = drag.current, sc = scroller.current;
+      if (!d || !sc) return;
+      const dx = ev.clientX - d.x, dy = ev.clientY - d.y;
+      if (!d.moved && Math.hypot(dx, dy) < 5) return;
+      d.moved = true;
+      sc.classList.add('dragging');
+      sc.scrollLeft = d.sl - dx;
+      sc.scrollTop = d.st - dy;
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      scroller.current?.classList.remove('dragging');
+      if (drag.current?.moved) {
+        const stop = (ev: Event) => { ev.stopPropagation(); ev.preventDefault(); };
+        window.addEventListener('click', stop, { capture: true, once: true });
+        setTimeout(() => window.removeEventListener('click', stop, { capture: true }), 0);
+      }
+      drag.current = null;
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  // ---- data
   const scopeAirports = prefs.notamScope === 'selected' ? [prefs.selected] : activeAirports(prefs);
+  const scopeKey = scopeAirports.join();
+  const vEnd = settled + span * H;
+  const { filtered, inView, hidden, counts } = useMemo(() => {
+    const scoped = (feed?.notams ?? []).filter(n => scopeAirports.includes(n.queriedFor) && liveIntervals(n, now).length > 0);
+    const filtered = scoped.filter(n => prefs.notamFilters[n.category] && prefs.notamRelations[n.relation]);
+    const scopedIn = scoped.filter(n => inRange(n, settled, vEnd, now));
+    const inView = filtered.filter(n => inRange(n, settled, vEnd, now));
+    const counts = Object.fromEntries(NOTAM_CATS.map(c => [c, scopedIn.filter(n => n.category === c).length])) as Record<NotamCategory, number>;
+    return { filtered, inView, hidden: scopedIn.length - inView.length, counts };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [feed, now, settled, vEnd, scopeKey, prefs.notamFilters, prefs.notamRelations]);
 
-  const { visible, hidden, counts } = useMemo(() => {
-    const inWindow = (feed?.notams ?? []).filter(n => n.intervals.some(iv => Date.parse(iv.start) < t1 && (iv.end == null || Date.parse(iv.end) > t0)));
-    const inScope = inWindow.filter(n => scopeAirports.includes(n.queriedFor) || (n.relation === 'FIR' && scopeAirports.some(a => n.queriedFor === a)));
-    const counts = Object.fromEntries(NOTAM_CATS.map(c => [c, inScope.filter(n => n.category === c).length])) as Record<NotamCategory, number>;
-    const visible = inScope.filter(n => prefs.notamFilters[n.category] && prefs.notamRelations[n.relation]);
-    return { visible, hidden: inScope.length - visible.length, counts };
-  }, [feed, t0, t1, scopeAirports.join(), prefs.notamFilters, prefs.notamRelations]);
-
-  const groups = useMemo(() => buildGroups(visible, scopeAirports, t0, t1, ms => ((ms - t0) / 3600_000) * pxh, mode, prefs.homeTz, c => translate(prefs.lang, `nt.cat.${c}`)), [visible, scopeAirports.join(), t0, t1, pxh, mode, prefs.homeTz, prefs.lang]);
+  const groups = useMemo(() => buildGroups(inView, scopeAirports, c0, c1, ms => ((ms - c0) / H) * pxh, mode, prefs.homeTz, c => translate(prefs.lang, `nt.cat.${c}`), rows, now, vEnd),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [inView, scopeKey, c0, c1, pxh, mode, prefs.homeTz, prefs.lang, rows, now, vEnd]);
 
   const transitions = useMemo(() => {
-    const now = Date.now();
+    const at = Date.now();
     const ev: Array<{ at: number; n: Notam; kind: 'start' | 'end' }> = [];
-    for (const n of visible) for (const iv of n.intervals) {
-      const s = Date.parse(iv.start), e = iv.end ? Date.parse(iv.end) : null;
-      if (s > now && s < t1) ev.push({ at: s, n, kind: 'start' });
-      if (e && e > now && e < t1) ev.push({ at: e, n, kind: 'end' });
+    const seen = new Set<string>();
+    for (const n of filtered) {
+      if (seen.has(n.id + n.queriedFor)) continue;
+      seen.add(n.id + n.queriedFor);
+      for (const iv of n.intervals) {
+        const s = Date.parse(iv.start), e = iv.end ? Date.parse(iv.end) : null;
+        if (s > at && s < vEnd) ev.push({ at: s, n, kind: 'start' });
+        if (e && e > at && e < vEnd) ev.push({ at: e, n, kind: 'end' });
+      }
     }
     return ev.filter(e => ['RWY_CLOSURE', 'RWY', 'TWY', 'NAV'].includes(e.n.category)).sort((a, b) => a.at - b.at).slice(0, 40);
-  }, [visible, t1]);
-
-  const scroller = useRef<HTMLDivElement>(null);
-  const didInit = useRef<string>('');
-  useLayoutEffect(() => {
-    const key = `${prefs.notamWindow}:${mode}`;
-    if (!scroller.current || didInit.current === key) return;
-    didInit.current = key;
-    scroller.current.scrollLeft = Math.max(0, ((Date.now() - t0) / 3600_000) * pxh - 2 * pxh);
-  }, [prefs.notamWindow, mode, t0, pxh, groups.length]);
+  }, [filtered, vEnd]);
 
   const openNotam = useMemo(() => (id: string) => useLive.getState().setUi({ drawer: { kind: 'notam', id } }), []);
   const collapsed = prefs.notamCollapsed;
@@ -322,16 +594,40 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
     sc.scrollTo({ top: el.offsetTop, behavior: 'smooth' }); // offsetTop is relative to the chart body, just under the sticky axis
   };
   const toggleCat = (c: NotamCategory) => patch({ notamFilters: { ...prefs.notamFilters, [c]: !prefs.notamFilters[c] } });
-  const windows: NotamWindow[] = ['6h', 'tt', '24h', '48h', '72h', '7d'];
-  const activeRwyClosures = visible.filter(n => n.category === 'RWY_CLOSURE' && isActiveAt(n, Date.now())).length;
+  const activeRwyClosures = inView.filter(n => n.category === 'RWY_CLOSURE' && isActiveAt(n, Date.now())).length;
+
+  const [customOpen, setCustomOpen] = useState(false);
+  const pickRange = (r: TimelineRange) => {
+    if (r === 'custom') { setCustomOpen(true); return; }
+    setCustomOpen(false);
+    patch({ notamWindow: r });
+    goTo(presetOf(r, Date.now()), SPAN_H[r]);
+  };
+  const stepBy = (dir: number) => goTo(startRef.current + dir * span * H, span);
+  const toToday = () => goTo(presetOf(range, Date.now()), span);
+  const zone = mode === 'utc' ? 'UTC' : tzAbbrev(now, axisTz, prefs.lang === 'fr' ? 'fr-CA' : 'en-CA');
 
   return (
-    <Panel id="notams" title={t('nt.title')} className="ntpanel" actions={
-      <>
-        <Seg label={t('nt.title')} small value={prefs.notamWindow} onChange={v => patch({ notamWindow: v })} options={windows.map(w => ({ v: w, label: t(`nt.window.${w}`) }))} />
-        <Seg label="scope" small value={prefs.notamScope} onChange={v => patch({ notamScope: v })} options={[{ v: 'all', label: t('nt.scope.all') }, { v: 'selected', label: `${t('nt.scope.sel')} (${prefs.selected})` }]} />
-      </>
-    }>
+    <Panel id="notams" className="ntpanel"
+      title={<>{t('nt.title')} {feed && <InViewCount list={filtered} now={now} />}</>}
+      sub={<RangeLabel range={range} preset={preset} pxh={pxh} mode={mode} tz={axisTz} lang={prefs.lang} />}
+      actions={
+        <>
+          <div className="tl-nav" role="group" aria-label={t('nt.rangeLbl')}>
+            <button className="btn btn-sm tl-step" onClick={() => stepBy(-1)} title={t('nt.prev')} aria-label={t('nt.prev')}><Icon.back /></button>
+            <button className="btn btn-sm" onClick={toToday}>{t('nt.today')}</button>
+            <button className="btn btn-sm tl-step" onClick={() => stepBy(1)} title={t('nt.next')} aria-label={t('nt.next')}><Icon.chevron /></button>
+            <RangeSelect range={range} preset={preset} pxh={pxh} onPick={pickRange} />
+            <button className={`icon-btn tl-cal${customOpen ? ' on' : ''}`} onClick={() => setCustomOpen(o => !o)} aria-pressed={customOpen} title={t('nt.pick')} aria-label={t('nt.pick')}><Icon.calendar /></button>
+          </div>
+          <Seg label={t('nt.rows')} small value={rows} onChange={v => patch({ notamRows: v })} options={[{ v: 'notam', label: t('nt.rows.notam') }, { v: 'compact', label: t('nt.rows.compact') }]} />
+          <Seg label="scope" small value={prefs.notamScope} onChange={v => patch({ notamScope: v })} options={[{ v: 'all', label: t('nt.scope.all') }, { v: 'selected', label: `${t('nt.scope.sel')} (${prefs.selected})` }]} />
+        </>
+      }>
+      {customOpen && (
+        <CustomRange mode={mode} tz={axisTz} c0={c0} c1={c1} onClose={() => setCustomOpen(false)}
+          onApply={(a, b) => { const h = clampSpan((b - a) / H); patch({ notamWindow: 'custom', notamSpanH: h }); goTo(a, h); setCustomOpen(false); }} />
+      )}
       <div className="filters" role="group" aria-label="filters">
         {NOTAM_CATS.filter(c => counts[c] > 0 || prefs.notamFilters[c]).map(c => (
           <button key={c} className={`fchip cat-${c}${prefs.notamFilters[c] ? ' on' : ''}`} aria-pressed={prefs.notamFilters[c]} onClick={() => toggleCat(c)}>
@@ -346,9 +642,10 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
           <span className="hidden-note">{t('nt.hidden', { n: hidden })} <button className="linkish" onClick={() => patch({ notamFilters: Object.fromEntries(NOTAM_CATS.map(c => [c, true])) as Record<NotamCategory, boolean>, notamRelations: { AD: true, FIR: true, AREA: true } })}>{t('nt.showAll')}</button></span>
         )}
       </div>
+      {feed && <SourceBanner feed={feed} scope={scopeAirports} demo={prefs.demo} />}
       {feedState.error && <p className="note warn">{t('refresh.failed', { t: feedState.lastOk ? new Date(feedState.lastOk).toISOString().slice(11, 16).replace(':', '') + 'Z' : '—' })} ({feedState.error})</p>}
-      {feed && Object.entries(feed.perSite).filter(([, s]) => !s.ok).length > 0 && (
-        <p className="note warn small">{Object.entries(feed.perSite).filter(([, s]) => !s.ok).map(([k, s]) => `${k}: ${s.error}`).join(' · ')}</p>
+      {feed && Object.entries(feed.perSite).filter(([k, s]) => !s.ok && scopeAirports.includes(k)).length > 0 && (
+        <p className="note warn small">{Object.entries(feed.perSite).filter(([k, s]) => !s.ok && scopeAirports.includes(k)).map(([k, s]) => `${k}: ${s.error}`).join(' · ')}</p>
       )}
       {groups.length > 1 && (
         <div className="tl-jump" role="navigation" aria-label={t('nt.jump')}>
@@ -363,23 +660,29 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
           <button className="btn btn-sm btn-quiet" onClick={() => patch({ notamCollapsed: groups.map(g => g.key) })}>{t('nt.collapseAll')}</button>
         </div>
       )}
-      <div className="tl-scroll" ref={scroller} tabIndex={0} aria-label={t('nt.title')}>
-        {groups.length ? (
+      <div className="tl-scroll" ref={scroller} tabIndex={0} aria-label={t('nt.title')} onScroll={onScroll} onPointerDown={onPointerDown}
+        style={{ ['--lw' as string]: `${lw}px`, ['--trackw' as string]: `${trackW}px` }}>
+        {feed ? (
           <div className="tl-wrap">
-            <Chart groups={groups} t0={t0} t1={t1} pxh={pxh} tickH={TICK_H[prefs.notamWindow]} mode={mode} axisTz={axisTz} lang={prefs.lang} onOpen={openNotam} collapsed={collapsed} onToggle={onToggle} cats={cats} />
-            <NowLine t0={t0} t1={t1} pxh={pxh} />
+            <Chart groups={groups} c0={c0} c1={c1} pxh={pxh} lw={lw} vx={((settled - c0) / H) * pxh} mode={mode} axisTz={axisTz} lang={prefs.lang} onOpen={openNotam}
+              collapsed={collapsed} onToggle={onToggle} cats={cats} rows={rows} now={now} emptyMsg={t('nt.emptyView')} />
           </div>
-        ) : <p className="empty">{feed ? t('nt.empty') : t('loading')}</p>}
+        ) : <p className="empty">{t('loading')}</p>}
       </div>
       {feed && (() => {
         const empty = scopeAirports.filter(a => !groups.some(g => g.key === a) && feed.perSite[a]?.ok !== false);
-        return empty.length > 0 ? <p className="tl-empty small">{t('nt.noneFor', { x: empty.join(' · ') })}</p> : null;
+        return empty.length > 0 && groups.length > 0 ? <p className="tl-empty small">{t('nt.noneFor', { x: empty.join(' · ') })}</p> : null;
       })()}
       <div className="tl-foot small muted">
-        {mode === 'local' && <span>{t('nt.localNote', { tz: prefs.homeTz })} </span>}
-        <span>{t('nt.endExpired')} </span>
-        <span className="legend"><i className="lg est" /> {t('nt.est')} <i className="lg unparsed" /> {t('nt.schedUnparsed').split('—')[0]}</span>
-        {activeRwyClosures > 0 && <span> · {t('nt.cat.RWY_CLOSURE')}: {activeRwyClosures}</span>}
+        <span className="lgi"><i className="lg now" aria-hidden /> {t('nt.lg.now')}</span>
+        <span>{zone} · {t('nt.lg.mid')}</span>
+        <span className="lgi"><i className="lg est" aria-hidden /> {t('nt.lg.est')}</span>
+        <span className="lgi"><i className="lg unparsed" aria-hidden /> {t('nt.lg.unparsed')}</span>
+        {activeRwyClosures > 0 && <span>{t('nt.cat.RWY_CLOSURE')}: {activeRwyClosures}</span>}
+        <span className="jsp" />
+        <span>{t('nt.lg.past')} · {t('nt.lg.tap')}</span>
+        <span className="lg-swipe">⇔ {t('nt.lg.swipe')}</span>
+        {mode === 'local' && <span>{t('nt.localNote', { tz: prefs.homeTz })}</span>}
       </div>
       <details className="disc" open={prefs.showTransitions} onToggle={e => patch({ showTransitions: (e.currentTarget as HTMLDetailsElement).open })}>
         <summary><Icon.chevron />{t('nt.transitions')} <span className="muted">({transitions.length})</span></summary>
@@ -389,7 +692,7 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
               const tz = mode === 'utc' ? 'UTC' : airportTz(e.n.queriedFor);
               return (
                 <li key={i}>
-                  <span className="mono when">{shortTimeDay(new Date(e.at).toISOString(), mode, tz, dayKey(Date.now(), mode, tz))}</span>
+                  <span className="mono when">{relClock(e.at, Date.now(), mode, tz, prefs.lang)}</span>
                   <b className="mono">{e.n.relation === 'AREA' ? e.n.locations.join(' ') : e.n.queriedFor}</b> <span>{shortSubject(e.n)}</span>
                   <span className={e.kind === 'start' ? 'ev-start' : 'ev-end'}>{e.kind === 'start' ? t('nt.starts') : t('nt.ends')}{e.kind === 'end' && e.n.category === 'RWY_CLOSURE' ? ` — ${t('nt.notConfirmed')}` : ''}</span>
                   <button className="linkish mono" onClick={() => setUi({ drawer: { kind: 'notam', id: e.n.id } })}>{e.n.id}</button>

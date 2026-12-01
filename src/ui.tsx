@@ -24,6 +24,7 @@ export const Icon = {
   menu: () => <svg {...P}><path d="M2.5 4h11M2.5 8h11M2.5 12h11" /></svg>,
   ext: () => <svg {...P}><path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v4H2.5V4h4" /></svg>,
   back: () => <svg {...P}><path d="M10 3.5 5.5 8l4.5 4.5" /></svg>,
+  calendar: () => <svg {...P}><path d="M2.5 4h11v9.5h-11zM2.5 7h11M5.5 2.5v3M10.5 2.5v3" /></svg>,
 };
 
 // 20px navigation glyphs

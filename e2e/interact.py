@@ -70,7 +70,7 @@ with sync_playwright() as p:
 
     # ---- NOTAM timeline: airports stand out, jump, collapse
     heads = page.locator('.tl-ghead').all_inner_texts()
-    check('NOTAM timeline: one prominent header per airport with code, city and counts', len(heads) >= 5 and 'CYUL' in heads[0] and 'Montréal' in heads[0] and 'notices' in heads[0], heads[0].replace('\n', ' ') if heads else '')
+    check('NOTAM timeline: one prominent header per airport with code, city and counts', len(heads) >= 5 and 'CYUL' in heads[0] and 'Montréal' in heads[0] and 'NOTAM' in heads[0], heads[0].replace('\n', ' ') if heads else '')
     page.locator('.jchip:has-text("CYHZ")').click(); time.sleep(.8)
     vis = page.evaluate("""(() => { const sc = document.querySelector('.tl-scroll').getBoundingClientRect(); const g = document.querySelector('.tl-group[data-g="CYHZ"] .tl-ghead').getBoundingClientRect(); return g.top >= sc.top + 40 && g.bottom <= sc.bottom; })()""")
     check('Go-to chip brings that airport into view in the timeline', vis)

@@ -10,7 +10,8 @@ def check(name, cond, detail=''):
     res.append((name, bool(cond))); print(('PASS' if cond else 'FAIL'), name, ('— ' + str(detail)) if detail else '')
 
 TIERS = {'configured': True, 'tiers': {'CYYZ': [{'name': 'Test tier 1', 'scope': 'CZY CZU ZNY'}, {'name': 'Test tier 2', 'scope': 'ALL'}]}}
-now = datetime.now(timezone.utc)
+# Fixed clock: the demo arrivals are drawn from the minute of the hour, so an unpinned run could find no controlled flight in scope.
+now = datetime(2026, 12, 1, 18, 5, tzinfo=timezone.utc)
 prev = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
 hh = lambda m: (prev + timedelta(minutes=m)).strftime('%H%M')
 FSM = '\n'.join([
@@ -31,6 +32,7 @@ with sync_playwright() as p:
         ctx = b.new_context(viewport={'width': 1440, 'height': 1100}, accept_downloads=True)
         page = ctx.new_page()
         page.on('pageerror', lambda e: errs.append(str(e)))
+        page.clock.set_fixed_time(now)
         page.route('**/api/tiers', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(TIERS)))
         if ocr is not None:
             page.route('**/api/ocr', lambda r: r.fulfill(status=ocr[0], content_type='application/json', body=json.dumps(ocr[1])))

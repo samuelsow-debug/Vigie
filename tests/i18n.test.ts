@@ -39,7 +39,7 @@ describe('English/French consistency', () => {
     expect(fam('nt.cat.', ['RWY_CLOSURE', 'RWY', 'TWY', 'APRON', 'NAV', 'LIGHTING', 'AD', 'PROC', 'AIRSPACE', 'OBST', 'RSC', 'OTHER'])).toEqual([]);
     expect(fam('att.', ['IFR', 'LIFR', 'XW', 'TW', 'CLSD', 'CFG', 'STALE', 'CAT23', 'TS', 'FZ', 'NOTAM', 'NOATIS'])).toEqual([]);
     expect(fam('al.', ['config', 'notam-new', 'notam-changed', 'notam-replaced', 'notam-removed'])).toEqual([]);
-    expect(fam('nt.window.', ['tt', '6h', '24h', '48h', '72h', '7d'])).toEqual([]);
+    expect(fam('nt.window.', ['tt', '6h', '12h', '24h', '48h', '72h', '7d', 'custom'])).toEqual([]);
     expect(fam('ol.period.', ['full', 'night', 'morning', 'afternoon', 'evening'])).toEqual([]);
     expect(fam('nav.', ['ops', 'wx', 'outlook', 'map'])).toEqual([]);
     expect(fam('set.atis.', ['arinc', 'aeroview', 'custom', 'atisguru', 'manual'])).toEqual([]);

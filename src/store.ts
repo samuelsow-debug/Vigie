@@ -4,12 +4,13 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import type { NotamCategory } from '../shared/types';
 import type { TimeMode } from '../shared/tz';
 import { DEFAULT_LIMITS, type LimitSettings, type SurfaceCond, type WindLimits } from '../shared/wind';
+import type { TimelineRange } from '../shared/notamTimeline';
 
 export const DEFAULT_AIRPORTS = ['CYUL', 'CYYZ', 'CYYC', 'CYVR', 'CYYT', 'CYQM', 'CYHZ', 'CYOW', 'CYWG', 'CYEG', 'CYLW'];
 export const HUBS = ['CYUL', 'CYYZ', 'CYYC', 'CYVR'];
 export type View = 'ops' | 'wx' | 'outlook' | 'demand' | 'map';
 export type Lang = 'en' | 'fr';
-export type NotamWindow = 'tt' | '6h' | '24h' | '48h' | '72h' | '7d';
+export type NotamWindow = TimelineRange;
 export type AtisSourceKey = 'arinc' | 'aeroview' | 'custom' | 'atisguru' | 'manual';
 
 export const NOTAM_CATS: NotamCategory[] = ['RWY_CLOSURE', 'RWY', 'TWY', 'APRON', 'NAV', 'LIGHTING', 'AD', 'PROC', 'AIRSPACE', 'OBST', 'RSC', 'OTHER'];
@@ -49,6 +50,10 @@ export interface Prefs {
   atisOrder: AtisSourceKey[];
   magnetic: boolean;
   notamWindow: NotamWindow;
+  /** span (hours) of a custom NOTAM range */
+  notamSpanH: number;
+  /** NOTAM timeline rows: one per notice (restriction timeline) or packed by category */
+  notamRows: 'notam' | 'compact';
   notamFilters: Record<NotamCategory, boolean>;
   notamRelations: { AD: boolean; FIR: boolean; AREA: boolean };
   notamScope: 'all' | 'selected';
@@ -106,6 +111,8 @@ export const defaultPrefs: Prefs = {
   atisOrder: ['aeroview', 'arinc', 'custom', 'manual', 'atisguru'],
   magnetic: true,
   notamWindow: 'tt',
+  notamSpanH: 48,
+  notamRows: 'notam',
   notamFilters: defaultFilters,
   notamRelations: { AD: true, FIR: true, AREA: true },
   notamScope: 'all',
