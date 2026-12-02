@@ -2,6 +2,7 @@
 // Large runway numbers first; crosswind and the evidence (bulletin, selection, diagnostics) one tap away.
 import { useState } from 'react';
 import type { AirportView } from '../derive';
+import { rvrText, type Rvr } from '../../shared/rvr';
 import { reasonKey, useT } from '../i18n';
 import { detectConfigChanges } from '../api';
 import { useLive, usePersist } from '../store';
@@ -28,18 +29,40 @@ function RwyList({ list, qual, unknown }: { list: string[]; qual?: Record<string
   );
 }
 
+/** RVR from the METAR: the runways in use first, each value coloured by band, the full reading on hover. */
+function RvrLine({ v }: { v: AirportView }) {
+  const t = useT();
+  const lang = usePersist(s => s.prefs.lang);
+  const inUse = v.rvr.filter(r => v.inUse.includes(r.rwy));
+  const list = inUse.length ? inUse : v.rvr;
+  const others = v.rvr.length - list.length;
+  const arrow = (r: Rvr) => (r.trend === 'U' ? '↑' : r.trend === 'D' ? '↓' : r.trend === 'N' ? '→' : '');
+  const flag = v.attention.find(a => a.code === 'RVR1' || a.code === 'RVR2');
+  const title = [...v.rvr.map(r => `${rvrText(r, lang)}${r.band === 'belowCat1' || r.band === 'belowCat2' ? ` — ${t(`rvr.${r.band}`)}` : ''}`), t('rvr.hint')].join('\n');
+  return (
+    <span className="rvr-line" title={title} data-rvr={flag?.code ?? 'ok'}>
+      RVR {list.slice(0, 3).map(r => (
+        <span key={r.raw} className={`rvr-v ${r.band}${inUse.length ? '' : ' muted'}`}><b>{r.rwy}</b> {r.minMod === 'M' ? '<' : r.minMod === 'P' ? '>' : ''}{r.min.toLocaleString(lang === 'fr' ? 'fr-CA' : 'en-CA')}{r.max != null ? `–${r.max.toLocaleString(lang === 'fr' ? 'fr-CA' : 'en-CA')}` : ''} {r.unit === 'm' ? 'm' : lang === 'fr' ? 'pi' : 'ft'}{arrow(r)} </span>
+      ))}
+      {list.length > 3 ? `+${list.length - 3} ` : ''}{others > 0 && <span className="muted">+{others}</span>}
+      {flag && <span className={`tag tag-${flag.level}`}>{t(`att.${flag.code}`)}</span>}
+    </span>
+  );
+}
+
 function SideInfo({ v }: { v: AirportView }) {
   const t = useT();
   const f = useFmt();
   const nowIso = new Date().toISOString();
   const rsc = v.inUse.length ? v.rsc.filter(r => v.inUse.includes(r.rwy)) : v.rsc;
   // XW/TW are shown on the crosswind bar of the card itself
-  const tags = v.attention.filter(a => !['IFR', 'LIFR', 'CAT23', 'CLSD', 'XW', 'TW'].includes(a.code));
+  const tags = v.attention.filter(a => !['IFR', 'LIFR', 'CAT23', 'RVR1', 'RVR2', 'CLSD', 'XW', 'TW'].includes(a.code));
   const open = (id: string) => useLive.getState().setUi({ drawer: { kind: 'notam', id } });
   return (
     <div className="rwc-side">
       {v.atis?.cat23.reported && <span><span className="cat23" title={`${v.atis.cat23.text ?? ''}\n${t('cat23.hint')}`}>CAT II/III</span></span>}
       {!v.atis?.cat23.reported && v.atis?.cat23.negative && <span className="small muted" title={v.atis.cat23.text ?? ''}>CAT II/III {t('cat23.negative')}</span>}
+      {v.rvr.length > 0 && <RvrLine v={v} />}
       {rsc.length > 0 && (
         <span className="rsc-line" title={rsc.map(r => `${r.rwy} ${r.codes} ${r.desc}${r.validText ? ' · ' + r.validText : ''} (${r.sourceId})`).join('\n')}>
           RSC {rsc.slice(0, 2).map(r => <span key={r.rwy}><b>{r.rwy}</b> {r.codes} </span>)}{rsc.length > 2 ? `+${rsc.length - 2}` : ''}
@@ -64,7 +87,7 @@ function SideInfo({ v }: { v: AirportView }) {
         </button>
       )}
       {tags.length > 0 && <span className="tags">{tags.map(a => <span key={a.code} className={`tag tag-${a.level}`} title={a.detail}>{t(`att.${a.code}`)}</span>)}</span>}
-      {!rsc.length && !v.atis?.rsc.length && !v.closuresNow.length && !v.nextClosure && !tags.length && !v.atis?.cat23.reported && !v.atis?.cat23.negative && <span className="muted small nothing">{t('rw.nothingToFlag')}</span>}
+      {!rsc.length && !v.atis?.rsc.length && !v.closuresNow.length && !v.nextClosure && !tags.length && !v.rvr.length && !v.atis?.cat23.reported && !v.atis?.cat23.negative && <span className="muted small nothing">{t('rw.nothingToFlag')}</span>}
     </div>
   );
 }

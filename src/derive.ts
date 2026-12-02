@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { arrivalRunways, departureRunways } from '../shared/atis';
 import { isActiveAt } from '../shared/notam';
+import { parseRvr, worstBand, type Rvr } from '../shared/rvr';
 import { ageMinutes } from '../shared/tz';
 import type { AtisBulletin, Metar, Notam, RscReport, Taf } from '../shared/types';
 import { checkRunwayWind, guessCondition, hasTailwind, limitsFor, maxCross, runwayWind, worseStatus, type CondGuess, type LimitSettings, type LimitStatus, type RunwayWind, type SurfaceCond, type WindCheck } from '../shared/wind';
@@ -14,7 +15,7 @@ export interface StationWxView {
   recent: Array<{ raw: string; time: string; source: string }>; alternates: Array<{ kind: string; source: string; raw: string; time: string }>; errors: string[];
 }
 
-export type Attention = { code: 'IFR' | 'LIFR' | 'XW' | 'TW' | 'CLSD' | 'CFG' | 'STALE' | 'NOATIS' | 'CAT23' | 'TS' | 'FZ' | 'NOTAM' | 'DATA'; level: 'info' | 'warn' | 'crit'; detail?: string };
+export type Attention = { code: 'IFR' | 'LIFR' | 'XW' | 'TW' | 'CLSD' | 'CFG' | 'STALE' | 'NOATIS' | 'CAT23' | 'RVR1' | 'RVR2' | 'TS' | 'FZ' | 'NOTAM' | 'DATA'; level: 'info' | 'warn' | 'crit'; detail?: string };
 
 export interface AirportView {
   icao: string;
@@ -34,6 +35,8 @@ export interface AirportView {
   arr: string[];
   dep: string[];
   inUse: string[];
+  /** RVR groups of the METAR, decoded (runways in use first) */
+  rvr: Rvr[];
   rsc: RscReport[];
   winds: RunwayWind[];
   windsInUse: boolean;
@@ -133,6 +136,15 @@ export function buildAirportView(icao: string, opts: {
   if (cat === 'LIFR') attention.push({ code: 'LIFR', level: 'crit' });
   else if (cat === 'IFR') attention.push({ code: 'IFR', level: 'warn' });
   if (atis?.cat23.reported) attention.push({ code: 'CAT23', level: 'crit' });
+  // RVR (METAR) on the runways in use, or on every reported runway when the ATIS does not give them: below 2,600 ft
+  // is under CAT I (reduced-visibility range), below 1,200 ft the CAT II/III range. Weather only — not a statement of procedures.
+  const rvrAll = (metar?.rvr ?? []).map(parseRvr).filter((r): r is Rvr => r != null);
+  const rvr = [...rvrAll.filter(r => inUse.includes(r.rwy)), ...rvrAll.filter(r => !inUse.includes(r.rwy))];
+  const wr = worstBand(rvrAll, inUse.length && rvrAll.some(r => inUse.includes(r.rwy)) ? inUse : []);
+  if (wr.rvr && (wr.band === 'belowCat1' || wr.band === 'belowCat2')) {
+    const r = wr.rvr;
+    attention.push({ code: wr.band === 'belowCat2' ? 'RVR2' : 'RVR1', level: wr.band === 'belowCat2' ? 'crit' : 'warn', detail: `${r.rwy} ${r.minMod === 'M' ? '<' : ''}${r.min}${r.max != null ? `–${r.max}` : ''} ${r.unit}` });
+  }
   if (closuresNow.length) attention.push({ code: 'CLSD', level: 'warn', detail: closuresNow.flatMap(n => n.subjects.filter(s => s.startsWith('RWY'))).join(', ') });
   if (alerts.some(a => a.kind === 'config')) attention.push({ code: 'CFG', level: 'warn' });
   if (alerts.some(a => a.kind.startsWith('notam'))) attention.push({ code: 'NOTAM', level: 'warn' });
@@ -152,7 +164,7 @@ export function buildAirportView(icao: string, opts: {
   if (unknownRunways.length) attention.push({ code: 'DATA', level: 'crit', detail: unknownRunways.join(' ') });
   return {
     icao, ap, tz, wx, metar, metarAge, metarStale, taf, tafExpired, atis, atisReason: sel.reason, atisConsidered: sel.considered, atisAge, atisStale,
-    arr, dep, inUse, unknownRunways, rsc, winds, windsInUse: inUse.length > 0, worstXw, tail, closuresNow, nextClosure, restrictions, attention, alerts,
+    arr, dep, inUse, rvr, unknownRunways, rsc, winds, windsInUse: inUse.length > 0, worstXw, tail, closuresNow, nextClosure, restrictions, attention, alerts,
     atisErrors: opts.atis?.stations[icao]?.errors ?? {}, atisNotes: opts.atis?.stations[icao]?.notes ?? {},
     limits: opts.limits, condOverride, assess, windStatus,
   };

@@ -1,6 +1,6 @@
 {
   "name": "vigie",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "private": true,
   "type": "module",
   "description": "Vigie — calm operational situational awareness for Canadian airports (runways in use, NOTAM timeline, weather, outlook, map).",

@@ -40,6 +40,11 @@ with sync_playwright() as p:
 
     check('CAT II/III shown in red only for CYYT (explicitly reported)', page.locator('.rwcard .cat23').count() == 1 and page.locator('#rw-CYYT .cat23').count() == 1)
     check('CYHZ (IFR, no CAT statement) has no CAT II/III badge', page.locator('#rw-CYHZ .cat23').count() == 0)
+    rv = page.locator('#rw-CYYT .rvr-line')
+    check('RVR on the card: runway in use first, value with unit and trend, coloured by band, flagged below 1,200 ft',
+          rv.count() == 1 and '16 1,000 ft↓' in rv.inner_text() and rv.get_attribute('data-rvr') == 'RVR2' and rv.locator('.rvr-v.belowCat2').count() == 1 and 'RVR below 1,200 ft' in rv.inner_text(), rv.inner_text() if rv.count() else None)
+    check('RVR hover gives every runway in plain language with its band', '11 2,200 ft, steady — below the CAT I value' in (rv.get_attribute('title') or ''))
+    check('No RVR line where the METAR has none', page.locator('#rw-CYHZ .rvr-line').count() == 0)
     check('Stale ATIS orange (CYQM), current green (CYVR)', page.locator('#rw-CYQM .fresh-stale').count() >= 1 and page.locator('#rw-CYVR .fresh-ok').count() >= 1)
     check('Departures not invented when the bulletin does not state them (CYYC)', 'not stated' in page.locator('#rw-CYYC .rwc-field').nth(1).inner_text())
 
@@ -98,7 +103,7 @@ with sync_playwright() as p:
 
     # ---- Attention strip and compact layout
     strip = page.locator('.att-strip').inner_text()
-    check('Needs-attention strip lists flagged airports (CYYT LIFR / CAT II/III, CYQM stale)', 'CYYT' in strip and 'CAT II/III' in strip and 'CYQM' in strip, strip.replace('\n', ' ')[:120])
+    check('Needs-attention strip lists flagged airports (CYYT LIFR / CAT II/III / RVR below 1,200 ft, CYQM stale)', 'CYYT' in strip and 'CAT II/III' in strip and 'RVR below 1,200 ft' in strip and 'CYQM' in strip, strip.replace('\n', ' ')[:160])
     page.locator('#runways .seg button:has-text("Compact")').click(); time.sleep(.3)
     check('Compact layout: one line per airport, crosswind in the row', page.locator('.rwcard.compact').count() == page.locator('.rwcard').count() and page.locator('.rwc-cxw').count() == page.locator('.rwcard').count())
     page.locator('#rw-CYYC .rwc-cxw').click(); time.sleep(.3)
@@ -161,6 +166,11 @@ with sync_playwright() as p:
     check('TAF cursor cannot go past the TAF validity (never extended)', v_end <= mx[0] and page.locator('.cursor-btns button:has-text("+1 h")').is_disabled())
     page.locator('.cursor-btns button:has-text("Now")').click(); time.sleep(.2)
     page.locator('.pill-tabs button:has-text("Latest METAR")').click()
+    page.locator('.wxcard:has-text("CYYT")').click(); time.sleep(.4)
+    rl = page.locator('.wxd .rvr-list')
+    check('Weather detail: RVR in plain language, runway in use named, bands explained, raw groups kept',
+          rl.count() == 1 and '16 1,000 ft, falling — below 1,200 ft: CAT II/III range · runway in use' in rl.inner_text().replace('\n', ' ') and '11 2,200 ft, steady — below the CAT I value (2,600 ft)' in rl.inner_text().replace('\n', ' ') and 'R16/1000FT/D' in rl.inner_text(), rl.inner_text() if rl.count() else None)
+    page.locator('.wxcard:has-text("CYYC")').click(); time.sleep(.3)
 
     # ---- Demand & capacity (keyboard shortcut 4)
     page.locator('body').click(position={'x': 5, 'y': 400}); page.keyboard.press('4'); time.sleep(1.0)
@@ -198,11 +208,11 @@ with sync_playwright() as p:
       const bars = [...sv.querySelectorAll('.d-bar rect')].map(r => [+r.getAttribute('x'), +r.getAttribute('width')]);
       // every bar sits inside one hour column (no separator crosses a bar)
       const clean = bars.every(([x, w]) => !seps.some(s => s > x + 0.5 && s < x + w - 0.5));
-      return { bands: bands.length, seps: seps.length, day: sv.querySelectorAll('.d-hsep.day').length, lbls, heads, clean, w: bands[0] ? bands[0][1] : 0, b0: bands[0] ? bands[0][0] : 0 };
+      return { bands: bands.length, seps: seps.length, day: sv.querySelectorAll('.d-hsep.day').length, dayLbl: sv.querySelectorAll('.d-x.day').length, firstDay: !!sv.querySelector('.d-x')?.classList.contains('day'), lbls, heads, clean, w: bands[0] ? bands[0][1] : 0, b0: bands[0] ? bands[0][0] : 0 };
     })()""")
     centred = all(any(abs(l - h) < 0.6 for h in cols['heads']) for l in cols['lbls'])
-    check('Hour columns: every other hour shaded, a rule at each hour (heavier at midnight), hour labels centred under the AAR/demand heads, no rule through a bar',
-          cols['bands'] >= 6 and cols['seps'] >= 12 and cols['day'] == 1 and centred and cols['clean'], cols)
+    check('Hour columns: every other hour shaded, a rule at each hour (heavier at midnight, when the window crosses it), hour labels centred under the AAR/demand heads, no rule through a bar',
+          cols['bands'] >= 6 and cols['seps'] >= 12 and cols['day'] <= 1 and cols['day'] == cols['dayLbl'] - (1 if cols['firstDay'] else 0) and centred and cols['clean'], cols)
     page.locator('.fsm-tabs button:has-text("AFIX")').click(); time.sleep(.3)
     check('AFIX tab colours the bars by arrival fix', 'BOXUM' in page.locator('.d-legend').inner_text() or 'IMEBA' in page.locator('.d-legend').inner_text())
     page.locator('.fsm-tabs button:has-text("Status")').click(); time.sleep(.2)

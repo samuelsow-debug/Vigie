@@ -6,6 +6,7 @@ import { CAT_ORDER } from '../../shared/flightcat';
 import { overlaysAt, prevailingAt } from '../../shared/taf';
 import type { CatResult, CloudLayer, Conditions, Taf, TafGroup, Token, Wind } from '../../shared/types';
 import { hasTailwind, maxCross, runwayWind } from '../../shared/wind';
+import { rvrText } from '../../shared/rvr';
 import { allEnds, findEnd } from '../airports';
 import { ceilingText, condSummary, coverGlyphs, coverName, feet, isCeilingLayer, oktas, tafNext, visShort, visText, windLong, windShort, wxText } from '../decode';
 import { assessWinds, type AirportView } from '../derive';
@@ -393,6 +394,7 @@ function WxDetail({ v }: { v: AirportView }) {
   const t = useT();
   const f = useFmt();
   const tab = usePersist(s => s.prefs.wxTab);
+  const lang = usePersist(s => s.prefs.lang);
   const setPref = usePersist(s => s.setPref);
   const setUi = useLive(s => s.setUi);
   const xwOpen = useLive(s => Boolean(s.ui.expanded[`wxw:${v.icao}`]));
@@ -445,7 +447,9 @@ function WxDetail({ v }: { v: AirportView }) {
               <div className="kvs">
                 <Kv k={t('wx.temp')}>{m.tempC ?? '—'}° / {m.dewC ?? '—'}°C</Kv>
                 <Kv k={t('wx.altim')}><span className="mono">{m.altimInHg != null ? `${m.altimInHg.toFixed(2)} inHg` : '—'}{m.altimHpa != null ? ` · ${m.altimHpa} hPa` : ''}</span></Kv>
-                {m.rvr.length > 0 && <Kv k="RVR"><span className="mono">{m.rvr.join(' ')}</span></Kv>}
+                {v.rvr.length > 0 && <Kv k="RVR"><span className="rvr-list" title={t('rvr.hint')}>{v.rvr.map(r => (
+                  <span key={r.raw} className={`rvr-v ${r.band}`}>{rvrText(r, lang)}{r.band === 'belowCat1' || r.band === 'belowCat2' ? <span className="muted"> — {t(`rvr.${r.band}`)}</span> : null}{v.inUse.includes(r.rwy) ? <span className="muted"> · {t('rvr.inUse')}</span> : null}</span>
+                ))}<span className="mono muted small">{m.rvr.join(' ')}</span></span></Kv>}
                 {(v.arr.length > 0 || v.dep.length > 0) && <Kv k={t('wx.rwys')}><span className="mono">{v.arr.join(' ')}{v.dep.length ? ` / ${v.dep.join(' ')}` : ''}</span> <span className="muted">ATIS {v.atis?.letter ?? ''}</span></Kv>}
               </div>
             } />
