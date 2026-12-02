@@ -19,6 +19,17 @@ export const fmtSm = (v: number) => {
 
 export const feet = (ft: number, lang: Lang) => `${nf(lang).format(ft)} ${L(lang, 'ft', 'pi')}`;
 
+/** Statute miles in metres, rounded as visibilities are quoted: nearest 100 m under 5 km ("400 m", "4,800 m"), then km ("9.7 km", "24 km"). */
+export function smMetres(sm: number, lang: Lang): string {
+  const m = sm * 1609.344;
+  if (m < 50) return '0 m';
+  if (m < 5000) return `${nf(lang).format(Math.round(m / 100) * 100)} m`;
+  const km = m / 1000;
+  return `${new Intl.NumberFormat(lang === 'fr' ? 'fr-CA' : 'en-CA', { maximumFractionDigits: km < 10 ? 1 : 0 }).format(km)} km`;
+}
+/** " (400 m)" after a statute-mile value when the metres option is on (Settings → Visibility), else nothing. */
+export const metresAfter = (sm: number, lang: Lang, on: boolean) => (on ? ` (${smMetres(sm, lang)})` : '');
+
 /** Short wind for lists: "240°M 12 kt G19" */
 export function windShort(w: Wind | null, ap: Airport | null, magnetic: boolean, lang: Lang): string {
   if (!w || w.missing) return '—';
@@ -44,22 +55,22 @@ export function windLong(w: Wind | null, ap: Airport | null, magnetic: boolean, 
   return s;
 }
 
-/** Visibility in plain words: "6 SM or more", "less than ¼ SM", "1½ SM" */
-export function visText(v: Visibility | null, cavok: boolean, lang: Lang): string {
+/** Visibility in plain words: "6 SM or more", "less than ¼ SM", "1½ SM" — with "(400 m)" after it when `metres` is on */
+export function visText(v: Visibility | null, cavok: boolean, lang: Lang, metres = false): string {
   if (cavok) return L(lang, 'CAVOK (10 km or more)', 'CAVOK (10 km ou plus)');
   if (!v || v.sm == null) return L(lang, 'not reported', 'non signalée');
-  const n = fmtSm(v.sm);
-  if (v.plus) return L(lang, `${n} SM or more`, `${n} SM ou plus`);
-  if (v.minus) return L(lang, `less than ${n} SM`, `moins de ${n} SM`);
-  return `${n} SM`;
+  const n = fmtSm(v.sm), m = metresAfter(v.sm, lang, metres);
+  if (v.plus) return L(lang, `${n} SM or more${m}`, `${n} SM ou plus${m}`);
+  if (v.minus) return L(lang, `less than ${n} SM${m}`, `moins de ${n} SM${m}`);
+  return `${n} SM${m}`;
 }
 
-/** Compact visibility for cards: "6+ SM", "<¼ SM" */
-export function visShort(c: Pick<Conditions, 'vis' | 'cavok'> | null): string {
+/** Compact visibility for cards: "6+ SM", "<¼ SM" — "¼ SM (400 m)" when `metres` is on */
+export function visShort(c: Pick<Conditions, 'vis' | 'cavok'> | null, lang: Lang = 'en', metres = false): string {
   if (!c) return '—';
   if (c.cavok) return 'CAVOK';
   if (!c.vis || c.vis.sm == null) return '—';
-  return `${c.vis.minus ? '<' : ''}${fmtSm(c.vis.sm)}${c.vis.plus ? '+' : ''} SM`;
+  return `${c.vis.minus ? '<' : ''}${fmtSm(c.vis.sm)}${c.vis.plus ? '+' : ''} SM${metresAfter(c.vis.sm, lang, metres)}`;
 }
 
 const COVER: Record<string, [string, string]> = {
@@ -95,9 +106,9 @@ export function wxText(c: Pick<Conditions, 'wx' | 'nsw'> | null, lang: Lang, emp
 }
 
 /** One-line forecast/observation summary: "2 SM · CIG 800 ft · light snow" */
-export function condSummary(c: Conditions | null, lang: Lang): string {
+export function condSummary(c: Conditions | null, lang: Lang, metres = false): string {
   if (!c) return '—';
-  const parts = [visShort(c), c.ceilingFt != null ? `CIG ${nf(lang).format(c.ceilingFt)} ${L(lang, 'ft', 'pi')}` : L(lang, 'no CIG', 'sans plafond')];
+  const parts = [visShort(c, lang, metres), c.ceilingFt != null ? `CIG ${nf(lang).format(c.ceilingFt)} ${L(lang, 'ft', 'pi')}` : L(lang, 'no CIG', 'sans plafond')];
   const w = wxText(c, lang, false);
   if (w) parts.push(w.toLowerCase());
   return parts.join(' · ');

@@ -169,7 +169,24 @@ with sync_playwright() as p:
     page.locator('.wxcard:has-text("CYYT")').click(); time.sleep(.4)
     rl = page.locator('.wxd .rvr-list')
     check('Weather detail: RVR in plain language, runway in use named, bands explained, raw groups kept',
-          rl.count() == 1 and '16 1,000 ft, falling — below 1,200 ft: CAT II/III range · runway in use' in rl.inner_text().replace('\n', ' ') and '11 2,200 ft, steady — below the CAT I value (2,600 ft)' in rl.inner_text().replace('\n', ' ') and 'R16/1000FT/D' in rl.inner_text(), rl.inner_text() if rl.count() else None)
+          rl.count() == 1 and '16 1,000 ft, falling — below 1,200 ft: CAT II/III range · runway in use' in rl.inner_text().replace('\n', ' ') and '11 2,200 ft, steady — below the CAT I value, 2,600 ft' in rl.inner_text().replace('\n', ' ') and 'R16/1000FT/D' in rl.inner_text(), rl.inner_text() if rl.count() else None)
+    # metric options (Settings): metres after statute miles, and after RVR feet
+    page.locator('.side-link:has-text("Settings")').click(); time.sleep(.4)
+    page.locator('button:has-text("SM (metres)")').click(); page.locator('button:has-text("ft (metres)")').click(); time.sleep(.2)
+    saved = prefs(page)
+    page.keyboard.press('Escape'); time.sleep(.4)
+    rl = page.locator('.wxd .rvr-list').inner_text().replace('\n', ' ')
+    vis = page.locator('.wxcard:has-text("CYYT") .wxc-cell').nth(1).inner_text().replace('\n', ' ')
+    check('Settings: SM (metres) and ft (metres) for RVR are saved', saved.get('visMetres') is True and saved.get('rvrMetres') is True, {k: saved.get(k) for k in ('visMetres', 'rvrMetres')})
+    check('Visibility gets metres in brackets: ¼ SM (400 m)', '¼ SM (400 m)' in vis and '¼ SM (400 m)' in page.locator('.wxd').inner_text(), vis)
+    check('RVR gets metres in brackets, thresholds at the TP 1490 values (350 m, 800 m)',
+          '16 1,000 ft (300 m), falling — below 1,200 ft (350 m): CAT II/III range' in rl and '11 2,200 ft (650 m), steady — below the CAT I value, 2,600 ft (800 m)' in rl, rl)
+    check('Ceilings stay in feet only', '(' not in page.locator('.wxc-cell').nth(2).inner_text() if page.locator('.wxc-cell').count() > 2 else True)
+    check('Category note quotes metres after statute miles', '< 1 SM (1,600 m)' in page.locator('.wxd').evaluate("e => e.closest('.panel, section, main').innerText"))
+    page.locator('.side-link:has-text("Settings")').click(); time.sleep(.4)
+    page.locator('.set button:has-text("SM")').first.click(); page.locator('.set button:text-is("ft")').click(); time.sleep(.2)
+    page.keyboard.press('Escape'); time.sleep(.4)
+    check('Both options off again: no metres', '(400 m)' not in page.locator('.wxd').inner_text() and prefs(page).get('visMetres') is False and prefs(page).get('rvrMetres') is False)
     page.locator('.wxcard:has-text("CYYC")').click(); time.sleep(.3)
 
     # ---- Demand & capacity (keyboard shortcut 4)

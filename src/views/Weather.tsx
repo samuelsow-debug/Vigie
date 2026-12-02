@@ -60,6 +60,7 @@ function xwFor(v: AirportView, wind: Wind | null) {
 
 // ---------------------------------------------------------------- list card
 function WxCard({ v, on, onSelect }: { v: AirportView; on: boolean; onSelect: () => void }) {
+  const visM = usePersist(s => s.prefs.visMetres);
   const t = useT();
   const f = useFmt();
   const magnetic = usePersist(s => s.prefs.magnetic);
@@ -92,7 +93,7 @@ function WxCard({ v, on, onSelect }: { v: AirportView; on: boolean; onSelect: ()
             </span>
             <span className={`wxc-cell${drv('vis')}`}>
               <span className="k">{t('wx.visShort')}</span>
-              <span className="v">{visShort(m)}</span>
+              <span className="v">{visShort(m, lang, visM)}</span>
             </span>
             <span className={`wxc-cell${drv('ceiling')}`}>
               <span className="k">{t('wx.cigShort')}</span>
@@ -152,6 +153,7 @@ function CloudBases({ c, lang }: { c: Conditions; lang: Lang }) {
 function ConditionsBlock({ v, cond, cat, title, kindTag, kind, caption, extra }: {
   v: AirportView; cond: Conditions; cat: CatResult; title: string; kindTag?: string; kind: 'obs' | 'prev' | 'tempo' | 'prob' | 'becmg'; caption: string; extra?: ReactNode;
 }) {
+  const visM = usePersist(s => s.prefs.visMetres);
   const t = useT();
   const lang = usePersist(s => s.prefs.lang);
   const magnetic = usePersist(s => s.prefs.magnetic);
@@ -180,8 +182,8 @@ function ConditionsBlock({ v, cond, cat, title, kindTag, kind, caption, extra }:
           <div className="vc-tiles">
             <div className={`vc-tile${cat.byVis ? ` c-${cat.byVis}` : ''}`}>
               <span className="eyebrow">{t('wx.vis')}</span>
-              <div className="v">{visShort(cond)}</div>
-              <div className="s">{visText(cond.vis, cond.cavok, lang)}{cat.byVis ? ` · ${cat.byVis}` : ''}</div>
+              <div className="v">{visShort(cond, lang, visM)}</div>
+              <div className="s">{visText(cond.vis, cond.cavok, lang, visM)}{cat.byVis ? ` · ${cat.byVis}` : ''}</div>
             </div>
             <div className={`vc-tile${cat.byCeiling ? ` c-${cat.byCeiling}` : ''}`}>
               <span className="eyebrow">{t('wx.ceiling')}</span>
@@ -290,6 +292,7 @@ function TafTimeline({ taf, tz, at, activeIdx, selIdx, onCursor, onSelect }: {
 }
 
 function TafPanel({ v }: { v: AirportView }) {
+  const visM = usePersist(s => s.prefs.visMetres);
   const t = useT();
   const f = useFmt();
   const lang = usePersist(s => s.prefs.lang);
@@ -359,7 +362,7 @@ function TafPanel({ v }: { v: AirportView }) {
             <button key={e.idx} className={`el-card cat-${e.cat.cat ?? 'none'} k-${e.k}${selIdx === e.idx ? ' on' : ''}`} onClick={() => select(e.idx)} aria-pressed={selIdx === e.idx}>
               <b>{e.cat.cat ?? '—'}</b>
               <span>{e.label}</span>
-              <span>{condSummary(e.cond, lang)}</span>
+              <span>{condSummary(e.cond, lang, visM)}</span>
             </button>
           ))}
           {!elements.length && <p className="muted">{t('noData')}</p>}
@@ -391,10 +394,12 @@ const fmtRel = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 6
 
 // ---------------------------------------------------------------- detail
 function WxDetail({ v }: { v: AirportView }) {
+  const visM = usePersist(s => s.prefs.visMetres);
   const t = useT();
   const f = useFmt();
   const tab = usePersist(s => s.prefs.wxTab);
   const lang = usePersist(s => s.prefs.lang);
+  const rvrM = usePersist(s => s.prefs.rvrMetres);
   const setPref = usePersist(s => s.setPref);
   const setUi = useLive(s => s.setUi);
   const xwOpen = useLive(s => Boolean(s.ui.expanded[`wxw:${v.icao}`]));
@@ -448,7 +453,7 @@ function WxDetail({ v }: { v: AirportView }) {
                 <Kv k={t('wx.temp')}>{m.tempC ?? '—'}° / {m.dewC ?? '—'}°C</Kv>
                 <Kv k={t('wx.altim')}><span className="mono">{m.altimInHg != null ? `${m.altimInHg.toFixed(2)} inHg` : '—'}{m.altimHpa != null ? ` · ${m.altimHpa} hPa` : ''}</span></Kv>
                 {v.rvr.length > 0 && <Kv k="RVR"><span className="rvr-list" title={t('rvr.hint')}>{v.rvr.map(r => (
-                  <span key={r.raw} className={`rvr-v ${r.band}`}>{rvrText(r, lang)}{r.band === 'belowCat1' || r.band === 'belowCat2' ? <span className="muted"> — {t(`rvr.${r.band}`)}</span> : null}{v.inUse.includes(r.rwy) ? <span className="muted"> · {t('rvr.inUse')}</span> : null}</span>
+                  <span key={r.raw} className={`rvr-v ${r.band}`}>{rvrText(r, lang, rvrM)}{r.band === 'belowCat1' || r.band === 'belowCat2' ? <span className="muted"> — {t(`rvr.${r.band}`)}</span> : null}{v.inUse.includes(r.rwy) ? <span className="muted"> · {t('rvr.inUse')}</span> : null}</span>
                 ))}<span className="mono muted small">{m.rvr.join(' ')}</span></span></Kv>}
                 {(v.arr.length > 0 || v.dep.length > 0) && <Kv k={t('wx.rwys')}><span className="mono">{v.arr.join(' ')}{v.dep.length ? ` / ${v.dep.join(' ')}` : ''}</span> <span className="muted">ATIS {v.atis?.letter ?? ''}</span></Kv>}
               </div>
@@ -475,6 +480,7 @@ function WxDetail({ v }: { v: AirportView }) {
 const CAT_RANK: Record<string, number> = { LIFR: 0, IFR: 1, MVFR: 2, VFR: 3 };
 
 function WxStack({ views }: { views: AirportView[] }) {
+  const visM = usePersist(s => s.prefs.visMetres);
   const t = useT();
   const f = useFmt();
   const prefs = usePersist(s => s.prefs);
@@ -514,7 +520,7 @@ function WxStack({ views }: { views: AirportView[] }) {
               <span className="wxs-ap"><b>{v.icao}</b><CatBadge cat={cat} partial={m?.cat.partial} small />{m?.type === 'SPECI' && <span className="tag tag-info">SPECI</span>}<span className="wxs-city">{v.ap?.city ?? ''}</span></span>
               <span className="wxs-obs" data-k={t('wx.stackObs')}>{m ? <Fresh stale={v.metarStale} label={<>{f.time(m.time, v.tz)} <span className="age">{f.age(v.metarAge)}</span></>} /> : <span className="muted">{t('wx.noMetar')}</span>}</span>
               <span className="wxs-c" data-k={t('wx.wind')}>{m && w && !w.missing ? (w.calm || w.speed === 0 ? t('xw.calm') : <>{w.variable || w.dir == null ? 'VRB' : windShort(w, v.ap, prefs.magnetic, lang).split(' ')[0]} {w.speed}{w.gust ? <em>G{w.gust}</em> : null}<small>kt</small></>) : '—'}</span>
-              <span className={`wxs-c${drv('vis')}`} data-k={t('wx.visShort')}>{m ? visShort(m) : '—'}</span>
+              <span className={`wxs-c${drv('vis')}`} data-k={t('wx.visShort')}>{m ? visShort(m, lang, visM) : '—'}</span>
               <span className={`wxs-c${drv('ceiling')}`} data-k={t('wx.cigShort')}>{m ? (m.ceilingFt != null ? <>{new Intl.NumberFormat(lang === 'fr' ? 'fr-CA' : 'en-CA').format(m.ceilingFt)}<small>{lang === 'fr' ? 'pi' : 'ft'}</small></> : <span className="none">{t('wx.none')}</span>) : '—'}</span>
               <span className={`wxs-wx${sig ? ' sig' : ''}`} data-k={t('wx.stackWx')}>{wx || <span className="muted">—</span>}</span>
               <span className="wxs-c mono" data-k={t('wx.stackTemp')}>{m ? <>{m.tempC ?? '—'}/{m.dewC ?? '—'}°{m.altimInHg != null ? <small> A{m.altimInHg.toFixed(2)}</small> : null}</> : '—'}</span>

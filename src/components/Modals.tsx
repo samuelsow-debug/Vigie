@@ -30,6 +30,8 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
             {['America/St_Johns', 'America/Halifax', 'America/Moncton', 'America/Toronto', 'America/Winnipeg', 'America/Regina', 'America/Edmonton', 'America/Vancouver'].map(z => <option key={z}>{z}</option>)}
           </select>
         </Kv>
+        <Kv k={t('set.visM')}><Seg label={t('set.visM')} value={prefs.visMetres ? 'm' : 'sm'} onChange={v => patch({ visMetres: v === 'm' })} options={[{ v: 'sm', label: 'SM' }, { v: 'm', label: t('set.visM.both') }]} /></Kv>
+        <Kv k={t('set.rvrM')}><Seg label={t('set.rvrM')} value={prefs.rvrMetres ? 'm' : 'ft'} onChange={v => patch({ rvrMetres: v === 'm' })} options={[{ v: 'ft', label: prefs.lang === 'fr' ? 'pi' : 'ft' }, { v: 'm', label: t('set.rvrM.both') }]} /></Kv>
         <Kv k={t('set.magnetic')}><Seg label={t('set.magnetic')} value={prefs.magnetic ? 'M' : 'T'} onChange={v => patch({ magnetic: v === 'M' })} options={[{ v: 'M', label: t('xw.mag') }, { v: 'T', label: t('xw.true') }]} /></Kv>
       </section>
       <LimitsSettings />

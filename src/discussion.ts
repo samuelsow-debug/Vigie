@@ -9,6 +9,7 @@ import { addDays, shortTime, startOfDay, tzAbbrev } from '../shared/tz';
 import { components } from '../shared/wind';
 import type { Airport } from './airports';
 import type { Lang } from './store';
+import { metresAfter } from './decode';
 
 export interface CityPeriod { name: string; label: string; summary: string | null; abbr: string | null; pop: number | null; tempClass: string | null; temp: number | null; winds: Array<{ speed: number | null; gust: number | null; dir: string | null; bearing: number | null }>; precipTypes: string[]; }
 export interface CityForecast { city: string; issued: string | null; periods: CityPeriod[]; hourly: Array<{ t: string; cond: string | null; temp: number | null; lop: number | null; windSpd: number | null; windDir: string | null; gust: number | null }>; warnings: Array<{ type: string | null; priority: string | null; description: string | null }>; fetchedAt?: string; url?: string; }
@@ -71,6 +72,8 @@ function mapPeriods(periods: CityPeriod[]): Array<{ p: CityPeriod; day: number; 
 
 export function buildOutlook(o: {
   icao: string; ap: Airport | null; metar: Metar | null; taf: Taf | null; city: CityForecast | null; dayIdx: number; period: Period; lang: Lang; mode: 'utc' | 'local'; now: number;
+  /** add metres after statute miles (Settings → Visibility) */
+  metres?: boolean;
 }): OutlookResult {
   const { lang, ap, taf, metar, city, now } = o;
   const tz = ap?.tz ?? 'UTC';
@@ -222,7 +225,7 @@ export function buildOutlook(o: {
     const s2: string[] = [];
     if (firstLowering) {
       const c = firstLowering.cond;
-      const why = [c.ceilingFt != null ? L(lang, `ceilings near ${c.ceilingFt} ft`, `plafonds vers ${c.ceilingFt} pi`) : null, c.vis?.sm != null && c.vis.sm < 6 ? `${c.vis.sm < 1 ? c.vis.sm.toFixed(2).replace(/0+$/, '') : c.vis.sm} SM` : null, c.wx.length ? c.wx.map(w => describeWx(w, lang)).join(', ') : null].filter(Boolean).join(L(lang, ' and ', ' et '));
+      const why = [c.ceilingFt != null ? L(lang, `ceilings near ${c.ceilingFt} ft`, `plafonds vers ${c.ceilingFt} pi`) : null, c.vis?.sm != null && c.vis.sm < 6 ? `${c.vis.sm < 1 ? c.vis.sm.toFixed(2).replace(/0+$/, '') : c.vis.sm} SM${metresAfter(c.vis.sm, lang, Boolean(o.metres))}` : null, c.wx.length ? c.wx.map(w => describeWx(w, lang)).join(', ') : null].filter(Boolean).join(L(lang, ' and ', ' et '));
       s2.push(L(lang, `The TAF lowers conditions to ${firstLowering.cat} around ${T(firstLowering.at)}${why ? ` with ${why}` : ''}`, `Le TAF abaisse les conditions à ${firstLowering.cat} vers ${T(firstLowering.at)}${why ? ` avec ${why}` : ''}`) + (improving ? L(lang, `, improving to ${improving.cat} after ${T(improving.at)}.`, `, s’améliorant à ${improving.cat} après ${T(improving.at)}.`) : '.'));
     } else if (worstPrev) {
       s2.push(L(lang, `The TAF keeps prevailing conditions ${worstPrev.cat === 'VFR' ? 'VFR' : `at worst ${worstPrev.cat}`} through this period.`, `Le TAF maintient des conditions dominantes ${worstPrev.cat === 'VFR' ? 'VFR' : `au pire ${worstPrev.cat}`} pendant cette période.`));

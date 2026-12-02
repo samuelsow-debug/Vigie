@@ -49,6 +49,10 @@ export interface Prefs {
   atisSources: Record<AtisSourceKey, boolean>;
   atisOrder: AtisSourceKey[];
   magnetic: boolean;
+  /** add the metres in brackets after every statute-mile distance (visibility) */
+  visMetres: boolean;
+  /** add the metres in brackets after RVR values in feet */
+  rvrMetres: boolean;
   notamWindow: NotamWindow;
   /** span (hours) of a custom NOTAM range */
   notamSpanH: number;
@@ -112,6 +116,8 @@ export const defaultPrefs: Prefs = {
   atisSources: { arinc: true, aeroview: true, custom: true, atisguru: true, manual: true },
   atisOrder: ['aeroview', 'arinc', 'custom', 'manual', 'atisguru'],
   magnetic: true,
+  visMetres: false,
+  rvrMetres: false,
   notamWindow: 'tt',
   notamSpanH: 48,
   notamRows: 'notam',

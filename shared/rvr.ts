@@ -58,12 +58,23 @@ export function worstBand(list: Rvr[], runways: string[] = []): { band: RvrBand;
   return { band: best?.band ?? 'ok', rvr: best };
 }
 
-/** "06L 1,200 ft, falling" · "06L 1 200 pi, en baisse" · "24R more than 6,000 ft" · "06L 2,600–4,500 ft, rising" */
-export function rvrText(r: Rvr, lang: 'en' | 'fr'): string {
+/** An RVR in feet as metres, to the nearest 50 m (2,600 ft → 800 m and 1,200 ft → 350 m, as TP 1490 quotes them). */
+export const rvrFtToM = (ft: number) => Math.round((ft * 0.3048) / 50) * 50;
+
+/** " (350 m)" / " (800–1,350 m)" after an RVR in feet when `metres` is on; nothing for metric reports. */
+export function rvrMetresAfter(r: Rvr, lang: 'en' | 'fr', metres: boolean): string {
+  if (!metres || r.unit !== 'ft') return '';
+  const n = (v: number) => rvrFtToM(v).toLocaleString(lang === 'fr' ? 'fr-CA' : 'en-CA');
+  return ` (${r.max != null ? `${n(r.min)}–${n(r.max)}` : n(r.min)} m)`;
+}
+
+/** "06L 1,200 ft, falling" · "06L 1 200 pi, en baisse" · "24R more than 6,000 ft" · "06L 2,600–4,500 ft, rising";
+ *  with `metres`: "06L 1,200 ft (350 m), falling" */
+export function rvrText(r: Rvr, lang: 'en' | 'fr', metres = false): string {
   const n = (v: number) => v.toLocaleString(lang === 'fr' ? 'fr-CA' : 'en-CA');
   const unit = r.unit === 'm' ? 'm' : lang === 'fr' ? 'pi' : 'ft';
   const val = (v: number, mod?: 'P' | 'M') => (mod === 'P' ? (lang === 'fr' ? 'plus de ' : 'more than ') : mod === 'M' ? (lang === 'fr' ? 'moins de ' : 'less than ') : '') + n(v);
   const range = r.max != null ? `${val(r.min, r.minMod)}–${val(r.max, r.maxMod)}` : val(r.min, r.minMod);
   const trend = r.trend ? ({ U: lang === 'fr' ? 'en hausse' : 'rising', D: lang === 'fr' ? 'en baisse' : 'falling', N: lang === 'fr' ? 'stable' : 'steady' })[r.trend] : '';
-  return `${r.rwy} ${range} ${unit}${trend ? `, ${trend}` : ''}`;
+  return `${r.rwy} ${range} ${unit}${rvrMetresAfter(r, lang, metres)}${trend ? `, ${trend}` : ''}`;
 }

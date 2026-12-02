@@ -43,7 +43,7 @@ export function OutlookView() {
             const ap = getAirport(icao);
             const wx = feed.wx[icao];
             const city = (prefs.lang === 'fr' ? feed.city[icao]?.fr : feed.city[icao]?.en) ?? feed.city[icao]?.en ?? null;
-            const r = buildOutlook({ icao, ap, metar: wx?.metar ?? null, taf: wx?.taf ?? null, city, dayIdx: prefs.outlookDay, period: prefs.outlookPeriod as Period, lang: prefs.lang, mode: prefs.timeMode, now });
+            const r = buildOutlook({ icao, ap, metar: wx?.metar ?? null, taf: wx?.taf ?? null, city, dayIdx: prefs.outlookDay, period: prefs.outlookPeriod as Period, lang: prefs.lang, mode: prefs.timeMode, now, metres: prefs.visMetres });
             return (
               <article className="ol-card" key={icao}>
                 <header>

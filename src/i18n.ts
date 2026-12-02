@@ -308,6 +308,11 @@ export const DICT: Record<string, Entry> = {
   'wx.catBy': ['category set by {x}', 'catégorie déterminée par {x}'],
   'wx.byVis': ['visibility', 'visibilité'],
   'wx.byCeiling': ['ceiling', 'plafond'],
+  'wx.catNote@sm': ['Flight categories follow the FAA AIM 7-1-7 convention (LIFR < 500 ft / < 1 SM (1,600 m); IFR < 1000 ft / < 3 SM (4,800 m); MVFR ≤ 3000 ft / ≤ 5 SM (8 km)). They are a shorthand only — Canada has no official equivalent. Ceiling = lowest BKN, OVC or VV layer.', 'Les catégories suivent la convention FAA AIM 7-1-7 (LIFR < 500 pi / < 1 SM (1 600 m); IFR < 1000 pi / < 3 SM (4 800 m); MVFR ≤ 3000 pi / ≤ 5 SM (8 km)). Simple repère — aucun équivalent officiel au Canada. Plafond = couche BKN, OVC ou VV la plus basse.'],
+  'set.visM': ['Visibility', 'Visibilité'],
+  'set.visM.both': ['SM (metres)', 'SM (mètres)'],
+  'set.rvrM': ['RVR', 'RVR'],
+  'set.rvrM.both': ['ft (metres)', 'pi (mètres)'],
   'wx.catNote': ['Flight categories follow the FAA AIM 7-1-7 convention (LIFR < 500 ft / < 1 SM; IFR < 1000 ft / < 3 SM; MVFR ≤ 3000 ft / ≤ 5 SM). They are a shorthand only — Canada has no official equivalent. Ceiling = lowest BKN, OVC or VV layer.', 'Les catégories suivent la convention FAA AIM 7-1-7 (LIFR < 500 pi / < 1 SM; IFR < 1000 pi / < 3 SM; MVFR ≤ 3000 pi / ≤ 5 SM). Simple repère — aucun équivalent officiel au Canada. Plafond = couche BKN, OVC ou VV la plus basse.'],
   'wx.windDiagram': ['Runways and wind', 'Pistes et vent'],
   'wx.selectGroup': ['Select a group on the timeline or in the TAF text', 'Choisissez un groupe dans la chronologie ou le texte du TAF'],
@@ -571,10 +576,14 @@ export const DICT: Record<string, Entry> = {
   'att.CAT23': ['CAT II/III', 'CAT II/III'],
   'att.RVR1': ['RVR below CAT I', 'RVR sous CAT I'],
   'att.RVR2': ['RVR below 1,200 ft', 'RVR sous 1 200 pi'],
-  'rvr.belowCat1': ['below the CAT I value (2,600 ft): reduced-visibility range', 'sous la valeur CAT I (2 600 pi) : plage de visibilité réduite'],
+  'att.RVR2@rvr': ['RVR below 1,200 ft (350 m)', 'RVR sous 1 200 pi (350 m)'],
+  'rvr.belowCat1': ['below the CAT I value, 2,600 ft: reduced-visibility range', 'sous la valeur CAT I, 2 600 pi : plage de visibilité réduite'],
+  'rvr.belowCat1@rvr': ['below the CAT I value, 2,600 ft (800 m): reduced-visibility range', 'sous la valeur CAT I, 2 600 pi (800 m) : plage de visibilité réduite'],
   'rvr.belowCat2': ['below 1,200 ft: CAT II/III range', 'sous 1 200 pi : plage CAT II/III'],
+  'rvr.belowCat2@rvr': ['below 1,200 ft (350 m): CAT II/III range', 'sous 1 200 pi (350 m) : plage CAT II/III'],
   'rvr.inUse': ['runway in use', 'piste en service'],
   'rvr.hint': ['RVR from the METAR, read against the Canadian values (CAT I 2,600 ft; CAT II 1,200 ft). Weather only: it does not say which procedures are in force.', 'RVR du METAR, lue selon les valeurs canadiennes (CAT I 2 600 pi; CAT II 1 200 pi). Météo seulement : n’indique pas les procédures en vigueur.'],
+  'rvr.hint@rvr': ['RVR from the METAR, read against the Canadian values (CAT I 2,600 ft (800 m); CAT II 1,200 ft (350 m), as TP 1490 publishes them). Reported values are converted to the nearest 50 m. Weather only: it does not say which procedures are in force.', 'RVR du METAR, lue selon les valeurs canadiennes (CAT I 2 600 pi (800 m); CAT II 1 200 pi (350 m), telles que publiées dans le TP 1490). Les valeurs signalées sont converties au 50 m près. Météo seulement : n’indique pas les procédures en vigueur.'],
   'att.TS': ['TS/CB', 'TS/CB'],
   'att.FZ': ['FZ PRECIP', 'PRÉC. VERGL.'],
   'att.NOTAM': ['NOTAM CHG', 'CHG NOTAM'],
@@ -959,9 +968,16 @@ export function translate(lang: Lang, key: string, vars?: Record<string, string 
   return s;
 }
 
+/** Metric variants: with Settings → Visibility "SM (metres)" a key's "@sm" version is used when there is one,
+ *  with Settings → RVR "ft (metres)" its "@rvr" version (texts that quote statute miles or RVR feet). */
+export const metricKey = (key: string, o: { sm?: boolean; rvr?: boolean }) =>
+  (o.rvr && DICT[`${key}@rvr`] ? `${key}@rvr` : o.sm && DICT[`${key}@sm`] ? `${key}@sm` : key);
+
 export function useT() {
   const lang = usePersist(s => s.prefs.lang);
-  return (key: string, vars?: Record<string, string | number>) => translate(lang, key, vars);
+  const sm = usePersist(s => s.prefs.visMetres);
+  const rvr = usePersist(s => s.prefs.rvrMetres);
+  return (key: string, vars?: Record<string, string | number>) => translate(lang, metricKey(key, { sm, rvr }), vars);
 }
 
 export const reasonKey = (reason: string) => ({

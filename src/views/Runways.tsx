@@ -2,7 +2,7 @@
 // Large runway numbers first; crosswind and the evidence (bulletin, selection, diagnostics) one tap away.
 import { useState } from 'react';
 import type { AirportView } from '../derive';
-import { rvrText, type Rvr } from '../../shared/rvr';
+import { rvrMetresAfter, rvrText, type Rvr } from '../../shared/rvr';
 import { reasonKey, useT } from '../i18n';
 import { detectConfigChanges } from '../api';
 import { useLive, usePersist } from '../store';
@@ -33,16 +33,17 @@ function RwyList({ list, qual, unknown }: { list: string[]; qual?: Record<string
 function RvrLine({ v }: { v: AirportView }) {
   const t = useT();
   const lang = usePersist(s => s.prefs.lang);
+  const rvrM = usePersist(s => s.prefs.rvrMetres);
   const inUse = v.rvr.filter(r => v.inUse.includes(r.rwy));
   const list = inUse.length ? inUse : v.rvr;
   const others = v.rvr.length - list.length;
   const arrow = (r: Rvr) => (r.trend === 'U' ? '↑' : r.trend === 'D' ? '↓' : r.trend === 'N' ? '→' : '');
   const flag = v.attention.find(a => a.code === 'RVR1' || a.code === 'RVR2');
-  const title = [...v.rvr.map(r => `${rvrText(r, lang)}${r.band === 'belowCat1' || r.band === 'belowCat2' ? ` — ${t(`rvr.${r.band}`)}` : ''}`), t('rvr.hint')].join('\n');
+  const title = [...v.rvr.map(r => `${rvrText(r, lang, rvrM)}${r.band === 'belowCat1' || r.band === 'belowCat2' ? ` — ${t(`rvr.${r.band}`)}` : ''}`), t('rvr.hint')].join('\n');
   return (
     <span className="rvr-line" title={title} data-rvr={flag?.code ?? 'ok'}>
       RVR {list.slice(0, 3).map(r => (
-        <span key={r.raw} className={`rvr-v ${r.band}${inUse.length ? '' : ' muted'}`}><b>{r.rwy}</b> {r.minMod === 'M' ? '<' : r.minMod === 'P' ? '>' : ''}{r.min.toLocaleString(lang === 'fr' ? 'fr-CA' : 'en-CA')}{r.max != null ? `–${r.max.toLocaleString(lang === 'fr' ? 'fr-CA' : 'en-CA')}` : ''} {r.unit === 'm' ? 'm' : lang === 'fr' ? 'pi' : 'ft'}{arrow(r)} </span>
+        <span key={r.raw} className={`rvr-v ${r.band}${inUse.length ? '' : ' muted'}`}><b>{r.rwy}</b> {r.minMod === 'M' ? '<' : r.minMod === 'P' ? '>' : ''}{r.min.toLocaleString(lang === 'fr' ? 'fr-CA' : 'en-CA')}{r.max != null ? `–${r.max.toLocaleString(lang === 'fr' ? 'fr-CA' : 'en-CA')}` : ''} {r.unit === 'm' ? 'm' : lang === 'fr' ? 'pi' : 'ft'}{rvrMetresAfter(r, lang, rvrM)}{arrow(r)} </span>
       ))}
       {list.length > 3 ? `+${list.length - 3} ` : ''}{others > 0 && <span className="muted">+{others}</span>}
       {flag && <span className={`tag tag-${flag.level}`}>{t(`att.${flag.code}`)}</span>}
