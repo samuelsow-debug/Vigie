@@ -63,6 +63,7 @@ export function Sidebar({ views }: { views: AirportView[] }) {
     { v: 'outlook', on: prefs.view === 'outlook', icon: 'outlook', label: t('nav.outlook') },
     { v: 'demand', on: prefs.view === 'demand', icon: 'demand', label: t('nav.demand') },
     { v: 'map', on: prefs.view === 'map', icon: 'map', label: t('nav.map') },
+    { v: 'mail', on: prefs.view === 'mail', icon: 'mail', label: t('nav.mail') },
   ];
   const monitored = prefs.airports.length - prefs.paused.filter(p => prefs.airports.includes(p)).length;
   // remove airports: an Edit mode shows a remove button per airport; the last removal can be undone

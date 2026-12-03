@@ -41,7 +41,7 @@ describe('English/French consistency', () => {
     expect(fam('al.', ['config', 'notam-new', 'notam-changed', 'notam-replaced', 'notam-removed'])).toEqual([]);
     expect(fam('nt.window.', ['tt', '6h', '12h', '24h', '48h', '72h', '7d', 'custom'])).toEqual([]);
     expect(fam('ol.period.', ['full', 'night', 'morning', 'afternoon', 'evening'])).toEqual([]);
-    expect(fam('nav.', ['ops', 'wx', 'outlook', 'map'])).toEqual([]);
+    expect(fam('nav.', ['ops', 'wx', 'outlook', 'demand', 'map', 'mail'])).toEqual([]);
     expect(fam('set.atis.', ['arinc', 'aeroview', 'custom', 'atisguru', 'manual'])).toEqual([]);
   });
 });

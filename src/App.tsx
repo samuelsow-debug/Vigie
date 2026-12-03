@@ -11,6 +11,7 @@ import { NotamDrawer, NotamPanel } from './views/NotamTimeline';
 import { WeatherView } from './views/Weather';
 import { OutlookView } from './views/Outlook';
 import { DemandView } from './views/Demand';
+import { MailView } from './views/Mail';
 import { refreshAll, refreshDemand, refreshOutlook } from './api';
 const MapView = lazy(() => import('./views/MapView').then(m => ({ default: m.MapView })));
 
@@ -41,14 +42,14 @@ export default function App() {
   const ui = useLive(s => s.ui);
   const setUi = useLive(s => s.setUi);
   const views = useAirportViews();
-  // Keyboard shortcuts (ignored while typing): 1–5 sections, R refresh, U UTC/local.
+  // Keyboard shortcuts (ignored while typing): 1–6 sections, R refresh, U UTC/local.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const el = e.target as HTMLElement | null;
       if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
-      const views = ['ops', 'wx', 'outlook', 'demand', 'map'] as const;
-      if (/^[1-5]$/.test(e.key)) { patch({ view: views[Number(e.key) - 1] }); return; }
+      const views = ['ops', 'wx', 'outlook', 'demand', 'map', 'mail'] as const;
+      if (/^[1-6]$/.test(e.key)) { patch({ view: views[Number(e.key) - 1] }); return; }
       if (e.key === 'r' || e.key === 'R') {
         refreshAll(true);
         const v = usePersist.getState().prefs.view;
@@ -84,6 +85,7 @@ export default function App() {
           {view === 'outlook' && <OutlookView />}
           {view === 'demand' && <DemandView views={views} />}
           {view === 'map' && <Suspense fallback={<p className="empty">{t('loading')}</p>}><MapView views={views} /></Suspense>}
+          {view === 'mail' && <MailView views={views} />}
         </main>
       </div>
       {ui.menuOpen && <div className="scrim" onClick={() => setUi({ menuOpen: false })} aria-hidden />}

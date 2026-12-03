@@ -5,10 +5,13 @@ import type { NotamCategory } from '../shared/types';
 import type { TimeMode } from '../shared/tz';
 import { DEFAULT_LIMITS, type LimitSettings, type SurfaceCond, type WindLimits } from '../shared/wind';
 import type { TimelineRange } from '../shared/notamTimeline';
+import type { EmerMail, GdpMail, Greeting, HubMail } from '../shared/mail';
 
 export const DEFAULT_AIRPORTS = ['CYUL', 'CYYZ', 'CYYC', 'CYVR', 'CYYT', 'CYQM', 'CYHZ', 'CYOW', 'CYWG', 'CYEG', 'CYLW'];
 export const HUBS = ['CYUL', 'CYYZ', 'CYYC', 'CYVR'];
-export type View = 'ops' | 'wx' | 'outlook' | 'demand' | 'map';
+export type View = 'ops' | 'wx' | 'outlook' | 'demand' | 'map' | 'mail';
+/** Emails section: hub update fields kept between visits (the call and date are set when the page opens) */
+export type HubDraft = Pick<HubMail, 'extras' | 's' | 'to' | 'cc'>;
 export type Lang = 'en' | 'fr';
 export type NotamWindow = TimelineRange;
 export type AtisSourceKey = 'arinc' | 'aeroview' | 'custom' | 'atisguru' | 'manual';
@@ -101,6 +104,12 @@ export interface Prefs {
   windLimits: LimitSettings;
   /** airport-specific limits on top of the global ones (missing value = global) */
   windLimitsAp: Record<string, Partial<WindLimits>>;
+  /** Emails section: open tab, greeting (auto = by the local time of drafting) and the drafts kept in this browser */
+  mailTab: 'gdp' | 'emer' | 'hub';
+  mailGreeting: 'auto' | Greeting;
+  mailGdp: GdpMail | null;
+  mailEmer: EmerMail | null;
+  mailHub: HubDraft | null;
 }
 
 export const defaultPrefs: Prefs = {
@@ -148,6 +157,11 @@ export const defaultPrefs: Prefs = {
   windLimits: DEFAULT_LIMITS,
   // Toronto runway selection criteria: 25 → 30 kt dry (NAV CANADA, April 2020), 15 → 20 kt wet (GTAA advisory 2019-A-013).
   windLimitsAp: { CYYZ: { dry: 30, wet: 20 } },
+  mailTab: 'gdp',
+  mailGreeting: 'auto',
+  mailGdp: null,
+  mailEmer: null,
+  mailHub: null,
 };
 
 /** Airports in the monitoring scope (listed and not paused), in the user's order. */
