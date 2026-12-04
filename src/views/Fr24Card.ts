@@ -9,7 +9,7 @@ const seen = new Map<string, Fr24Result>();
 const keyOf = (x: TrafficAc) => { const q = fr24Query(x.c, x.r); return q ? (q.callsigns ? 'cs:' + q.callsigns : 'reg:' + q.registrations) : null; };
 
 export function fr24Html(r: Fr24Result, id: string, t: T, fromPage: boolean): string {
-  if (r.error) return `<p class="fr24-err">${esc(t('tf.fr24.err', { e: r.error }))}</p>`;
+  if (r.error) return `<p class="fr24-err">${esc(t('tf.fr24.err', { e: r.error }))}</p>${r.credits ? `<p class="muted small">${esc(t('tf.fr24.cost', { t: zuluHhmm(r.fetchedAt) ?? '', n: r.credits }))}</p>` : ''}`;
   if (!r.configured) return `<p class="muted">${esc(t('tf.fr24.noKey'))}</p>`;
   const when = zuluHhmm(r.fetchedAt) ?? '';
   const cost = fromPage || r.cached ? t('tf.fr24.copy', { t: when }) : t('tf.fr24.cost', { t: when, n: r.credits });

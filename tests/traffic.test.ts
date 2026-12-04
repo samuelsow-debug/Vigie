@@ -215,7 +215,31 @@ describe('/api/tracks?what=fr24 (Flightradar24 mocked)', () => {
     }
     reply = () => Response.json(FR24_ONE);
     _resetFr24();
-    expect((await get('/api/tracks?what=fr24&cs=ERR402')).body.found).toBe(true);
+    expect((await get('/api/tracks?what=fr24&cs=TST123')).body.found).toBe(true);
+  });
+  it('an answer about another flight is not shown: said in words, with the credits it cost, kept 2 minutes', async () => {
+    process.env.VIGIE_FR24_KEY = 'K';
+    // FR24 answered a callsign query with an unrelated flight (seen live, 2026-12-04)
+    reply = () => Response.json({ data: [{ ...FR24_ONE.data[0], flight: 'OT999', callsign: 'OTH999', orig_icao: 'ESSS', dest_icao: 'GCFV', reg: 'SE-XXX' }] });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const r = await get('/api/tracks?what=fr24&cs=TST123');
+    expect(r.body).toMatchObject({ found: false, flight: null, credits: 8 });
+    expect(r.body.error).toBe('Flightradar24 answered with another flight (OTH999 ESSS–GCFV); not shown');
+    expect(log.mock.calls.flat().join(' ')).toContain('[fr24] 200 OTHER FLIGHT (OTH999 ESSS–GCFV) TST123');
+    log.mockRestore();
+    const again = await get('/api/tracks?what=fr24&cs=TST123');
+    expect(calls).toHaveLength(1);
+    expect(again.body).toMatchObject({ found: false, cached: true, credits: 0 });
+    expect(again.body.error).toMatch(/another flight/);
+  });
+  it('matches the flight asked: callsign or flight number, registration without the dash', async () => {
+    const { matchesQuery } = await import('../server/fr24');
+    const f = normalizeFr24(FR24_ONE)!;
+    expect(matchesQuery(f, { callsigns: 'TST123' })).toBe(true);
+    expect(matchesQuery(f, { callsigns: 'TS123' })).toBe(true);
+    expect(matchesQuery(f, { callsigns: 'TST124' })).toBe(false);
+    expect(matchesQuery(f, { registrations: 'CTEST' })).toBe(true);
+    expect(matchesQuery(f, { registrations: 'C-TESX' })).toBe(false);
   });
   it(`at most ${FR24_PER_MIN} lookups a minute from Vigie, whatever is clicked`, async () => {
     process.env.VIGIE_FR24_KEY = 'K';

@@ -2014,9 +2014,9 @@ var EntityDecoder = class {
       this._externalMap = mergeEntityMaps(map);
       return;
     }
-    const flat = mergeEntityMaps(map);
+    const flat2 = mergeEntityMaps(map);
     const filtered = /* @__PURE__ */ Object.create(null);
-    for (const [name, value] of Object.entries(flat)) {
+    for (const [name, value] of Object.entries(flat2)) {
       if (this._applyRegistrationHook(this._onExternalEntity, name, value, "external")) {
         filtered[name] = value;
       }
@@ -2055,9 +2055,9 @@ var EntityDecoder = class {
       this._inputMap = mergeEntityMaps(map);
       return;
     }
-    const flat = mergeEntityMaps(map);
+    const flat2 = mergeEntityMaps(map);
     const filtered = /* @__PURE__ */ Object.create(null);
-    for (const [name, value] of Object.entries(flat)) {
+    for (const [name, value] of Object.entries(flat2)) {
       if (this._applyRegistrationHook(this._onInputEntity, name, value, "input")) {
         filtered[name] = value;
       }
@@ -5866,7 +5866,7 @@ function parseNmsNat(records, now = /* @__PURE__ */ new Date()) {
 }
 
 // server/http.ts
-var VERSION = "1.35.0";
+var VERSION = "1.35.1";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -6676,10 +6676,19 @@ var str2 = (v) => typeof v === "string" && v.trim() ? v.trim() : null;
 var recent = [];
 var memo = /* @__PURE__ */ new Map();
 var inflight2 = /* @__PURE__ */ new Map();
-function normalizeFr24(j) {
+var describe = (f) => [f.callsign ?? f.flight ?? f.reg ?? "?", f.orig || f.dest ? `${f.orig ?? "?"}\u2013${f.dest ?? "?"}` : ""].filter(Boolean).join(" ");
+var otherError = (other) => `Flightradar24 answered with another flight (${other}); not shown`;
+var flat = (v) => (v ?? "").toUpperCase().replace(/[\s-]/g, "");
+function matchesQuery(f, q) {
+  if (q.callsigns) return flat(f.callsign) === flat(q.callsigns) || flat(f.flight) === flat(q.callsigns);
+  if (q.registrations) return flat(f.reg) === flat(q.registrations);
+  return false;
+}
+function fr24Flights(j) {
   const list = j && typeof j === "object" ? j.data : null;
-  if (!Array.isArray(list) || !list.length) return null;
-  const x = list[0];
+  return Array.isArray(list) ? list.map(toFlight) : [];
+}
+function toFlight(x) {
   return {
     flight: str2(x.flight),
     callsign: str2(x.callsign),
@@ -6709,7 +6718,7 @@ async function fr24Lookup(callsign, reg) {
   const ck = q.callsigns ? "cs:" + id : "reg:" + id;
   const hit = memo.get(ck);
   if (hit && hit.expires > Date.now()) {
-    return { ...base, found: Boolean(hit.flight), flight: hit.flight, fetchedAt: new Date(hit.at).toISOString(), cached: true };
+    return { ...base, found: Boolean(hit.flight), flight: hit.flight, fetchedAt: new Date(hit.at).toISOString(), cached: true, ...hit.other ? { error: otherError(hit.other) } : {} };
   }
   let p = inflight2.get(ck);
   const mine = !p;
@@ -6728,22 +6737,25 @@ async function fr24Lookup(callsign, reg) {
         console.log(`[fr24] ${res.status} ${id} ${Date.now() - t0} ms`);
         throw new Error(refusal(res.status));
       }
-      const f = normalizeFr24(await res.json());
-      console.log(`[fr24] 200 ${f ? "found" : "empty"} ${id} ${Date.now() - t0} ms`);
-      return f;
+      const all = fr24Flights(await res.json());
+      const f = all.find((x) => matchesQuery(x, q)) ?? null;
+      const other = !f && all.length ? describe(all[0]) : null;
+      console.log(`[fr24] 200 ${f ? "found" : other ? `OTHER FLIGHT (${other})` : "empty"} ${id} ${Date.now() - t0} ms`);
+      return { flight: f, other, n: all.length };
     })();
     inflight2.set(ck, p);
     p.finally(() => inflight2.delete(ck)).catch(() => {
     });
   }
   try {
-    const f = await p;
+    const { flight: f, other, n } = await p;
     const at = Date.now();
     if (!memo.has(ck) || memo.get(ck).expires <= at) {
       if (memo.size > 500) memo.delete(memo.keys().next().value);
-      memo.set(ck, { flight: f, at, expires: at + (f ? FR24_TTL_MS : FR24_EMPTY_TTL_MS) });
+      memo.set(ck, { flight: f, at, expires: at + (f ? FR24_TTL_MS : FR24_EMPTY_TTL_MS), other, n });
     }
-    return { ...base, found: Boolean(f), flight: f, fetchedAt: new Date(at).toISOString(), cached: !mine, credits: !mine ? 0 : f ? FR24_CREDITS_FULL : FR24_CREDITS_EMPTY };
+    const credits = !mine ? 0 : n ? FR24_CREDITS_FULL * n : FR24_CREDITS_EMPTY;
+    return { ...base, found: Boolean(f), flight: f, fetchedAt: new Date(at).toISOString(), cached: !mine, credits, ...other ? { error: otherError(other) } : {} };
   } catch (e) {
     return { ...base, error: e instanceof Error ? e.message : String(e) };
   }

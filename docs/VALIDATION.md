@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.35.0 (2026-12-04)
+# Validation report — Vigie 1.35.1 (2026-12-04)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -79,7 +79,7 @@ Claude's answer from the deployed app (1.32), runtime logs: `[wxdisc] CYUL 200 c
 
 ## 2. Simulated tests (automated)
 
-### Unit and server tests — `npm test` → **299 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
+### Unit and server tests — `npm test` → **301 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
 | Area | Cases |
 |---|---|
 | METAR | real samples; SCT/FEW never a ceiling; multiple BKN; VV ceiling; fractions `1 1/2SM`, `M1/4SM`; calm; `VRB`; `dddVddd`; month-boundary day resolution; tokens that drive the category are flagged. |
@@ -118,6 +118,8 @@ Claude's answer from the deployed app (1.32), runtime logs: `[wxdisc] CYUL 200 c
 | EN/FR | every literal UI key exists; both languages filled; placeholders match; dynamic families (categories, attention codes, alert kinds, windows, periods, views, ATIS sources) complete. |
 
 ### Browser tests — demo fixtures, headless Chrome (1.0 interface)
+
+**1.35.1 Flightradar24 answer check.** Reported live: aircraft cards showed ESSS→GCFV whatever the aircraft. Runtime log of the one lookup in the window: `[fr24] 200 found ROU1617` — Vigie asked FR24 for callsign ROU1617 (the request is right: `callsigns=ROU1617&limit=1`) and showed the single record FR24 sent back without checking it. Why FR24 sent another flight is not known yet. Vigie now keeps only a record whose callsign or flight number (or registration) is the one asked; anything else is reported, not shown (`tests/traffic.test.ts`: another flight → not found, error names it, 8 credits, kept 2 minutes, logged; callsign, flight number and registration without the dash match). `map_traffic` 45/45.
 
 **1.35 QA pass (interface).** 50 screens captured and reviewed (demo data, clock fixed): every section and tab — Runways & NOTAMs (cards, compact, ATIS details, crosswind calculator, NOTAM drawer, timeline), Airport weather (cards, stack, METAR, TAF, discussion), Hub outlook, Demand & capacity (analysis, GDP model, GDP evaluation, capacity check), Map (layer panel scrolled through, layers on, menus), Emails (three drafts), Settings, Changes, Add airport, Sources & method, the side menu (scrolled, editing) and the passcode screen — at 1440×900, iPad and 390×844, dark and light, English and French. No page errors and no horizontal overflow on any of them. Fixes are listed in the README (1.35). All browser suites re-run after the changes, with the selectors moved to the new panel (`e2e/layers_helper.py` opens a layer's group; `data-layer`, `data-grp`, `data-layers-btn`, `data-ext-btn`, `data-follow`): `map_base` 29/29 (the outside viewers through the *Open in* menu, French *Ouvrir dans* / *Suivre*, on a phone the panel starts closed and opens inside the map), `map_tracks` 27/27 (PACOTS note inside the paste section), `map_kml` 25/25 (*Follow airport* is a map button), `map_traffic` 45/45, `map_procs` 47/47, `map_bedposts` 25/25, `interact` 86/86 (the drag test starts from the top of the now self-scrolling airport list), `notam_timeline` 54/54, `scope_edit` 11/11, `wx_stack` 18/18, `xw_calc` 16/16, `rw_fit` 18/18, `mail_drafts` 17/17, `capacity_check` 23/23, `gdp_eval` 37/37, `gdp_model` 32/32, `wx_disc` 20/20, `screens` 17/17. Unticking the last layer of a group no longer folds the group under the pointer (found by `map_traffic`).
 `e2e/screens.py` → **17/17**: no horizontal page overflow at desktop 1440×900 (dark, light, FR/local, compact runways, demand dark/light), iPad portrait 1024×1366 (runways, demand), iPad landscape 1366×1024, phone 390×844 (runways, weather, demand); no page errors (map tile requests are blocked in the sandbox and excluded).
