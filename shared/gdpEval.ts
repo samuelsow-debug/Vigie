@@ -194,36 +194,15 @@ export function hourlyLog(flights: EvalFlight[], p: Omit<EvalParams, 'from' | 't
   return out;
 }
 
-/** The program hours whose AAR differs from the program rate, merged into runs (partial first and last hours kept). */
-export function rateRuns(start: number, end: number, rate: number, byHour: Record<string, number>): Array<{ from: number; to: number; rate: number }> {
-  const H = 3600_000;
-  const out: Array<{ from: number; to: number; rate: number }> = [];
-  for (let h = Math.floor(start / H) * H; h < end; h += H) {
-    const r = byHour[new Date(h).toISOString()] ?? rate;
-    if (r === rate) continue;
-    const from = Math.max(h, start), to = Math.min(h + H, end);
-    const last = out[out.length - 1];
-    if (last && last.rate === r && last.to === from) last.to = to; else out.push({ from, to, rate: r });
-  }
-  return out;
-}
-
-/** "AAR 34" or "AAR 34 (1500Z–1659Z 30)". */
-export function aarText(rate: number, runs: Array<{ from: number; to: number; rate: number }>, fmt: (ms: number) => string): string {
-  return `AAR ${rate}${runs.length ? ` (${runs.map(x => `${fmt(x.from)}–${fmt(x.to - 60_000)} ${x.rate}`).join(', ')})` : ''}`;
-}
-
 /** Plain-text report (editable before copying). */
 export function reportText(o: {
   icao: string; tier: string; scopeText: string; start: number; end: number; from: number; to: number; by: PeriodBy; source: string;
   r: EvalResult; fmt: (ms: number) => string; levelName: (n: string) => string;
-  /** program AAR, e.g. aarText(...) */
-  aar?: string;
 }): string {
   const { r } = o;
   const lines = [
     `${o.icao} GDP evaluation — ${o.fmt(o.from)}–${o.fmt(o.to - 60_000)} (by ${o.by.toUpperCase()})`,
-    `Program ${o.fmt(o.start)}–${o.fmt(o.end - 60_000)}${o.aar ? ` · ${o.aar}` : ''} · scope ${o.tier} (${o.scopeText.trim()})`,
+    `Program ${o.fmt(o.start)}–${o.fmt(o.end - 60_000)} · scope ${o.tier} (${o.scopeText.trim()})`,
     `Source: ${o.source}`,
     `${r.counted} flights counted · total program delay ${r.total} min · average ${r.avg != null ? Math.round(r.avg) : '—'} min · impact ${r.impact ? o.levelName(r.impact.name) : '—'}`,
   ];

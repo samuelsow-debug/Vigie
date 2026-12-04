@@ -1,4 +1,4 @@
-// AAR by hour for a GDP (model and evaluation): one field per clock hour of the program, the first and last
+// AAR by hour for the GDP model: one field per clock hour of the program, the first and last
 // possibly partial; hours that differ from the program rate are marked. Keys are the clock hours (ISO).
 import { useT } from '../i18n';
 

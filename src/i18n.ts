@@ -1077,7 +1077,7 @@ export const DICT: Record<string, Entry> = {
   'tf.bad': ['Type a time as HHMM (e.g. 1430), or DD/HHMM for another day', 'Entrez une heure en HHMM (p. ex. 1430), ou JJ/HHMM pour un autre jour'],
   'tf.beforeStart': ['Must be after the start', 'Doit être après le début'],
   'tf.day': ['{x}: day', '{x} : jour'], 'tf.time': ['{x}: time', '{x} : heure'],
-  'ge.endUntil': ['End (until)', 'Fin (jusqu’à)'], 'ge.from': ['From', 'De'], 'ge.toUntil': ['To (until)', 'À (jusqu’à)'],
+  'ge.endUntil': ['End (until)', 'Fin (jusqu’à)'],
   'ge.timeHint': ['Times are typed as HHMM in {z}, any minute (Enter or leaving the field applies them); an end is “until”: 1459 counts as 1500.', 'Les heures s’entrent en HHMM, {z}, à la minute près (Entrée ou sortie du champ pour appliquer); une fin est « jusqu’à » : 1459 compte comme 1500.'],
   'ge.localTime': ['local time', 'heure locale'],
   'ge.aarByHour': ['AAR by hour', 'AAR par heure'],

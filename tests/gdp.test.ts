@@ -149,3 +149,19 @@ describe('impact and tiers', () => {
     expect(() => parseTiers({ CYUL: [42] })).toThrow();
   });
 });
+
+describe('typed times (GDP model)', () => {
+  it('reads clock times typed by hand', async () => {
+    const { parseClock } = await import('../shared/tz');
+    expect(parseClock('1430')).toEqual({ day: null, h: 14, m: 30 });
+    expect(parseClock('14:30')).toEqual({ day: null, h: 14, m: 30 });
+    expect(parseClock('14h30')).toEqual({ day: null, h: 14, m: 30 });
+    expect(parseClock(' 1430Z ')).toEqual({ day: null, h: 14, m: 30 });
+    expect(parseClock('930')).toEqual({ day: null, h: 9, m: 30 });
+    expect(parseClock('14')).toEqual({ day: null, h: 14, m: 0 });
+    expect(parseClock('04/1430')).toEqual({ day: 4, h: 14, m: 30 });
+    expect(parseClock('04 1430')).toEqual({ day: 4, h: 14, m: 30 });
+    expect(parseClock('041430')).toEqual({ day: 4, h: 14, m: 30 });
+    for (const bad of ['', '2460', '1475', '25', 'abc', '32/1200', '1430x']) expect(parseClock(bad)).toBeNull();
+  });
+});

@@ -1,5 +1,5 @@
 // A time typed by hand (HHMM, in UTC or the airport's local time, as the page shows) with its day, for the GDP
-// evaluation's program and period. The end of a period is exclusive: "1459" is read as 1500.
+// model's program. The end is exclusive: "1459" is read as 1500.
 import { useEffect, useState } from 'react';
 import { zonedToUtc } from '../../shared/notamTimeline';
 import { addDays, parseClock, startOfDay, zonedParts, type TimeMode } from '../../shared/tz';

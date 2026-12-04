@@ -1293,15 +1293,13 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .cc-about p { margin: 0 0 8px; }
 .cc-winter { display: flex; align-items: center; gap: 10px; }
 
-/* typed times (GDP evaluation) and AAR by hour */
+/* typed times and AAR by hour (GDP model) */
 .tf-row { display: inline-flex; align-items: center; gap: 4px; }
 .gdp-f.tf select { padding: 0 6px; font: 600 13px var(--font); }
 .gdp-f.tf input { width: 70px; text-align: center; }
 .gdp-f.tf input.bad { border-color: var(--crit); box-shadow: 0 0 0 1px var(--crit); }
 .tf-z { font: 600 12px var(--mono); color: var(--muted); }
 .tf-bad { color: var(--crit); font-size: 11.5px; max-width: 220px; }
-.d-custom.gdp-form { display: inline-flex; }
 .gde-aar { margin-top: 10px; display: grid; gap: 6px; }
 .gde-aar-h { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .gdp-f.changed input { border-color: var(--warn); box-shadow: 0 0 0 1px var(--warn); }
-.d-htab td.changed { color: var(--warn); font-weight: 700; }
