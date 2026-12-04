@@ -10,6 +10,8 @@ export interface EtaRec {
   firstSeen: number; lastSeen: number;
   /** last ETA seen while the flight was not controlled, and when it was seen */
   preEta: number | null; preAt: number | null;
+  /** first ETA seen while not controlled (1.37): the GDP model's stand-in for FSM's IGTA (schedule order) */
+  firstEta?: number | null;
   /** controlled time of arrival (C-prefixed ETA) and when control was first seen */
   cta: number | null; ctlAt: number | null;
   etdRaw: string; etaRaw: string; etdMs: number | null;
@@ -46,6 +48,7 @@ export function updateEtaLog(prev: EtaLog, d: DemandAirport, seenAt: number): Et
     } else {
       r.preEta = eta; r.preAt = seenAt;
     }
+    if (r.firstEta == null && p !== 'C' && p !== 'A') r.firstEta = r.preEta ?? eta;
     log[k] = r;
   }
   for (const [k, r] of Object.entries(log)) if (seenAt - r.lastSeen > KEEP_MS) delete log[k];
@@ -72,4 +75,14 @@ export function flightsFromLog(log: EtaLog): EvalFlight[] {
       arrived: r.arrived != null, unmeasured: controlled && delay == null,
     };
   });
+}
+
+/** The GDP model's inputs from the log: first ETA seen (schedule order) and last ETA before control, per flight. */
+export function modelTimes(log: EtaLog | undefined): { order: Record<string, number>; pre: Record<string, number> } {
+  const order: Record<string, number> = {}, pre: Record<string, number> = {};
+  for (const [k, r] of Object.entries(log ?? {})) {
+    if (r.firstEta != null) order[k] = r.firstEta;
+    if (r.ctlAt != null && r.preEta != null && r.preAt != null && r.preAt < r.ctlAt) pre[k] = r.preEta;
+  }
+  return { order, pre };
 }

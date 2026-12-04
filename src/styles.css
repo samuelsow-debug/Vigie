@@ -1366,3 +1366,11 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .nv-legend svg .fill { fill: currentColor; }
 .nv-src ul { margin: 4px 0; padding-left: 18px; }
 .nv-src li { margin: 2px 0; }
+
+/* ---------------------------------------------------------------- GDP model: advisory, FSM comparison (1.37) */
+.gdp-advbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 8px; }
+.gdp-adv { display: grid; gap: 6px; margin-bottom: 10px; }
+.gdp-adv textarea { width: 100%; font: 12px/1.4 var(--mono); }
+.gdp-vs { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin: 8px 0; display: grid; gap: 6px; background: var(--panel-2); }
+.gdp-vs table { width: auto; min-width: 260px; }
+.gdp-ftab .tag { margin-left: 4px; font-size: 10px; padding: 0 4px; }

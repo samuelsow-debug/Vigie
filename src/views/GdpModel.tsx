@@ -1,8 +1,13 @@
-// GDP model: program window, rate and ATFMPM scope tier applied to the FAA AADC arrivals; ration by original
-// ETA; impact classified with the GDP evaluator's table. A planning model — FSM remains the system of record.
+// GDP model: program window, rate and ATFMPM scope tier applied to the FAA AADC arrivals with FSM's logic as far as
+// public data allows (shared/gdp.ts): ration by schedule (Vigie's ETA log stands in for the IGTA), time-outs, UDP
+// reserved slots, "as of" the advisory's ADL time; an advisory can be pasted to set it up and compare. Impact uses
+// the GDP evaluator's table. A planning model — FSM remains the system of record.
 import { useEffect, useMemo, useState } from 'react';
 import { periods, type DemandAirport } from '../../shared/aadc';
-import { impactOf, modelGdp, modelPeriods, parseScope, parseTiers, popupsFor, type GdpParams, type GdpResult, type GdpTiers } from '../../shared/gdp';
+import { impactOf, modelGdp, modelPeriods, parseScope, parseTiers, popupsFor, UDP_DEFAULTS, type GdpParams, type GdpResult, type GdpTiers } from '../../shared/gdp';
+import { parseAdvisory, sameAirport, tierFor } from '../../shared/advisory';
+import { modelTimes } from '../../shared/etaLog';
+import { loadEtaLog, useEtaLogs } from '../etaStore';
 import { useT } from '../i18n';
 import { usePersist, type GdpForm } from '../store';
 import { Disclosure, Icon, useFmt } from '../ui';
@@ -32,6 +37,12 @@ export function useTiers() {
   return t;
 }
 
+const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
+/** What a pop-up would get, hour by hour: "22Z 24 · 23Z 31…" (minutes; the delay limit when no reserved slot is near). */
+function popupDelayText(r: GdpResult, z: (ms: number) => string) {
+  return r.popups.filter(x => x.delay != null).map(x => `${z(x.hour)} ${x.delay}${x.limited ? '*' : ''}`).join(' · ');
+}
+
 /** Starting point: the first hour from now above the arrival rate, until demand drops back (at least 2 h), at the AAR. */
 function defaultForm(d: DemandAirport, now: number, override: number | null, tiers: GdpTiers | null, icao: string): GdpForm {
   const hrs = periods(d, 60, override);
@@ -59,6 +70,14 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
   const [picked, setPicked] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [sortBy, setSortBy] = useState<'eta' | 'delay'>('delay');
+  const [advOpen, setAdvOpen] = useState(false);
+  const [advText, setAdvText] = useState('');
+  const [advMsg, setAdvMsg] = useState<string | null>(null);
+  // Vigie's ETA log for this airport: first ETA seen (schedule order) and last ETA before control
+  const demo = prefs.demo;
+  useEffect(() => { if (!demo) loadEtaLog(icao); }, [icao, demo]);
+  const etaLog = useEtaLogs(s => s.logs[icao]);
+  const times = useMemo(() => modelTimes(demo ? undefined : etaLog), [etaLog, demo]);
 
   const start = Date.parse(form.start), end = Date.parse(form.end);
   // clock hours of the program (the first and last may be partial): the model takes one rate per clock hour
@@ -72,8 +91,30 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
   const scope = useMemo(() => parseScope(scopeText), [scopeText]);
   const level = form.popupLevel ?? (form.popups > 0 ? 'custom' : 'none');
   const pct = level === 'low' || level === 'medium' || level === 'high' ? prefs.popupPct[level] : null;
-  const params: GdpParams = { start, end, rates: progHours.map(rateAt), afterRate: aarAt, popups: level === 'custom' ? form.popups : 0, popupShare: pct != null ? pct / 100 : null, scope, now };
-  const r: GdpResult | null = useMemo(() => (end > start && scopeText.trim() ? modelGdp(d, params) : null), [d, form, scopeText, override, prefs.popupPct, Math.floor(now / 60_000)]);
+  const asOf = form.asOf ? Date.parse(form.asOf) : null;
+  const targetMult = form.targetMult ?? UDP_DEFAULTS.targetMult, delayLimit = form.delayLimit ?? UDP_DEFAULTS.delayLimit;
+  const params: GdpParams = { start, end, rates: progHours.map(rateAt), afterRate: aarAt, popups: level === 'custom' ? form.popups : 0, popupShare: pct != null ? pct / 100 : null, scope, now,
+    orderEta: times.order, preEta: times.pre, asOf, targetMult, delayLimit };
+  const r: GdpResult | null = useMemo(() => (end > start && scopeText.trim() ? modelGdp(d, params) : null), [d, form, scopeText, override, prefs.popupPct, times, Math.floor(now / 60_000)]);
+  const adv = form.adv ?? null;
+  const applyAdv = () => {
+    const a = parseAdvisory(advText, new Date(now));
+    if (!a) { setAdvMsg(t('gdp.adv.bad')); return; }
+    if (!sameAirport(a, icao)) { setAdvMsg(t('gdp.adv.other', { a: a.airport ?? '?', b: icao })); return; }
+    const hrs = programHours(Date.parse(a.start), Date.parse(a.end));
+    const byHour: Record<string, number> = {};
+    hrs.forEach((h, i) => { const v = a.rates[Math.min(i, a.rates.length - 1)]; if (v !== a.rates[0]) byHour[new Date(h).toISOString()] = v; });
+    const tn = tierFor(a.tier, tiers.map(x => x.name));
+    const tScope = tiers.find(x => x.name === tn)?.scope ?? null;
+    const words = (x: string) => [...new Set(x.toUpperCase().split(/[\s,]+/).filter(Boolean))].sort().join(' ');
+    const match = tScope != null && words(tScope) === words(a.scope.join(' '));
+    set({
+      start: a.start, end: a.end, rate: a.rates[0], byHour, tier: match ? tn : null, scopeText: match ? tScope! : a.scope.join(' '),
+      asOf: a.adl, delayLimit: a.delayLimit ?? form.delayLimit,
+      adv: { number: a.number, proposed: a.proposed, adl: a.adl, mode: a.mode, avg: a.avgDelay, max: a.maxDelay, limit: a.delayLimit, start: a.start, end: a.end },
+    });
+    setAdvOpen(false); setAdvText(''); setAdvMsg(null);
+  };
   const popupsPerHour = popupsFor(params, form.rate);
   const popupText = level === 'none' ? t('gdp.pu.none') : level === 'custom' ? t('gdp.pu.customText', { n: form.popups }) : t('gdp.pu.levelText', { l: t(`gdp.pu.${level}`), p: pct ?? 0, n: popupsPerHour });
   const impact = impactOf(r?.avgDelay ?? null);
@@ -105,12 +146,27 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
     avg: r.avgDelay != null ? Math.round(r.avgDelay) : 0, lvl: impact ? t(`gdp.lvl.${impact.name}`) : '—', max: r.maxDelay,
   }) + ` ${t('gdp.summaryPopups', { x: popupText })}` + (r.spill ? ` ${t('gdp.summarySpill', { n: r.spill, e: zEnd(end) })}` : '') + ` ${t('gdp.summaryModel')}` : '';
 
-  const shown = r ? r.flights.filter(x => x.controlled).filter(x => !pickedP || ((x.slot ?? x.eta) >= Date.parse(pickedP.start) && (x.slot ?? x.eta) < Date.parse(pickedP.start) + pickedP.minutes * 60_000)) : [];
-  shown.sort((a, b) => (sortBy === 'delay' ? b.delay - a.delay || a.eta - b.eta : a.eta - b.eta));
+  const shown = r ? r.flights.filter(x => x.controlled).filter(x => !pickedP || ((x.slot ?? x.erta) >= Date.parse(pickedP.start) && (x.slot ?? x.erta) < Date.parse(pickedP.start) + pickedP.minutes * 60_000)) : [];
+  shown.sort((a, b) => (sortBy === 'delay' ? b.delay - a.delay || a.erta - b.erta : a.erta - b.erta));
+  const hasCta = shown.some(x => x.cta != null);
   const hm = (min: number) => `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`;
 
   return (
     <div className="gdp">
+      <div className="gdp-advbar">
+        <button className={`btn btn-sm${advOpen ? ' on' : ''}`} data-adv-open aria-expanded={advOpen} onClick={() => { setAdvOpen(!advOpen); setAdvMsg(null); }}>{t('gdp.adv.paste')}</button>
+        {adv && <span className="small muted" data-adv-ref>{t('gdp.adv.from', { n: adv.number ?? '—', k: adv.proposed ? t('gdp.adv.proposed') : t('gdp.adv.issued'), t: adv.adl ? z(Date.parse(adv.adl)) : '—' })} <button className="linkish small" onClick={() => set({ adv: null })}>{t('gdp.adv.forget')}</button></span>}
+      </div>
+      {advOpen && (
+        <div className="gdp-adv" data-adv-panel>
+          <textarea rows={6} value={advText} onChange={e => setAdvText(e.target.value)} placeholder={t('gdp.adv.ph')} aria-label={t('gdp.adv.paste')} spellCheck={false} />
+          <div className="row-gap">
+            <button className="btn btn-sm mail-pri" data-adv-apply onClick={applyAdv} disabled={!advText.trim()}>{t('gdp.adv.apply')}</button>
+            <span className="small muted">{t('gdp.adv.help')}</span>
+          </div>
+          {advMsg && <p className="note warn small">{advMsg}</p>}
+        </div>
+      )}
       <div className="gdp-form" role="group" aria-label={t('gdp.inputs')}>
         <TimeField id="start" label={t('gdp.start')} value={start} tz={tz} now={now} onChange={s => set({ start: new Date(s).toISOString(), end: new Date(end > s ? end : s + H).toISOString() })} />
         <TimeField id="end" label={t('ge.endUntil')} value={end} tz={tz} now={now} end min={start} onChange={e => set({ end: new Date(e).toISOString() })} />
@@ -140,6 +196,14 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
           </label>
         )}
         {level !== 'none' && level !== 'custom' && <span className="small muted gdp-pu-n">{t('gdp.pu.held', { n: popupsPerHour, r: form.rate })}</span>}
+        <label className="gdp-f">
+          <span>{t('gdp.asOf')}</span>
+          <select data-asof value={asOf != null ? 'adl' : 'now'} onChange={e => set({ asOf: e.target.value === 'adl' ? (adv?.adl ?? new Date(Math.floor((now - 30 * 60_000) / 60_000) * 60_000).toISOString()) : null })}>
+            <option value="now">{t('gdp.asOf.now')}</option>
+            <option value="adl">{t('gdp.asOf.adl')}</option>
+          </select>
+        </label>
+        {asOf != null && <TimeField id="asof" label={t('gdp.asOf.time')} value={asOf} tz={tz} now={now} onChange={v => set({ asOf: new Date(v).toISOString() })} />}
         <button className="btn btn-sm btn-quiet" onClick={() => patch({ gdpForm: Object.fromEntries(Object.entries(prefs.gdpForm).filter(([k]) => k !== icao)) })}>{t('gdp.resetForm')}</button>
       </div>
       <div className="gdp-scope">
@@ -156,6 +220,17 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
       <p className="small muted">{t('ge.timeHint', { z: f.mode === 'utc' ? 'UTC' : t('ge.localTime') })}</p>
       <AarByHour start={start} end={end} rate={form.rate} byHour={form.byHour} onChange={byHour => set({ byHour })} z={z} />
       <Disclosure summary={t('gdp.pu.levels')}>
+        <div className="gdp-hours">
+          <label className="gdp-f sm">
+            <span>{t('gdp.udp.mult')}</span>
+            <input type="number" min={0} max={5} step={0.1} inputMode="decimal" data-udp-mult value={targetMult} onChange={e => { const n = Number(e.target.value); if (n >= 0 && n <= 5) set({ targetMult: n }); }} />
+          </label>
+          <label className="gdp-f sm">
+            <span>{t('gdp.udp.limit')}</span>
+            <input type="number" min={15} max={720} step={5} inputMode="numeric" data-udp-limit value={delayLimit} onChange={e => { const n = Number(e.target.value); if (n >= 15 && n <= 720) set({ delayLimit: n }); }} />
+          </label>
+        </div>
+        <p className="small muted">{t('gdp.udp.help')}</p>
         <div className="gdp-hours">
           {(['low', 'medium', 'high'] as const).map(k => (
             <label key={k} className="gdp-f sm">
@@ -182,13 +257,31 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
               <div className="d-kpi"><span className="eyebrow">{t('gdp.total')}</span><b>{hm(r.totalDelay)}</b><small>{t('gdp.totalMin', { n: r.totalDelay })}</small></div>
               <div className={`d-kpi${r.maxDelay >= 120 ? ' over' : ''}`}><span className="eyebrow">{t('gdp.max')}</span><b>{r.maxDelay} min</b><small>{r.flights.filter(x => x.controlled && x.delay >= 60).length} ≥ 60 min</small></div>
             </div>
+            {adv && (adv.avg != null || adv.max != null) && (
+              <div className="gdp-vs" data-gdp-vs>
+                <b>{t('gdp.vs.title', { n: adv.number ?? '—', k: adv.proposed ? t('gdp.adv.proposed') : t('gdp.adv.issued'), t: adv.adl ? z(Date.parse(adv.adl)) : '—', m: adv.mode ?? '—' })}</b>
+                <table className="xwtab"><thead><tr><th /><th className="num">FSM</th><th className="num">Vigie</th><th className="num">Δ</th></tr></thead>
+                  <tbody>
+                    {adv.avg != null && <tr><td>{t('gdp.avg')}</td><td className="num">{adv.avg}</td><td className="num">{r.avgDelay != null ? Math.round(r.avgDelay) : '—'}</td><td className="num">{r.avgDelay != null ? signed(Math.round(r.avgDelay) - adv.avg) : '—'}</td></tr>}
+                    {adv.max != null && <tr><td>{t('gdp.max')}</td><td className="num">{adv.max}</td><td className="num">{r.maxDelay}</td><td className="num">{signed(r.maxDelay - adv.max)}</td></tr>}
+                  </tbody>
+                </table>
+                {(adv.start !== form.start || adv.end !== form.end) && <p className="small muted">{t('gdp.vs.changed')}</p>}
+              </div>
+            )}
             <ul className="d-points">
               <li>{t('gdp.exempt', { a: r.exempt.airborne, s: r.exempt.scope, l: r.exempt.arrived })}</li>
+              {r.avgAll != null && <li className="muted">{t('gdp.avgAll', { n: r.inWindow, a: Math.round(r.avgAll) })}</li>}
+              <li data-gdp-order>{r.byLog > 0 ? t('gdp.order.log', { n: r.byLog, m: r.byEta }) : t('gdp.order.eta')}</li>
+              {r.timedOut > 0 && <li>{t('gdp.timedOut', { n: r.timedOut })}</li>}
+              {asOf != null && <li data-gdp-asof>{t('gdp.asOfNote', { t: z(asOf), n: r.rebuilt })}</li>}
+              {r.popups.length > 0 && <li>{t('gdp.udp.popupDelay', { d: popupDelayText(r, z), l: delayLimit })}</li>}
+              {r.vsFsm && <li data-gdp-vsfsm>{t('gdp.vsFsm', { n: r.vsFsm.n, w5: r.vsFsm.within5, w15: r.vsFsm.within15, m: Math.round(r.vsFsm.meanAbs) })}</li>}
               {r.spill > 0 ? <li className="warn">{t('gdp.spill', { n: r.spill, e: zEnd(end), x: r.lastSlot != null ? z(r.lastSlot) : '—' })}</li> : <li>{t('gdp.noSpill', { e: zEnd(end) })}</li>}
               {r.byCenter.length > 0 && <li>{t('gdp.topCenters')}: {r.byCenter.slice(0, 5).map(g => `${g.name} ${g.controlled} (${Math.round(g.avg)} min)`).join(' · ')}</li>}
               {r.warnings.filter(w => w.code !== 'spill').map(w => (
-                <li key={w.code} className={['existing', 'statusDiff', 'beyondData', 'unplaced', 'unknownCodes'].includes(w.code) ? 'warn' : 'muted'}>
-                  {t(`gdp.w.${w.code}`, { n: w.n ?? 0, x: w.code === 'beyondData' && w.x ? zEnd(Date.parse(w.x) + 60_000) : w.x ?? '' })}
+                <li key={w.code} className={['existing', 'statusDiff', 'beyondData', 'unplaced', 'unknownCodes', 'asOfBeforeData'].includes(w.code) ? 'warn' : 'muted'}>
+                  {t(`gdp.w.${w.code}`, { n: w.n ?? 0, x: w.code === 'beyondData' && w.x ? zEnd(Date.parse(w.x) + 60_000) : w.code === 'asOfBeforeData' && w.x ? z(Date.parse(w.x)) : w.x ?? '' })}
                 </li>
               ))}
             </ul>
@@ -204,6 +297,15 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
       )}
       {r && (
         <>
+          <Disclosure summary={<>{t('gdp.binTable')}</>}>
+            <div className="scroll">
+              <table className="xwtab d-htab" data-gdp-bins>
+                <thead><tr><th>{t('gdp.binCol')}</th><th className="num">{t('gdp.controlledCol')}</th><th className="num">{t('gdp.avgCol')}</th></tr></thead>
+                <tbody>{r.bins.map(b => <tr key={b.start}><td className="mono">{z(b.start)}</td><td className="num">{b.n || ''}</td><td className="num">{b.avg != null ? Math.round(b.avg) : ''}</td></tr>)}</tbody>
+              </table>
+            </div>
+            <p className="small muted">{t('gdp.binHelp')}</p>
+          </Disclosure>
           <Disclosure summary={<>{t('gdp.hourTable')} ({r.hours.length})</>}>
             <div className="scroll">
               <table className="xwtab d-htab">
@@ -241,13 +343,14 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
             </div>
             <div className="scroll">
               <table className="xwtab d-ftab gdp-ftab">
-                <thead><tr><th>{t('dc.flight')}</th><th>{t('dc.origin')}</th><th>{t('gdp.center')}</th><th>ETD</th><th>{t('gdp.edct')}</th><th>ETA</th><th>{t('gdp.slot')}</th><th className="num">{t('gdp.delay')}</th></tr></thead>
+                <thead><tr><th>{t('dc.flight')}</th><th>{t('dc.origin')}</th><th>{t('gdp.center')}</th><th>ETD</th><th>{t('gdp.edct')}</th><th>ETA</th><th>{t('gdp.slot')}</th>{hasCta && <th>{t('gdp.fsmCta')}</th>}<th className="num">{t('gdp.delay')}</th></tr></thead>
                 <tbody>
                   {shown.map((x, i) => (
                     <tr key={x.acid + i}>
                       <td className="mono"><b>{x.acid}</b> <span className="muted">{x.type}</span></td><td className="mono">{x.origin}</td><td className="mono">{x.center}</td>
                       <td className="mono">{x.etdRaw}</td><td className="mono">{x.edct != null ? z(x.edct) : '—'}</td>
-                      <td className="mono">{z(x.eta)}</td><td className="mono">{x.slot != null ? z(x.slot) : '—'}</td><td className="num"><b>{x.delay}</b></td>
+                      <td className="mono">{z(x.erta)}{x.timedOut && <span className="tag" title={t('gdp.toTitle')}>TO</span>}{x.orderSrc === 'log' && x.order < x.erta - 60_000 && <span className="tag" title={t('gdp.orderTitle', { t: z(x.order) })}>S</span>}</td>
+                      <td className="mono">{x.slot != null ? z(x.slot) : '—'}</td>{hasCta && <td className="mono">{x.cta != null ? z(x.cta) : '—'}</td>}<td className="num"><b>{x.delay}</b></td>
                     </tr>
                   ))}
                 </tbody>

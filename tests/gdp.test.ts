@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseAadc } from '../shared/aadc';
 import { flightState, impactOf, modelGdp, modelPeriods, parseScope, parseTiers, type GdpParams } from '../shared/gdp';
+import { etaKey } from '../shared/etaLog';
 
 type F = { acid: string; etd: string; eta: string; c: string; o?: string; al?: string };
 const st = (fl: F[]) => {
@@ -21,7 +22,8 @@ function aadc(groups: Record<string, F[]>, control = 'No GDP') {
 }
 const T = (hhmm: string) => Date.parse(`2026-11-30T${hhmm.slice(0, 2)}:${hhmm.slice(2)}:00Z`);
 const scope = parseScope('CZY CZU ZNY ZBW CZM'); // example scope, not a published tier
-const base = (over: Partial<GdpParams> = {}): GdpParams => ({ start: T('1200'), end: T('1300'), rates: [4], afterRate: () => 60, popups: 0, scope, now: T('1130'), ...over });
+// now = 0930, before every ETD in these fixtures (time-outs are tested on their own)
+const base = (over: Partial<GdpParams> = {}): GdpParams => ({ start: T('1200'), end: T('1300'), rates: [4], afterRate: () => 60, popups: 0, scope, now: T('0930'), ...over });
 
 describe('scope', () => {
   it('reads centres, origin airports and ALL', () => {
@@ -87,7 +89,7 @@ describe('model', () => {
     expect(r.hours.map(h => h.rate)).toEqual([4, 2]);
   });
 
-  it('holds pop-up slots back evenly', () => {
+  it('UDP: two pop-ups an hour, reserved where they would land (no delay yet at :15 and :45)', () => {
     const d = aadc({ '1200': [{ acid: 'G1', etd: 'P30/1100', eta: 'E30/1200', c: 'CZY' }, { acid: 'G2', etd: 'P30/1100', eta: 'E30/1200', c: 'CZY' }] });
     const r = modelGdp(d, base({ popups: 2 }));
     // rate 4 with 2 held back: slots :00 and :30 remain
@@ -120,6 +122,87 @@ describe('model', () => {
     const codes = r.warnings.map(w => w.code);
     expect(codes).toEqual(expect.arrayContaining(['existing', 'beyondData', 'noTraffic', 'noPopups']));
     expect(r.warnings.find(w => w.code === 'noTraffic')!.x).toBe('ZBW');
+  });
+
+  it('orders controlled flights by schedule (first ETA logged), each at or after the time it can arrive', () => {
+    // rate 2: slots 1200 and 1230. A and B can both arrive at 1200; B was logged earlier (scheduled 1140) → B first
+    const d = aadc({ '1200': [{ acid: 'A', etd: 'P30/1100', eta: 'E30/1200', c: 'CZY' }, { acid: 'B', etd: 'P30/1100', eta: 'E30/1200', c: 'CZY' }] });
+    const byEta = Object.fromEntries(modelGdp(d, base({ rates: [2] })).flights.map(f => [f.acid, f]));
+    expect([byEta.A.slot, byEta.B.slot]).toEqual([T('1200'), T('1230')]); // same ETA: call sign order
+    const r = modelGdp(d, base({ rates: [2], orderEta: { [etaKey('B', 'CYYZ')]: T('1140') } }));
+    const byId = Object.fromEntries(r.flights.map(f => [f.acid, f]));
+    expect([byId.B.slot, byId.A.slot]).toEqual([T('1200'), T('1230')]);
+    expect([byId.B.orderSrc, byId.A.orderSrc]).toEqual(['log', 'eta']);
+    expect([r.byLog, r.byEta]).toEqual([1, 1]);
+    // a late flight keeps its place but never gets a slot before it can arrive
+    const late = aadc({ '1200': [{ acid: 'L', etd: 'P30/1115', eta: 'E30/1215', c: 'CZY' }, { acid: 'M', etd: 'P30/1100', eta: 'E30/1200', c: 'CZY' }] });
+    const r2 = modelGdp(late, base({ rates: [4], orderEta: { [etaKey('L', 'CYYZ')]: T('1130') } }));
+    const b2 = Object.fromEntries(r2.flights.map(f => [f.acid, f]));
+    expect([b2.L.slot, b2.L.delay, b2.M.slot, b2.M.delay]).toEqual([T('1215'), 0, T('1200'), 0]);
+  });
+
+  it('time-out: a flight past its departure time that has not left arrives no earlier than now + flying time', () => {
+    const d = aadc({ '1200': [{ acid: 'TO', etd: 'P30/1100', eta: 'E30/1200', c: 'CZY' }, { acid: 'OK', etd: 'P30/1140', eta: 'E30/1240', c: 'CZY' }] });
+    const r = modelGdp(d, base({ now: T('1115') }));
+    const byId = Object.fromEntries(r.flights.map(f => [f.acid, f]));
+    expect([byId.TO.timedOut, byId.TO.erta]).toEqual([true, T('1215')]); // 1115 + 60 min
+    expect(byId.TO.slot).toBe(T('1215'));
+    expect(byId.TO.delay).toBe(0);
+    expect(byId.TO.edct).toBe(T('1115'));
+    expect(byId.OK.timedOut).toBe(false);
+    expect(r.timedOut).toBe(1);
+    // out of scope or departed: never timed out
+    const d2 = aadc({ '1200': [{ acid: 'X', etd: 'S30/0900', eta: 'E30/1200', c: 'ZEU' }] });
+    expect(modelGdp(d2, base({ now: T('1115') })).flights[0].erta).toBe(T('1200'));
+  });
+
+  it('as of the ADL time: flights that left or landed since count as they were then', () => {
+    const d = aadc({ '1200': [
+      { acid: 'LATE', etd: 'A30/1045', eta: 'E30/1215', c: 'CZY' }, // left after the ADL time: on the ground then → controlled
+      { acid: 'EARLY', etd: 'A30/1000', eta: 'E30/1220', c: 'CZY' }, // already airborne then
+      { acid: 'LANDED', etd: 'A30/1030', eta: 'A30/1150', c: 'CZY' }, // landed since, left before the ADL: airborne then
+    ] });
+    const now = modelGdp(d, base({ now: T('1130') }));
+    expect(now.flights.find(f => f.acid === 'LATE')!.exempt).toBe('airborne');
+    const r = modelGdp(d, base({ now: T('1130'), asOf: T('1030') }));
+    const byId = Object.fromEntries(r.flights.map(f => [f.acid, f]));
+    expect([byId.LATE.state, byId.LATE.controlled, byId.LATE.rebuilt]).toEqual(['ground', true, true]);
+    expect(byId.EARLY.state).toBe('airborne');
+    expect(byId.LANDED.state).toBe('airborne'); // left at the ADL time, landed since
+    expect(r.asOf).toBe(T('1030'));
+    expect(r.rebuilt).toBe(1); // LATE (LANDED is outside the window)
+  });
+
+  it('a program in effect: models from the ETA logged before control and compares with the FSM CTA', () => {
+    const d = aadc({ '1200': [
+      { acid: 'C1', etd: 'C30/1130', eta: 'C30/1230', c: 'CZY' },
+      { acid: 'C2', etd: 'C30/1115', eta: 'C30/1245', c: 'CZY' },
+    ] }, 'GDP');
+    const r = modelGdp(d, base({ rates: [4], preEta: { [etaKey('C1', 'CYYZ')]: T('1200'), [etaKey('C2', 'CYYZ')]: T('1200') } }));
+    const byId = Object.fromEntries(r.flights.map(f => [f.acid, f]));
+    expect([byId.C1.eta, byId.C1.cta, byId.C1.ete]).toEqual([T('1200'), T('1230'), 60 * 60_000]);
+    expect([byId.C1.slot, byId.C2.slot]).toEqual([T('1200'), T('1215')]);
+    expect(r.vsFsm).toMatchObject({ n: 2, within5: 0, within15: 0, meanAbs: 30, fsmAvg: 37.5 });
+    expect(r.warnings.map(w => w.code)).toContain('existing');
+  });
+
+  it('UDP: a reserved slot sits at the pop-up ETA + the period average delay × the multiplier', () => {
+    const fl = (a: string): F => ({ acid: a, etd: 'P30/1100', eta: 'E30/1230', c: 'CZY' });
+    const d = aadc({ '1230': [fl('F1'), fl('F2')] });
+    // one pop-up in the hour (ETA 1230): average delay of the 1230 period 15 → target 1245 → slot 1245 held
+    const r = modelGdp(d, base({ popups: 1 }));
+    expect(r.reserved).toEqual([T('1245')]);
+    expect(r.flights.map(f => f.slot)).toEqual([T('1230'), T('1300')]);
+    expect(r.popups).toEqual([{ hour: T('1200'), reserved: 1, delay: 15, limited: false }]);
+    // multiplier 0: the slot at the pop-up ETA itself
+    expect(modelGdp(d, base({ popups: 1, targetMult: 0 })).reserved).toEqual([T('1230')]);
+    // delay limit below what the pop-up would get: it gets the limit
+    expect(modelGdp(d, base({ popups: 1, delayLimit: 10 })).popups[0]).toMatchObject({ delay: 10, limited: true });
+    // whole-minute slots at rate 27: 1200, 1202, 1204, 1206, 1208, 1211…
+    const r27 = modelGdp(aadc({ '1200': Array.from({ length: 6 }, (_, i) => ({ acid: `R${i}`, etd: 'P30/1100', eta: 'E30/1200', c: 'CZY' })) }), base({ rates: [27] }));
+    expect(r27.flights.map(f => (f.slot! - T('1200')) / 60_000)).toEqual([0, 2, 4, 6, 8, 11]);
+    expect(r27.bins[0]).toMatchObject({ n: 6 });
+    expect(r27.avgAll).toBeCloseTo(31 / 6, 5);
   });
 
   it('builds chart periods with controlled flights at their slot time', () => {

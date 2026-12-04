@@ -37,7 +37,15 @@ export interface GdpForm {
   tier: string | null; scopeText: string; popups: number;
   /** pop-up allowance: a level (share of the program rate) or a custom count per hour */
   popupLevel?: 'none' | 'low' | 'medium' | 'high' | 'custom';
+  /** model the program as FSM saw it at this time (the advisory's ADL time, ISO); unset = now */
+  asOf?: string | null;
+  /** UDP: target delay multiplier and delay limit (min) */
+  targetMult?: number; delayLimit?: number;
+  /** the advisory pasted to set up this model: what FSM anticipated, for the comparison */
+  adv?: GdpAdvRef | null;
 }
+
+export interface GdpAdvRef { number: string | null; proposed: boolean; adl: string | null; mode: string | null; avg: number | null; max: number | null; limit: number | null; start: string; end: string }
 
 export interface WxDiscPrefs { preset: 'n6' | 'n12' | 'n24' | 'custom'; from: string; to: string; other: string }
 

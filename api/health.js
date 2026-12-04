@@ -1134,6 +1134,9 @@ function parseAadc(json2, fallbackRef = /* @__PURE__ */ new Date()) {
   };
 }
 
+// shared/etaLog.ts
+var KEEP_MS = 36 * 36e5;
+
 // shared/gdp.ts
 function parseTiers(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("tiers must be an object keyed by airport");
@@ -5951,7 +5954,7 @@ function faaNavaidsToWire(systems, components) {
 }
 
 // server/http.ts
-var VERSION = "1.36.0";
+var VERSION = "1.37.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
