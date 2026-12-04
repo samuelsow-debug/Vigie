@@ -6026,7 +6026,7 @@ async function awcMetars(ids, force = false) {
 async function awcStation(icao) {
   const url = `https://aviationweather.gov/api/data/stationinfo?ids=${icao}&format=json`;
   return cached(`awc:station:${icao}`, 24 * 36e5, async () => {
-    const r = await fetchUpstream(url, { accept: "application/json" });
+    const r = await fetchUpstream(url, { accept: "application/json", timeoutMs: 6e3 });
     const arr = r.text.trim() ? JSON.parse(r.text) : [];
     const x = arr.find((a) => a.icaoId === icao) ?? null;
     return x ? { icao, name: x.site ?? icao, lat: Number(x.lat), lon: Number(x.lon), elevM: x.elev ?? null, state: x.state ?? null, country: x.country ?? null } : null;
@@ -6431,9 +6431,9 @@ async function gatherWx(o) {
   const images = [];
   const tz = o.body.tz;
   const [wxR, stR, pirR, warnR] = await Promise.allSettled([o.buildWx([icao]), awcStation(icao), awcPireps(icao), awcWarnings()]);
-  const st = stR.status === "fulfilled" ? stR.value.value : null;
-  const canada = st ? st.country === "CA" : /^C[YZ]/.test(icao);
   const ctx = o.body.context ?? {};
+  const st = stR.status === "fulfilled" && stR.value.value ? stR.value.value : Number.isFinite(ctx.lat) && Number.isFinite(ctx.lon) ? { icao, name: ctx.name ?? icao, lat: Number(ctx.lat), lon: Number(ctx.lon), elevM: null, state: null, country: /^C[YZ]/.test(icao) ? "CA" : null } : null;
+  const canada = st?.country ? st.country === "CA" : /^C[YZ]/.test(icao);
   const name = ctx.name || st?.name || icao;
   text.push(`Airport: ${icao} \u2014 ${name}${st ? ` (${st.lat.toFixed(2)}, ${st.lon.toFixed(2)}${st.elevM != null ? `, elevation ${Math.round(st.elevM * 3.281)} ft` : ""}${st.country ? `, ${st.country}` : ""})` : ""}`);
   text.push(`Now: ${new Date(now).toISOString().slice(0, 16).replace("T", " ")}Z${localLabel(now, tz) ? ` (${localLabel(now, tz)})` : ""}`);

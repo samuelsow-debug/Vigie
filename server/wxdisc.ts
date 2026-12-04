@@ -11,7 +11,7 @@ const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export interface WxDiscBody {
   icao?: string; lang?: 'en' | 'fr'; from?: string; to?: string; tz?: string; fresh?: boolean;
   /** what only the browser has: ATIS, runways in use, runway headings, runway surface condition */
-  context?: { name?: string; atis?: string | null; arr?: string[]; dep?: string[]; runways?: Array<{ id: string; hdg: number | null }>; rsc?: string[] };
+  context?: { name?: string; lat?: number; lon?: number; atis?: string | null; arr?: string[]; dep?: string[]; runways?: Array<{ id: string; hdg: number | null }>; rsc?: string[] };
 }
 
 export interface SourceNote { k: string; label: string; ok: boolean; note?: string }
@@ -41,9 +41,11 @@ export async function gatherWx(o: { icao: string; from: number; to: number; now:
   const tz = o.body.tz;
 
   const [wxR, stR, pirR, warnR] = await Promise.allSettled([o.buildWx([icao]), awcStation(icao), awcPireps(icao), awcWarnings()]);
-  const st = stR.status === 'fulfilled' ? stR.value.value : null;
-  const canada = st ? st.country === 'CA' : /^C[YZ]/.test(icao);
   const ctx = o.body.context ?? {};
+  // AWC station info, or the position Vigie's airport list gives (the station look-up can time out)
+  const st = stR.status === 'fulfilled' && stR.value.value ? stR.value.value
+    : Number.isFinite(ctx.lat) && Number.isFinite(ctx.lon) ? { icao, name: ctx.name ?? icao, lat: Number(ctx.lat), lon: Number(ctx.lon), elevM: null, state: null, country: /^C[YZ]/.test(icao) ? 'CA' : null } : null;
+  const canada = st?.country ? st.country === 'CA' : /^C[YZ]/.test(icao);
   const name = ctx.name || st?.name || icao;
 
   text.push(`Airport: ${icao} — ${name}${st ? ` (${st.lat.toFixed(2)}, ${st.lon.toFixed(2)}${st.elevM != null ? `, elevation ${Math.round(st.elevM * 3.281)} ft` : ''}${st.country ? `, ${st.country}` : ''})` : ''}`);

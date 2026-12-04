@@ -554,9 +554,10 @@ describe('Weather discussion by Claude (/api/ocr?what=wxdisc; invented data, net
       sent.push({ headers: init!.headers, body: JSON.parse(String(init!.body)) });
       return new Response(`data: ${JSON.stringify({ type: 'content_block_delta', delta: { type: 'text_delta', text: '## Summary\nIFR in snow.' } })}\n\ndata: ${JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'end_turn' } })}\n\n`);
     }
-    if (u.includes('/api/data/metar')) return j([{ icaoId: 'CXWD', rawOb: 'METAR CXWD 300100Z 04012KT 2SM -SN BKN008 OVC015 M03/M04 A2990', reportTime: '2026-11-30T01:00:00Z' }]);
-    if (u.includes('/api/data/taf')) return j([{ icaoId: 'CXWD', rawTAF: 'TAF CXWD 292340Z 3000/3024 05012KT 2SM -SN BKN008 FM301200 30015G25KT P6SM SCT030', issueTime: '2026-11-29T23:40:00Z' }]);
-    if (u.includes('/api/data/stationinfo')) return j([{ icaoId: 'CXWD', site: 'Testfield', lat: 45, lon: -75, elev: 100, country: 'CA' }]);
+    const id = /ids=([A-Z0-9]{4})/.exec(u)?.[1] ?? /site=([A-Z0-9]{4})/.exec(u)?.[1] ?? 'CXWD';
+    if (u.includes('/api/data/metar')) return j([{ icaoId: id, rawOb: `METAR ${id} 300100Z 04012KT 2SM -SN BKN008 OVC015 M03/M04 A2990`, reportTime: '2026-11-30T01:00:00Z' }]);
+    if (u.includes('/api/data/taf')) return j([{ icaoId: id, rawTAF: `TAF ${id} 292340Z 3000/3024 05012KT 2SM -SN BKN008 FM301200 30015G25KT P6SM SCT030`, issueTime: '2026-11-29T23:40:00Z' }]);
+    if (u.includes('/api/data/stationinfo')) return id === 'CXWE' ? new Response('busy', { status: 503 }) : j([{ icaoId: id, site: 'Testfield', lat: 45, lon: -75, elev: 100, country: 'CA' }]);
     if (u.includes('/api/data/pirep')) return j([{ rawOb: 'XWD UA /OV CXWD/TM 0040/FL060/TP DH8D/IC MOD RIME 040-060', obsTime: t0 - 1800 }]);
     if (u.includes('/api/data/isigmet')) return j([
       { rawSigmet: 'CZXX SIGMET T1 NEAR FIELD SEV ICE', validTimeFrom: t0 - 600, validTimeTo: t0 + 4 * 3600, geom: 'AREA', coords: [{ lat: 44, lon: -76 }, { lat: 44, lon: -74 }, { lat: 46, lon: -74 }, { lat: 46, lon: -76 }, { lat: 44, lon: -76 }] },
@@ -623,5 +624,19 @@ describe('Weather discussion by Claude (/api/ocr?what=wxdisc; invented data, net
     const imageCalls = (fetch as unknown as { mock: { calls: Array<[string]> } }).mock.calls.map(c => String(c[0])).filter(u => u.includes('/weather/images/'));
     expect(imageCalls.some(u => u.endsWith('/109.image'))).toBe(true);
     expect(imageCalls.some(u => u.endsWith('/102.image'))).toBe(false);
+  });
+
+  it('uses the airport position Vigie knows when the station look-up fails', async () => {
+    process.env.ANTHROPIC_API_KEY = 'sk-test';
+    const sent: any[] = [];
+    vi.stubGlobal('fetch', route(sent));
+    const { handleOcr, _resetWxDisc } = await import('../server/handlers');
+    _resetWxDisc();
+    const r = await handleOcr(post({ icao: 'CXWE', from: '2026-11-30T02:00:00Z', to: '2026-11-30T05:00:00Z', context: { name: 'Other field', lat: 45.1, lon: -75.1 } }));
+    expect(r.status).toBe(200);
+    await r.text();
+    const txt = sent[0].body.messages[0].content[0].text as string;
+    expect(txt).toContain('Airport: CXWE — Other field (45.10, -75.10)');
+    expect(txt).toContain('CZXX SIGMET T1 NEAR FIELD');
   });
 });

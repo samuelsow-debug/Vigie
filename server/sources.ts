@@ -23,7 +23,7 @@ export async function awcMetars(ids: string[], force = false) {
 export async function awcStation(icao: string) {
   const url = `https://aviationweather.gov/api/data/stationinfo?ids=${icao}&format=json`;
   return cached(`awc:station:${icao}`, 24 * 3600_000, async () => {
-    const r = await fetchUpstream(url, { accept: 'application/json' });
+    const r = await fetchUpstream(url, { accept: 'application/json', timeoutMs: 6000 });
     const arr = r.text.trim() ? JSON.parse(r.text) as Array<{ icaoId?: string; site?: string; lat?: number; lon?: number; elev?: number; state?: string; country?: string }> : [];
     const x = arr.find(a => a.icaoId === icao) ?? null;
     return x ? { icao, name: x.site ?? icao, lat: Number(x.lat), lon: Number(x.lon), elevM: x.elev ?? null, state: x.state ?? null, country: x.country ?? null } : null;

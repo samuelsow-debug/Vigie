@@ -58,7 +58,7 @@ export function WxDiscussion({ v, views, now }: { v: AirportView; views: Airport
     ctl.current = ac;
     setSt({ loading: true });
     const context = {
-      name: ap?.name ?? undefined,
+      name: ap?.name ?? undefined, lat: ap?.lat, lon: ap?.lon,
       runways: ap ? allEnds(ap).map(e => ({ id: e.end.id, hdg: e.end.hdgTrue })) : [],
       ...(view ? { atis: view.atis?.raw ?? null, arr: view.arr, dep: view.dep, rsc: view.rsc.map(r => `${r.rwy} ${r.codes} ${r.desc}`.trim()) } : {}),
     };
