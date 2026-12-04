@@ -88,7 +88,7 @@ export function useTraffic(map: React.MutableRefObject<L.Map | null>, mapReady: 
 // ---------------------------------------------------------------- drawing
 
 const PLANE = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 1.6c.7 0 1.2.9 1.2 2v5.2l8.3 4.6v2.1l-8.3-2.5v4.7l2.3 1.7v1.7L12 20.2l-3.5 1v-1.7l2.3-1.7V13l-8.3 2.5v-2.1l8.3-4.6V3.6c0-1.1.5-2 1.2-2z"/></svg>';
-export function drawTraffic(list: TrafficAc[], o: { alt: 'all' | 'high' | 'low'; ground: boolean }, t: T, lang: 'en' | 'fr'): L.LayerGroup {
+export function drawTraffic(list: TrafficAc[], o: { alt: 'all' | 'high' | 'low'; ground: boolean }, t: T, lang: 'en' | 'fr', onPick?: (x: TrafficAc) => void): L.LayerGroup {
   const g = L.layerGroup();
   for (const x of filterTraffic(list, o)) {
     const band = altBand(x.a), em = emergencyOf(x);
@@ -100,6 +100,7 @@ export function drawTraffic(list: TrafficAc[], o: { alt: 'all' | 'high' | 'low';
     });
     L.marker([x.lat, x.lon], { icon, keyboard: false, zIndexOffset: em ? 1000 : band === 'gnd' ? -500 : 0 })
       .bindTooltip(trafficTooltip(x, t, lang), { direction: 'top', offset: [0, -10], className: 'ac-tip' })
+      .on('click', () => onPick?.(x))
       .addTo(g);
   }
   return g;

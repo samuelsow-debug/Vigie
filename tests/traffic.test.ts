@@ -124,3 +124,109 @@ describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
     expect((await get('/api/tracks?what=traffic&lat=44&lon=-79&r=50')).status).toBe(401);
   });
 });
+
+// ---------------------------------------------------------------- Flightradar24 (one aircraft on request; FR24 mocked)
+import { fr24Query, zuluHhmm } from '../shared/traffic';
+import { normalizeFr24, _resetFr24, FR24_PER_MIN } from '../server/fr24';
+
+// response shape of FR24's "live flight positions full" (fields as in FR24's own SDK); values invented
+const FR24_ONE = { data: [{ fr24_id: '3a1b2c3d', flight: 'TS123', callsign: 'TST123', lat: 43.9, lon: -79.2, track: 90, alt: 33000, gspeed: 440, vspeed: 0,
+  squawk: '2345', timestamp: '2026-12-04T02:00:00Z', source: 'ADSB', hex: 'C0FFEE', type: 'B38M', reg: 'C-TEST', painted_as: 'TST', operating_as: 'TST',
+  orig_iata: 'YYZ', orig_icao: 'CYYZ', dest_iata: 'YVR', dest_icao: 'CYVR', eta: '2026-12-04T05:45:00Z' }] };
+
+describe('Flightradar24 helpers', () => {
+  it('asks by callsign when valid, else by registration; nothing without either', () => {
+    expect(fr24Query(' tst123 ', 'C-TEST')).toEqual({ callsigns: 'TST123' });
+    expect(fr24Query(null, 'c-test')).toEqual({ registrations: 'C-TEST' });
+    expect(fr24Query('AB', 'C-TEST')).toEqual({ registrations: 'C-TEST' });
+    expect(fr24Query('TOOLONG123', null)).toBeNull();
+    expect(fr24Query(null, null)).toBeNull();
+  });
+  it('reads the full record: flight, route by ICAO code, ETA, operator; nothing for an empty answer', () => {
+    expect(normalizeFr24(FR24_ONE)).toEqual({ flight: 'TS123', callsign: 'TST123', type: 'B38M', reg: 'C-TEST', orig: 'CYYZ', dest: 'CYVR', eta: '2026-12-04T05:45:00Z', painted: 'TST', operating: 'TST', at: '2026-12-04T02:00:00Z' });
+    expect(normalizeFr24({ data: [] })).toBeNull();
+    expect(normalizeFr24({})).toBeNull();
+    expect(zuluHhmm('2026-12-04T05:45:00Z')).toBe('0545Z');
+    expect(zuluHhmm('nonsense')).toBeNull();
+  });
+});
+
+describe('/api/tracks?what=fr24 (Flightradar24 mocked)', () => {
+  let calls: Array<{ url: string; auth: string | null; ver: string | null }> = [];
+  let reply: () => Response;
+  beforeEach(() => {
+    _resetFr24();
+    calls = [];
+    reply = () => Response.json(FR24_ONE);
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const h = new Headers(init?.headers);
+      calls.push({ url: String(input), auth: h.get('authorization'), ver: h.get('accept-version') });
+      return reply();
+    }));
+  });
+  afterEach(() => { vi.unstubAllGlobals(); delete process.env.VIGIE_FR24_KEY; delete process.env.VIGIE_PASSCODE; });
+  const get = async (path: string) => {
+    const { handleTracks } = await import('../server/handlers');
+    const r = await handleTracks(new Request(`http://localhost${path}`));
+    return { status: r.status, headers: r.headers, body: await r.json() };
+  };
+
+  it('without a key: says it is not set up and asks nothing', async () => {
+    const r = await get('/api/tracks?what=fr24&cs=TST123');
+    expect(r.body).toMatchObject({ configured: false, found: false, credits: 0 });
+    expect(calls).toHaveLength(0);
+  });
+  it('asks the documented full endpoint for one aircraft, key from the server, and answers privately with the credits spent', async () => {
+    process.env.VIGIE_FR24_KEY = 'FR24TESTKEY';
+    const r = await get('/api/tracks?what=fr24&cs=tst123&reg=C-TEST');
+    expect(calls).toEqual([{ url: 'https://fr24api.flightradar24.com/api/live/flight-positions/full?callsigns=TST123&limit=1', auth: 'Bearer FR24TESTKEY', ver: 'v1' }]);
+    expect(r.body).toMatchObject({ configured: true, found: true, credits: 8, cached: false, flight: { orig: 'CYYZ', dest: 'CYVR', flight: 'TS123' } });
+    expect(JSON.stringify(r.body)).not.toContain('FR24TESTKEY');
+    expect(r.headers.get('cache-control')).toBe('private, no-store');
+  });
+  it('looking again is served from Vigie’s copy: no second call, no credit', async () => {
+    process.env.VIGIE_FR24_KEY = 'K';
+    await get('/api/tracks?what=fr24&cs=TST123');
+    const again = await get('/api/tracks?what=fr24&cs=TST123');
+    expect(calls).toHaveLength(1);
+    expect(again.body).toMatchObject({ found: true, cached: true, credits: 0 });
+  });
+  it('an empty answer: not found, 1 credit, asked again only after 2 minutes', async () => {
+    process.env.VIGIE_FR24_KEY = 'K';
+    reply = () => Response.json({ data: [] });
+    const r = await get('/api/tracks?what=fr24&reg=C-NONE');
+    expect(calls[0].url).toContain('registrations=C-NONE');
+    expect(r.body).toMatchObject({ found: false, credits: 1, error: null });
+    await get('/api/tracks?what=fr24&reg=C-NONE');
+    expect(calls).toHaveLength(1);
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(Date.now() + 121_000);
+    await get('/api/tracks?what=fr24&reg=C-NONE');
+    vi.useRealTimers();
+    expect(calls).toHaveLength(2);
+  });
+  it('says in words when FR24 refuses the key, credits are used up, or there are too many requests — and keeps nothing', async () => {
+    process.env.VIGIE_FR24_KEY = 'K';
+    for (const [status, re] of [[401, /refused the key/], [402, /credits used up/], [429, /too many requests/], [500, /HTTP 500/]] as const) {
+      _resetFr24();
+      reply = () => new Response('no', { status });
+      const r = await get(`/api/tracks?what=fr24&cs=ERR${status}`);
+      expect(r.body.found).toBe(false);
+      expect(r.body.error).toMatch(re);
+    }
+    reply = () => Response.json(FR24_ONE);
+    _resetFr24();
+    expect((await get('/api/tracks?what=fr24&cs=ERR402')).body.found).toBe(true);
+  });
+  it(`at most ${FR24_PER_MIN} lookups a minute from Vigie, whatever is clicked`, async () => {
+    process.env.VIGIE_FR24_KEY = 'K';
+    for (let i = 0; i < FR24_PER_MIN; i++) await get(`/api/tracks?what=fr24&cs=TST${100 + i}`);
+    const over = await get('/api/tracks?what=fr24&cs=TST999');
+    expect(over.body.error).toMatch(/at most/);
+    expect(calls).toHaveLength(FR24_PER_MIN);
+  });
+  it('needs a callsign or registration, and stays behind the passcode', async () => {
+    expect((await get('/api/tracks?what=fr24')).status).toBe(400);
+    process.env.VIGIE_PASSCODE = 'correct horse';
+    expect((await get('/api/tracks?what=fr24&cs=TST123')).status).toBe(401);
+  });
+});

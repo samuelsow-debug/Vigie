@@ -130,3 +130,44 @@ export function demoTraffic(now: number): TrafficAc[] {
   out.push({ h: 'd0g002', c: 'DEMO302', r: 'DEMO', t: 'A220', a: 'gnd', gs: 0, trk: 237, vr: null, sq: '1000', em: null, lat: 45.4682, lon: -73.7397, age: 4, src: 'mlat' });
   return out;
 }
+
+// ---------------------------------------------------------------- Flightradar24 lookups (one aircraft, on request)
+
+/** What a Flightradar24 "live flight positions full" record adds to an aircraft: flight, route, ETA, operator. */
+export interface Fr24Flight {
+  flight: string | null; callsign: string | null; type: string | null; reg: string | null;
+  orig: string | null; dest: string | null; eta: string | null; painted: string | null; operating: string | null;
+  /** FR24 position time (ISO) */
+  at: string | null;
+}
+export interface Fr24Result {
+  configured: boolean;
+  found: boolean;
+  flight: Fr24Flight | null;
+  /** when FR24 was asked (ISO); a cached answer keeps its original time */
+  fetchedAt: string | null;
+  /** credits this answer cost when it was fetched (8 per flight returned, 1 for an empty answer); 0 if served from Vigie's copy */
+  credits: number;
+  cached: boolean;
+  error: string | null;
+}
+
+/** Credits per call, from FR24's credit table: live flight positions full = 8 per flight returned; an empty answer = 1. */
+export const FR24_CREDITS_FULL = 8;
+export const FR24_CREDITS_EMPTY = 1;
+
+/** ISO time → "0545Z" (UTC); null when absent or unreadable. */
+export function zuluHhmm(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : `${String(d.getUTCHours()).padStart(2, '0')}${String(d.getUTCMinutes()).padStart(2, '0')}Z`;
+}
+
+/** What to ask FR24 for: the callsign when it is valid (3–8 letters, digits or hyphens), else the registration. */
+export function fr24Query(callsign: string | null | undefined, reg: string | null | undefined): { callsigns?: string; registrations?: string } | null {
+  const cs = (callsign ?? '').trim().toUpperCase();
+  if (/^[A-Z0-9-]{3,8}$/.test(cs)) return { callsigns: cs };
+  const r = (reg ?? '').trim().toUpperCase();
+  if (/^[A-Z0-9-]{2,12}$/.test(r)) return { registrations: r };
+  return null;
+}

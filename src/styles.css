@@ -1253,3 +1253,13 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 @media (max-width: 1100px) { .mail { grid-template-columns: minmax(0, 1fr); } .mail-out { position: static; } }
 @media (max-width: 700px) { .mail-panel .panel-actions .seg { flex-wrap: wrap; } .mail-f.t { flex: 1 1 150px; } }
 .mail-note .linkish { color: var(--accent); font-weight: 600; }
+
+/* aircraft card (click an aircraft) with the Flightradar24 lookup */
+.leaflet-marker-icon.ac { cursor: pointer; }
+.fr24-pop .leaflet-popup-content { margin: 10px 12px; font-size: 12.5px; line-height: 1.45; }
+.fr24-card .fr24-out { margin-top: 6px; }
+.fr24-card .btn { white-space: normal; text-align: left; }
+.fr24-card p { margin: 4px 0 0; }
+.fr24-card .small { font-size: 11px; }
+.fr24-route { font-family: var(--mono); font-size: 13px; }
+.fr24-err { color: var(--crit, #b91c1c); }

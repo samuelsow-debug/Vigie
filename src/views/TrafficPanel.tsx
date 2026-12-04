@@ -30,6 +30,7 @@ export function TrafficPanel({ st, prefs, set, t, now }: { st: TrafficState; pre
       </div>
       <p className="muted tf-key"><span><i className="ac-k ac-low" />{t('tf.k.low')}</span><span><i className="ac-k ac-mid" />{t('tf.k.mid')}</span><span><i className="ac-k ac-high" />{t('tf.k.high')}</span><span><i className="ac-k ac-em" />{t('tf.k.em')}</span></p>
       <p className="muted">{t('tf.source')}</p>
+      <p className="muted tf-fr24">{t('tf.fr24.hint')}</p>
     </div>
   );
 }

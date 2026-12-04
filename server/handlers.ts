@@ -10,6 +10,7 @@ import { parseNocPositions } from '../shared/arrivalFixes';
 import { unseal, type Sealed } from './privateData';
 import sealedProcedures from '../data/procedures.sealed.json';
 import { traffic } from './traffic';
+import { fr24Lookup } from './fr24';
 import type { AtisBulletin, Metar, Notam, RscReport, SourceStatus, Taf } from '../shared/types';
 import { cached, env, errorJson, handleAuth, json, mapLimit, parseIds, status, VERSION, wrap } from './http';
 import {
@@ -296,6 +297,12 @@ export const handleTracks = wrap(async (_req, url) => {
     if (![lat, lon, r].every(Number.isFinite) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return errorJson('lat, lon and r (NM) are required');
     return json(await traffic(lat, lon, r)); // private: behind the passcode, never cached by the CDN
   }
+  // Flightradar24: one aircraft, on request (paid credits): /api/tracks?what=fr24&cs=&reg=
+  if (url.searchParams.get('what') === 'fr24') {
+    const cs = url.searchParams.get('cs'), reg = url.searchParams.get('reg');
+    if (!cs && !reg) return errorJson('cs (callsign) or reg (registration) is required');
+    return json(await fr24Lookup(cs, reg)); // private: behind the passcode, never cached by the CDN
+  }
   const force = url.searchParams.get('fresh') === '1';
   const r = await natTracks(force);
   return json({
@@ -326,7 +333,7 @@ export const handleHealth = wrap(async () => {
   if (arincUrl && !/\{icao\}/i.test(arincUrl)) warnings.push('ARINC_DATIS_URL has no {icao} placeholder: every airport would receive the same station — replace the station code with {icao}');
   // probe nothing upstream here; just report configuration
   const probe = await cached('health:boot', 3600_000, async () => new Date().toISOString());
-  return json({ version: VERSION, now: new Date().toISOString(), instanceStarted: probe.value, auth, atis, traffic: { adsbKey: Boolean(env('VIGIE_ADSB_KEY')) }, warnings });
+  return json({ version: VERSION, now: new Date().toISOString(), instanceStarted: probe.value, auth, atis, traffic: { adsbKey: Boolean(env('VIGIE_ADSB_KEY')), fr24Key: Boolean(env('VIGIE_FR24_KEY')) }, warnings });
 });
 
 export const handleAuthRoute = async (req: Request) => {

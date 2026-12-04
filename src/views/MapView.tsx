@@ -22,6 +22,7 @@ import { boundaryLabel, edgeLabelLayer, type Labelled } from './firLabels';
 import { FLTPLAN_URL, fr24Url, skyVectorUrl } from '../extLinks';
 import { ProcPanel, type ProcFeed } from './ProcPanel';
 import { drawTraffic, useTraffic } from './MapTraffic';
+import { openAircraftCard } from './Fr24Card';
 import { TrafficPanel } from './TrafficPanel';
 import { drawTracks, parsePasted, trackKey, TracksPanel, useTrackText, visibleSets, type DirFilter, type TracksFeed } from './MapTracks';
 
@@ -541,10 +542,10 @@ export function MapView({ views }: { views: AirportView[] }) {
     if (!m) return;
     if (layers.current.__tf) { m.removeLayer(layers.current.__tf); delete layers.current.__tf; }
     if (!lp.on.traffic || !tf.ac.length) return;
-    const g = drawTraffic(tf.ac, { alt: tfAlt, ground: tfGround }, t, lang);
+    const g = drawTraffic(tf.ac, { alt: tfAlt, ground: tfGround }, t, lang, x => { if (map.current) openAircraftCard(map.current, x, { demo, t, lang }); });
     g.addTo(m);
     layers.current.__tf = g;
-  }, [tf, lp.on.traffic, tfAlt, tfGround, lang]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tf, lp.on.traffic, tfAlt, tfGround, lang, demo]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const m = map.current;
     if (!m || !lp.on.traffic) return;

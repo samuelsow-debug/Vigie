@@ -14,11 +14,14 @@ LIVE = {'configured': True, 'fetchedAt': '2026-12-04T01:19:55Z', 'area': {'lat':
                {'h': 'aaaaa2', 'c': 'TEST02', 'r': None, 't': 'DH8D', 'a': 7000, 'gs': 210, 'trk': 60, 'vr': -800, 'sq': '4321', 'em': None, 'lat': 43.6, 'lon': -79.8, 'age': 4, 'src': 'mlat'},
                {'h': 'aaaaa3', 'c': 'TEST03', 'r': None, 't': None, 'a': 'gnd', 'gs': 5, 'trk': 150, 'vr': None, 'sq': None, 'em': None, 'lat': 43.68, 'lon': -79.62, 'age': 2, 'src': 'adsb_icao'}]}
 
+FR24_ANS = {'configured': True, 'found': True, 'cached': False, 'credits': 8, 'fetchedAt': '2026-12-04T01:20:05Z', 'error': None,
+            'flight': {'flight': 'TS123', 'callsign': 'TEST01', 'type': 'B38M', 'reg': 'C-TEST', 'orig': 'CYYZ', 'dest': 'CYVR', 'eta': '2026-12-04T05:45:00Z', 'painted': 'TST', 'operating': 'TST', 'at': '2026-12-04T01:20:00Z'}}
+
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
     errs = []
 
-    def new_page(on, demo=True, lang='en', traffic=None, answer=None, zoom=8, hits=None, frozen=True):
+    def new_page(on, demo=True, lang='en', traffic=None, answer=None, zoom=8, hits=None, frozen=True, fr24=None):
         ctx = b.new_context(viewport={'width': 1440, 'height': 1000})
         page = ctx.new_page()
         page.on('pageerror', lambda e: errs.append(str(e)))
@@ -28,6 +31,10 @@ with sync_playwright() as p:
             if hits is not None: hits.append(route.request.url)
             route.fulfill(status=200, content_type='application/json', body=json.dumps(answer if answer is not None else LIVE))
         page.route('**/api/tracks?what=traffic**', tf)
+        def fr(route):
+            if fr24 is not None: fr24.append(route.request.url)
+            route.fulfill(status=200, content_type='application/json', body=json.dumps(FR24_ANS))
+        page.route('**/api/tracks?what=fr24**', fr)
         lp = {'base': 'aviation', 'on': on, 'opacity': {}, 'saved': [], 'kmlOn': {}, 'kmlGroup': 'fir', 'kmlFirOn': [], 'kmlFirNodes': {}, 'view': {'lat': 43.7, 'lon': -79.6, 'zoom': zoom}, **({'traffic': traffic} if traffic else {})}
         st = {'state': {'prefs': {'demo': demo, 'lang': lang, 'view': 'map', 'timeMode': 'utc'}, 'layerPrefs': lp}, 'version': 2}
         page.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ localStorage.setItem('vigie.v1', {json.dumps(json.dumps(st))}); sessionStorage.setItem('seeded', '1'); }}")
@@ -96,6 +103,37 @@ with sync_playwright() as p:
         page.wait_for_timeout(200)  # not time.sleep: the mocked route only runs while Playwright is pumping
     q2 = parse_qs(urlparse(hits[-1]).query) if len(hits) > n0 else {}
     check('A move out of the fetched area asks again, for the new centre', len(hits) > n0 and abs(float(q2['lon'][0]) - (-79.6)) > .5, hits[n0:])
+    ctx.close()
+
+    # ---------------------------------------------------------------- click an aircraft: card, Flightradar24 on request (mocked)
+    fr = []
+    ctx, page = new_page({'traffic': True}, demo=False, fr24=fr)
+    check('Panel says an aircraft can be clicked for Flightradar24 details (paid, on request)', 'Flightradar24 can add' in page.locator('.tf-panel').inner_text())
+    page.locator('.ac i[data-ac="TEST01"]').click(); time.sleep(.5)
+    card = page.locator('.fr24-card').inner_text() if page.locator('.fr24-card').count() else ''
+    check('Click: card with callsign, type, registration and level; nothing asked yet', 'TEST01' in card and 'B38M' in card and 'C-TEST' in card and 'FL340' in card and fr == [], (card, fr))
+    check('Button names Flightradar24 and its cost (8 credits; 1 if not found)', '8 credits' in page.locator('.fr24-card button').inner_text() and '1 if not' in card, card)
+    page.locator('.fr24-card button[data-fr24]').click(); time.sleep(.6)
+    card = page.locator('.fr24-card').inner_text()
+    q = parse_qs(urlparse(fr[0]).query) if fr else {}
+    check('Asks the server once, by callsign (no key in the page)', len(fr) == 1 and q.get('cs') == ['TEST01'], fr)
+    check('Shows flight, route, ETA, airline and what it cost', 'TS123' in card and 'CYYZ → CYVR' in card and 'ETA 0545Z' in card and 'Airline TST' in card and '8 credits' in card, card)
+    page.keyboard.press('Escape'); page.locator('.leaflet-popup-close-button').first.click() if page.locator('.leaflet-popup-close-button').count() else None; time.sleep(.3)
+    page.locator('.ac i[data-ac="TEST01"]').click(); time.sleep(.5)
+    card = page.locator('.fr24-card').inner_text()
+    check('Same aircraft again: answer kept, no second request, "no credit"', len(fr) == 1 and 'CYYZ → CYVR' in card and 'no credit' in card and page.locator('.fr24-card button').count() == 0, card)
+    page.locator('.ac i[data-ac="TEST02"]').click(); time.sleep(.5)
+    check('Another aircraft (no registration): its own card, nothing asked until the button', 'TEST02' in page.locator('.fr24-card').inner_text() and len(fr) == 1)
+    page.screenshot(path='/tmp/fr24-card.png')
+    ctx.close()
+    ctx, page = new_page({'traffic': True}, fr24=fr)
+    page.locator('.ac i[data-ac="DEMO101"]').click(); time.sleep(.5)
+    card = page.locator('.fr24-card').inner_text()
+    check('Demo aircraft: card says Flightradar24 is not asked, no button, no request', 'not asked' in card and page.locator('.fr24-card button').count() == 0 and len(fr) == 1, card)
+    ctx.close()
+    ctx, page = new_page({'traffic': True}, demo=False, lang='fr', fr24=fr)
+    page.locator('.ac i[data-ac="TEST01"]').click(); time.sleep(.5)
+    check('French card: Vol, origine et destination — Flightradar24 (8 crédits)', 'Vol, origine et destination — Flightradar24 (8 crédits)' in page.locator('.fr24-card button').inner_text())
     ctx.close()
 
     ctx, page = new_page({'traffic': True}, demo=False, answer={**LIVE, 'ac': [], 'fetchedAt': None, 'retryAt': '2026-12-05T00:00:00Z'})
