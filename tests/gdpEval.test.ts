@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { parseAadc } from '../shared/aadc';
 import { flightsFromLog, measuredDelay, updateEtaLog, type EtaLog } from '../shared/etaLog';
 import { parseScope } from '../shared/gdp';
-import { detectColumns, evaluate, flightsFromTable, hourlyLog, parseCellTime, parseDelay, parseTable, reportText, smallestTier, toCsv, type EvalParams } from '../shared/gdpEval';
+import { aarText, detectColumns, evaluate, flightsFromTable, hourlyLog, parseCellTime, parseDelay, parseTable, rateRuns, reportText, smallestTier, toCsv, type EvalParams } from '../shared/gdpEval';
 
 const T = (iso: string) => Date.parse(`2026-11-30T${iso}:00Z`);
 const REF = T('19:00');
@@ -142,5 +142,34 @@ describe('ETA log (delays measured by Vigie from AADC)', () => {
     const log = updateEtaLog({}, reading('E30/1900'), T('17:00'));
     const later = updateEtaLog(log, reading('E01/1900', 'P01/1700', 'XXX1'), T('17:00') + 37 * 3600_000);
     expect(Object.keys(later)).toEqual(['XXX1|CYYZ']);
+  });
+});
+
+describe('typed times and AAR by hour', () => {
+  it('reads clock times typed by hand', async () => {
+    const { parseClock } = await import('../shared/tz');
+    expect(parseClock('1430')).toEqual({ day: null, h: 14, m: 30 });
+    expect(parseClock('14:30')).toEqual({ day: null, h: 14, m: 30 });
+    expect(parseClock('14h30')).toEqual({ day: null, h: 14, m: 30 });
+    expect(parseClock(' 1430Z ')).toEqual({ day: null, h: 14, m: 30 });
+    expect(parseClock('930')).toEqual({ day: null, h: 9, m: 30 });
+    expect(parseClock('14')).toEqual({ day: null, h: 14, m: 0 });
+    expect(parseClock('04/1430')).toEqual({ day: 4, h: 14, m: 30 });
+    expect(parseClock('04 1430')).toEqual({ day: 4, h: 14, m: 30 });
+    expect(parseClock('041430')).toEqual({ day: 4, h: 14, m: 30 });
+    for (const bad of ['', '2460', '1475', '25', 'abc', '32/1200', '1430x']) expect(parseClock(bad)).toBeNull();
+  });
+  it('merges the hours whose AAR differs into runs and writes them in the report', () => {
+    const by = { [new Date(T('20:00')).toISOString()]: 30, [new Date(T('21:00')).toISOString()]: 30, [new Date(T('23:00')).toISOString()]: 28 };
+    const runs = rateRuns(T('19:30'), T('23:45'), 34, by);
+    expect(runs).toEqual([{ from: T('20:00'), to: T('22:00'), rate: 30 }, { from: T('23:00'), to: T('23:45'), rate: 28 }]);
+    const fmt = (ms: number) => new Date(ms).toISOString().slice(11, 16).replace(':', '') + 'Z';
+    expect(aarText(34, runs, fmt)).toBe('AAR 34 (2000Z–2159Z 30, 2300Z–2344Z 28)');
+    expect(aarText(34, [], fmt)).toBe('AAR 34');
+    // a changed first hour counts from the (non-hour) program start
+    expect(rateRuns(T('19:30'), T('21:00'), 34, { [new Date(T('19:00')).toISOString()]: 25 })).toEqual([{ from: T('19:30'), to: T('20:00'), rate: 25 }]);
+    const r = evaluate([], { scope: { all: true, centers: new Set(), airports: new Set(), unknown: [] } as never, from: T('19:00'), to: T('20:00'), by: 'cta', emptyAsZero: false, overrides: {}, hasCenter: true });
+    const txt = reportText({ icao: 'CYUL', tier: 'Example', scopeText: 'ALL', start: T('19:30'), end: T('23:45'), from: T('19:30'), to: T('20:00'), by: 'cta', source: 'FSM table', r, fmt, levelName: n => n, aar: aarText(34, runs, fmt) });
+    expect(txt.split('\n')[1]).toBe('Program 1930Z–2344Z · AAR 34 (2000Z–2159Z 30, 2300Z–2344Z 28) · scope Example (ALL)');
   });
 });

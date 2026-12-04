@@ -131,3 +131,19 @@ export function ageLabel(min: number | null): string {
   if (min < 48 * 60) return `${Math.floor(min / 60)}h${pad(min % 60)}`;
   return `${Math.floor(min / 1440)}d`;
 }
+
+/** A clock time typed by hand: "1430", "14:30", "14h30", "1430Z", "930" (09:30), "14" (14:00); with a day of the
+ *  month in front: "04/1430", "04 1430", "041430". Null when unreadable. */
+export function parseClock(text: string): { day: number | null; h: number; m: number } | null {
+  const t = text.trim().toUpperCase().replace(/\s*(Z|UTC|L|LCL)$/, '').trim();
+  let m = /^(\d{1,2})[/ ](\d{1,2})[:H]?(\d{2})$/.exec(t) ?? /^(\d{2})(\d{2})(\d{2})$/.exec(t);
+  if (m) {
+    const day = Number(m[1]), h = Number(m[2]), mi = Number(m[3]);
+    return day >= 1 && day <= 31 && h <= 23 && mi <= 59 ? { day, h, m: mi } : null;
+  }
+  m = /^(\d{1,2})[:H](\d{2})$/.exec(t) ?? /^(\d{1,2})(\d{2})$/.exec(t);
+  if (m) { const h = Number(m[1]), mi = Number(m[2]); return h <= 23 && mi <= 59 ? { day: null, h, m: mi } : null; }
+  m = /^(\d{1,2})H?$/.exec(t);
+  if (m) { const h = Number(m[1]); return h <= 23 ? { day: null, h, m: 0 } : null; }
+  return null;
+}
