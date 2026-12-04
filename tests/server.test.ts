@@ -607,10 +607,11 @@ describe('Weather discussion by Claude (/api/ocr?what=wxdisc; invented data, net
     expect(src.find(s => s.k === 'sigmet')!.label).toBe('SIGMET 1');
     const req = sent[0].body;
     expect(sent[0].headers['x-api-key']).toBe('sk-test');
-    expect(req.system[0].text).toContain('terminal weather discussion for one airport and its vicinity');
-    expect(req.system[0].text).toContain('ONLY the period the user chose');
-    expect(req.system[0].text).toContain('## Winds and runways');
-    expect(req.system[0].text).toContain('fronts, troughs, lows, highs and ridges');
+    expect(req.system[0].text).toContain('terminal forecast discussion for one airport and its vicinity');
+    expect(req.system[0].text).toContain('for the period given as "PERIOD TO DISCUSS" only');
+    expect(req.system[0].text).toContain('fronts, troughs, lows and ridges');
+    expect(req.system[0].text).toContain('do not list hazards that will not occur');
+    expect(req.system[0].text).toContain('## Discussion');
     expect(req.system[0].text).toContain('Language: French');
     const content = req.messages[0].content as Array<{ type: string; text?: string; source?: { media_type: string; data: string } }>;
     const txt = content[0].text!;
