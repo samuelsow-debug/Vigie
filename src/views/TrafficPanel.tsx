@@ -28,7 +28,7 @@ export function TrafficPanel({ st, prefs, set, t, now }: { st: TrafficState; pre
       <div className="tf-every"><span className="muted">{t('tf.every')}</span>
         <Seg label={t('tf.every')} value={every} onChange={v => set({ ...prefs, every: v })} options={[{ v: 15, label: '15 s' }, { v: 30, label: '30 s' }, { v: 60, label: '60 s' }]} />
       </div>
-      <p className="muted tf-key"><i className="ac-k ac-low" />{t('tf.k.low')} <i className="ac-k ac-mid" />{t('tf.k.mid')} <i className="ac-k ac-high" />{t('tf.k.high')} <i className="ac-k ac-em" />{t('tf.k.em')}</p>
+      <p className="muted tf-key"><span><i className="ac-k ac-low" />{t('tf.k.low')}</span><span><i className="ac-k ac-mid" />{t('tf.k.mid')}</span><span><i className="ac-k ac-high" />{t('tf.k.high')}</span><span><i className="ac-k ac-em" />{t('tf.k.em')}</span></p>
       <p className="muted">{t('tf.source')}</p>
     </div>
   );

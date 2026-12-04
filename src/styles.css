@@ -718,7 +718,8 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .tf-panel .seg { margin: 4px 0; }
 .tf-panel .tf-gnd { padding: 4px 0; }
 .tf-every { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.tf-key { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+.tf-key { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; }
+.tf-key > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .ac-k { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--ac-fill); border: 1px solid rgba(127, 127, 127, .7); }
 .ac-k.ac-em { --ac-fill: #dc2626; }
 .rvr-line { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: 13px; }
