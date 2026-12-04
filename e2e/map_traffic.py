@@ -17,6 +17,8 @@ LIVE = {'configured': True, 'fetchedAt': '2026-12-04T01:19:55Z', 'area': {'lat':
 FR24_ANS = {'configured': True, 'found': True, 'cached': False, 'credits': 8, 'fetchedAt': '2026-12-04T01:20:05Z', 'error': None,
             'flight': {'flight': 'TS123', 'callsign': 'TEST01', 'type': 'B38M', 'reg': 'C-TEST', 'orig': 'CYYZ', 'dest': 'CYVR', 'eta': '2026-12-04T05:45:00Z', 'painted': 'TST', 'operating': 'TST', 'at': '2026-12-04T01:20:00Z'}}
 
+FR24_DEP = {'configured': True, 'ap': 'CYYZ', 'dir': 'out', 'ac': [{'h': 'aaaaa2', 'c': 'TEST02'}], 'fetchedAt': '2026-12-04T01:20:00Z', 'credits': 6, 'cached': False, 'capped': False, 'limit': 50, 'error': None}
+
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
     errs = []
@@ -34,7 +36,16 @@ with sync_playwright() as p:
         def fr(route):
             if fr24 is not None: fr24.append(route.request.url)
             route.fulfill(status=200, content_type='application/json', body=json.dumps(FR24_ANS))
-        page.route('**/api/tracks?what=fr24**', fr)
+        page.route('**/api/tracks?what=fr24&**', fr)
+        def frap(route):
+            if fr24 is not None: fr24.append(route.request.url)
+            route.fulfill(status=200, content_type='application/json', body=json.dumps(FR24_DEP))
+        page.route('**/api/tracks?what=fr24ap**', frap)
+        def dem(route):
+            ids = parse_qs(urlparse(route.request.url).query).get('ids', [''])[0]
+            body = {'airports': {ids: {'ok': True, 'covered': True, 'fetchedAt': '2026-12-04T01:19:00Z', 'data': {'updated': '040118', 'buckets': [{'flights': [{'acid': 'TEST01', 'origin': 'KORD'}]}]}}}} if ids == 'CYYZ' else {'airports': {ids: {'ok': False, 'covered': False, 'error': 'not covered by the FAA AADC'}}}
+            route.fulfill(status=200, content_type='application/json', body=json.dumps(body))
+        page.route('**/api/demand?ids=**', dem)
         lp = {'base': 'aviation', 'on': on, 'opacity': {}, 'saved': [], 'kmlOn': {}, 'kmlGroup': 'fir', 'kmlFirOn': [], 'kmlFirNodes': {}, 'view': {'lat': 43.7, 'lon': -79.6, 'zoom': zoom}, **({'traffic': traffic} if traffic else {})}
         st = {'state': {'prefs': {'demo': demo, 'lang': lang, 'view': 'map', 'timeMode': 'utc'}, 'layerPrefs': lp}, 'version': 2}
         page.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ localStorage.setItem('vigie.v1', {json.dumps(json.dumps(st))}); sessionStorage.setItem('seeded', '1'); }}")
@@ -72,7 +83,7 @@ with sync_playwright() as p:
     page.locator('.tf-panel button:has-text("< FL180")').click(); time.sleep(.3)
     lo = ids(page)
     check('< FL180: only aircraft below FL180, plus the emergency', lo == ['DEMO101', 'DEMO102', 'DEMO105', 'DEMO106', 'DEMO201', 'DEMO202'], lo)
-    page.locator('.tf-panel button:has-text("All")').click()
+    page.get_by_role('radiogroup', name='Altitude').get_by_role('radio', name='All').click()
     page.locator('.tf-panel .tf-gnd input').check(); time.sleep(.3)
     check('Ground aircraft on request, drawn grey and small', 'DEMO301' in ids(page) and page.locator('.ac.ac-gnd').count() == 2)
     page.locator('.tf-panel button:has-text("60 s")').click(); time.sleep(.2)
@@ -134,6 +145,42 @@ with sync_playwright() as p:
     ctx, page = new_page({'traffic': True}, demo=False, lang='fr', fr24=fr)
     page.locator('.ac i[data-ac="TEST01"]').click(); time.sleep(.5)
     check('French card: Vol, origine et destination — Flightradar24 (8 crédits)', 'Vol, origine et destination — Flightradar24 (8 crédits)' in page.locator('.fr24-card button').inner_text())
+    ctx.close()
+
+    # ---------------------------------------------------------------- arrivals / departures of one airport (1.25)
+    fr = []
+    ctx, page = new_page({'traffic': True}, demo=False, fr24=fr, traffic={'flow': 'arr', 'ap': 'CYYZ'})
+    st = page.locator('[data-flow-st]').inner_text()
+    check('Arrivals CYYZ: only the aircraft on the FAA arrival list (by callsign), free', ids(page) == ['TEST01'] and '1 on the map' in st and 'FAA arrival list' in st and 'free' in st and fr == [], (ids(page), st))
+    page.locator('.ac i[data-ac="TEST01"]').click(); page.wait_for_timeout(400)
+    check('Its card says it is arriving CYYZ from KORD (FAA list)', 'Arriving CYYZ from KORD (FAA arrival list)' in page.locator('.fr24-card').inner_text())
+    page.locator('.leaflet-popup-close-button').first.click(); page.wait_for_timeout(200)
+    page.locator('[data-flow-ap]').select_option('CYQM'); page.wait_for_timeout(800)
+    st = page.locator('[data-flow-st]').inner_text()
+    check('An airport the FAA list does not cover: says so, offers Flightradar24 arrivals on request, draws nothing', 'does not cover CYQM' in st and page.locator('[data-flow-fr24]').count() == 1 and 'arrivals to CYQM' in page.locator('[data-flow-fr24]').inner_text() and ids(page) == [], st)
+    page.locator('[data-flow-ap]').select_option('CYYZ'); page.wait_for_timeout(500)
+    page.locator('.tf-flow button:has-text("Departures")').click(); page.wait_for_timeout(500)
+    btn = page.locator('[data-flow-fr24]').inner_text()
+    check('Departures: nothing drawn and nothing asked until the button, which names its maximum cost', ids(page) == [] and fr == [] and 'Find departures from CYYZ' in btn and '300 credits' in btn, (ids(page), btn))
+    page.locator('[data-flow-fr24]').click(); page.wait_for_timeout(800)
+    q = parse_qs(urlparse(fr[0]).query) if fr else {}
+    st = page.locator('[data-flow-st]').inner_text()
+    check('Pressed: one request, outbound CYYZ, a box around it (no key in the page)', len(fr) == 1 and q.get('dir') == ['out'] and q.get('ap') == ['CYYZ'] and len(q.get('b', [''])[0].split(',')) == 4, fr)
+    check('Departures drawn from the live feed (matched by hex), with the count and the credits spent', ids(page) == ['TEST02'] and '1 departures' in st and '6 credits' in st, (ids(page), st))
+    page.locator('.ac i[data-ac="TEST02"]').click(); page.wait_for_timeout(400)
+    check('Its card says it departed CYYZ (Flightradar24)', 'Departed CYYZ (Flightradar24)' in page.locator('.fr24-card').inner_text())
+    page.locator('.leaflet-popup-close-button').first.click(); page.wait_for_timeout(200)
+    page.locator('.tf-flow button:has-text("All")').first.click(); page.wait_for_timeout(400)
+    check('All: every airborne aircraft again', ids(page) == ['TEST01', 'TEST02'], ids(page))
+    page.reload(wait_until='networkidle'); page.wait_for_timeout(1500)
+    tp = lp(page).get('traffic', {})
+    check('Choice of view and airport kept', tp.get('flow') == 'all' and tp.get('ap') == 'CYYZ', tp)
+    ctx.close()
+    ctx, page = new_page({'traffic': True}, traffic={'flow': 'arr', 'ap': 'CYYZ'})
+    check('Demo: invented CYYZ arrivals only (and the emergency), no request', ids(page) == ['DEMO101', 'DEMO103', 'DEMO105', 'DEMO106'] and 'invented arrivals' in page.locator('[data-flow-st]').inner_text(), ids(page))
+    ctx.close()
+    ctx, page = new_page({'traffic': True}, demo=False, lang='fr', traffic={'flow': 'dep', 'ap': 'CYYZ'})
+    check('French: Départs, Trouver les départs de CYYZ — Flightradar24 (jusqu’à 300 crédits)', 'Départs' in page.locator('.tf-flow').inner_text() and 'Trouver les départs de CYYZ — Flightradar24 (jusqu’à 300 crédits)' in page.locator('[data-flow-fr24]').inner_text())
     ctx.close()
 
     ctx, page = new_page({'traffic': True}, demo=False, answer={**LIVE, 'ac': [], 'fetchedAt': None, 'retryAt': '2026-12-05T00:00:00Z'})

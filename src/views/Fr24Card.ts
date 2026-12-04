@@ -27,7 +27,7 @@ export function fr24Html(r: Fr24Result, id: string, t: T, fromPage: boolean): st
 }
 
 /** Open the card for one aircraft at its position (it stays open while the traffic layer refreshes). */
-export function openAircraftCard(map: L.Map, x: TrafficAc, o: { demo: boolean; t: T; lang: 'en' | 'fr' }): L.Popup {
+export function openAircraftCard(map: L.Map, x: TrafficAc, o: { demo: boolean; t: T; lang: 'en' | 'fr'; note?: string | null }): L.Popup {
   const { t } = o;
   const id = x.c ?? x.r ?? x.h.toUpperCase();
   const el = document.createElement('div');
@@ -35,6 +35,7 @@ export function openAircraftCard(map: L.Map, x: TrafficAc, o: { demo: boolean; t
   el.dataset.fr24Card = id;
   const head = [x.t, x.r].filter(Boolean).join(' · ');
   el.innerHTML = `<b>${esc(id)}</b>${head ? ` <span class="muted">${esc(head)}</span>` : ''}<br><span class="muted">${esc(altLabel(x.a, o.lang))}${x.gs != null ? ` · ${Math.round(x.gs)} kt` : ''} · ${esc(t('tf.fr24.at'))}</span>`;
+  if (o.note) { const n = document.createElement('p'); n.className = 'fr24-role'; n.textContent = o.note; el.appendChild(n); }
   const out = document.createElement('div'); out.className = 'fr24-out';
   el.appendChild(out);
   const k = keyOf(x);

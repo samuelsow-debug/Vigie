@@ -230,3 +230,75 @@ describe('/api/tracks?what=fr24 (Flightradar24 mocked)', () => {
     expect((await get('/api/tracks?what=fr24&cs=TST123')).status).toBe(401);
   });
 });
+
+// ---------------------------------------------------------------- arrivals / departures of one airport
+import { aadcArrivals, boxAround, demoFlow, flowFilter, emptyFlowSet } from '../shared/traffic';
+import { normalizeFr24Light } from '../server/fr24';
+
+describe('arrivals / departures filter', () => {
+  const list = [ac({ h: 'aaa001', c: 'ARR1' }), ac({ h: 'aaa002', c: 'DEP1' }), ac({ h: 'aaa003', c: 'OTHER' }), ac({ h: 'aaa004', c: 'EMRG', sq: '7700' }), ac({ h: 'bbb005', c: null })];
+  it('keeps the set by callsign or hex, keeps an emergency, shows nothing else until the set is known', () => {
+    const s = emptyFlowSet(); s.ids.add('ARR1'); s.hexes.add('bbb005');
+    expect(flowFilter(list, 'arr', s).map(x => x.h)).toEqual(['aaa001', 'aaa004', 'bbb005']);
+    expect(flowFilter(list, 'arr', null).map(x => x.h)).toEqual(['aaa004']);
+    expect(flowFilter(list, 'all', null)).toHaveLength(5);
+    expect(flowFilter([ac({ c: 'arr1' })], 'arr', s)).toHaveLength(1);
+  });
+  it('reads the FAA arrival list into callsigns with their origin', () => {
+    const s = aadcArrivals({ buckets: [{ flights: [{ acid: 'aca791', origin: 'KORD' }, { acid: '' }] }, { flights: [{ acid: 'WJA123', origin: 'CYYC' }] }, {}] });
+    expect([...s.ids]).toEqual(['ACA791', 'WJA123']);
+    expect(s.origin.get('ACA791')).toBe('KORD');
+    expect(aadcArrivals(null).ids.size).toBe(0);
+  });
+  it('demonstration roles are invented and only for CYYZ and CYUL', () => {
+    expect([...demoFlow('CYYZ', 'arr').ids]).toEqual(['DEMO101', 'DEMO103', 'DEMO105']);
+    expect([...demoFlow('CYUL', 'dep').ids]).toContain('DEMO202');
+    expect(demoFlow('CYQM', 'arr').ids.size).toBe(0);
+  });
+  it('a box of about 200 NM around the airport, in FR24 order north,south,west,east', () => {
+    const [n, s, w, e] = boxAround(43.68, -79.63).split(',').map(Number);
+    expect(n).toBeCloseTo(47.01, 2); expect(s).toBeCloseTo(40.35, 2);
+    expect(e - w).toBeGreaterThan(8.5); expect((w + e) / 2).toBeCloseTo(-79.63, 1);
+  });
+  it('FR24 light records → hex (lower case) and callsign', () => {
+    expect(normalizeFr24Light({ data: [{ hex: 'C0FFEE', callsign: 'tst1' }, { hex: null, callsign: null }, { callsign: 'X2' }] })).toEqual([{ h: 'c0ffee', c: 'TST1' }, { h: null, c: 'X2' }]);
+    expect(normalizeFr24Light({})).toEqual([]);
+  });
+});
+
+describe('/api/tracks?what=fr24ap (Flightradar24 mocked)', () => {
+  let calls: string[] = [];
+  let reply: () => Response;
+  beforeEach(() => {
+    _resetFr24(); calls = [];
+    reply = () => Response.json({ data: [{ hex: 'C0FFEE', callsign: 'TST1' }, { hex: 'C0FFEF', callsign: 'TST2' }] });
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => { calls.push(String(input)); return reply(); }));
+  });
+  afterEach(() => { vi.unstubAllGlobals(); delete process.env.VIGIE_FR24_KEY; });
+  const get = async (path: string) => {
+    const { handleTracks } = await import('../server/handlers');
+    const r = await handleTracks(new Request(`http://localhost${path}`));
+    return { status: r.status, body: await r.json() };
+  };
+  it('asks light positions around the airport, outbound, capped at 50; 6 credits per aircraft; then 60 s free', async () => {
+    process.env.VIGIE_FR24_KEY = 'K';
+    const r = await get('/api/tracks?what=fr24ap&ap=cyyz&dir=out&b=47.01,40.35,-84.24,-75.02');
+    expect(calls).toEqual(['https://fr24api.flightradar24.com/api/live/flight-positions/light?bounds=47.01%2C40.35%2C-84.24%2C-75.02&airports=outbound%3ACYYZ&limit=50']);
+    expect(r.body).toMatchObject({ configured: true, ap: 'CYYZ', dir: 'out', credits: 12, capped: false, limit: 50, ac: [{ h: 'c0ffee', c: 'TST1' }, { h: 'c0ffef', c: 'TST2' }] });
+    const again = await get('/api/tracks?what=fr24ap&ap=CYYZ&dir=out&b=47.01,40.35,-84.24,-75.02');
+    expect(calls).toHaveLength(1);
+    expect(again.body).toMatchObject({ cached: true, credits: 0 });
+    await get('/api/tracks?what=fr24ap&ap=CYYZ&dir=in&b=47.01,40.35,-84.24,-75.02');
+    expect(calls[1]).toContain('airports=inbound%3ACYYZ');
+  });
+  it('none found: 1 credit; refused: in words; no key: asks nothing; bad request: 400', async () => {
+    expect((await get('/api/tracks?what=fr24ap&ap=CYYZ&dir=out&b=47,40,-84,-75')).body).toMatchObject({ configured: false, ac: [] });
+    expect(calls).toHaveLength(0);
+    process.env.VIGIE_FR24_KEY = 'K';
+    reply = () => Response.json({ data: [] });
+    expect((await get('/api/tracks?what=fr24ap&ap=CYUL&dir=out&b=47,44,-76,-71')).body).toMatchObject({ ac: [], credits: 1 });
+    reply = () => new Response('x', { status: 402 });
+    expect((await get('/api/tracks?what=fr24ap&ap=CYVR&dir=in&b=51,47,-125,-121')).body.error).toMatch(/credits used up/);
+    for (const q of ['ap=CYYZ&dir=up&b=1,0,0,1', 'ap=YYZ&dir=in&b=1,0,0,1', 'ap=CYYZ&dir=in&b=0,1,0,1', 'ap=CYYZ&dir=in&b=x']) expect((await get(`/api/tracks?what=fr24ap&${q}`)).status).toBe(400);
+  });
+});

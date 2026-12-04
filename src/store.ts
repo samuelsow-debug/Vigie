@@ -217,7 +217,8 @@ interface PersistedState {
      *  e.g. 'star:CYUL:CARTR5', 'iap:CYUL:24L', 'sid:CYYZ:ANCOL5') */
     proc?: { all?: boolean; stars?: boolean; iaps?: boolean; sids?: boolean; sidAcft?: 'all' | 'jet' | 'nonjet'; off?: string[] };
     /** live traffic layer: altitude filter (high = FL180 and above), aircraft on the ground, refresh interval (s) */
-    traffic?: { alt?: 'all' | 'high' | 'low'; ground?: boolean; every?: 15 | 30 | 60 };
+    /** live traffic: level band, ground, refresh, and arrivals / departures of one airport (`ap`) */
+    traffic?: { alt?: 'all' | 'high' | 'low'; ground?: boolean; every?: 15 | 30 | 60; flow?: 'all' | 'arr' | 'dep'; ap?: string };
     /** oceanic tracks: which directions to draw */
     trkDir?: 'both' | 'east' | 'west';
     /** track messages pasted by the user (kept in this browser only) */

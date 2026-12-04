@@ -10,7 +10,7 @@ import { parseNocPositions } from '../shared/arrivalFixes';
 import { unseal, type Sealed } from './privateData';
 import sealedProcedures from '../data/procedures.sealed.json';
 import { traffic } from './traffic';
-import { fr24Lookup } from './fr24';
+import { fr24Airport, fr24Lookup } from './fr24';
 import type { AtisBulletin, Metar, Notam, RscReport, SourceStatus, Taf } from '../shared/types';
 import { cached, env, errorJson, handleAuth, json, mapLimit, parseIds, status, VERSION, wrap } from './http';
 import {
@@ -302,6 +302,13 @@ export const handleTracks = wrap(async (_req, url) => {
     const cs = url.searchParams.get('cs'), reg = url.searchParams.get('reg');
     if (!cs && !reg) return errorJson('cs (callsign) or reg (registration) is required');
     return json(await fr24Lookup(cs, reg)); // private: behind the passcode, never cached by the CDN
+  }
+  // Flightradar24: arrivals (in) or departures (out) of one airport around it, on request: what=fr24ap&ap=&dir=&b=N,S,W,E
+  if (url.searchParams.get('what') === 'fr24ap') {
+    const ap = (url.searchParams.get('ap') ?? '').toUpperCase(), dir = url.searchParams.get('dir'), b = url.searchParams.get('b') ?? '';
+    const nums = b.split(',').map(Number);
+    if (!/^[A-Z0-9]{4}$/.test(ap) || (dir !== 'in' && dir !== 'out') || nums.length !== 4 || !nums.every(Number.isFinite) || nums[0] <= nums[1]) return errorJson('ap (ICAO), dir (in|out) and b (north,south,west,east) are required');
+    return json(await fr24Airport(ap, dir, nums.map(n => n.toFixed(2)).join(','))); // private, never cached by the CDN
   }
   const force = url.searchParams.get('fresh') === '1';
   const r = await natTracks(force);

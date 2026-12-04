@@ -171,3 +171,67 @@ export function fr24Query(callsign: string | null | undefined, reg: string | nul
   if (/^[A-Z0-9-]{2,12}$/.test(r)) return { registrations: r };
   return null;
 }
+
+// ---------------------------------------------------------------- arrivals / departures of one airport
+
+export type Flow = 'all' | 'arr' | 'dep';
+/** The aircraft that belong to the chosen airport's arrivals or departures: by callsign and/or ICAO hex address. */
+export interface FlowSet { ids: Set<string>; hexes: Set<string>; origin: Map<string, string> }
+export const emptyFlowSet = (): FlowSet => ({ ids: new Set(), hexes: new Set(), origin: new Map() });
+
+/**
+ * Keep only the aircraft of the arrivals or departures set (callsign or hex match). Until a set is known nothing is
+ * kept, so "Arrivals" never shows every aircraft by mistake; an emergency always stays.
+ */
+export function flowFilter(list: TrafficAc[], flow: Flow, set: FlowSet | null): TrafficAc[] {
+  if (flow === 'all') return list;
+  return list.filter(x => Boolean(emergencyOf(x)) || (set != null && ((x.c != null && set.ids.has(x.c.toUpperCase())) || set.hexes.has(x.h.toLowerCase()))));
+}
+
+/** FAA AADC arrival list of one airport → callsigns (upper case) with their origin. */
+export function aadcArrivals(data: { buckets?: Array<{ flights?: Array<{ acid?: string; origin?: string }> }> } | null | undefined): FlowSet {
+  const s = emptyFlowSet();
+  for (const b of data?.buckets ?? []) for (const f of b.flights ?? []) {
+    const id = (f.acid ?? '').trim().toUpperCase();
+    if (!id) continue;
+    s.ids.add(id);
+    if (f.origin) s.origin.set(id, f.origin);
+  }
+  return s;
+}
+
+/** Invented arrivals / departures for the demonstration aircraft (CYYZ and CYUL only). */
+export function demoFlow(ap: string, flow: Exclude<Flow, 'all'>): FlowSet {
+  const roles: Record<string, { arr: string[]; dep: string[] }> = {
+    CYYZ: { arr: ['DEMO101', 'DEMO103', 'DEMO105'], dep: ['DEMO102', 'DEMO104', 'DEMO301'] },
+    CYUL: { arr: ['DEMO201', 'DEMO203'], dep: ['DEMO202', 'DEMO204', 'DEMO302'] },
+  };
+  const s = emptyFlowSet();
+  for (const c of roles[ap]?.[flow] ?? []) { s.ids.add(c); if (flow === 'arr') s.origin.set(c, 'DEMO'); }
+  return s;
+}
+
+/** Box of about `nm` NM around a point, in Flightradar24's bounds order "north,south,west,east" (2 decimals). */
+export function boxAround(lat: number, lon: number, nm = 200): string {
+  const dLat = nm / 60, dLon = nm / (60 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)));
+  const r = (v: number) => (Math.round(v * 100) / 100).toFixed(2);
+  return [r(Math.min(89.99, lat + dLat)), r(Math.max(-89.99, lat - dLat)), r(Math.max(-180, lon - dLon)), r(Math.min(180, lon + dLon))].join(',');
+}
+
+/** Result of one Flightradar24 airport query (light positions filtered inbound/outbound). */
+export interface Fr24AirportResult {
+  configured: boolean;
+  ap: string; dir: 'in' | 'out';
+  /** aircraft FR24 returned: ICAO hex (lower case) and callsign */
+  ac: Array<{ h: string | null; c: string | null }>;
+  fetchedAt: string | null;
+  credits: number;
+  cached: boolean;
+  /** FR24 returned as many as the limit: there may be more */
+  capped: boolean;
+  limit: number;
+  error: string | null;
+}
+/** Credits for "live flight positions light": 6 per flight returned (FR24 credit table). */
+export const FR24_CREDITS_LIGHT = 6;
+export const FR24_AIRPORT_LIMIT = 50;

@@ -4,7 +4,7 @@
 // Credits (FR24 credit table): 8 per flight returned, 1 for an empty answer. The key stays on the server; answers are
 // kept 10 minutes (empty ones 2) so reopening an aircraft costs nothing, and lookups are capped per minute.
 import { env } from './http';
-import { FR24_CREDITS_EMPTY, FR24_CREDITS_FULL, fr24Query, type Fr24Flight, type Fr24Result } from '../shared/traffic';
+import { FR24_AIRPORT_LIMIT, FR24_CREDITS_EMPTY, FR24_CREDITS_FULL, FR24_CREDITS_LIGHT, fr24Query, type Fr24AirportResult, type Fr24Flight, type Fr24Result } from '../shared/traffic';
 
 export const FR24_BASE = 'https://fr24api.flightradar24.com';
 export const FR24_TTL_MS = 10 * 60_000;
@@ -82,5 +82,47 @@ export async function fr24Lookup(callsign: string | null, reg: string | null): P
   }
 }
 
+// ---------------------------------------------------------------- arrivals / departures of one airport (on request)
+// GET /api/live/flight-positions/light?bounds=N,S,W,E&airports=inbound:XXXX|outbound:XXXX&limit=N — 6 credits per flight
+// returned (1 if none). The box keeps it to the aircraft around the airport; the limit caps the cost of one press.
+const apMemo = new Map<string, { value: Fr24AirportResult; expires: number }>();
+export const FR24_AP_TTL_MS = 60_000;
+
+export function normalizeFr24Light(j: unknown): Array<{ h: string | null; c: string | null }> {
+  const list = j && typeof j === 'object' ? (j as { data?: unknown }).data : null;
+  if (!Array.isArray(list)) return [];
+  return (list as Array<Record<string, unknown>>).map(x => ({ h: str(x.hex)?.toLowerCase() ?? null, c: str(x.callsign)?.toUpperCase() ?? null })).filter(x => x.h || x.c);
+}
+
+export async function fr24Airport(ap: string, dir: 'in' | 'out', bounds: string, limit = FR24_AIRPORT_LIMIT): Promise<Fr24AirportResult> {
+  const key = env('VIGIE_FR24_KEY');
+  const lim = Math.max(1, Math.min(200, Math.round(limit)));
+  const base: Fr24AirportResult = { configured: Boolean(key), ap, dir, ac: [], fetchedAt: null, credits: 0, cached: false, capped: false, limit: lim, error: null };
+  if (!key) return base;
+  const ck = `${dir}:${ap}:${bounds}:${lim}`;
+  const hit = apMemo.get(ck);
+  if (hit && hit.expires > Date.now()) return { ...hit.value, cached: true, credits: 0 };
+  const now = Date.now();
+  recent = recent.filter(x => now - x < 60_000);
+  if (recent.length >= FR24_PER_MIN) return { ...base, error: `Vigie limit: at most ${FR24_PER_MIN} Flightradar24 requests a minute, try again shortly` };
+  recent.push(now);
+  try {
+    const u = new URL('/api/live/flight-positions/light', FR24_BASE);
+    u.searchParams.set('bounds', bounds);
+    u.searchParams.set('airports', `${dir === 'in' ? 'inbound' : 'outbound'}:${ap}`);
+    u.searchParams.set('limit', String(lim));
+    const t0 = Date.now();
+    const res = await fetch(u, { headers: { Accept: 'application/json', 'Accept-Version': 'v1', Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) { console.log(`[fr24] ${res.status} ${dir}:${ap} ${Date.now() - t0} ms`); return { ...base, error: refusal(res.status) }; }
+    const ac = normalizeFr24Light(await res.json());
+    console.log(`[fr24] 200 ${dir === 'in' ? 'inbound' : 'outbound'}:${ap} ${ac.length} flights (limit ${lim}) ${Date.now() - t0} ms`);
+    const value: Fr24AirportResult = { ...base, ac, fetchedAt: new Date().toISOString(), credits: ac.length ? ac.length * FR24_CREDITS_LIGHT : FR24_CREDITS_EMPTY, capped: ac.length >= lim };
+    apMemo.set(ck, { value, expires: Date.now() + FR24_AP_TTL_MS });
+    return value;
+  } catch (e) {
+    return { ...base, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 /** for tests */
-export function _resetFr24(): void { recent = []; memo.clear(); inflight.clear(); }
+export function _resetFr24(): void { recent = []; memo.clear(); inflight.clear(); apMemo.clear(); }

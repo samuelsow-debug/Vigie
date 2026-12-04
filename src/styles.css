@@ -1263,3 +1263,9 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .fr24-card .small { font-size: 11px; }
 .fr24-route { font-family: var(--mono); font-size: 13px; }
 .fr24-err { color: var(--crit, #b91c1c); }
+.tf-flow { display: grid; gap: 6px; margin: 6px 0 8px; }
+.tf-ap { display: flex; align-items: center; gap: 8px; }
+.tf-ap select { font: inherit; padding: 2px 6px; border-radius: 6px; background: var(--surface-2, transparent); color: inherit; border: 1px solid var(--border, #5557); }
+.tf-flow-st { margin: 0; }
+.tf-fr24-btn { white-space: normal; text-align: left; }
+.fr24-role { margin: 4px 0 0; font-weight: 600; }

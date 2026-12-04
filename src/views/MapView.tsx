@@ -23,6 +23,8 @@ import { FLTPLAN_URL, fr24Url, skyVectorUrl } from '../extLinks';
 import { ProcPanel, type ProcFeed } from './ProcPanel';
 import { drawTraffic, useTraffic } from './MapTraffic';
 import { openAircraftCard } from './Fr24Card';
+import { useFlow } from './TrafficFlow';
+import { flowFilter, type TrafficAc } from '../../shared/traffic';
 import { TrafficPanel } from './TrafficPanel';
 import { drawTracks, parsePasted, trackKey, TracksPanel, useTrackText, visibleSets, type DirFilter, type TracksFeed } from './MapTracks';
 
@@ -537,15 +539,27 @@ export function MapView({ views }: { views: AirportView[] }) {
   // live traffic (adsb.lol through the server, or invented demo aircraft)
   const tf = useTraffic(map, mapReady, Boolean(lp.on.traffic), demo, lp.traffic?.every ?? 30);
   const tfAlt = lp.traffic?.alt ?? 'all', tfGround = lp.traffic?.ground ?? false;
+  // arrivals / departures of one airport (FAA arrival list free; departures from Flightradar24 on request)
+  const tfFlow = lp.traffic?.flow ?? 'all';
+  const apChoices = views.map(v => v.icao);
+  const tfAp = lp.traffic?.ap && apChoices.includes(lp.traffic.ap) ? lp.traffic.ap : apChoices.includes('CYYZ') ? 'CYYZ' : apChoices[0] ?? 'CYYZ';
+  const flowSt = useFlow(Boolean(lp.on.traffic), tfFlow, tfAp, demo);
+  const tfList = useMemo(() => flowFilter(tf.ac, tfFlow, flowSt.set), [tf.ac, tfFlow, flowSt.set]);
   useEffect(() => {
     const m = map.current;
     if (!m) return;
     if (layers.current.__tf) { m.removeLayer(layers.current.__tf); delete layers.current.__tf; }
-    if (!lp.on.traffic || !tf.ac.length) return;
-    const g = drawTraffic(tf.ac, { alt: tfAlt, ground: tfGround }, t, lang, x => { if (map.current) openAircraftCard(map.current, x, { demo, t, lang }); });
+    if (!lp.on.traffic || !tfList.length) return;
+    const role = (x: TrafficAc) => {
+      if (tfFlow === 'all' || !flowSt.set) return null;
+      const id = x.c?.toUpperCase();
+      const o = id ? flowSt.set.origin.get(id) : undefined;
+      return tfFlow === 'arr' ? t(flowSt.source === 'faa' ? 'tf.flow.roleArrFaa' : 'tf.flow.roleArr', { ap: tfAp, o: o ?? '?' }) : t('tf.flow.roleDep', { ap: tfAp });
+    };
+    const g = drawTraffic(tfList, { alt: tfAlt, ground: tfGround }, t, lang, x => { if (map.current) openAircraftCard(map.current, x, { demo, t, lang, note: role(x) }); });
     g.addTo(m);
     layers.current.__tf = g;
-  }, [tf, lp.on.traffic, tfAlt, tfGround, lang, demo]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tfList, lp.on.traffic, tfAlt, tfGround, lang, demo, flowSt.source]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const m = map.current;
     if (!m || !lp.on.traffic) return;
@@ -729,7 +743,7 @@ export function MapView({ views }: { views: AirportView[] }) {
                 {lp.on[l.key] && OPACITY_DEFAULT[l.key] != null && <OpacityRow k={l.key} label={t(l.label)} value={opOf(l.key)} set={setOpacity} t={t} />}
                 {l.key === 'runways' && lp.on.runways && <p className="muted small bp-panel">{t('map.rw.note', { n: 10, m: 15 })}</p>}
                 {l.key === 'procs' && lp.on.procs && <ProcPanel procs={procs} views={views} prefs={lp.proc ?? {}} set={proc => setLayerPrefs({ proc })} t={t} />}
-                {l.key === 'traffic' && lp.on.traffic && <TrafficPanel st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} />}
+                {l.key === 'traffic' && lp.on.traffic && <TrafficPanel st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: flowSt, ap: tfAp, choices: apChoices, shown: tfList, demo }} />}
                 {l.key === 'bedposts' && lp.on.bedposts && <BedpostsPanel items={bpItems} userPos={lp.fixPos ?? {}} setUserPos={u => setLayerPrefs({ fixPos: u })} userLists={lp.bpLists ?? {}} setUserLists={u => setLayerPrefs({ bpLists: u })} t={t} />}
               </div>
             ))}
