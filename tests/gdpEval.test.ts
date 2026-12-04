@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { parseAadc } from '../shared/aadc';
 import { flightsFromLog, measuredDelay, updateEtaLog, type EtaLog } from '../shared/etaLog';
 import { parseScope } from '../shared/gdp';
-import { detectColumns, evaluate, flightsFromTable, hourlyLog, parseCellTime, parseDelay, parseTable, reportText, smallestTier, toCsv, type EvalParams } from '../shared/gdpEval';
+import { aarCapacity, aarText, detectColumns, evaluate, flightsFromTable, hourlyLog, parseCellTime, parseDelay, parseTable, periodRates, reportText, smallestTier, toCsv, type EvalParams } from '../shared/gdpEval';
 
 const T = (iso: string) => Date.parse(`2026-11-30T${iso}:00Z`);
 const REF = T('19:00');
@@ -142,5 +142,37 @@ describe('ETA log (delays measured by Vigie from AADC)', () => {
     const log = updateEtaLog({}, reading('E30/1900'), T('17:00'));
     const later = updateEtaLog(log, reading('E01/1900', 'P01/1700', 'XXX1'), T('17:00') + 37 * 3600_000);
     expect(Object.keys(later)).toEqual(['XXX1|CYYZ']);
+  });
+});
+
+describe('AAR of the evaluated period (1.31)', () => {
+  const H = 3600_000;
+  const at = (hhmm: string) => Date.UTC(2026, 0, 10, Number(hhmm.slice(0, 2)), Number(hhmm.slice(2)));
+  const k = (hhmm: string) => new Date(at(hhmm)).toISOString();
+  const fmt = (ms: number) => new Date(ms).toISOString().slice(11, 16).replace(':', '') + 'Z';
+
+  it('takes the program rate where no hour has its own, merged into runs clipped to the period', () => {
+    expect(periodRates(at('1630'), at('1715'), 40, {})).toEqual([{ from: at('1630'), to: at('1715'), rate: 40 }]);
+    const runs = periodRates(at('1600'), at('1900'), 40, { [k('1700')]: 25, [k('1800')]: 25 });
+    expect(runs).toEqual([{ from: at('1600'), to: at('1700'), rate: 40 }, { from: at('1700'), to: at('1900'), rate: 25 }]);
+    expect(periodRates(at('1700'), at('1700'), 40, {})).toEqual([]);
+  });
+
+  it('writes one AAR, or the runs when it changes within the period', () => {
+    expect(aarText(periodRates(at('1600'), at('1800'), 40, { [k('1600')]: 22, [k('1700')]: 22 }), fmt)).toBe('AAR 22');
+    expect(aarText(periodRates(at('1615'), at('1800'), 40, { [k('1700')]: 25 }), fmt)).toBe('AAR 1615Z–1659Z 40, 1700Z–1759Z 25');
+    expect(aarText([], fmt)).toBe('');
+  });
+
+  it('gives the arrivals the AAR allows over the period', () => {
+    expect(aarCapacity(periodRates(at('1630'), at('1715'), 40, {}))).toBe(30);
+    expect(aarCapacity(periodRates(at('1600'), at('1800'), 40, { [k('1700')]: 25 }))).toBe(65);
+    expect(aarCapacity(periodRates(at('1600'), at('1600') + 2 * H, 12, {}))).toBe(24);
+  });
+
+  it('puts the period AAR on the report heading', () => {
+    const r = evaluate([], { scope: parseScope('AAA'), from: at('1600'), to: at('1700'), by: 'cta', emptyAsZero: false, overrides: {}, hasCenter: true });
+    const txt = reportText({ icao: 'TEST', tier: 'Example', scopeText: 'AAA', start: at('1500'), end: at('1900'), from: at('1600'), to: at('1700'), by: 'cta', source: 'x', r, fmt, levelName: n => n, aar: 'AAR 31' });
+    expect(txt.split('\n')[0]).toBe('TEST GDP evaluation — 1600Z–1659Z (by CTA) · AAR 31');
   });
 });

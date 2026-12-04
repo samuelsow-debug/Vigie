@@ -1042,7 +1042,7 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .gde-banner b { font: 700 26px var(--mono); }
 .gde-banner span:last-child { color: var(--ink); }
 .gde-banner.imp-ok { color: var(--ok); } .gde-banner.imp-warn { color: var(--warn); } .gde-banner.imp-bad { color: var(--crit); }
-.gde-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.gde-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 @container (max-width: 640px) { .gde-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 700px) { .gde-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .gde-tab tr.in td { background: color-mix(in srgb, #f2c200 16%, transparent); font-weight: 700; }
@@ -1293,7 +1293,7 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .cc-about p { margin: 0 0 8px; }
 .cc-winter { display: flex; align-items: center; gap: 10px; }
 
-/* typed times and AAR by hour (GDP model) */
+/* typed times and AAR by hour (GDP model; GDP evaluation period) */
 .tf-row { display: inline-flex; align-items: center; gap: 4px; }
 .gdp-f.tf select { padding: 0 6px; font: 600 13px var(--font); }
 .gdp-f.tf input { width: 70px; text-align: center; }
@@ -1303,3 +1303,11 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .gde-aar { margin-top: 10px; display: grid; gap: 6px; }
 .gde-aar-h { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .gdp-f.changed input { border-color: var(--warn); box-shadow: 0 0 0 1px var(--warn); }
+.d-htab td.changed { color: var(--warn); font-weight: 700; }
+.gde-period { margin-top: 10px; }
+.gde .seg.sm { flex-wrap: wrap; max-width: 100%; }
+.gde-h { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.15; padding: 3px 8px; }
+.gde-h small { font: 500 10.5px var(--mono); opacity: .75; }
+.gde-h.chg small { color: var(--warn); opacity: 1; font-weight: 700; }
+.gde-h.on.chg small { color: inherit; text-decoration: underline; }
+.gdp-f.gde-whole { padding-right: 10px; border-right: 1px solid var(--line); }

@@ -5,15 +5,63 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DemandAirport } from '../../shared/aadc';
 import { flightsFromLog } from '../../shared/etaLog';
 import { parseScope } from '../../shared/gdp';
-import { COL_KEYS, detectColumns, evaluate, flightsFromTable, hourlyLog, parseTable, reportText, smallestTier, toCsv, type ColKey, type EvalFlight, type PeriodBy } from '../../shared/gdpEval';
+import { aarCapacity, aarText, COL_KEYS, detectColumns, evaluate, flightsFromTable, hourlyLog, parseTable, periodRates, reportText, smallestTier, toCsv, type ColKey, type EvalFlight, type PeriodBy } from '../../shared/gdpEval';
 import { loadEtaLog, useEtaLogs } from '../etaStore';
 import { demoEtaLog } from '../fixtures';
 import { useT } from '../i18n';
 import { usePersist, type GdpEvalForm } from '../store';
 import { Disclosure, Icon, Seg, useFmt } from '../ui';
+import { AarInput, programHours } from './AarByHour';
 import { useTiers } from './GdpModel';
+import { TimeField } from './TimeField';
 
 const H = 3600_000;
+const iso = (ms: number) => new Date(ms).toISOString();
+
+/** AAR of the evaluated period: one field for the whole period (when it spans several clock hours) and one per hour.
+ *  Hours without their own AAR take the program rate; keys are the clock hours (ISO), shared with the hourly tables. */
+function PeriodAar({ from, to, rate, byHour, onChange, z }: {
+  from: number; to: number; rate: number; byHour: Record<string, number>;
+  onChange: (byHour: Record<string, number>) => void; z: (ms: number) => string;
+}) {
+  const t = useT();
+  const hours = programHours(from, to);
+  if (!hours.length) return null;
+  const at = (h: number) => byHour[iso(h)] ?? rate;
+  const vals = hours.map(at);
+  const same = vals.every(v => v === vals[0]);
+  const changed = hours.filter(h => at(h) !== rate).length;
+  const setHours = (hs: number[], n: number) => {
+    const next = { ...byHour };
+    for (const h of hs) { if (n > 0 && n !== rate) next[iso(h)] = n; else delete next[iso(h)]; }
+    onChange(next);
+  };
+  return (
+    <div className="gde-aar" data-ge-aar>
+      <div className="gde-aar-h">
+        <span className="small"><b>{t('ge.periodAar', { a: z(from), b: z(to - 60_000) })}</b> · {t('ge.periodAarHint', { r: rate })}</span>
+        {changed > 0 && <button className="btn btn-sm btn-quiet" onClick={() => setHours(hours, rate)}>{t('ge.aarBack', { r: rate })}</button>}
+      </div>
+      <div className="gdp-hours">
+        {hours.length > 1 && (
+          <label className="gdp-f sm gde-whole">
+            <span>{t('ge.wholePeriod')}</span>
+            <AarInput id="whole" value={same ? vals[0] : null} placeholder="—" label={t('ge.wholeAar')} onChange={n => setHours(hours, n)} />
+          </label>
+        )}
+        {hours.map(h => {
+          const label = z(Math.max(h, from));
+          return (
+            <label key={h} className={`gdp-f sm${at(h) !== rate ? ' changed' : ''}`}>
+              <span>{label}</span>
+              <AarInput value={at(h)} label={t('ge.aarAt', { h: label })} onChange={n => setHours([h], n)} />
+            </label>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 /** Resize a photo to JPEG (max 2000 px) in the browser; Safari also converts HEIC this way. */
 async function toJpeg(file: Blob): Promise<string> {
@@ -57,8 +105,8 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   };
   const form: GdpEvalForm = stored ?? defaults();
   const set = (p: Partial<GdpEvalForm>) => patch({ gdpEval: { ...prefs.gdpEval, [icao]: { ...form, ...p } } });
-  // whole hours (times typed to the minute in 1.28 are brought back to the hour)
-  const start = Math.floor(Date.parse(form.start) / H) * H, end = Math.max(start + H, Math.ceil(Date.parse(form.end) / H) * H);
+  // any minute (typed); the end is exclusive
+  const start = Date.parse(form.start), end = Math.max(start + 60_000, Date.parse(form.end));
   const tierScope = tiers.find(x => x.name === form.tier)?.scope ?? null;
   const scopeText = form.tier && !stored ? tierScope ?? form.scopeText : form.scopeText;
   const edited = tierScope != null && scopeText.trim().replace(/\s+/g, ' ') !== tierScope.trim().replace(/\s+/g, ' ');
@@ -75,7 +123,19 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
 
   // ---------------------------------------------------------------- period
   const nowH = Math.floor(now / H) * H;
-  const [from, to] = form.period === 'prev' ? [nowH - H, nowH] : form.period === 'since' ? [start, Math.max(start + H, Math.min(now, end))] : [Math.floor(Date.parse(form.from) / H) * H, Math.max(Math.floor(Date.parse(form.from) / H) * H + H, Math.ceil(Date.parse(form.to) / H) * H)];
+  const cFrom = Date.parse(form.from), cTo = Date.parse(form.to);
+  const [from, to] = form.period === 'prev' ? [nowH - H, nowH] : form.period === 'since' ? [start, Math.max(Math.min(start + H, end), Math.min(now, end))] : [cFrom, cTo > cFrom ? cTo : cFrom + H];
+  const setPeriod = (a: number, b: number) => set({ period: 'custom', from: iso(a), to: iso(b > a ? b : a + H) });
+  // the hour strip: tap an hour to evaluate it; the hour just before or after extends the period, an end hour shrinks it
+  const fromH = Math.floor(from / H) * H, toH = Math.ceil(to / H) * H;
+  const tapHour = (h: number) => {
+    const clipA = Math.max(h, start), clipB = Math.min(h + H, end);
+    if (h === toH) setPeriod(from, clipB);
+    else if (h + H === fromH) setPeriod(clipA, to);
+    else if (toH - fromH > H && h === fromH) setPeriod(h + H, to);
+    else if (toH - fromH > H && h + H === toH) setPeriod(from, h);
+    else setPeriod(clipA, clipB > clipA ? clipB : h + H);
+  };
   const params = { scope, from, to, by, emptyAsZero: form.emptyAsZero, overrides: form.overrides, hasCenter };
   const r = useMemo(() => evaluate(flights, params), [flights, scopeText, from, to, by, form.emptyAsZero, form.overrides, hasCenter]);
   const hourly = useMemo(() => hourlyLog(flights, { scope, by, emptyAsZero: form.emptyAsZero, overrides: form.overrides, hasCenter }, start, Math.min(Math.max(now, start + H), end)), [flights, scopeText, by, form.emptyAsZero, form.overrides, start, end, Math.floor(now / 60_000)]);
@@ -92,11 +152,12 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   // ---------------------------------------------------------------- formatting, report
   const z = (ms: number | null) => (ms == null ? '—' : f.time(new Date(ms).toISOString(), tz));
   const zEnd = (ms: number) => z(ms - 60_000);
-  const hourList: number[] = [];
-  for (let h = nowH - 24 * H; h <= nowH + 16 * H; h += H) hourList.push(h);
+  const runs = periodRates(from, to, form.rate, form.byHour);
+  const rates = runs.map(x => x.rate);
+  const aarShort = rates.length ? (Math.min(...rates) === Math.max(...rates) ? String(rates[0]) : `${Math.min(...rates)}–${Math.max(...rates)}`) : '—';
   const tierLabel = form.tier ? `${form.tier}${edited ? ` (${t('gdp.edited')})` : ''}` : t('gdp.custom');
   const sourceLabel = fsm ? t('ge.src.fsm') : demo ? `${t('ge.src.aadc')} — ${t('trk.demo')}` : t('ge.src.aadc');
-  const report = reportText({ icao, tier: tierLabel, scopeText, start, end, from, to, by, source: sourceLabel, r, fmt: ms => z(ms), levelName: n => t(`gdp.lvl.${n}`) });
+  const report = reportText({ icao, tier: tierLabel, scopeText, start, end, from, to, by, source: sourceLabel, r, fmt: ms => z(ms), levelName: n => t(`gdp.lvl.${n}`), aar: aarText(runs, ms => z(ms)) });
   const [reportEdit, setReportEdit] = useState<string | null>(null);
   useEffect(() => setReportEdit(null), [report]);
   const [copied, setCopied] = useState(false);
@@ -137,16 +198,8 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
       <section className="gde-step">
         <h3><span className="gde-n">1</span>{t('ge.program')}</h3>
         <div className="gdp-form">
-          <label className="gdp-f"><span>{t('gdp.start')}</span>
-            <select value={start} onChange={e => { const s = Number(e.target.value); set({ start: new Date(s).toISOString(), end: new Date(Math.max(s + H, end)).toISOString() }); }}>
-              {hourList.map(h => <option key={h} value={h}>{f.timeDay(new Date(h).toISOString(), tz, new Date(now).toISOString())}</option>)}
-            </select>
-          </label>
-          <label className="gdp-f"><span>{t('gdp.end')}</span>
-            <select value={end} onChange={e => set({ end: new Date(Number(e.target.value)).toISOString() })}>
-              {hourList.filter(h => h > start).concat([hourList[hourList.length - 1] + H]).map(h => <option key={h} value={h}>{f.timeDay(new Date(h - 60_000).toISOString(), tz, new Date(now).toISOString())}</option>)}
-            </select>
-          </label>
+          <TimeField id="start" label={t('gdp.start')} value={start} tz={tz} now={now} onChange={s => set({ start: iso(s), end: iso(end > s ? end : s + H) })} />
+          <TimeField id="end" label={t('ge.endUntil')} value={end} tz={tz} now={now} end min={start} onChange={e => set({ end: iso(e) })} />
           <label className="gdp-f"><span>{t('gdp.rate')}</span>
             <input type="number" min={1} max={120} inputMode="numeric" value={form.rate} onChange={e => { const n = Number(e.target.value); if (n > 0) set({ rate: n }); }} />
           </label>
@@ -167,6 +220,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
           {edited && <button className="btn btn-sm" onClick={() => set({ scopeText: tierScope! })}>{t('gdp.resetTier')}</button>}
           <p className="small muted">{tiersResp == null ? t('loading') : tiersResp.configured ? t('gdp.tiersSource') : t('gdp.tiersMissing')}</p>
         </div>
+        <p className="small muted">{t('ge.timeHint', { z: f.mode === 'utc' ? 'UTC' : t('ge.localTime') })}</p>
       </section>
 
       {/* 2. period */}
@@ -178,25 +232,21 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
             { v: 'since', label: t('ge.since') },
             { v: 'custom', label: t('dc.custom') },
           ]} />
-          {form.period === 'custom' && (
-            <span className="d-custom">
-              <select aria-label={t('dc.from')} value={Date.parse(form.from)} onChange={e => { const a = Number(e.target.value); set({ from: new Date(a).toISOString(), to: new Date(Math.max(a + H, Date.parse(form.to))).toISOString() }); }}>
-                {hourList.map(h => <option key={h} value={h}>{z(h)}</option>)}
-              </select>
-              →
-              <select aria-label={t('dc.to')} value={Date.parse(form.to)} onChange={e => set({ to: new Date(Number(e.target.value)).toISOString() })}>
-                {hourList.filter(h => h > Date.parse(form.from)).concat([hourList[hourList.length - 1] + H]).map(h => <option key={h} value={h}>{zEnd(h)}</option>)}
-              </select>
-            </span>
-          )}
           <Seg label={t('ge.by')} small value={by} onChange={x => set({ by: x })} options={(['cta', 'eta', 'ctd', 'etd', 'all'] as PeriodBy[]).filter(k => k === 'all' || !fsm || cols.includes(k as ColKey) || (!fsm && (k === 'cta' || k === 'eta'))).filter(k => fsm || k === 'cta' || k === 'eta' || k === 'all').map(k => ({ v: k, label: k === 'all' ? t('ge.allRows') : k === 'ctd' ? 'CTD/EDCT' : k.toUpperCase() }))} />
         </div>
+        <div className="gdp-form gde-period">
+          <TimeField id="from" label={t('ge.from')} value={from} tz={tz} now={now} onChange={a => setPeriod(a, to)} />
+          <TimeField id="to" label={t('ge.toUntil')} value={to} tz={tz} now={now} end min={from} onChange={b => setPeriod(from, b)} />
+        </div>
         <div className="gde-timeline" aria-hidden="true">
-          {hourly.length > 0 && Array.from({ length: Math.max(1, Math.round((end - start) / H)) }, (_, i) => start + i * H).map(h => (
-            <button key={h} tabIndex={-1} className={`gde-h${h >= from && h < to ? ' on' : ''}${h <= now && now < h + H ? ' now' : ''}`} onClick={e => { if (e.shiftKey && form.period === 'custom') set({ to: new Date(Math.max(h + H, Date.parse(form.from) + H)).toISOString() }); else set({ period: 'custom', from: new Date(h).toISOString(), to: new Date(h + H).toISOString() }); }}>{z(h)}</button>
+          {programHours(start, end).map(h => (
+            <button key={h} tabIndex={-1} className={`gde-h${h < to && h + H > from ? ' on' : ''}${h <= now && now < h + H ? ' now' : ''}${rateAt(h) !== form.rate ? ' chg' : ''}`} onClick={() => tapHour(h)}>
+              <span>{z(Math.max(h, start))}</span><small>{rateAt(h)}</small>
+            </button>
           ))}
         </div>
         <p className="small muted">{t('ge.periodIs', { a: z(from), b: zEnd(to), by: by === 'all' ? t('ge.allRows') : by.toUpperCase() })}</p>
+        <PeriodAar from={from} to={to} rate={form.rate} byHour={form.byHour} onChange={x => set({ byHour: x })} z={ms => z(ms)} />
       </section>
 
       {/* 3. flights */}
@@ -259,6 +309,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
           <div className="d-kpi"><span className="eyebrow">{t('gdp.total')}</span><b>{r.total}</b><small>min</small></div>
           <div className="d-kpi"><span className="eyebrow">{t('gdp.avg')}</span><b>{r.avg != null ? Math.round(r.avg) : '—'}</b><small>{r.avg != null ? `${r.avg.toFixed(1)} min` : ''}</small></div>
           <div className="d-kpi"><span className="eyebrow">{t('ge.outScope')}</span><b>{r.outOfScope}</b><small>{t('ge.inPeriod', { n: r.inPeriod })}</small></div>
+          <div className="d-kpi" data-ge-kpi="aar"><span className="eyebrow">AAR</span><b>{aarShort}</b><small>{t('ge.aarCap', { n: aarCapacity(runs) })}</small></div>
         </div>
         <ul className="d-points">
           {r.missingDelay > 0 && <li className="warn">{fsm ? t('ge.missingFsm', { n: r.missingDelay }) : t('ge.missingAadc', { n: r.missingDelay })}</li>}
@@ -294,11 +345,11 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
       <Disclosure summary={<>{t('ge.hourlyLog')} ({hourly.length})</>} open>
         <div className="scroll">
           <table className="xwtab d-htab">
-            <thead><tr><th>{t('dc.hour')}</th><th className="num">{t('ge.inScope')}</th><th className="num">{t('ge.counted')}</th><th className="num">{t('gdp.totalCol')}</th><th className="num">{t('gdp.avgCol')}</th><th>{t('ge.impact')}</th><th>{t('ge.trend')}</th></tr></thead>
+            <thead><tr><th>{t('dc.hour')}</th><th className="num">AAR</th><th className="num">{t('ge.inScope')}</th><th className="num">{t('ge.counted')}</th><th className="num">{t('gdp.totalCol')}</th><th className="num">{t('gdp.avgCol')}</th><th>{t('ge.impact')}</th><th>{t('ge.trend')}</th></tr></thead>
             <tbody>
               {hourly.map(h => (
                 <tr key={h.start}>
-                  <td className="mono">{z(h.start)}–{zEnd(h.start + H)}</td><td className="num">{h.inScope}</td><td className="num">{h.counted}</td><td className="num">{h.total}</td>
+                  <td className="mono">{z(Math.max(h.start, start))}–{zEnd(Math.min(h.start + H, end))}</td><td className={`num${rateAt(h.start) !== form.rate ? ' changed' : ''}`}>{rateAt(h.start)}</td><td className="num">{h.inScope}</td><td className="num">{h.counted}</td><td className="num">{h.total}</td>
                   <td className="num">{h.avg != null ? Math.round(h.avg) : '—'}</td>
                   <td>{h.impact ? <span className={`imp imp-${h.impact.tone}`}>{t(`gdp.lvl.${h.impact.name}`)}</span> : '—'}</td>
                   <td>{h.trend === 'up' ? '▲' : h.trend === 'down' ? '▼' : h.trend === 'flat' ? '▬' : ''}</td>
@@ -315,7 +366,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
             <tbody>
               {arrivals.map(a => (
                 <tr key={a.h} className={a.h + H <= now && a.landed > a.rate ? 'over' : ''}>
-                  <td className="mono">{z(a.h)}</td><td className="num">{a.rate}</td><td className="num">{a.planned}</td>
+                  <td className="mono">{z(Math.max(a.h, start))}</td><td className={`num${a.rate !== form.rate ? ' changed' : ''}`}>{a.rate}</td><td className="num">{a.planned}</td>
                   <td className="num">{a.h <= now ? a.landed : '—'}</td>
                   <td className="num">{a.h + H <= now ? (a.landed - a.rate > 0 ? `+${a.landed - a.rate}` : a.landed - a.rate) : ''}</td>
                 </tr>

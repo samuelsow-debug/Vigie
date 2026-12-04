@@ -194,14 +194,44 @@ export function hourlyLog(flights: EvalFlight[], p: Omit<EvalParams, 'from' | 't
   return out;
 }
 
+// ---------------------------------------------------------------- AAR of the evaluated period
+
+export interface RateRun { from: number; to: number; rate: number }
+
+/** The AAR over [from, to): the program rate unless a clock hour has its own (keys are clock-hour ISO strings),
+ *  merged into runs of the same rate, the first and last hours clipped to the period. */
+export function periodRates(from: number, to: number, rate: number, byHour: Record<string, number>): RateRun[] {
+  const H = 3600_000;
+  const out: RateRun[] = [];
+  for (let h = Math.floor(from / H) * H; h < to; h += H) {
+    const r = byHour[new Date(h).toISOString()] ?? rate;
+    const a = Math.max(h, from), b = Math.min(h + H, to);
+    const last = out[out.length - 1];
+    if (last && last.rate === r && last.to === a) last.to = b; else out.push({ from: a, to: b, rate: r });
+  }
+  return out;
+}
+
+/** "AAR 30", or "AAR 1600Z–1659Z 30, 1700Z–1759Z 28" when it changes within the period. */
+export function aarText(runs: RateRun[], fmt: (ms: number) => string): string {
+  if (!runs.length) return '';
+  if (runs.length === 1) return `AAR ${runs[0].rate}`;
+  return `AAR ${runs.map(x => `${fmt(x.from)}–${fmt(x.to - 60_000)} ${x.rate}`).join(', ')}`;
+}
+
+/** Arrivals the AAR allows over the runs (rate × time, rounded). */
+export const aarCapacity = (runs: RateRun[]) => Math.round(runs.reduce((s, x) => s + (x.rate * (x.to - x.from)) / 3600_000, 0));
+
 /** Plain-text report (editable before copying). */
 export function reportText(o: {
   icao: string; tier: string; scopeText: string; start: number; end: number; from: number; to: number; by: PeriodBy; source: string;
   r: EvalResult; fmt: (ms: number) => string; levelName: (n: string) => string;
+  /** AAR of the evaluated period, e.g. aarText(periodRates(...)) */
+  aar?: string;
 }): string {
   const { r } = o;
   const lines = [
-    `${o.icao} GDP evaluation — ${o.fmt(o.from)}–${o.fmt(o.to - 60_000)} (by ${o.by.toUpperCase()})`,
+    `${o.icao} GDP evaluation — ${o.fmt(o.from)}–${o.fmt(o.to - 60_000)} (by ${o.by.toUpperCase()})${o.aar ? ` · ${o.aar}` : ''}`,
     `Program ${o.fmt(o.start)}–${o.fmt(o.end - 60_000)} · scope ${o.tier} (${o.scopeText.trim()})`,
     `Source: ${o.source}`,
     `${r.counted} flights counted · total program delay ${r.total} min · average ${r.avg != null ? Math.round(r.avg) : '—'} min · impact ${r.impact ? o.levelName(r.impact.name) : '—'}`,
