@@ -235,6 +235,8 @@ interface PersistedState {
     trkDir?: 'both' | 'east' | 'west';
     /** track messages pasted by the user (kept in this browser only) */
     pastedTracks?: Array<{ id: string; text: string; at: string }>;
+    /** waypoints & navaids layer: structure shown (low, high or both), and which of the two kinds are drawn */
+    nav?: { strata?: 'lo' | 'hi' | 'both'; points?: boolean; navaids?: boolean };
     /** layer panel shown (unset: shown on wide screens) and its groups opened or closed by the user */
     panel?: boolean;
     lpOpen?: Record<string, boolean>;

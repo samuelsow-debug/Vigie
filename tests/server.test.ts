@@ -78,6 +78,33 @@ function respond(url: string): Response {
 <forecast><period textForecastName="Monday">Monday</period><textSummary>Rain. High 8.</textSummary><abbreviatedForecast><pop units="%">80</pop><textSummary>Rain</textSummary></abbreviatedForecast><temperatures><temperature unitType="metric" units="C" class="high">8</temperature></temperatures></forecast>
 </forecastGroup><hourlyForecastGroup><hourlyForecast dateTimeUTC="202611300200"><condition>Rain</condition><iconCode format="png">12</iconCode><temperature unitType="metric" units="C">7</temperature><lop category="High" units="%">100</lop><wind><speed unitType="metric" units="km/h">20</speed><direction windDirFull="East">E</direction><gust unitType="metric" units="km/h"/></wind></hourlyForecast></hourlyForecastGroup></siteData>`, { headers: { 'content-type': 'application/xml' } });
   }
+  // FAA enroute points and navaids (invented records; 2,050 points over three pages to exercise paging)
+  if (u.hostname === 'services6.arcgis.com' && /\/(DesignatedPoints|NAVAIDSystem|NavaidComponents)\/FeatureServer\/0$/.test(u.pathname)) {
+    return Response.json({ editingInfo: { dataLastEditDate: Date.parse('2026-10-29T12:00:00Z') } });
+  }
+  if (u.hostname === 'services6.arcgis.com' && u.pathname.includes('/DesignatedPoints/')) {
+    const all = Array.from({ length: 2050 }, (_, i) => ({ attributes: { IDENT: `TST${String(i).padStart(2, '0')}`.slice(0, 5) + (i >= 100 ? String.fromCharCode(65 + (i % 26)) : ''), TYPE_CODE: i % 2 ? 'WPT' : 'RPT', REPATC: i === 0 ? 'C' : 'R', COUNTRY: i === 1 ? 'Canada' : 'UNITED STATES', US_LOW: i % 3 ? 1 : 0, US_HIGH: i % 3 ? 0 : 1, AK_LOW: 0, AK_HIGH: 0, LATITUDE: '45-00-00.000N', LONGITUDE: '075-00-00.000W' }, geometry: i === 2 ? null : { x: -75 - i / 1000, y: 45 + i / 1000 } }));
+    if (u.searchParams.get('returnCountOnly')) return Response.json({ count: all.length });
+    const off = Number(u.searchParams.get('resultOffset') ?? 0);
+    return Response.json({ features: all.slice(off, off + 1000), exceededTransferLimit: off + 1000 < all.length });
+  }
+  if (u.hostname === 'services6.arcgis.com' && u.pathname.includes('/NAVAIDSystem/')) {
+    const all = [
+      { attributes: { GLOBAL_ID: 'AAA-1', IDENT: 'TVR', CLASS_TXT: 'H-VORTACW', NAME_TXT: 'TESTVILLE', COUNTRY: 'UNITED STATES', STATUS: 'IFR', US_LOW: 1, US_HIGH: 1 }, geometry: { x: -74.5, y: 44.5 } },
+      { attributes: { GLOBAL_ID: 'AAA-2', IDENT: 'TNB', CLASS_TXT: 'MHW', NAME_TXT: 'TEST BEACON', COUNTRY: 'UNITED STATES', STATUS: 'RESTRICTED', US_LOW: 1, US_HIGH: 0 }, geometry: { x: -74.6, y: 44.6 } },
+      { attributes: { GLOBAL_ID: 'AAA-3', IDENT: 'TXX', CLASS_TXT: 'L-VORW/DME', NAME_TXT: 'CLOSED ONE', COUNTRY: 'UNITED STATES', STATUS: 'CLOSED', US_LOW: 1, US_HIGH: 0 }, geometry: { x: -74.7, y: 44.7 } },
+    ];
+    if (u.searchParams.get('returnCountOnly')) return Response.json({ count: all.length });
+    return Response.json({ features: all });
+  }
+  if (u.hostname === 'services6.arcgis.com' && u.pathname.includes('/NavaidComponents/')) {
+    const all = [
+      { attributes: { NAVSYS_ID: 'AAA-1', FREQUENCY: 113.9, CHANNEL: null } }, { attributes: { NAVSYS_ID: 'AAA-1', FREQUENCY: 113.9, CHANNEL: '86X' } },
+      { attributes: { NAVSYS_ID: 'AAA-2', FREQUENCY: 344, CHANNEL: null } },
+    ];
+    if (u.searchParams.get('returnCountOnly')) return Response.json({ count: all.length });
+    return Response.json({ features: all });
+  }
   if (u.hostname === 'services6.arcgis.com' && u.pathname.includes('/Boundary_Airspace/')) {
     const fir = /FIR/.test(u.searchParams.get('where') ?? '');
     return Response.json({ type: 'FeatureCollection', features: [fir
@@ -270,6 +297,41 @@ describe('Airspace endpoint (FAA Boundary_Airspace mocked + DAH Gander)', () => 
     const r = await get(handleAirspace, '/api/airspace?kind=ARTCC');
     expect(r.body.data.features.map((f: any) => f.properties.IDENT)).toEqual(['ZBW']);
     expect(r.body.source).not.toMatch(/Gander/);
+  });
+});
+
+describe('Waypoints & navaids (FAA AIS mocked with invented records; sealed DAH)', () => {
+  afterEach(() => { delete process.env.VIGIE_DATA_KEY; });
+  it('reads every page of the charted FAA points, the navaids with their frequency, and the data date', async () => {
+    const { handleAirspace } = await import('../server/handlers');
+    const r = await get(handleAirspace, '/api/airspace?kind=navdata');
+    expect(r.status).toBe(200);
+    expect(r.body.updated).toBe('2026-10-29');
+    expect(r.body.points).toHaveLength(2050);
+    const [id0, , , fl0, k0] = r.body.points[0];
+    expect([id0, fl0 & 2, fl0 & 4, k0]).toEqual(['TST00', 2, 4, 'f']); // high, compulsory, named fix
+    expect(r.body.points[1][3] & 8).toBe(8); // Canadian point near the border
+    expect(r.body.points[2].slice(1, 3)).toEqual([45, -75]); // no geometry: position read from the text fields
+    expect(r.body.navaids).toEqual([
+      ['TVR', 'TESTVILLE', 'VORTAC', 44.5, -74.5, 3, '113.90', '86X'],
+      ['TNB', 'TEST BEACON', 'NDB', 44.6, -74.6, 1, '344', null],
+    ]);
+    expect(r.body.source).toMatch(/FAA .*DesignatedPoints/);
+    // three pages of points: offsets 0, 1000, 2000
+    const offs = calls.filter(c => c.includes('/DesignatedPoints/') && c.includes('resultOffset')).map(c => new URL(c).searchParams.get('resultOffset')).sort();
+    expect(offs).toEqual(['0', '1000', '2000']);
+    expect(calls.some(c => c.includes('/DesignatedPoints/') && /US_LOW%3D1\+OR\+US_HIGH%3D1/.test(c))).toBe(true);
+  });
+  it('DAH extract: not configured without the key, refuses a wrong key, behind the passcode, never cached', async () => {
+    const { handleTiers } = await import('../server/handlers');
+    expect((await get(handleTiers, '/api/tiers?what=navdah')).body).toEqual({ configured: false });
+    process.env.VIGIE_DATA_KEY = Buffer.alloc(32, 9).toString('base64');
+    const r = await get(handleTiers, '/api/tiers?what=navdah');
+    expect(r.body.configured).toBe(false);
+    expect(r.body.error).toMatch(/could not be read/);
+    expect(r.headers.get('cache-control')).toBe('private, no-store');
+    process.env.VIGIE_PASSCODE = 'correct horse';
+    expect((await get(handleTiers, '/api/tiers?what=navdah')).status).toBe(401);
   });
 });
 

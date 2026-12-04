@@ -10,6 +10,7 @@ import { parseNocPositions } from '../shared/arrivalFixes';
 import { unseal, type Sealed } from './privateData';
 import sealedProcedures from '../data/procedures.sealed.json';
 import sealedAtfm from '../data/atfm.sealed.json';
+import sealedNavdah from '../data/navdah.sealed.json';
 import { ASSESS_EFFORT, ASSESS_MODEL, assessPrompt, cacheKey, streamClaude, type AssessBody } from './assess';
 import { gatherWx, wxDiscPrompt, type WxDiscBody } from './wxdisc';
 import { periodError } from '../shared/wxdisc';
@@ -20,7 +21,7 @@ import type { AtisBulletin, Metar, Notam, RscReport, SourceStatus, Taf } from '.
 import { cached, env, errorJson, handleAuth, json, mapLimit, parseIds, status, VERSION, wrap } from './http';
 import {
   ATIS_SOURCES, atisSourceConfigured, AtisSourceId, awcMetars, awcTafs, cfpsMetar, cfpsNotam, cfpsTaf, ECCC_CITY, ecccCity,
-  faaBoundaries, NAT_FEED_URL, natTracks, fetchAtis, RawWx, wmsTimes, aadcAirport, aadcList,
+  faaBoundaries, faaNavdata, NAT_FEED_URL, natTracks, fetchAtis, RawWx, wmsTimes, aadcAirport, aadcList,
 } from './sources';
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -211,7 +212,13 @@ export const handleDemand = wrap(async (_req, url) => {
 
 // ---------------------------------------------------------------- Map support
 
+export const FAA_NAV_SOURCE = 'FAA Aeronautical Information Services — DesignatedPoints, NAVAIDSystem, NavaidComponents (ArcGIS)';
 export const handleAirspace = wrap(async (_req, url) => {
+  // enroute points and navaids charted on the FAA low/high charts (public domain), for the "Waypoints & navaids" layer
+  if (url.searchParams.get('kind') === 'navdata') {
+    const r = await faaNavdata(url.searchParams.get('fresh') === '1');
+    return json({ kind: 'navdata', fetchedAt: new Date(r.fetchedAt).toISOString(), stale: r.stale, ...(r.error ? { error: r.error } : {}), source: FAA_NAV_SOURCE, ...r.value }, { sMaxAge: 43200, swr: 86400 });
+  }
   const kind = url.searchParams.get('kind') === 'FIR' ? 'FIR' : 'ARTCC';
   const r = await faaBoundaries(kind);
   // FIR: Gander (CZQX) is not in the FAA data — added from NAV CANADA's Designated Airspace Handbook
@@ -274,6 +281,7 @@ export const handleTiers = wrap(async (_req, url) => {
   if (url.searchParams.get('what') === 'bedposts') return bedposts();
   if (url.searchParams.get('what') === 'procedures') return procedures();
   if (url.searchParams.get('what') === 'atfm') return atfm();
+  if (url.searchParams.get('what') === 'navdah') return navdah();
   const raw = env('VIGIE_GDP_TIERS');
   if (!raw) return json({ configured: false, tiers: {} });
   try { return json({ configured: true, tiers: parseTiers(JSON.parse(raw)) }); }
@@ -289,6 +297,15 @@ function procedures(): Response {
   if (!key) return json({ configured: false, airports: {} });
   try { return json({ configured: true, airports: unseal(sealedProcedures as Sealed, key) }); }
   catch (e) { return json({ configured: false, airports: {}, error: `procedure data could not be read: ${e instanceof Error ? e.message : String(e)}` }); }
+}
+
+/** Fix and navaid coordinates of the Designated Airspace Handbook (Part 2), stored sealed in data/navdah.sealed.json
+ *  and served behind the passcode, never cached by the CDN. */
+function navdah(): Response {
+  const key = env('VIGIE_DATA_KEY');
+  if (!key) return json({ configured: false });
+  try { return json({ configured: true, ...(unseal(sealedNavdah as Sealed, key) as object) }); }
+  catch (e) { return json({ configured: false, error: `DAH data could not be read: ${e instanceof Error ? e.message : String(e)}` }); }
 }
 
 /** ATFM Policy Manual arrival-rate tables, crosswind criteria and TMI rules (NAV CANADA proprietary), stored sealed in

@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.35.1 (2026-12-04)
+# Validation report — Vigie 1.36.0 (2026-12-04)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -66,6 +66,15 @@ Run of the server's source gathering (`gatherWx`, commit 1c7d149, no Claude call
 
 Claude's answer from the deployed app (1.32), runtime logs: `[wxdisc] CYUL 200 claude-opus-5-5 charts=4 stop=end_turn chars=2227 31s` (1749Z) and `[wxdisc] CYUL 200 claude-opus-5-5 charts=0 stop=end_turn chars=2564 28s` (1751Z). The text itself is not logged. The instructions were then rewritten twice on the user's feedback (1.33 terminal focus; 1.34 a forecaster's discussion that leaves out what does not apply).
 
+### Waypoints & navaids sources (1.36, 2026-12-04 ~2140Z, from Vercel sandboxes in iad1)
+
+| What | Result |
+|---|---|
+| FAA AIS `DesignatedPoints` / `NAVAIDSystem` / `NavaidComponents` (ArcGIS) | Layers last loaded 2026-10-29 (AIRAC). The built server bundle (`api/airspace.js`, branch build) answered `kind=navdata` in 0.7 s: 16,029 charted points (12,078 low, 7,347 high, 547 compulsory, 425 Canadian), 1,318 navaids (1,313 with frequency). Spot checks against the FAA NASR positions already in Vigie: EMPEK 45.91642 −74.34477, ART (Watertown VORTAC) 43.95214 −76.06463, 109.80, 35X. |
+| Designated Airspace Handbook, issue 324 (29 OCT – 24 DEC 2026), Part 2 | 76 navaids and 507 fixes read, no coordinate on those pages left unread, all fix names five letters. 287 fixes also in the FAA data: all within 0.05 NM except PUXIN (0.71 NM; the DAH position is used). |
+| OurAirports navaids.csv (2026-12-04) | 622 Canadian navaids; each of the 76 DAH navaids matches one of the same kind within 0.08 NM. Community data, labelled as not official. |
+| Canadian high-level waypoints | No free official source: the DAH covers the low-level airways and T-routes only; the high structure is on NAV CANADA's licensed charts and data. The layer says so. |
+
 ### First live run checklist (after deployment)
 1. Open `/api/health`: ATIS sources configured as expected; no warnings (or set `VIGIE_PASSCODE`).
 2. Open `/api/wx?ids=CYUL,CYYZ`: both `awc-metar` and `cfps-wx` `ok:true`; METAR time within the last hour.
@@ -79,7 +88,7 @@ Claude's answer from the deployed app (1.32), runtime logs: `[wxdisc] CYUL 200 c
 
 ## 2. Simulated tests (automated)
 
-### Unit and server tests — `npm test` → **301 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
+### Unit and server tests — `npm test` → **311 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
 | Area | Cases |
 |---|---|
 | METAR | real samples; SCT/FEW never a ceiling; multiple BKN; VV ceiling; fractions `1 1/2SM`, `M1/4SM`; calm; `VRB`; `dddVddd`; month-boundary day resolution; tokens that drive the category are flagged. |
@@ -118,6 +127,8 @@ Claude's answer from the deployed app (1.32), runtime logs: `[wxdisc] CYUL 200 c
 | EN/FR | every literal UI key exists; both languages filled; placeholders match; dynamic families (categories, attention codes, alert kinds, windows, periods, views, ATIS sources) complete. |
 
 ### Browser tests — demo fixtures, headless Chrome (1.0 interface)
+
+**1.36 Waypoints & navaids.** `tests/navdata.test.ts` (invented records): FAA type codes and navaid classes, FAA degree text, charted-only filter, duplicates, compulsory and Canadian flags, closed navaids left out, frequency/channel from the components; merge — DAH position wins over the FAA copy within 5 NM (offset kept), same name far away kept apart, the FAA copy of a navaid kept over OurAirports, DAH confirmation by kind and distance (a VOR never confirms an NDB), unmatched DAH aids added; structure filter, find, DAH expiry at 0901Z, coordinates text. `tests/server.test.ts`: three pages of points read (offsets 0/1000/2000), chart filter in the query, data date; DAH not configured / wrong key / behind the passcode / never cached. `e2e/map_nav.py` → **30/30** (FAA and DAH answers invented, OurAirports bundled): layer under Airspace & charts, Low/High/Both (Both by default, remembered), counts, zoom hint with the thresholds, Canada-high gap note, sources with dates and validity, *not for navigation*, nothing drawn at zoom 4, Find (list, click, Enter) flies to the point and opens it, details (kind, structure, coordinates, DAH source with the FAA offset; VORTAC frequency and channel), hover and pointer, High hides a low-only point, waypoints off keeps navaids, layer off removes the canvas, FAA failure and DAH not configured said (Canadian navaids still drawn), expired DAH flagged, French texts, phone width. Re-run after the change: `map_base` 29/29, `map_tracks` 27/27, `map_kml` 25/25, `map_traffic` 45/45, `map_procs` 47/47, `map_bedposts` 25/25, `interact` 86/86.
 
 **1.35.1 Flightradar24 answer check.** Reported live: aircraft cards showed ESSS→GCFV whatever the aircraft. Runtime log of the one lookup in the window: `[fr24] 200 found ROU1617` — Vigie asked FR24 for callsign ROU1617 (the request is right: `callsigns=ROU1617&limit=1`) and showed the single record FR24 sent back without checking it. Why FR24 sent another flight is not known yet. Vigie now keeps only a record whose callsign or flight number (or registration) is the one asked; anything else is reported, not shown (`tests/traffic.test.ts`: another flight → not found, error names it, 8 credits, kept 2 minutes, logged; callsign, flight number and registration without the dash match). `map_traffic` 45/45.
 

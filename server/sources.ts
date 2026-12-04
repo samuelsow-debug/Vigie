@@ -2,7 +2,8 @@
 import { XMLParser } from 'fast-xml-parser';
 import { parseAadc } from '../shared/aadc';
 import { parseNmsNat } from '../shared/tracks';
-import { cached, env, fetchUpstream, fetchUpstreamBytes, UpstreamError } from './http';
+import { faaNavaidsToWire, faaPointsToWire, type FaaNavdata } from '../shared/navdata';
+import { cached, env, fetchUpstream, fetchUpstreamBytes, mapLimit, UpstreamError } from './http';
 
 // ---------------------------------------------------------------- aviationweather.gov (NOAA AWC) Data API
 // Public, documented: https://aviationweather.gov/data/api/  (rate-limited; we batch stations)
@@ -343,6 +344,55 @@ export async function faaBoundaries(kind: 'ARTCC' | 'FIR') {
     if (!gj || gj.type !== 'FeatureCollection') throw new UpstreamError('unexpected FAA response');
     return gj as GeoJSON.FeatureCollection;
   }, { staleMaxMs: 7 * 24 * 3600_000 });
+}
+
+// ---------------------------------------------------------------- FAA enroute points and navaids (ArcGIS, public domain)
+
+const FAA_AIS = 'https://services6.arcgis.com/ssFJjBXIUyZDrSYZ/arcgis/rest/services';
+type EsriFeature = { attributes: Record<string, unknown>; geometry?: { x: number; y: number } | null };
+
+/** Every feature of an FAA AIS layer matching `where`, 1,000 per page (the service maximum), four pages at a time. */
+async function esriAll(service: string, where: string, outFields: string, geometry: boolean): Promise<EsriFeature[]> {
+  const url = (extra: Record<string, string>) => `${FAA_AIS}/${service}/FeatureServer/0/query?${new URLSearchParams({ where, f: 'json', ...extra })}`;
+  const parse = (text: string) => {
+    let j: { count?: number; features?: EsriFeature[]; error?: { message?: string } };
+    try { j = JSON.parse(text); } catch { throw new UpstreamError(`FAA ${service}: non-JSON answer`); }
+    if (j.error) throw new UpstreamError(`FAA ${service}: ${j.error.message ?? 'error'}`);
+    return j;
+  };
+  const n = parse((await fetchUpstream(url({ returnCountOnly: 'true' }), { accept: 'application/json', timeoutMs: 12000 })).text).count;
+  if (typeof n !== 'number' || !Number.isFinite(n)) throw new UpstreamError(`FAA ${service}: no record count`);
+  const pages = Array.from({ length: Math.ceil(n / 1000) }, (_, i) => i * 1000);
+  const got = await mapLimit(pages, 4, async off => parse((await fetchUpstream(url({
+    outFields, returnGeometry: String(geometry), outSR: '4326', geometryPrecision: '5', orderByFields: 'OBJECTID', resultOffset: String(off), resultRecordCount: '1000',
+  }), { accept: 'application/json', timeoutMs: 15000 })).text).features ?? []);
+  return got.flat();
+}
+
+/** Date the FAA last loaded a layer (AIRAC cycle), from the layer description; null when not given. */
+async function esriUpdated(service: string): Promise<string | null> {
+  try {
+    const j = JSON.parse((await fetchUpstream(`${FAA_AIS}/${service}/FeatureServer/0?f=json`, { accept: 'application/json', timeoutMs: 8000 })).text);
+    const t = Number(j?.editingInfo?.dataLastEditDate ?? j?.editingInfo?.lastEditDate);
+    return Number.isFinite(t) && t > 0 ? new Date(t).toISOString().slice(0, 10) : null;
+  } catch { return null; }
+}
+
+/** Points and navaids charted on the FAA enroute low/high charts (US and Alaska; this includes the Canadian points
+ *  near the border those charts show). Reloaded every 12 h; the FAA updates the layers each AIRAC cycle. */
+export async function faaNavdata(force = false) {
+  return cached('faa:navdata', 12 * 3600_000, async (): Promise<FaaNavdata> => {
+    const charted = 'US_LOW=1 OR US_HIGH=1 OR AK_LOW=1 OR AK_HIGH=1';
+    const [pts, sys, comps, updated] = await Promise.all([
+      esriAll('DesignatedPoints', charted, 'IDENT,TYPE_CODE,REPATC,COUNTRY,US_LOW,US_HIGH,AK_LOW,AK_HIGH,LATITUDE,LONGITUDE', true),
+      esriAll('NAVAIDSystem', charted, 'GLOBAL_ID,IDENT,CLASS_TXT,NAME_TXT,COUNTRY,STATUS,CHANNEL,US_LOW,US_HIGH,AK_LOW,AK_HIGH', true),
+      esriAll('NavaidComponents', 'FREQUENCY IS NOT NULL OR CHANNEL IS NOT NULL', 'NAVSYS_ID,FREQUENCY,CHANNEL', false),
+      esriUpdated('DesignatedPoints'),
+    ]);
+    const points = faaPointsToWire(pts), navaids = faaNavaidsToWire(sys, comps);
+    if (!points.length) throw new UpstreamError('FAA DesignatedPoints: no charted point returned');
+    return { updated, points, navaids };
+  }, { force, staleMaxMs: 14 * 24 * 3600_000 });
 }
 
 // ---------------------------------------------------------------- Organised tracks (FAA NOTAM Management Service)
