@@ -12,7 +12,7 @@ def check(name, cond, detail=''):
 now = datetime(2026, 12, 4, 17, 14, tzinfo=timezone.utc)
 SOURCES = [{'k': 'metar', 'label': 'METAR 1700Z (NAV CANADA CFPS)', 'ok': True}, {'k': 'taf', 'label': 'TAF 1440Z (NAV CANADA CFPS)', 'ok': True},
            {'k': 'gfa', 'label': 'GFA GFACN33 1800Z, 0000Z', 'ok': True}, {'k': 'eccc', 'label': 'ECCC', 'ok': False, 'note': 'timeout'}]
-TEXT = '## Summary\nMVFR in light snow until 2100Z (1600 EST), then IFR.\n## Through the period\n- 1700Z–2059Z: ceilings 1500 ft.\n- 2100Z–0459Z: IFR in snow.\n## Hazards\nModerate icing below 8000 ft (GFA).\n## Confidence and watch\n- TAF and GFA agree.'
+TEXT = '## Summary\nMVFR in light snow until 2100Z (1600 EST), then IFR with a warm front; runway change to the east likely after 0000Z.\n## Weather pattern\nA warm front lifts north across the terminal area this evening.\n## Conditions through the period\n- 1700Z–2059Z MVFR: ceilings 1500 ft.\n- 2100Z–0459Z IFR: snow.\n## Winds and runways\nWest winds back to east by 0000Z.\n## Significant weather\n- Moderate icing below 8000 ft (GFA).\n## Confidence and watch\n- TAF and GFA agree.'
 
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
@@ -42,14 +42,15 @@ with sync_playwright() as p:
     fr, to = page.locator('[data-tf=wd-from] input'), page.locator('[data-tf=wd-to] input')
     check('Default period: next 12 h from the current hour, typed fields filled (1700–0500)', page.get_by_role('radio', name='Next 12 h').get_attribute('aria-checked') == 'true' and fr.input_value() == '1700' and to.input_value() == '0500', (fr.input_value(), to.input_value()))
     check('Nothing is asked before the button (no automatic call); the demo note says it uses live data', not sent and 'live data' in wd.inner_text())
+    check('The title says terminal weather', 'terminal weather discussion cyyz' in wd.locator('h4').first.inner_text().lower())
     page.locator('[data-wd-go]').click(); page.locator('[data-wd-foot]').wait_for(timeout=8000)
     s0 = sent[0] if sent else {}
-    check('The request carries the airport, period, language, zone and the runways/ATIS known here', s0.get('icao') == 'CYYZ' and s0.get('from') == '2026-12-04T17:00:00.000Z' and s0.get('to') == '2026-12-05T05:00:00.000Z' and s0.get('lang') == 'en' and s0.get('tz') == 'America/Toronto' and len(s0.get('context', {}).get('runways', [])) >= 6 and 'atis' in s0.get('context', {}), {k: s0.get(k) for k in ('icao', 'from', 'to', 'tz')})
+    check('The request carries the airport, period, language, zone and the runways/ATIS known here', s0.get('icao') == 'CYYZ' and s0.get('from') == '2026-12-04T17:00:00.000Z' and s0.get('to') == '2026-12-05T05:00:00.000Z' and s0.get('lang') == 'en' and s0.get('tz') == 'America/Toronto' and len(s0.get('context', {}).get('runways', [])) >= 6 and 'atis' in s0.get('context', {}) and s0.get('context', {}).get('limits', {}).get('tail') == 5, {k: s0.get(k) for k in ('icao', 'from', 'to', 'tz')})
     txt = page.locator('.wd .cc-brief-text').inner_text()
-    check('The discussion is shown with its sections and bullets', page.locator('.wd .cc-brief-text h4').count() == 4 and page.locator('.wd .cc-brief-text li').count() == 3 and 'IFR in snow' in txt)
+    check('The discussion is shown with its sections and bullets', page.locator('.wd .cc-brief-text h4').count() == 6 and page.locator('.wd .cc-brief-text li').count() == 4 and 'warm front' in txt)
     foot = page.locator('[data-wd-foot]').inner_text()
     check('Footer: written by Claude with the model and time, and the sources (unavailable ones marked)', 'claude-opus-5-5' in foot and 'GFA GFACN33 1800Z, 0000Z' in foot and 'ECCC ✗' in foot, foot)
-    check('Title names the airport and the period', 'weather discussion cyyz — 1700z–0459z' in wd.locator('h4').first.inner_text().lower(), wd.locator('h4').first.inner_text())
+    check('Title names the airport and the period', 'terminal weather discussion cyyz — 1700z–0459z' in wd.locator('h4').first.inner_text().lower(), wd.locator('h4').first.inner_text())
     page.get_by_role('radio', name='Next 6 h').click(); time.sleep(.3)
     check('Another period: the discussion for it is not written yet (button back to "Write")', page.locator('.wd .cc-brief-text').count() == 0 and 'Write the discussion' in page.locator('[data-wd-go]').inner_text() and to.input_value() == '2300')
     fr.fill('2000'); fr.press('Enter'); time.sleep(.2)
@@ -63,7 +64,7 @@ with sync_playwright() as p:
     oth.fill('cyow'); oth.press('Enter'); time.sleep(.4)
     check('Any other airport by its ICAO code', page.locator('[data-wd-icao]').inner_text() == 'CYOW' and page.get_by_role('button', name='Back to CYYZ').count() == 1)
     page.locator('[data-wd-go]').click(); page.locator('[data-wd-foot]').wait_for(timeout=8000)
-    check('…its discussion asks for that airport', sent[-1]['icao'] == 'CYOW')
+    check('…its discussion asks for that airport, with its position and the wind limits', sent[-1]['icao'] == 'CYOW' and isinstance(sent[-1]['context'].get('lat'), (int, float)) and sent[-1]['context'].get('limits', {}).get('dry') == 25, sent[-1]['context'].get('limits'))
     page.get_by_role('button', name='Back to CYYZ').click(); time.sleep(.3)
     check('"Back to" returns to the selected airport', page.locator('[data-wd-icao]').inner_text() == 'CYYZ')
     page.locator('[data-wd]').screenshot(path='/tmp/wd.png')

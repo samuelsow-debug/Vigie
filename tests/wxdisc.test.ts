@@ -1,6 +1,6 @@
 // Weather discussion helpers (invented data): GFA frame lists, SIGMET areas near the airport, upper winds, the period.
 import { describe, expect, it } from 'vitest';
-import { cfpsUtc, framesFor, nmToArea, parseGfa, parseUpperWind, periodError, upperWindText, warningsNear, zSpan } from '../shared/wxdisc';
+import { around, compass, cfpsUtc, framesFor, nmToArea, rangeBearing, parseGfa, parseUpperWind, periodError, upperWindText, warningsNear, zSpan } from '../shared/wxdisc';
 
 const T = (s: string) => Date.parse(`2026-01-10T${s}:00Z`);
 const H = 3600_000;
@@ -67,5 +67,19 @@ describe('the period', () => {
     expect(periodError(now + 20 * H, now + 49 * H, now)).toMatch(/48 h/);
     expect(periodError(NaN, now, now)).toMatch(/required/);
     expect(zSpan(T('17:00'), T('23:00'))).toBe('1700Z–2259Z');
+  });
+});
+
+describe('stations around the airport', () => {
+  it('gives range and bearing, and keeps the other stations within the distance, nearest first', () => {
+    const rb = rangeBearing({ lat: 45, lon: -75 }, { lat: 46, lon: -75 });
+    expect(rb.nm).toBeCloseTo(60, 0);
+    expect(Math.round(rb.brg)).toBe(0);
+    expect(Math.round(rangeBearing({ lat: 45, lon: -75 }, { lat: 45, lon: -74 }).brg)).toBe(90);
+    expect([0, 22, 45, 100, 180, 260, 350].map(compass)).toEqual(['N', 'NNE', 'NE', 'E', 'S', 'W', 'N']);
+    const me = { id: 'AAAA', lat: 45, lon: -75 };
+    const list = [{ id: 'AAAA', lat: 45, lon: -75 }, { id: 'FAR', lat: 46.5, lon: -75 }, { id: 'B', lat: 45.5, lon: -75 }, { id: 'C', lat: 45, lon: -74.8 }];
+    expect(around(me, list, 60, 8).map(x => `${x.id} ${x.where}`)).toEqual(['C 8 NM E', 'B 30 NM N']);
+    expect(around(me, list, 60, 1).map(x => x.id)).toEqual(['C']);
   });
 });

@@ -555,6 +555,13 @@ describe('Weather discussion by Claude (/api/ocr?what=wxdisc; invented data, net
       return new Response(`data: ${JSON.stringify({ type: 'content_block_delta', delta: { type: 'text_delta', text: '## Summary\nIFR in snow.' } })}\n\ndata: ${JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'end_turn' } })}\n\n`);
     }
     const id = /ids=([A-Z0-9]{4})/.exec(u)?.[1] ?? /site=([A-Z0-9]{4})/.exec(u)?.[1] ?? 'CXWD';
+    if (u.includes('/api/data/metar?bbox=')) return j([
+      { icaoId: 'CXWD', name: 'Testfield', lat: 45, lon: -75, rawOb: 'METAR CXWD 300100Z 04012KT 2SM -SN BKN008', obsTime: t0 - 600, fltCat: 'IFR' },
+      { icaoId: 'CXNB', name: 'Nearby', lat: 45.25, lon: -75.35, rawOb: 'METAR CXNB 300000Z 30010KT 1SM SN OVC004', obsTime: t0 - 4200, fltCat: 'LIFR' },
+      { icaoId: 'CXNB', name: 'Nearby', lat: 45.25, lon: -75.35, rawOb: 'METAR CXNB 300100Z 31012KT 1/2SM SN VV003', obsTime: t0 - 600, fltCat: 'LIFR' },
+      { icaoId: 'CXFF', name: 'Far', lat: 46.5, lon: -75, rawOb: 'METAR CXFF 300100Z 00000KT 15SM FEW200', obsTime: t0 - 600, fltCat: 'VFR' },
+    ]);
+    if (u.includes('/api/data/taf?bbox=')) return j([{ icaoId: 'CXNB', name: 'Nearby', lat: 45.25, lon: -75.35, rawTAF: 'TAF CXNB 292340Z 3000/3012 31012KT 1SM SN VV005' }]);
     if (u.includes('/api/data/metar')) return j([{ icaoId: id, rawOb: `METAR ${id} 300100Z 04012KT 2SM -SN BKN008 OVC015 M03/M04 A2990`, reportTime: '2026-11-30T01:00:00Z' }]);
     if (u.includes('/api/data/taf')) return j([{ icaoId: id, rawTAF: `TAF ${id} 292340Z 3000/3024 05012KT 2SM -SN BKN008 FM301200 30015G25KT P6SM SCT030`, issueTime: '2026-11-29T23:40:00Z' }]);
     if (u.includes('/api/data/stationinfo')) return id === 'CXWE' ? new Response('busy', { status: 503 }) : j([{ icaoId: id, site: 'Testfield', lat: 45, lon: -75, elev: 100, country: 'CA' }]);
@@ -590,7 +597,7 @@ describe('Weather discussion by Claude (/api/ocr?what=wxdisc; invented data, net
     const { handleOcr, _resetWxDisc } = await import('../server/handlers');
     _resetWxDisc();
     // 0200Z–0800Z: the 0000Z, 0600Z charts overlap it and the 1200Z one brackets it
-    const body = { icao: 'cxwd', lang: 'fr', tz: 'America/Toronto', from: '2026-11-30T02:00:00Z', to: '2026-11-30T08:00:00Z', context: { arr: ['05'], dep: ['05'], runways: [{ id: '05', hdg: 52 }, { id: '23', hdg: 232 }], atis: 'CXWD ATIS INFO A' } };
+    const body = { icao: 'cxwd', lang: 'fr', tz: 'America/Toronto', from: '2026-11-30T02:00:00Z', to: '2026-11-30T08:00:00Z', context: { arr: ['05'], dep: ['05'], runways: [{ id: '05', hdg: 52 }, { id: '23', hdg: 232 }], atis: 'CXWD ATIS INFO A', limits: { dry: 25, wet: 15, contam: 10, tail: 5 } } };
     const r = await handleOcr(post(body));
     expect(r.status).toBe(200);
     expect(r.headers.get('content-type')).toBe('text/plain; charset=utf-8');
@@ -600,7 +607,10 @@ describe('Weather discussion by Claude (/api/ocr?what=wxdisc; invented data, net
     expect(src.find(s => s.k === 'sigmet')!.label).toBe('SIGMET 1');
     const req = sent[0].body;
     expect(sent[0].headers['x-api-key']).toBe('sk-test');
-    expect(req.system[0].text).toContain('ONLY for the period the user chose');
+    expect(req.system[0].text).toContain('terminal weather discussion for one airport and its vicinity');
+    expect(req.system[0].text).toContain('ONLY the period the user chose');
+    expect(req.system[0].text).toContain('## Winds and runways');
+    expect(req.system[0].text).toContain('fronts, troughs, lows, highs and ridges');
     expect(req.system[0].text).toContain('Language: French');
     const content = req.messages[0].content as Array<{ type: string; text?: string; source?: { media_type: string; data: string } }>;
     const txt = content[0].text!;
@@ -612,6 +622,12 @@ describe('Weather discussion by Claude (/api/ocr?what=wxdisc; invented data, net
     expect(txt).toContain('MOD RIME');
     expect(txt).toContain('3000 ft 050°/25 kt; 6000 ft light and variable -6°C; 9000 ft 260°/45 kt -12°C');
     expect(txt).toContain('Runways in use (ATIS): arrivals 05, departures 05');
+    expect(txt).toContain('Runway wind limits used in Vigie: crosswind 25 kt dry, 15 kt wet, 10 kt contaminated; tailwind 5 kt.');
+    expect(txt).toContain('- CXNB Nearby (21 NM NW, LIFR): METAR CXNB 300100Z 31012KT 1/2SM SN VV003');
+    expect(txt).not.toContain('300000Z');
+    expect(txt).not.toContain('CXFF');
+    expect(txt).toContain('- CXNB (21 NM NW): TAF CXNB 292340Z');
+    expect(src.find(s => s.k === 'area')!.label).toBe('1 nearby METAR, 1 TAF');
     const imgs = content.filter(c => c.type === 'image');
     expect(imgs).toHaveLength(6);
     expect(imgs[0].source!.media_type).toBe('image/png');

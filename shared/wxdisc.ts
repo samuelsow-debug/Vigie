@@ -83,6 +83,28 @@ export function warningsNear(list: AreaWarning[], at: LatLon, from: number, to: 
     .sort((a, b) => a.nm - b.nm);
 }
 
+// ---------------------------------------------------------------- stations around the airport (terminal area)
+
+/** Distance (NM, great circle) and bearing (true, from `a` to `b`). */
+export function rangeBearing(a: LatLon, b: LatLon): { nm: number; brg: number } {
+  const r = Math.PI / 180, f1 = a.lat * r, f2 = b.lat * r, dl = (b.lon - a.lon) * r;
+  const d = 2 * Math.asin(Math.sqrt(Math.sin((f2 - f1) / 2) ** 2 + Math.cos(f1) * Math.cos(f2) * Math.sin(dl / 2) ** 2));
+  const y = Math.sin(dl) * Math.cos(f2), x = Math.cos(f1) * Math.sin(f2) - Math.sin(f1) * Math.cos(f2) * Math.cos(dl);
+  return { nm: (d * 180 * 60) / Math.PI, brg: ((Math.atan2(y, x) / r) + 360) % 360 };
+}
+const POINTS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+export const compass = (brg: number) => POINTS[Math.round(brg / 22.5) % 16];
+
+/** The other stations within `nm`, nearest first, with "12 NM ESE". */
+export function around<T extends LatLon & { id: string }>(at: LatLon & { id: string }, list: T[], nm: number, max: number): Array<T & { where: string; nm: number }> {
+  return list
+    .filter(x => x.id !== at.id && Number.isFinite(x.lat) && Number.isFinite(x.lon))
+    .map(x => { const rb = rangeBearing(at, x); return { ...x, nm: rb.nm, where: `${Math.round(rb.nm)} NM ${compass(rb.brg)}` }; })
+    .filter(x => x.nm <= nm)
+    .sort((a, b) => a.nm - b.nm)
+    .slice(0, max);
+}
+
 // ---------------------------------------------------------------- upper winds (FB, CFPS "upperwind")
 
 export interface UpperWind { basedOn: string | null; valid: string | null; useFrom: string | null; useTo: string | null; levels: Array<{ ft: number; dir: number | null; kt: number | null; tempC: number | null }> }

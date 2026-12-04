@@ -40,6 +40,28 @@ export async function awcPireps(icao: string, nm = 100, hours = 3, force = false
   }, { force });
 }
 
+/** METARs (latest per station) and TAFs of the stations around a point (documented AWC Data API, bbox =
+ *  minLat,minLon,maxLat,maxLon — verified live 2026-12-04). Distance filtering is left to the caller. */
+export async function awcAround(lat: number, lon: number, nm: number, force = false) {
+  const dLat = nm / 60, dLon = nm / 60 / Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+  const bbox = [lat - dLat, lon - dLon, lat + dLat, lon + dLon].map(x => x.toFixed(2)).join(',');
+  return cached(`awc:around:${bbox}`, 5 * 60_000, async () => {
+    const get = async (kind: 'metar' | 'taf') => {
+      const r = await fetchUpstream(`https://aviationweather.gov/api/data/${kind}?bbox=${bbox}&format=json`, { accept: 'application/json', timeoutMs: 8000 });
+      return r.text.trim() ? JSON.parse(r.text) as Array<{ icaoId?: string; name?: string; lat?: number; lon?: number; rawOb?: string; rawTAF?: string; obsTime?: number; fltCat?: string }> : [];
+    };
+    const [m, t] = await Promise.all([get('metar'), get('taf').catch(() => [])]);
+    const latest = new Map<string, { id: string; name: string; lat: number; lon: number; raw: string; time: number; cat: string | null }>();
+    for (const x of m) {
+      if (!x.icaoId || !x.rawOb) continue;
+      const cur = latest.get(x.icaoId);
+      if (!cur || (x.obsTime ?? 0) > cur.time) latest.set(x.icaoId, { id: x.icaoId, name: x.name ?? x.icaoId, lat: Number(x.lat), lon: Number(x.lon), raw: x.rawOb, time: x.obsTime ?? 0, cat: x.fltCat ?? null });
+    }
+    const tafs = t.filter(x => x.icaoId && x.rawTAF).map(x => ({ id: x.icaoId!, name: x.name ?? x.icaoId!, lat: Number(x.lat), lon: Number(x.lon), raw: x.rawTAF! }));
+    return { metars: [...latest.values()], tafs };
+  }, { force });
+}
+
 export interface AwcWarning { raw: string; from: number; to: number; coords: Array<{ lat: number; lon: number }>; area: boolean; hazard: string | null }
 /** International SIGMETs (Canadian FIRs included) and US SIGMETs/AIRMETs with their areas (documented AWC Data API). */
 export async function awcWarnings(force = false) {

@@ -3,15 +3,15 @@
 // NAV CANADA AIRMETs and upper winds; SIGMETs and PIREPs near the airport from AWC; the ECCC public forecast for the
 // hubs that have one), the browser adds what only it knows (ATIS, runways in use, runway headings), and Claude writes
 // the discussion. The answer streams back as plain text.
-import { awcPireps, awcStation, awcWarnings, cfpsAirmet, cfpsGfa, cfpsImage, cfpsUpperWind, ECCC_CITY, ecccCity } from './sources';
-import { framesFor, hhmmZ, parseGfa, parseUpperWind, upperWindText, warningsNear, zSpan, type GfaFrame } from '../shared/wxdisc';
+import { awcAround, awcPireps, awcStation, awcWarnings, cfpsAirmet, cfpsGfa, cfpsImage, cfpsUpperWind, ECCC_CITY, ecccCity } from './sources';
+import { around, framesFor, hhmmZ, parseGfa, parseUpperWind, upperWindText, warningsNear, zSpan, type GfaFrame } from '../shared/wxdisc';
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export interface WxDiscBody {
   icao?: string; lang?: 'en' | 'fr'; from?: string; to?: string; tz?: string; fresh?: boolean;
   /** what only the browser has: ATIS, runways in use, runway headings, runway surface condition */
-  context?: { name?: string; lat?: number; lon?: number; atis?: string | null; arr?: string[]; dep?: string[]; runways?: Array<{ id: string; hdg: number | null }>; rsc?: string[] };
+  context?: { name?: string; lat?: number; lon?: number; atis?: string | null; arr?: string[]; dep?: string[]; runways?: Array<{ id: string; hdg: number | null }>; rsc?: string[]; limits?: { dry?: number; wet?: number; contam?: number; tail?: number } };
 }
 
 export interface SourceNote { k: string; label: string; ok: boolean; note?: string }
@@ -57,6 +57,8 @@ export async function gatherWx(o: { icao: string; from: number; to: number; now:
   if (ctx.arr?.length || ctx.dep?.length) text.push(`Runways in use (ATIS): arrivals ${ctx.arr?.join(' ') || '—'}, departures ${ctx.dep?.join(' ') || '—'}`);
   if (ctx.atis) { text.push(`ATIS: ${ctx.atis.slice(0, 900)}`); notes.push({ k: 'atis', label: 'ATIS', ok: true }); }
   if (ctx.rsc?.length) text.push(`Runway surface condition reports: ${ctx.rsc.slice(0, 6).join(' | ')}`);
+  const L = ctx.limits;
+  if (L && [L.dry, L.wet, L.contam, L.tail].every(x => typeof x === 'number')) text.push(`Runway wind limits used in Vigie: crosswind ${L.dry} kt dry, ${L.wet} kt wet, ${L.contam} kt contaminated; tailwind ${L.tail} kt.`);
 
   // METAR / TAF
   const wx = wxR.status === 'fulfilled' ? wxR.value.stations[icao] : null;
@@ -70,6 +72,18 @@ export async function gatherWx(o: { icao: string; from: number; to: number; now:
     text.push('', `TAF (${SRC(wx.tafSource)}, issued ${hhmmZ(Date.parse(wx.taf.issued))}, valid ${zSpan(tv0, tv1)}; ${cover}):`, wx.taf.raw);
     notes.push({ k: 'taf', label: `TAF ${hhmmZ(Date.parse(wx.taf.issued))} (${SRC(wx.tafSource)})`, ok: true });
   } else notes.push({ k: 'taf', label: 'TAF', ok: false, note: 'none for this airport' });
+
+  // the terminal area: the other stations within 60 NM (latest METAR, TAF)
+  const aroundP = st ? awcAround(st.lat, st.lon, 60) : Promise.reject(new Error('airport position unknown'));
+  const [arR] = await Promise.allSettled([aroundP]);
+  if (arR.status === 'fulfilled' && st) {
+    const me = { id: icao, lat: st.lat, lon: st.lon };
+    const ms = around(me, arR.value.value.metars, 60, 8);
+    const ts = around(me, arR.value.value.tafs, 60, 3);
+    if (ms.length) text.push('', 'Terminal area — latest METAR of the stations within 60 NM, nearest first (upstream ones show what is coming):', ...ms.map(m => `- ${m.id} ${m.name} (${m.where}${m.cat ? `, ${m.cat}` : ''}): ${m.raw}`));
+    if (ts.length) text.push('', 'Terminal area — TAFs within 60 NM:', ...ts.map(t => `- ${t.id} (${t.where}): ${t.raw.replace(/\s+/g, ' ')}`));
+    notes.push({ k: 'area', label: `${ms.length} nearby METAR, ${ts.length} TAF`, ok: true });
+  } else notes.push({ k: 'area', label: 'Nearby stations', ok: false, note: arR.status === 'rejected' ? errMsg(arR.reason) : 'none' });
 
   // Canadian products: GFA, AIRMET, upper winds
   if (canada) {
@@ -144,19 +158,25 @@ function plain(t: string): string {
 
 export function wxDiscPrompt(lang: 'en' | 'fr'): string {
   return [
-    'You are the aviation meteorologist supporting NAV CANADA\'s National Operations Centre (NOC). Write the weather discussion for one airport and ONLY for the period the user chose (given as "PERIOD TO DISCUSS"). A National Operations Manager reads it to plan the operation.',
+    'You are the aviation meteorologist supporting NAV CANADA\'s National Operations Centre (NOC). Write the terminal weather discussion for one airport and its vicinity (the terminal area, about 50 NM around it) for ONLY the period the user chose ("PERIOD TO DISCUSS"). The reader is a National Operations Manager who needs to know which weather will affect airport operations, and when.',
     '',
-    'Sources you get: METAR/SPECI (latest first; use them for the trend and to check how the TAF is verifying), the TAF, for Canadian airports the GFA charts covering the period (clouds and weather; icing, turbulence and freezing level — read the chart at the airport\'s position: frontal positions and movement, cloud layers and tops, visibility and weather, the IFR outlook on the last chart, icing and turbulence areas with their levels, freezing level contours), NAV CANADA AIRMETs, upper winds (low levels: wind shear and gust potential), SIGMETs and PIREPs near the airport, the ECCC public forecast where there is one, and the ATIS with the runways in use when known.',
+    'Work it out in this order before writing:',
+    '1. The weather pattern. Which systems affect the terminal area in the period: warm, cold, occluded or stationary fronts, troughs, lows, highs and ridges, lake-effect or upslope flow. Where they are, which way and how fast they move, when they reach and clear the airport. Read them on the GFA clouds-and-weather charts (frontal symbols, pressure centres, movement arrows, cloud and weather areas, the IFR outlook on the last chart); check them against the METAR trend at the airport and at the nearby stations (an upstream station shows what is coming: wind shift, pressure fall, precipitation onset, lowering ceilings), the TAFs and the public forecast.',
+    '2. Flight conditions through the period: the category (VFR, MVFR, IFR, LIFR) with times; ceilings and visibility; which cloud brings the precipitation (stratiform deck, convective cells, embedded CB) and the precipitation type and intensity; obstructions (fog, mist, haze, blowing snow). Categories: LIFR ceiling < 500 ft and/or visibility < 1 SM; IFR 500 to < 1000 ft and/or 1 to < 3 SM; MVFR 1000 to 3000 ft and/or 3 to 5 SM; VFR above.',
+    '3. Winds and runways: direction, speed and gusts, and the shifts with their times. Compare with the runways in use and the runway headings given: crosswind and tailwind components against the limits given (wet or contaminated limits when precipitation is falling or the runway is reported wet or contaminated). Say whether the wind will favour another runway direction, when the change is likely and why; if no runway data is given, say which direction the wind favours.',
+    '4. Significant weather that could affect operations: thunderstorms (CB, TCU, embedded or line), freezing rain or drizzle, snow and blowing snow (runway contamination, snow clearing, de-icing), fog, low-level wind shear (strong low-level winds in the upper winds, frontal passage, gusts), strong gusts, icing and turbulence in the terminal area during climb and descent, the freezing level. Say where each comes from (GFA, SIGMET, AIRMET, PIREP, upper winds, TAF).',
     '',
     'Write exactly these sections, each title on its own line starting with "## ":',
-    '## Summary — two or three sentences: what matters operationally in the period and when (ceilings and visibility category, wind, precipitation type).',
-    '## Through the period — "- " bullets in time order, each starting with the time span: ceiling and visibility (with the flight category: VFR, MVFR, IFR, LIFR), wind with gusts, precipitation type and intensity. TEMPO and PROB groups are risks, say so. When runways are given, give the crosswind and tailwind components on the runways in use where wind matters (state the runway).',
-    '## Hazards — only the ones that apply in the period: freezing precipitation, snow (runway contamination, de-icing), thunderstorms, low-level wind shear, icing, turbulence, freezing level, fog. Say where each comes from (GFA, SIGMET, PIREP, upper winds). If none, one line saying so.',
-    '## Confidence and watch — how well the sources agree (TAF vs GFA vs public forecast vs the latest observations), which part of the period is less certain (beyond the TAF validity: say the GFA or public forecast is all there is), and what to watch for and when (next TAF issue, a front or a wind shift, a SPECI trend). Two or three "- " bullets.',
-    lang === 'fr' ? 'Translate the section titles into French (Résumé, Au fil de la période, Dangers, Confiance et points à surveiller).' : '',
+    '## Summary — two or three sentences: the bottom line for operations (for example: VFR until 2000Z, then IFR in rain with a cold front; runway change to the west likely after 0200Z).',
+    '## Weather pattern — the systems affecting the terminal area and their timing, in two to four sentences.',
+    '## Conditions through the period — "- " bullets in time order, each starting with the time span and the category: ceiling, visibility, cloud and precipitation. TEMPO and PROB groups are risks: say so.',
+    '## Winds and runways — the wind through the period, the runways in use now, whether a runway change is likely (when and why) or not, crosswind and tailwind where they matter.',
+    '## Significant weather — "- " bullets, one per hazard with its timing and source; or one line: none expected.',
+    '## Confidence and watch — two or three "- " bullets: how well the sources agree, which part of the period is less certain (beyond the TAF validity, say the GFA or public forecast is all there is), and what to watch for and when (next TAF, a front or wind shift, a SPECI trend, upstream stations).',
+    lang === 'fr' ? 'Translate the section titles into French (Résumé, Situation météorologique, Conditions au fil de la période, Vents et pistes, Temps significatif, Confiance et points à surveiller).' : '',
     '',
-    'Rules: stay inside the period (mention what happens right after it only if it changes the plan). Times as HHMMZ with the local time in parentheses the first time each span appears, e.g. 1800Z (1300 EST). Use the data as given; never invent values; when a source is missing, stale or contradicts another, say so in one clause. Do not recommend traffic management initiatives (the capacity check does that); you may state the likely operational effect (for example: IFR approaches, de-icing, a runway change because of the wind).',
-    'Style: formal, plain and short, like a briefing between experienced operations people. Complete sentences, no filler, no hedging boilerplate, no restating of the raw messages, no tables, no bold. "- " bullets only in "Through the period" and "Confidence and watch". About 250 to 350 words.',
-    `Language: ${lang === 'fr' ? 'French as written at NAV CANADA (Canadian usage; keep the usual abbreviations such as TAF, METAR, GFA, VFR, IFR, SIGMET, PIREP)' : 'English'}.`,
+    'Rules: stay inside the period (mention what happens right after it only if it changes the plan). Times as HHMMZ with the local time in parentheses the first time each span appears, e.g. 1800Z (1300 EST). Use the data as given; never invent values; when a source is missing, stale or contradicts another, say so in one clause. Do not recommend traffic management initiatives (the capacity check does that); state the likely operational effect (for example: IFR approaches, de-icing, snow clearing, a runway change).',
+    'Style: formal, plain and short, like a briefing between experienced operations people. Complete sentences, no filler, no hedging boilerplate, no restating of the raw messages, no tables, no bold. About 300 to 400 words.',
+    `Language: ${lang === 'fr' ? 'French as written at NAV CANADA (Canadian usage; keep the usual abbreviations such as TAF, METAR, GFA, VFR, IFR, SIGMET, PIREP, CB)' : 'English'}.`,
   ].filter(Boolean).join('\n');
 }

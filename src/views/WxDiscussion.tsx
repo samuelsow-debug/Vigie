@@ -3,6 +3,7 @@
 // public forecast; the browser adds the ATIS and runways it knows. The answer streams in as plain text.
 import { useEffect, useRef, useState } from 'react';
 import { allEnds, getAirport } from '../airports';
+import { limitsFor } from '../../shared/wind';
 import type { AirportView } from '../derive';
 import { useT } from '../i18n';
 import { usePersist, type WxDiscPrefs } from '../store';
@@ -31,6 +32,8 @@ export function WxDiscussion({ v, views, now }: { v: AirportView; views: Airport
   const lang = usePersist(s => s.prefs.lang);
   const demo = usePersist(s => s.prefs.demo);
   const p = usePersist(s => s.prefs.wxDisc);
+  const wl = usePersist(s => s.prefs.windLimits);
+  const wlAp = usePersist(s => s.prefs.windLimitsAp);
   const setPref = usePersist(s => s.setPref);
   const set = (x: Partial<WxDiscPrefs>) => setPref('wxDisc', { ...p, ...x });
   const [otherText, setOtherText] = useState(p.other);
@@ -60,6 +63,7 @@ export function WxDiscussion({ v, views, now }: { v: AirportView; views: Airport
     const context = {
       name: ap?.name ?? undefined, lat: ap?.lat, lon: ap?.lon,
       runways: ap ? allEnds(ap).map(e => ({ id: e.end.id, hdg: e.end.hdgTrue })) : [],
+      limits: (({ dry, wet, contam, tail }) => ({ dry, wet, contam, tail }))(view?.limits ?? limitsFor(icao, wl, wlAp)),
       ...(view ? { atis: view.atis?.raw ?? null, arr: view.arr, dep: view.dep, rsc: view.rsc.map(r => `${r.rwy} ${r.codes} ${r.desc}`.trim()) } : {}),
     };
     const k = key;
