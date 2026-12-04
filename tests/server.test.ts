@@ -533,3 +533,95 @@ describe('ATFM data and the Claude assessment (/api/tiers?what=atfm, /api/ocr?wh
     delete process.env.ANTHROPIC_ASSESS_MODEL;
   });
 });
+
+describe('Weather discussion by Claude (/api/ocr?what=wxdisc; invented data, network and API mocked)', () => {
+  const post = (body: unknown) => new Request('http://localhost/api/ocr?what=wxdisc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  afterEach(() => { delete process.env.ANTHROPIC_API_KEY; });
+  const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+  const frames = (prod: string, base: number) => JSON.stringify({ product: 'GFA', sub_product: prod, geography: 'GFACN99', frame_lists: [
+    { id: 1, sv: '2026-11-29T18:00:00', ev: '2026-11-30T00:00:00', frames: [{ id: 10, sv: '2026-11-29T18:00:00', ev: '2026-11-30T00:00:00', images: [{ id: base + 1, created: '2026-11-29T17:30:00' }] }] },
+    { id: 2, sv: '2026-11-30T00:00:00', ev: '2026-11-30T06:00:00', frames: [
+      { id: 20, sv: '2026-11-30T00:00:00', ev: '2026-11-30T06:00:00', images: [{ id: base + 2, created: '2026-11-29T23:30:00' }, { id: base + 9, created: '2026-11-30T00:40:00' }] },
+      { id: 21, sv: '2026-11-30T06:00:00', ev: '2026-11-30T12:00:00', images: [{ id: base + 3, created: '2026-11-29T23:30:00' }] },
+      { id: 22, sv: '2026-11-30T12:00:00', ev: '2026-11-30T18:00:00', images: [{ id: base + 4, created: '2026-11-29T23:30:00' }] },
+    ] },
+  ] });
+  const t0 = NOW.getTime() / 1000;
+  const route = (sent: any[]) => vi.fn(async (input: string | URL, init?: RequestInit) => {
+    const u = String(input);
+    const j = (x: unknown) => new Response(JSON.stringify(x), { headers: { 'content-type': 'application/json' } });
+    if (u.startsWith('https://api.anthropic.com/')) {
+      sent.push({ headers: init!.headers, body: JSON.parse(String(init!.body)) });
+      return new Response(`data: ${JSON.stringify({ type: 'content_block_delta', delta: { type: 'text_delta', text: '## Summary\nIFR in snow.' } })}\n\ndata: ${JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'end_turn' } })}\n\n`);
+    }
+    if (u.includes('/api/data/metar')) return j([{ icaoId: 'CXWD', rawOb: 'METAR CXWD 300100Z 04012KT 2SM -SN BKN008 OVC015 M03/M04 A2990', reportTime: '2026-11-30T01:00:00Z' }]);
+    if (u.includes('/api/data/taf')) return j([{ icaoId: 'CXWD', rawTAF: 'TAF CXWD 292340Z 3000/3024 05012KT 2SM -SN BKN008 FM301200 30015G25KT P6SM SCT030', issueTime: '2026-11-29T23:40:00Z' }]);
+    if (u.includes('/api/data/stationinfo')) return j([{ icaoId: 'CXWD', site: 'Testfield', lat: 45, lon: -75, elev: 100, country: 'CA' }]);
+    if (u.includes('/api/data/pirep')) return j([{ rawOb: 'XWD UA /OV CXWD/TM 0040/FL060/TP DH8D/IC MOD RIME 040-060', obsTime: t0 - 1800 }]);
+    if (u.includes('/api/data/isigmet')) return j([
+      { rawSigmet: 'CZXX SIGMET T1 NEAR FIELD SEV ICE', validTimeFrom: t0 - 600, validTimeTo: t0 + 4 * 3600, geom: 'AREA', coords: [{ lat: 44, lon: -76 }, { lat: 44, lon: -74 }, { lat: 46, lon: -74 }, { lat: 46, lon: -76 }, { lat: 44, lon: -76 }] },
+      { rawSigmet: 'CZYY SIGMET F9 FAR AWAY', validTimeFrom: t0 - 600, validTimeTo: t0 + 4 * 3600, geom: 'AREA', coords: [{ lat: 60, lon: -130 }, { lat: 60, lon: -128 }, { lat: 62, lon: -128 }, { lat: 60, lon: -130 }] },
+    ]);
+    if (u.includes('/api/data/airsigmet')) return j([]);
+    if (u.includes('image=GFA')) return j({ meta: {}, data: [{ type: 'image', text: frames('CLDWX', 100) }, { type: 'image', text: frames('TURBC', 200) }] });
+    if (u.includes('alpha=upperwind')) return j({ meta: {}, data: [{ type: 'upperwind', text: JSON.stringify(['FBCN99', 'CWAO', '2026-11-29T20:00:00+00:00', '2026-11-29T18:00:00+00:00', '2026-11-30T06:00:00+00:00', '2026-11-30T02:00:00+00:00', '2026-11-30T09:00:00+00:00', null, [[9000, 260, 45, -12, 0], [3000, 50, 25, null, 0], [6000, 990, 3, -6, 0]]]) }] });
+    if (u.includes('plan.navcanada.ca/weather/api/alpha')) return j({ meta: {}, data: [] });
+    if (u.includes('plan.navcanada.ca/weather/images/')) return new Response(PNG, { headers: { 'content-type': 'image/png' } });
+    return new Response('not found', { status: 404 });
+  });
+
+  it('checks the request', async () => {
+    const { handleOcr, _resetWxDisc } = await import('../server/handlers');
+    _resetWxDisc();
+    const from = NOW.toISOString(), to = new Date(NOW.getTime() + 6 * 3600_000).toISOString();
+    expect((await handleOcr(post({ icao: 'CXWD', from, to }))).status).toBe(501);
+    process.env.ANTHROPIC_API_KEY = 'sk-test';
+    expect((await handleOcr(new Request('http://localhost/api/ocr?what=wxdisc'))).status).toBe(405);
+    expect((await handleOcr(post({ icao: 'XX', from, to }))).status).toBe(400);
+    expect((await (await handleOcr(post({ icao: 'CXWD', from: to, to: from }))).json()).error).toMatch(/after its start/);
+    expect((await (await handleOcr(post({ icao: 'CXWD', from, to: new Date(NOW.getTime() + 40 * 3600_000).toISOString() }))).json()).error).toMatch(/36 h/);
+  });
+
+  it('gathers the sources for the period (GFA charts, SIGMET near the field, PIREP, upper winds), sends the charts to Claude, streams the discussion and caches it', async () => {
+    process.env.ANTHROPIC_API_KEY = 'sk-test';
+    const sent: any[] = [];
+    vi.stubGlobal('fetch', route(sent));
+    const { handleOcr, _resetWxDisc } = await import('../server/handlers');
+    _resetWxDisc();
+    // 0200Z–0800Z: the 0000Z, 0600Z charts overlap it and the 1200Z one brackets it
+    const body = { icao: 'cxwd', lang: 'fr', tz: 'America/Toronto', from: '2026-11-30T02:00:00Z', to: '2026-11-30T08:00:00Z', context: { arr: ['05'], dep: ['05'], runways: [{ id: '05', hdg: 52 }, { id: '23', hdg: 232 }], atis: 'CXWD ATIS INFO A' } };
+    const r = await handleOcr(post(body));
+    expect(r.status).toBe(200);
+    expect(r.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+    expect(await r.text()).toBe('## Summary\nIFR in snow.');
+    const src = JSON.parse(decodeURIComponent(r.headers.get('x-vigie-sources')!)) as Array<{ k: string; label: string; ok: boolean }>;
+    expect(src.find(s => s.k === 'gfa')).toMatchObject({ ok: true, label: 'GFA GFACN99 0000Z, 0600Z, 1200Z' });
+    expect(src.find(s => s.k === 'sigmet')!.label).toBe('SIGMET 1');
+    const req = sent[0].body;
+    expect(sent[0].headers['x-api-key']).toBe('sk-test');
+    expect(req.system[0].text).toContain('ONLY for the period the user chose');
+    expect(req.system[0].text).toContain('Language: French');
+    const content = req.messages[0].content as Array<{ type: string; text?: string; source?: { media_type: string; data: string } }>;
+    const txt = content[0].text!;
+    expect(txt).toContain('PERIOD TO DISCUSS: 0200Z–0759Z = 2100 EST to 0259 EST local, 6 h.');
+    expect(txt).toContain('METAR CXWD 300100Z');
+    expect(txt).toContain('covers the whole period');
+    expect(txt).toContain('CZXX SIGMET T1 NEAR FIELD');
+    expect(txt).not.toContain('FAR AWAY');
+    expect(txt).toContain('MOD RIME');
+    expect(txt).toContain('3000 ft 050°/25 kt; 6000 ft light and variable -6°C; 9000 ft 260°/45 kt -12°C');
+    expect(txt).toContain('Runways in use (ATIS): arrivals 05, departures 05');
+    const imgs = content.filter(c => c.type === 'image');
+    expect(imgs).toHaveLength(6);
+    expect(imgs[0].source!.media_type).toBe('image/png');
+    expect(content.filter(c => c.type === 'text').map(c => c.text).join('|')).toContain('GFA GFACN99 clouds and weather — issued 0000Z, chart valid 0000Z');
+    await new Promise(res => setTimeout(res, 0));
+    const again = await handleOcr(post(body));
+    expect(again.headers.get('x-vigie-cached')).toBe('1');
+    expect(sent).toHaveLength(1);
+    // only the newest image of an amended frame is read
+    const imageCalls = (fetch as unknown as { mock: { calls: Array<[string]> } }).mock.calls.map(c => String(c[0])).filter(u => u.includes('/weather/images/'));
+    expect(imageCalls.some(u => u.endsWith('/109.image'))).toBe(true);
+    expect(imageCalls.some(u => u.endsWith('/102.image'))).toBe(false);
+  });
+});

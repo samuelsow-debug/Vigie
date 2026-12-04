@@ -81,7 +81,7 @@ export interface StreamDone { text: string; stop: string | null; error: string |
 
 /** Calls the Messages API with streaming. Returns the upstream error, or a plain-text stream of the answer and a
  *  promise of the whole result (for the log and the cache). Thinking runs first (adaptive; not shown). */
-export async function streamClaude(o: { key: string; model: string; effort: string; system: string; user: string; timeoutMs?: number }):
+export async function streamClaude(o: { key: string; model: string; effort: string; system: string; user: string | Array<Record<string, unknown>>; timeoutMs?: number }):
   Promise<{ ok: false; status: number; error: string } | { ok: true; stream: ReadableStream<Uint8Array>; done: Promise<StreamDone> }> {
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',

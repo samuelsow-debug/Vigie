@@ -11,6 +11,8 @@ import { unseal, type Sealed } from './privateData';
 import sealedProcedures from '../data/procedures.sealed.json';
 import sealedAtfm from '../data/atfm.sealed.json';
 import { ASSESS_EFFORT, ASSESS_MODEL, assessPrompt, cacheKey, streamClaude, type AssessBody } from './assess';
+import { gatherWx, wxDiscPrompt, type WxDiscBody } from './wxdisc';
+import { periodError } from '../shared/wxdisc';
 import type { AtfmData } from '../shared/capacity';
 import { traffic } from './traffic';
 import { fr24Airport, fr24Lookup } from './fr24';
@@ -231,6 +233,8 @@ const OCR_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']
 export const handleOcr = wrap(async (req, url) => {
   // "Ask Claude" capacity assessment rides on this function (Hobby plan: 12 functions): POST /api/ocr?what=assess
   if (url.searchParams.get('what') === 'assess') return assess(req);
+  // weather discussion by Claude rides on it too: POST /api/ocr?what=wxdisc
+  if (url.searchParams.get('what') === 'wxdisc') return wxDiscussion(req);
   if (req.method !== 'POST') return errorJson('POST an image', 405);
   const key = env('ANTHROPIC_API_KEY');
   if (!key) return json({ configured: false, error: 'Photo reading is not set up: ANTHROPIC_API_KEY is not configured on the server.' }, { status: 501 });
@@ -341,6 +345,52 @@ async function assess(req: Request): Promise<Response> {
     if (d.text && !d.error && d.stop === 'end_turn') assessCache.set(ck, { text: d.text, model, at, exp: Date.now() + 15 * 60_000 });
   }).catch(() => {});
   return new Response(r.stream, { headers: head(model, at, false) });
+}
+
+const WXD_PER_MIN = 6;
+const wxdLog: number[] = [];
+const wxdCache = new Map<string, { text: string; model: string; at: string; sources: string; exp: number }>();
+export function _resetWxDisc(): void { wxdLog.length = 0; wxdCache.clear(); }
+/** Weather discussion by Claude for one airport and the period chosen (Anthropic Messages API, streamed as plain text).
+ *  The sources are gathered here; the same sources and period within 15 min are answered from the cache. */
+async function wxDiscussion(req: Request): Promise<Response> {
+  if (req.method !== 'POST') return errorJson('POST the airport and period', 405);
+  const key = env('ANTHROPIC_API_KEY');
+  if (!key) return json({ configured: false, error: 'Claude is not set up: ANTHROPIC_API_KEY is not configured on the server.' }, { status: 501 });
+  const raw = await req.text();
+  if (raw.length > 50_000) return errorJson('request too large', 413);
+  let body: WxDiscBody = {};
+  try { body = JSON.parse(raw); } catch { return errorJson('invalid JSON body'); }
+  const icao = String(body.icao ?? '').toUpperCase();
+  if (!/^[A-Z0-9]{4}$/.test(icao)) return errorJson('a four-letter ICAO code is required');
+  const now = Date.now();
+  const from = Date.parse(String(body.from ?? '')), to = Date.parse(String(body.to ?? ''));
+  const pe = periodError(from, to, now);
+  if (pe) return errorJson(pe);
+  const lang = body.lang === 'fr' ? 'fr' : 'en';
+  const model = env('ANTHROPIC_WXDISC_MODEL') || env('ANTHROPIC_ASSESS_MODEL') || ASSESS_MODEL;
+  const effort = env('ANTHROPIC_WXDISC_EFFORT') || env('ANTHROPIC_ASSESS_EFFORT') || ASSESS_EFFORT;
+  const g = await gatherWx({ icao, from, to, now, body, buildWx: ids => buildWx(ids) });
+  if (!g.notes.some(n => (n.k === 'metar' || n.k === 'taf') && n.ok)) return json({ configured: true, error: `No METAR or TAF found for ${icao}.`, sources: g.notes }, { status: 404 });
+  const sources = encodeURIComponent(JSON.stringify(g.notes));
+  // the gathered text and chart ids decide the cache (the clock line is left out)
+  const ck = cacheKey([icao, lang, model, effort, from, to, g.text.replace(/^Now: .*$/m, ''), g.blocks.filter(b => b.type === 'text')]);
+  const head = (m: string, at: string, cachedHit: boolean, src: string) => ({ 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'private, no-store', 'x-vigie-model': m, 'x-vigie-at': at, 'x-vigie-cached': cachedHit ? '1' : '0', 'x-vigie-sources': src });
+  for (const [k, v] of wxdCache) if (v.exp < now) wxdCache.delete(k);
+  const hit = wxdCache.get(ck);
+  if (hit && !body.fresh) { console.log(`[wxdisc] ${icao} cache ${model}`); return new Response(hit.text, { headers: head(hit.model, hit.at, true, hit.sources) }); }
+  while (wxdLog.length && now - wxdLog[0] > 60_000) wxdLog.shift();
+  if (wxdLog.length >= WXD_PER_MIN) return json({ configured: true, error: `Too many requests: at most ${WXD_PER_MIN} per minute.` }, { status: 429 });
+  wxdLog.push(now);
+  const user = [{ type: 'text', text: `Sources for ${icao} (times UTC unless marked local):\n${g.text}` }, ...g.blocks];
+  const r = await streamClaude({ key, model, effort, system: wxDiscPrompt(lang), user, timeoutMs: Math.max(60_000, 110_000 - (Date.now() - now)) });
+  if (!r.ok) { console.log(`[wxdisc] ${icao} ${r.status} ${model} ${r.error}`); return json({ configured: true, error: r.error }, { status: 502 }); }
+  const at = new Date(now).toISOString();
+  r.done.then(d => {
+    console.log(`[wxdisc] ${icao} 200 ${model} charts=${g.blocks.filter(b => b.type === 'image').length} stop=${d.stop ?? '-'} chars=${d.text.length}${d.error ? ` error=${d.error}` : ''} ${Math.round((Date.now() - now) / 1000)}s`);
+    if (d.text && !d.error && d.stop === 'end_turn') wxdCache.set(ck, { text: d.text, model, at, sources, exp: Date.now() + 15 * 60_000 });
+  }).catch(() => {});
+  return new Response(r.stream, { headers: head(model, at, false, sources) });
 }
 
 function bedposts(): Response {

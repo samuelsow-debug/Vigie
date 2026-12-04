@@ -197,7 +197,7 @@ const briefs = new Map<string, Brief>();
 let claudeOff: string | null = null;
 
 /** "## Title" lines as headings, "- " lines as bullets, the rest as paragraphs. */
-function BriefText({ text }: { text: string }) {
+export function BriefText({ text }: { text: string }) {
   const blocks: ReactElement[] = [];
   let list: string[] = [];
   const flush = () => { if (list.length) { blocks.push(<ul key={`u${blocks.length}`}>{list.map((x, i) => <li key={i}>{x}</li>)}</ul>); list = []; } };

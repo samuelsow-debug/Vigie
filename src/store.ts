@@ -39,6 +39,8 @@ export interface GdpForm {
   popupLevel?: 'none' | 'low' | 'medium' | 'high' | 'custom';
 }
 
+export interface WxDiscPrefs { preset: 'n6' | 'n12' | 'n24' | 'custom'; from: string; to: string; other: string }
+
 export interface Prefs {
   airports: string[];
   selected: string;
@@ -74,7 +76,9 @@ export interface Prefs {
   /** desktop: side menu shown */
   sidebar: boolean;
   /** weather detail tab */
-  wxTab: 'metar' | 'taf';
+  wxTab: 'metar' | 'taf' | 'disc';
+  /** weather discussion by Claude: period preset (or custom times) and another airport than the selected one */
+  wxDisc: WxDiscPrefs;
   /** NOTAM timeline airport groups collapsed by the user */
   notamCollapsed: string[];
   /** runway list density */
@@ -145,6 +149,7 @@ export const defaultPrefs: Prefs = {
   paused: [],
   sidebar: true,
   wxTab: 'metar',
+  wxDisc: { preset: 'n12', from: '', to: '', other: '' },
   notamCollapsed: [],
   rwDensity: 'cards',
   wxLayout: 'cards', wxStackSort: 'scope',

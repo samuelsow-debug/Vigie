@@ -1311,3 +1311,14 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .gde-h.chg small { color: var(--warn); opacity: 1; font-weight: 700; }
 .gde-h.on.chg small { color: inherit; text-decoration: underline; }
 .gdp-f.gde-whole { padding-right: 10px; border-right: 1px solid var(--line); }
+
+/* weather discussion by Claude (Airport weather, Discussion tab) */
+.wd { display: grid; gap: 12px; }
+.wd-ap { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.wd-ap > b { font-size: 16px; }
+.wd-other { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.wd-other input { width: 76px; min-height: 34px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: var(--ink); text-align: center; font: 600 14px var(--mono); text-transform: uppercase; padding: 0 8px; }
+.wd-period { display: grid; gap: 8px; }
+.wd-period .seg.sm { flex-wrap: wrap; max-width: 100%; }
+.wd .raw-h { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.wd .raw-h h4 { margin: 0; }

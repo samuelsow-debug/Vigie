@@ -1,0 +1,145 @@
+// Weather discussion by Claude for the period the user chooses, for the selected airport or any other one.
+// The server gathers METAR/TAF, the GFA charts covering the period, AIRMET/SIGMET, PIREPs, upper winds and the ECCC
+// public forecast; the browser adds the ATIS and runways it knows. The answer streams in as plain text.
+import { useEffect, useRef, useState } from 'react';
+import { allEnds, getAirport } from '../airports';
+import type { AirportView } from '../derive';
+import { useT } from '../i18n';
+import { usePersist, type WxDiscPrefs } from '../store';
+import { Icon, Seg, useFmt } from '../ui';
+import { BriefText } from './CapacityCheck';
+import { TimeField } from './TimeField';
+
+const H = 3600_000;
+interface Disc { text: string; model: string; at: string; sources: Array<{ k: string; label: string; ok: boolean; note?: string }>; done: boolean; cached: boolean }
+const discs = new Map<string, Disc>();
+let claudeOff: string | null = null;
+
+/** The period for a preset: from the start of the current hour. */
+export function presetPeriod(preset: WxDiscPrefs['preset'], now: number, custom: { from: string; to: string }): [number, number] {
+  const h0 = Math.floor(now / H) * H;
+  if (preset === 'n6') return [h0, h0 + 6 * H];
+  if (preset === 'n12') return [h0, h0 + 12 * H];
+  if (preset === 'n24') return [h0, h0 + 24 * H];
+  const a = Date.parse(custom.from), b = Date.parse(custom.to);
+  return Number.isFinite(a) && Number.isFinite(b) && b > a ? [a, b] : [h0, h0 + 6 * H];
+}
+
+export function WxDiscussion({ v, views, now }: { v: AirportView; views: AirportView[]; now: number }) {
+  const t = useT();
+  const f = useFmt();
+  const lang = usePersist(s => s.prefs.lang);
+  const demo = usePersist(s => s.prefs.demo);
+  const p = usePersist(s => s.prefs.wxDisc);
+  const setPref = usePersist(s => s.setPref);
+  const set = (x: Partial<WxDiscPrefs>) => setPref('wxDisc', { ...p, ...x });
+  const [otherText, setOtherText] = useState(p.other);
+  const icao = p.other || v.icao;
+  const view = views.find(x => x.icao === icao) ?? null;
+  const ap = view?.ap ?? getAirport(icao) ?? null;
+  const tz = view?.tz ?? ap?.tz ?? 'UTC';
+  const [from, to] = presetPeriod(p.preset, now, p);
+  const key = `${icao}|${from}|${to}|${lang}`;
+  const [disc, setDisc] = useState<Disc | null>(() => discs.get(key) ?? null);
+  const [st, setSt] = useState<{ loading: boolean; error?: string }>({ loading: false });
+  const [copied, setCopied] = useState(false);
+  const ctl = useRef<AbortController | null>(null);
+  useEffect(() => { setDisc(discs.get(key) ?? null); setSt({ loading: false }); return () => ctl.current?.abort(); }, [key]);
+
+  const setPeriod = (a: number, b: number) => set({ preset: 'custom', from: new Date(a).toISOString(), to: new Date(b > a ? b : a + H).toISOString() });
+  const z = (ms: number) => `${f.time(new Date(ms).toISOString(), tz)}`;
+  const span = `${z(from)}–${z(to - 60_000)}${f.mode === 'utc' ? '' : ` ${f.zone(new Date(from).toISOString(), tz)}`}`;
+  const hours = Math.round(((to - from) / H) * 10) / 10;
+  const tooLong = to - from > 36 * H;
+
+  const run = async (fresh: boolean) => {
+    ctl.current?.abort();
+    const ac = new AbortController();
+    ctl.current = ac;
+    setSt({ loading: true });
+    const context = {
+      name: ap?.name ?? undefined,
+      runways: ap ? allEnds(ap).map(e => ({ id: e.end.id, hdg: e.end.hdgTrue })) : [],
+      ...(view ? { atis: view.atis?.raw ?? null, arr: view.arr, dep: view.dep, rsc: view.rsc.map(r => `${r.rwy} ${r.codes} ${r.desc}`.trim()) } : {}),
+    };
+    const k = key;
+    try {
+      const r = await fetch('/api/ocr?what=wxdisc', { method: 'POST', signal: ac.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ icao, lang, from: new Date(from).toISOString(), to: new Date(to).toISOString(), tz, fresh, context }) });
+      if (!r.ok || !(r.headers.get('content-type') ?? '').startsWith('text/plain') || !r.body) {
+        const j = await r.json().catch(() => ({}));
+        if (r.status === 501) claudeOff = j.error ?? `HTTP ${r.status}`;
+        setSt({ loading: false, error: j.error ?? `HTTP ${r.status}` });
+        return;
+      }
+      let sources: Disc['sources'] = [];
+      try { sources = JSON.parse(decodeURIComponent(r.headers.get('x-vigie-sources') ?? '[]')); } catch { /* none */ }
+      const d: Disc = { text: '', model: r.headers.get('x-vigie-model') ?? '', at: r.headers.get('x-vigie-at') ?? new Date().toISOString(), sources, done: false, cached: r.headers.get('x-vigie-cached') === '1' };
+      setDisc({ ...d });
+      const reader = r.body.getReader();
+      const dec = new TextDecoder();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        d.text += dec.decode(value, { stream: true });
+        setDisc({ ...d });
+      }
+      d.done = true;
+      discs.set(k, d);
+      setDisc({ ...d });
+      setSt({ loading: false });
+    } catch (e) {
+      if (ac.signal.aborted) return;
+      setSt({ loading: false, error: e instanceof Error ? e.message : String(e) });
+    }
+  };
+  const applyOther = () => {
+    const x = otherText.trim().toUpperCase();
+    if (!x || x === v.icao) { set({ other: '' }); setOtherText(''); return; }
+    if (/^[A-Z0-9]{4}$/.test(x)) set({ other: x });
+  };
+  const copyText = disc ? `${icao} — ${span}\n\n${disc.text.replace(/^## /gm, '')}` : '';
+
+  return (
+    <section className="wd" data-wd aria-busy={st.loading}>
+      <div className="wd-ap">
+        <span className="small muted">{t('wd.airport')}</span>
+        <b className="mono" data-wd-icao>{icao}</b>{ap && <span className="small muted">{ap.name}</span>}
+        <label className="wd-other">
+          <span className="small">{t('wd.other')}</span>
+          <input type="text" maxLength={4} autoCapitalize="characters" spellCheck={false} placeholder="ICAO" value={otherText} aria-label={t('wd.otherLabel')}
+            onChange={e => setOtherText(e.target.value.toUpperCase())} onKeyDown={e => { if (e.key === 'Enter') applyOther(); }} onBlur={applyOther} />
+        </label>
+        {p.other && <button className="btn btn-sm btn-quiet" onClick={() => { set({ other: '' }); setOtherText(''); }}>{t('wd.backTo', { a: v.icao })}</button>}
+      </div>
+
+      <div className="wd-period">
+        <Seg label={t('wd.period')} small value={p.preset} onChange={x => set(x === 'custom' ? { preset: 'custom', from: new Date(from).toISOString(), to: new Date(to).toISOString() } : { preset: x })} options={[
+          { v: 'n6', label: t('wd.n', { n: 6 }) }, { v: 'n12', label: t('wd.n', { n: 12 }) }, { v: 'n24', label: t('wd.n', { n: 24 }) }, { v: 'custom', label: t('dc.custom') },
+        ]} />
+        <div className="gdp-form">
+          <TimeField id="wd-from" label={t('ge.from')} value={from} tz={tz} now={now} onChange={a => setPeriod(a, to)} />
+          <TimeField id="wd-to" label={t('ge.toUntil')} value={to} tz={tz} now={now} end min={from} rollover={36} onChange={b => setPeriod(from, b)} />
+        </div>
+        <p className="small muted">{t('wd.periodIs', { a: span, h: hours })}{tooLong && <span className="src-warn"> · {t('wd.tooLong')}</span>}</p>
+      </div>
+
+      <div className="raw-h">
+        <h4>{t('wd.title', { a: icao, p: span })}</h4>
+        <span className="cc-brief-actions">
+          {disc?.done && <button className="btn btn-sm" data-wd-copy onClick={() => navigator.clipboard?.writeText(copyText).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => {})}><Icon.copy />{copied ? t('gdp.copied') : t('cc.copy')}</button>}
+          <button className={`btn btn-sm${st.loading ? ' spin' : ''}`} data-wd-go disabled={st.loading || tooLong} onClick={() => run(Boolean(disc))}><Icon.refresh />{disc ? t('cc.regenerate') : t('wd.write')}</button>
+        </span>
+      </div>
+      {!disc && !st.loading && !st.error && <p className="small muted">{claudeOff ?? (demo ? t('wd.demo') : t('wd.how'))}</p>}
+      {st.loading && !disc?.text && <p className="small muted cc-thinking">{t('wd.thinking')}</p>}
+      {st.error && <p className="note warn" role="alert">{st.error}</p>}
+      {disc?.text && <div className="cc-brief"><BriefText text={disc.text} /></div>}
+      {disc?.done && (
+        <p className="small muted cc-brief-foot" data-wd-foot>
+          {t('wd.by', { m: disc.model, t: `${f.time(disc.at, tz)} ${f.zone(disc.at, tz)}` })}
+          {disc.sources.length > 0 && <> · {t('wd.sources')}: {disc.sources.map((s, i) => <span key={i} className={s.ok ? '' : 'muted'} title={s.note}>{i ? ', ' : ''}{s.ok ? s.label : `${s.label} ✗`}</span>)}</>}
+        </p>
+      )}
+    </section>
+  );
+}

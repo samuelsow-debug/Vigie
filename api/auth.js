@@ -1409,364 +1409,6 @@ async function streamClaude(o) {
   return { ok: true, stream, done };
 }
 
-// server/http.ts
-var VERSION = "1.31.0";
-var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
-var env = (k) => {
-  try {
-    return globalThis.process?.env?.[k];
-  } catch {
-    return void 0;
-  }
-};
-var UpstreamError = class extends Error {
-  constructor(message, status2) {
-    super(message);
-    this.status = status2;
-  }
-  status;
-};
-async function fetchUpstream(url, opts = {}) {
-  const t0 = Date.now();
-  let res;
-  try {
-    res = await fetch(url, {
-      headers: { "user-agent": USER_AGENT, accept: opts.accept ?? "*/*", ...opts.headers ?? {} },
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 8e3),
-      redirect: "follow"
-    });
-  } catch (e) {
-    const msg = e instanceof Error ? e.name === "TimeoutError" ? `timeout after ${opts.timeoutMs ?? 8e3} ms` : e.message : String(e);
-    throw new UpstreamError(msg);
-  }
-  const text = await res.text();
-  if (!res.ok) throw new UpstreamError(`HTTP ${res.status}`, res.status);
-  return { text, status: res.status, ms: Date.now() - t0, contentType: res.headers.get("content-type") ?? "" };
-}
-var store = /* @__PURE__ */ new Map();
-var inflight = /* @__PURE__ */ new Map();
-var MAX_ENTRIES = 800;
-async function cached(key, ttlMs, fn, opts = {}) {
-  const now = Date.now();
-  const hit = store.get(key);
-  const forceOk = opts.force && (!hit || now - hit.fetchedAt > 2e4);
-  if (hit && hit.expires > now && !forceOk) return { value: hit.value, fetchedAt: hit.fetchedAt, cached: true, stale: false };
-  let p = inflight.get(key);
-  if (!p) {
-    p = fn();
-    inflight.set(key, p);
-    p.finally(() => inflight.delete(key)).catch(() => {
-    });
-  }
-  try {
-    const value = await p;
-    const fetchedAt = Date.now();
-    if (store.size > MAX_ENTRIES) store.delete(store.keys().next().value);
-    store.set(key, { value, expires: fetchedAt + ttlMs, fetchedAt });
-    return { value, fetchedAt, cached: false, stale: false };
-  } catch (e) {
-    const err = e instanceof Error ? e.message : String(e);
-    if (hit && now - hit.fetchedAt <= (opts.staleMaxMs ?? 30 * 6e4)) return { value: hit.value, fetchedAt: hit.fetchedAt, cached: true, stale: true, error: err };
-    throw e;
-  }
-}
-async function mapLimit(items, limit, fn) {
-  const out = new Array(items.length);
-  let i = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (i < items.length) {
-      const k = i++;
-      out[k] = await fn(items[k]);
-    }
-  });
-  await Promise.all(workers);
-  return out;
-}
-function status(source, r, extra = {}) {
-  if (!r) return { source, ok: false, ...extra };
-  return { source, ok: !r.stale, fetchedAt: new Date(r.fetchedAt).toISOString(), cached: r.cached, ...r.stale ? { error: `upstream failed (${r.error}); showing last good copy` } : {}, ...extra };
-}
-function json(data, opts = {}) {
-  const authOn = Boolean(env("VIGIE_PASSCODE"));
-  const cc = authOn || !opts.sMaxAge ? "private, no-store" : `public, max-age=0, s-maxage=${opts.sMaxAge}, stale-while-revalidate=${opts.swr ?? opts.sMaxAge}`;
-  return new Response(JSON.stringify(data), {
-    status: opts.status ?? 200,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": cc, "x-content-type-options": "nosniff" }
-  });
-}
-var errorJson = (message, status2 = 400) => json({ error: message }, { status: status2 });
-function parseIds(url, max = 20) {
-  const raw = (url.searchParams.get("ids") ?? "").toUpperCase();
-  return [...new Set(raw.split(/[,\s]+/).filter((x) => /^[A-Z]{4}$/.test(x)))].slice(0, max);
-}
-async function sha256(s) {
-  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-var sessionToken = async (passcode) => sha256(`vigie:${passcode}:${env("VIGIE_SESSION_SALT") ?? "v1"}`);
-async function guard(req) {
-  const pass = env("VIGIE_PASSCODE");
-  if (!pass) return null;
-  const cookie = req.headers.get("cookie") ?? "";
-  const m = /(?:^|;\s*)vigie_session=([a-f0-9]{64})/.exec(cookie);
-  if (m && m[1] === await sessionToken(pass)) return null;
-  return json({ error: "authentication required", auth: true }, { status: 401 });
-}
-async function handleAuth(req) {
-  const pass = env("VIGIE_PASSCODE");
-  if (req.method === "GET") return json({ required: Boolean(pass), ok: pass ? !await guard(req) : true });
-  if (!pass) return json({ required: false, ok: true });
-  let body = {};
-  try {
-    body = await req.json();
-  } catch {
-  }
-  if (!body.passcode || await sessionToken(body.passcode) !== await sessionToken(pass)) {
-    await new Promise((r) => setTimeout(r, 600));
-    return json({ ok: false, error: "invalid passcode" }, { status: 401 });
-  }
-  const token = await sessionToken(pass);
-  return new Response(JSON.stringify({ ok: true }), {
-    headers: {
-      "content-type": "application/json",
-      "cache-control": "no-store",
-      "set-cookie": `vigie_session=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${60 * 60 * 24 * 30}`
-    }
-  });
-}
-function wrap(handler) {
-  return async (req) => {
-    try {
-      const denied = await guard(req);
-      if (denied) return denied;
-      return await handler(req, new URL(req.url));
-    } catch (e) {
-      return json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
-    }
-  };
-}
-
-// server/traffic.ts
-var ADSB_BASE = "https://api.adsb.lol";
-var TRAFFIC_TTL_MS = 15e3;
-var MAX_AC = 1500;
-var num2 = (v) => typeof v === "number" && Number.isFinite(v) ? v : null;
-var str = (v) => typeof v === "string" && v.trim() ? v.trim() : null;
-function normalizeAdsb(j) {
-  const list = j && typeof j === "object" ? j.ac ?? j.aircraft : null;
-  if (!Array.isArray(list)) return { ac: [], total: 0 };
-  const out = [];
-  for (const x of list) {
-    const lat = num2(x.lat), lon = num2(x.lon), h = str(x.hex);
-    if (lat == null || lon == null || !h) continue;
-    const age = num2(x.seen_pos) ?? num2(x.seen);
-    if (age != null && age > 60) continue;
-    const alt = x.alt_baro === "ground" ? "gnd" : num2(x.alt_baro);
-    const em = str(x.emergency);
-    out.push({
-      h: h.toLowerCase(),
-      c: str(x.flight),
-      r: str(x.r),
-      t: str(x.t),
-      a: alt,
-      gs: num2(x.gs),
-      trk: num2(x.track) ?? num2(x.true_heading),
-      vr: num2(x.baro_rate) ?? num2(x.geom_rate),
-      sq: str(x.squawk),
-      em: em && em !== "none" ? em : null,
-      lat: Math.round(lat * 1e5) / 1e5,
-      lon: Math.round(lon * 1e5) / 1e5,
-      age,
-      src: str(x.type) ?? "other"
-    });
-    if (out.length >= MAX_AC) break;
-  }
-  return { ac: out, total: list.length };
-}
-function trafficArea(lat, lon, r) {
-  const s = (v) => Math.round(v * 4) / 4;
-  return { lat: Math.max(-89.75, Math.min(89.75, s(lat))), lon: Math.max(-180, Math.min(180, s(lon))), r: Math.max(25, Math.min(250, Math.ceil(r / 25) * 25)) };
-}
-var retryUntil = 0;
-var QuotaError = class extends Error {
-  constructor(until) {
-    super("adsb.lol daily quota reached");
-    this.until = until;
-  }
-  until;
-};
-async function traffic(lat, lon, r) {
-  const key = env("VIGIE_ADSB_KEY");
-  const area = trafficArea(lat, lon, r);
-  const source = "adsb.lol \u2014 community ADS-B / MLAT (ODbL 1.0); not ATC surveillance";
-  const now = Date.now();
-  if (now < retryUntil) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(retryUntil).toISOString(), source };
-  try {
-    const res = await cached(`traffic:${area.lat}:${area.lon}:${area.r}`, TRAFFIC_TTL_MS, async () => {
-      const url = `${ADSB_BASE}/v2/point/${area.lat}/${area.lon}/${area.r}`;
-      const t0 = Date.now();
-      let resp;
-      try {
-        resp = await fetch(url, { headers: { accept: "application/json", "user-agent": "Vigie (personal ops dashboard)", ...key ? { "x-api-key": key } : {} }, signal: AbortSignal.timeout(8e3) });
-      } catch (e) {
-        throw new Error(e instanceof Error && e.name === "TimeoutError" ? "adsb.lol: timeout after 8 s" : `adsb.lol: ${e instanceof Error ? e.message : String(e)}`);
-      }
-      if (resp.status === 429) {
-        const ra = Number(resp.headers.get("retry-after"));
-        const d = /* @__PURE__ */ new Date();
-        const midnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
-        retryUntil = Number.isFinite(ra) && ra > 0 ? Date.now() + ra * 1e3 : midnight;
-        console.log(`[traffic] adsb.lol 429 \u2014 quota reached, next try ${new Date(retryUntil).toISOString()}`);
-        throw new QuotaError(retryUntil);
-      }
-      if (!resp.ok) throw new Error(`adsb.lol: HTTP ${resp.status}`);
-      const n = normalizeAdsb(await resp.json());
-      const left = Number(resp.headers.get("x-ratelimit-remaining"));
-      console.log(`[traffic] adsb.lol ${resp.status} ${n.ac.length}/${n.total} aircraft r=${area.r} ${Date.now() - t0} ms key=${key ? "yes" : "no"} left=${Number.isFinite(left) ? left : "?"}`);
-      return { ...n, quotaLeft: resp.headers.get("x-ratelimit-remaining") != null && Number.isFinite(left) ? left : null };
-    }, { staleMaxMs: 12e4 });
-    const quota = retryUntil > Date.now() ? { retryAt: new Date(retryUntil).toISOString() } : {};
-    return { configured: Boolean(key), fetchedAt: new Date(res.fetchedAt).toISOString(), area, ac: res.value.ac, total: res.value.total, quotaLeft: res.value.quotaLeft, stale: res.stale || void 0, error: res.error, source, ...quota };
-  } catch (e) {
-    if (e instanceof QuotaError) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(e.until).toISOString(), source };
-    return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: e instanceof Error ? e.message : String(e), source };
-  }
-}
-
-// shared/traffic.ts
-var FR24_CREDITS_FULL = 8;
-var FR24_CREDITS_EMPTY = 1;
-function fr24Query(callsign, reg) {
-  const cs = (callsign ?? "").trim().toUpperCase();
-  if (/^[A-Z0-9-]{3,8}$/.test(cs)) return { callsigns: cs };
-  const r = (reg ?? "").trim().toUpperCase();
-  if (/^[A-Z0-9-]{2,12}$/.test(r)) return { registrations: r };
-  return null;
-}
-var FR24_CREDITS_LIGHT = 6;
-var FR24_AIRPORT_LIMIT = 50;
-
-// server/fr24.ts
-var FR24_BASE = "https://fr24api.flightradar24.com";
-var FR24_TTL_MS = 10 * 6e4;
-var FR24_EMPTY_TTL_MS = 2 * 6e4;
-var FR24_PER_MIN = 8;
-var str2 = (v) => typeof v === "string" && v.trim() ? v.trim() : null;
-var recent = [];
-var memo = /* @__PURE__ */ new Map();
-var inflight2 = /* @__PURE__ */ new Map();
-function normalizeFr24(j) {
-  const list = j && typeof j === "object" ? j.data : null;
-  if (!Array.isArray(list) || !list.length) return null;
-  const x = list[0];
-  return {
-    flight: str2(x.flight),
-    callsign: str2(x.callsign),
-    type: str2(x.type),
-    reg: str2(x.reg),
-    orig: str2(x.orig_icao) ?? str2(x.orig_iata),
-    dest: str2(x.dest_icao) ?? str2(x.dest_iata),
-    eta: str2(x.eta),
-    painted: str2(x.painted_as),
-    operating: str2(x.operating_as),
-    at: str2(x.timestamp)
-  };
-}
-function refusal(status2) {
-  if (status2 === 401 || status2 === 403) return "Flightradar24 refused the key (HTTP " + status2 + ")";
-  if (status2 === 402) return "Flightradar24 credits used up (HTTP 402)";
-  if (status2 === 429) return "Flightradar24: too many requests, try again in a minute (HTTP 429)";
-  return "Flightradar24: HTTP " + status2;
-}
-async function fr24Lookup(callsign, reg) {
-  const key = env("VIGIE_FR24_KEY");
-  const base = { configured: Boolean(key), found: false, flight: null, fetchedAt: null, credits: 0, cached: false, error: null };
-  if (!key) return base;
-  const q = fr24Query(callsign, reg);
-  if (!q) return { ...base, error: "no callsign or registration to look up" };
-  const id = q.callsigns ?? q.registrations;
-  const ck = q.callsigns ? "cs:" + id : "reg:" + id;
-  const hit = memo.get(ck);
-  if (hit && hit.expires > Date.now()) {
-    return { ...base, found: Boolean(hit.flight), flight: hit.flight, fetchedAt: new Date(hit.at).toISOString(), cached: true };
-  }
-  let p = inflight2.get(ck);
-  const mine = !p;
-  if (!p) {
-    const now = Date.now();
-    recent = recent.filter((t) => now - t < 6e4);
-    if (recent.length >= FR24_PER_MIN) return { ...base, error: `Vigie limit: at most ${FR24_PER_MIN} Flightradar24 lookups a minute, try again shortly` };
-    recent.push(now);
-    p = (async () => {
-      const u = new URL("/api/live/flight-positions/full", FR24_BASE);
-      for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v);
-      u.searchParams.set("limit", "1");
-      const t0 = Date.now();
-      const res = await fetch(u, { headers: { Accept: "application/json", "Accept-Version": "v1", Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(8e3) });
-      if (!res.ok) {
-        console.log(`[fr24] ${res.status} ${id} ${Date.now() - t0} ms`);
-        throw new Error(refusal(res.status));
-      }
-      const f = normalizeFr24(await res.json());
-      console.log(`[fr24] 200 ${f ? "found" : "empty"} ${id} ${Date.now() - t0} ms`);
-      return f;
-    })();
-    inflight2.set(ck, p);
-    p.finally(() => inflight2.delete(ck)).catch(() => {
-    });
-  }
-  try {
-    const f = await p;
-    const at = Date.now();
-    if (!memo.has(ck) || memo.get(ck).expires <= at) {
-      if (memo.size > 500) memo.delete(memo.keys().next().value);
-      memo.set(ck, { flight: f, at, expires: at + (f ? FR24_TTL_MS : FR24_EMPTY_TTL_MS) });
-    }
-    return { ...base, found: Boolean(f), flight: f, fetchedAt: new Date(at).toISOString(), cached: !mine, credits: !mine ? 0 : f ? FR24_CREDITS_FULL : FR24_CREDITS_EMPTY };
-  } catch (e) {
-    return { ...base, error: e instanceof Error ? e.message : String(e) };
-  }
-}
-var apMemo = /* @__PURE__ */ new Map();
-var FR24_AP_TTL_MS = 6e4;
-function normalizeFr24Light(j) {
-  const list = j && typeof j === "object" ? j.data : null;
-  if (!Array.isArray(list)) return [];
-  return list.map((x) => ({ h: str2(x.hex)?.toLowerCase() ?? null, c: str2(x.callsign)?.toUpperCase() ?? null })).filter((x) => x.h || x.c);
-}
-async function fr24Airport(ap, dir, bounds, limit = FR24_AIRPORT_LIMIT) {
-  const key = env("VIGIE_FR24_KEY");
-  const lim = Math.max(1, Math.min(200, Math.round(limit)));
-  const base = { configured: Boolean(key), ap, dir, ac: [], fetchedAt: null, credits: 0, cached: false, capped: false, limit: lim, error: null };
-  if (!key) return base;
-  const ck = `${dir}:${ap}:${bounds}:${lim}`;
-  const hit = apMemo.get(ck);
-  if (hit && hit.expires > Date.now()) return { ...hit.value, cached: true, credits: 0 };
-  const now = Date.now();
-  recent = recent.filter((x) => now - x < 6e4);
-  if (recent.length >= FR24_PER_MIN) return { ...base, error: `Vigie limit: at most ${FR24_PER_MIN} Flightradar24 requests a minute, try again shortly` };
-  recent.push(now);
-  try {
-    const u = new URL("/api/live/flight-positions/light", FR24_BASE);
-    u.searchParams.set("bounds", bounds);
-    u.searchParams.set("airports", `${dir === "in" ? "inbound" : "outbound"}:${ap}`);
-    u.searchParams.set("limit", String(lim));
-    const t0 = Date.now();
-    const res = await fetch(u, { headers: { Accept: "application/json", "Accept-Version": "v1", Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(1e4) });
-    if (!res.ok) {
-      console.log(`[fr24] ${res.status} ${dir}:${ap} ${Date.now() - t0} ms`);
-      return { ...base, error: refusal(res.status) };
-    }
-    const ac = normalizeFr24Light(await res.json());
-    console.log(`[fr24] 200 ${dir === "in" ? "inbound" : "outbound"}:${ap} ${ac.length} flights (limit ${lim}) ${Date.now() - t0} ms`);
-    const value = { ...base, ac, fetchedAt: (/* @__PURE__ */ new Date()).toISOString(), credits: ac.length ? ac.length * FR24_CREDITS_LIGHT : FR24_CREDITS_EMPTY, capped: ac.length >= lim };
-    apMemo.set(ck, { value, expires: Date.now() + FR24_AP_TTL_MS });
-    return value;
-  } catch (e) {
-    return { ...base, error: e instanceof Error ? e.message : String(e) };
-  }
-}
-
 // node_modules/fast-xml-parser/src/util.js
 var nameStartChar = ":A-Za-z_\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD";
 var nameChar = nameStartChar + "\\-.\\d\\u00B7\\u0300-\\u036F\\u203F-\\u2040";
@@ -5641,17 +5283,17 @@ function tagExpWithClosingIndex(xmlData, i, closingChar = ">") {
     }
   }
 }
-function findClosingIndex(xmlData, str3, i, errMsg2) {
+function findClosingIndex(xmlData, str3, i, errMsg3) {
   const closingIndex = xmlData.indexOf(str3, i);
   if (closingIndex === -1) {
-    throw new Error(errMsg2);
+    throw new Error(errMsg3);
   } else {
     return closingIndex + str3.length - 1;
   }
 }
-function findClosingChar(xmlData, char, i, errMsg2) {
+function findClosingChar(xmlData, char, i, errMsg3) {
   const closingIndex = xmlData.indexOf(char, i);
-  if (closingIndex === -1) throw new Error(errMsg2);
+  if (closingIndex === -1) throw new Error(errMsg3);
   return closingIndex;
 }
 function readTagExp(xmlData, i, removeNSPrefix, closingChar = ">") {
@@ -6223,6 +5865,154 @@ function parseNmsNat(records, now = /* @__PURE__ */ new Date()) {
   return out.sort((a, b) => (a.validFrom ?? "").localeCompare(b.validFrom ?? ""));
 }
 
+// server/http.ts
+var VERSION = "1.32.0";
+var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
+var env = (k) => {
+  try {
+    return globalThis.process?.env?.[k];
+  } catch {
+    return void 0;
+  }
+};
+var UpstreamError = class extends Error {
+  constructor(message, status2) {
+    super(message);
+    this.status = status2;
+  }
+  status;
+};
+async function fetchUpstream(url, opts = {}) {
+  const t0 = Date.now();
+  let res;
+  try {
+    res = await fetch(url, {
+      headers: { "user-agent": USER_AGENT, accept: opts.accept ?? "*/*", ...opts.headers ?? {} },
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 8e3),
+      redirect: "follow"
+    });
+  } catch (e) {
+    const msg = e instanceof Error ? e.name === "TimeoutError" ? `timeout after ${opts.timeoutMs ?? 8e3} ms` : e.message : String(e);
+    throw new UpstreamError(msg);
+  }
+  const text = await res.text();
+  if (!res.ok) throw new UpstreamError(`HTTP ${res.status}`, res.status);
+  return { text, status: res.status, ms: Date.now() - t0, contentType: res.headers.get("content-type") ?? "" };
+}
+async function fetchUpstreamBytes(url, opts = {}) {
+  let res;
+  try {
+    res = await fetch(url, { headers: { "user-agent": USER_AGENT, accept: opts.accept ?? "*/*" }, signal: AbortSignal.timeout(opts.timeoutMs ?? 8e3), redirect: "follow" });
+  } catch (e) {
+    throw new UpstreamError(e instanceof Error ? e.name === "TimeoutError" ? `timeout after ${opts.timeoutMs ?? 8e3} ms` : e.message : String(e));
+  }
+  if (!res.ok) throw new UpstreamError(`HTTP ${res.status}`, res.status);
+  const buf = new Uint8Array(await res.arrayBuffer());
+  return { base64: Buffer.from(buf).toString("base64"), bytes: buf.length, contentType: res.headers.get("content-type") ?? "" };
+}
+var store = /* @__PURE__ */ new Map();
+var inflight = /* @__PURE__ */ new Map();
+var MAX_ENTRIES = 800;
+async function cached(key, ttlMs, fn, opts = {}) {
+  const now = Date.now();
+  const hit = store.get(key);
+  const forceOk = opts.force && (!hit || now - hit.fetchedAt > 2e4);
+  if (hit && hit.expires > now && !forceOk) return { value: hit.value, fetchedAt: hit.fetchedAt, cached: true, stale: false };
+  let p = inflight.get(key);
+  if (!p) {
+    p = fn();
+    inflight.set(key, p);
+    p.finally(() => inflight.delete(key)).catch(() => {
+    });
+  }
+  try {
+    const value = await p;
+    const fetchedAt = Date.now();
+    if (store.size > MAX_ENTRIES) store.delete(store.keys().next().value);
+    store.set(key, { value, expires: fetchedAt + ttlMs, fetchedAt });
+    return { value, fetchedAt, cached: false, stale: false };
+  } catch (e) {
+    const err = e instanceof Error ? e.message : String(e);
+    if (hit && now - hit.fetchedAt <= (opts.staleMaxMs ?? 30 * 6e4)) return { value: hit.value, fetchedAt: hit.fetchedAt, cached: true, stale: true, error: err };
+    throw e;
+  }
+}
+async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let i = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) {
+      const k = i++;
+      out[k] = await fn(items[k]);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+function status(source, r, extra = {}) {
+  if (!r) return { source, ok: false, ...extra };
+  return { source, ok: !r.stale, fetchedAt: new Date(r.fetchedAt).toISOString(), cached: r.cached, ...r.stale ? { error: `upstream failed (${r.error}); showing last good copy` } : {}, ...extra };
+}
+function json(data, opts = {}) {
+  const authOn = Boolean(env("VIGIE_PASSCODE"));
+  const cc = authOn || !opts.sMaxAge ? "private, no-store" : `public, max-age=0, s-maxage=${opts.sMaxAge}, stale-while-revalidate=${opts.swr ?? opts.sMaxAge}`;
+  return new Response(JSON.stringify(data), {
+    status: opts.status ?? 200,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": cc, "x-content-type-options": "nosniff" }
+  });
+}
+var errorJson = (message, status2 = 400) => json({ error: message }, { status: status2 });
+function parseIds(url, max = 20) {
+  const raw = (url.searchParams.get("ids") ?? "").toUpperCase();
+  return [...new Set(raw.split(/[,\s]+/).filter((x) => /^[A-Z]{4}$/.test(x)))].slice(0, max);
+}
+async function sha256(s) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+var sessionToken = async (passcode) => sha256(`vigie:${passcode}:${env("VIGIE_SESSION_SALT") ?? "v1"}`);
+async function guard(req) {
+  const pass = env("VIGIE_PASSCODE");
+  if (!pass) return null;
+  const cookie = req.headers.get("cookie") ?? "";
+  const m = /(?:^|;\s*)vigie_session=([a-f0-9]{64})/.exec(cookie);
+  if (m && m[1] === await sessionToken(pass)) return null;
+  return json({ error: "authentication required", auth: true }, { status: 401 });
+}
+async function handleAuth(req) {
+  const pass = env("VIGIE_PASSCODE");
+  if (req.method === "GET") return json({ required: Boolean(pass), ok: pass ? !await guard(req) : true });
+  if (!pass) return json({ required: false, ok: true });
+  let body = {};
+  try {
+    body = await req.json();
+  } catch {
+  }
+  if (!body.passcode || await sessionToken(body.passcode) !== await sessionToken(pass)) {
+    await new Promise((r) => setTimeout(r, 600));
+    return json({ ok: false, error: "invalid passcode" }, { status: 401 });
+  }
+  const token = await sessionToken(pass);
+  return new Response(JSON.stringify({ ok: true }), {
+    headers: {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "set-cookie": `vigie_session=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${60 * 60 * 24 * 30}`
+    }
+  });
+}
+function wrap(handler) {
+  return async (req) => {
+    try {
+      const denied = await guard(req);
+      if (denied) return denied;
+      return await handler(req, new URL(req.url));
+    } catch (e) {
+      return json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
+    }
+  };
+}
+
 // server/sources.ts
 async function awcMetars(ids, force = false) {
   const url = `https://aviationweather.gov/api/data/metar?ids=${ids.join(",")}&format=json&hours=3`;
@@ -6231,6 +6021,41 @@ async function awcMetars(ids, force = false) {
     if (!r.text.trim()) return [];
     const arr = JSON.parse(r.text);
     return arr.filter((x) => x.rawOb).map((x) => ({ station: x.icaoId, raw: x.rawOb, source: "awc", time: x.reportTime }));
+  }, { force });
+}
+async function awcStation(icao) {
+  const url = `https://aviationweather.gov/api/data/stationinfo?ids=${icao}&format=json`;
+  return cached(`awc:station:${icao}`, 24 * 36e5, async () => {
+    const r = await fetchUpstream(url, { accept: "application/json" });
+    const arr = r.text.trim() ? JSON.parse(r.text) : [];
+    const x = arr.find((a) => a.icaoId === icao) ?? null;
+    return x ? { icao, name: x.site ?? icao, lat: Number(x.lat), lon: Number(x.lon), elevM: x.elev ?? null, state: x.state ?? null, country: x.country ?? null } : null;
+  });
+}
+async function awcPireps(icao, nm = 100, hours = 3, force = false) {
+  const url = `https://aviationweather.gov/api/data/pirep?id=${icao}&distance=${nm}&age=${hours}&format=json`;
+  return cached(`awc:pirep:${icao}:${nm}:${hours}`, 3 * 6e4, async () => {
+    const r = await fetchUpstream(url, { accept: "application/json" });
+    const arr = r.text.trim() ? JSON.parse(r.text) : [];
+    return arr.filter((x) => x.rawOb).map((x) => ({ raw: String(x.rawOb), time: x.obsTime ? new Date(x.obsTime * 1e3).toISOString() : null }));
+  }, { force });
+}
+async function awcWarnings(force = false) {
+  return cached("awc:warnings", 5 * 6e4, async () => {
+    const get = async (path) => {
+      const r = await fetchUpstream(`https://aviationweather.gov/api/data/${path}?format=json`, { accept: "application/json" });
+      return r.text.trim() ? JSON.parse(r.text) : [];
+    };
+    const [intl, us] = await Promise.all([get("isigmet"), get("airsigmet").catch(() => [])]);
+    const conv = (x, raw) => ({
+      raw: String(raw ?? "").trim(),
+      from: Number(x.validTimeFrom) * 1e3,
+      to: Number(x.validTimeTo) * 1e3,
+      coords: Array.isArray(x.coords) ? x.coords.map((c) => ({ lat: Number(c.lat), lon: Number(c.lon) })) : [],
+      area: x.geom == null || x.geom === "AREA",
+      hazard: x.hazard ?? null
+    });
+    return [...intl.map((x) => conv(x, x.rawSigmet)), ...us.map((x) => conv(x, x.rawAirSigmet))].filter((w) => w.raw && w.coords.length);
   }, { force });
 }
 async function awcTafs(ids, force = false) {
@@ -6253,6 +6078,24 @@ async function cfps(site, alpha, extra = "", ttl = 6e4, force = false) {
 var cfpsMetar = (site, force = false) => cfps(site, "metar", "&metar_choice=3", 6e4, force);
 var cfpsTaf = (site, force = false) => cfps(site, "taf", "", 5 * 6e4, force);
 var cfpsNotam = (site, force = false) => cfps(site, "notam", "", 2 * 6e4, force);
+var cfpsAirmet = (site, force = false) => cfps(site, "airmet", "", 5 * 6e4, force);
+var cfpsUpperWind = (site, force = false) => cfps(site, "upperwind", "", 30 * 6e4, force);
+async function cfpsGfa(site, force = false) {
+  const url = `https://plan.navcanada.ca/weather/api/alpha/?site=${site}&image=GFA/CLDWX&image=GFA/TURBC`;
+  return cached(`cfps:gfa:${site}`, 10 * 6e4, async () => {
+    const r = await fetchUpstream(url, { accept: "application/json", timeoutMs: 9e3 });
+    const j = JSON.parse(r.text);
+    return { items: (j.data ?? []).filter((d) => d.type === "image"), url };
+  }, { force });
+}
+async function cfpsImage(id) {
+  const url = `https://plan.navcanada.ca/weather/images/${id}.image`;
+  return cached(`cfps:img:${id}`, 6 * 36e5, async () => {
+    const r = await fetchUpstreamBytes(url, { accept: "image/*", timeoutMs: 9e3 });
+    if (!/^image\//.test(r.contentType)) throw new UpstreamError(`not an image (${r.contentType || "no type"})`);
+    return { data: r.base64, mediaType: r.contentType.split(";")[0], bytes: r.bytes };
+  });
+}
 var ECCC_CITY = {
   CYUL: { prov: "QC", code: "s0000635", city: "Montr\xE9al" },
   CYYZ: { prov: "ON", code: "s0000458", city: "Toronto" },
@@ -6476,8 +6319,453 @@ async function wmsTimes(layer) {
   });
 }
 
-// server/handlers.ts
+// shared/wxdisc.ts
+var H = 36e5;
+var cfpsUtc = (s) => {
+  const t = String(s ?? "");
+  if (!t) return "";
+  return /[zZ]$|[+-]\d\d:?\d\d$/.test(t) ? new Date(Date.parse(t)).toISOString() : new Date(Date.parse(`${t}Z`)).toISOString();
+};
+function parseGfa(text) {
+  let p;
+  try {
+    p = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const lists = Array.isArray(p?.frame_lists) ? p.frame_lists.filter((l) => l && l.sv) : [];
+  if (!lists.length) return null;
+  const fl = [...lists].sort((a, b) => String(a.sv).localeCompare(String(b.sv)))[lists.length - 1];
+  const frames = [];
+  for (const f of fl.frames ?? []) {
+    const img = [...f.images ?? []].filter((i) => typeof i.id === "number").sort((a, b) => String(a.created ?? "").localeCompare(String(b.created ?? ""))).pop();
+    if (img && f.sv && f.ev) frames.push({ sv: cfpsUtc(f.sv), ev: cfpsUtc(f.ev), image: img.id });
+  }
+  frames.sort((a, b) => a.sv.localeCompare(b.sv));
+  return frames.length ? { product: String(p.sub_product ?? ""), region: String(p.geography ?? ""), issued: cfpsUtc(fl.sv), frames } : null;
+}
+function framesFor(set, from, to) {
+  const inP = set.frames.filter((f) => Date.parse(f.sv) < to && Date.parse(f.ev) > from);
+  const next = set.frames.find((f) => Date.parse(f.sv) >= to && Date.parse(f.sv) < to + 6 * H);
+  return next && !inP.includes(next) ? [...inP, next] : inP;
+}
+function nmToArea(at, coords, area) {
+  const k = Math.cos(at.lat * Math.PI / 180);
+  const pts = coords.filter((c) => Number.isFinite(c.lat) && Number.isFinite(c.lon)).map((c) => ({ x: (c.lon - at.lon) * k * 60, y: (c.lat - at.lat) * 60 }));
+  if (!pts.length) return Infinity;
+  if (pts.length === 1) return Math.hypot(pts[0].x, pts[0].y);
+  const ring = Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < 1;
+  const closed = pts.length >= 3 && (area ?? ring);
+  if (closed && !ring) pts.push(pts[0]);
+  if (closed) {
+    let inside = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const a = pts[i], b = pts[j];
+      if (a.y > 0 !== b.y > 0 && 0 < (b.x - a.x) * (0 - a.y) / (b.y - a.y) + a.x) inside = !inside;
+    }
+    if (inside) return 0;
+  }
+  let best = Infinity;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 ? Math.max(0, Math.min(1, -(a.x * dx + a.y * dy) / len2)) : 0;
+    best = Math.min(best, Math.hypot(a.x + t * dx, a.y + t * dy));
+  }
+  return best;
+}
+function warningsNear(list, at, from, to, nm = 100) {
+  return list.filter((w) => w.from < to && w.to > from).map((w) => ({ ...w, nm: nmToArea(at, w.coords, w.area) })).filter((w) => w.nm <= nm).sort((a, b) => a.nm - b.nm);
+}
+function parseUpperWind(text) {
+  let a;
+  try {
+    a = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(a)) return null;
+  const rows = a.find((x) => Array.isArray(x) && x.length && x.every((r) => Array.isArray(r) && typeof r[0] === "number"));
+  if (!rows) return null;
+  const iso = (x) => typeof x === "string" && /^\d{4}-\d\d-\d\dT/.test(x) ? new Date(Date.parse(x)).toISOString() : null;
+  const num3 = (x) => typeof x === "number" && Number.isFinite(x) ? x : null;
+  const levels = rows.map((r) => ({ ft: r[0], dir: num3(r[1]), kt: num3(r[2]), tempC: num3(r[3]) })).sort((x, y) => x.ft - y.ft);
+  return { basedOn: iso(a[3]), valid: iso(a[4]), useFrom: iso(a[5]), useTo: iso(a[6]), levels };
+}
+function upperWindText(u, maxFt = 18e3) {
+  return u.levels.filter((l) => l.ft <= maxFt).map((l) => {
+    const w = l.dir == null || l.kt == null ? "n/a" : l.dir === 990 || l.dir === 99 ? "light and variable" : `${String(l.dir).padStart(3, "0")}\xB0/${l.kt} kt`;
+    return `${l.ft} ft ${w}${l.tempC != null ? ` ${l.tempC > 0 ? "+" : ""}${l.tempC}\xB0C` : ""}`;
+  }).join("; ");
+}
+var PERIOD_MAX_H = 36;
+function periodError(from, to, now) {
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return "period required (from, to)";
+  if (to <= from) return "the end of the period must be after its start";
+  if (to - from > PERIOD_MAX_H * H) return `the period is limited to ${PERIOD_MAX_H} h`;
+  if (from < now - 6 * H) return "the period cannot start more than 6 h ago";
+  if (to > now + 48 * H) return "the period cannot end more than 48 h ahead";
+  return null;
+}
+var zSpan = (from, to) => `${hhmmZ(from)}\u2013${hhmmZ(to - 6e4)}`;
+var hhmmZ = (ms) => new Date(ms).toISOString().slice(11, 16).replace(":", "") + "Z";
+
+// server/wxdisc.ts
 var errMsg = (e) => e instanceof Error ? e.message : String(e);
+function localLabel(ms, tz) {
+  if (!tz || tz === "UTC") return null;
+  try {
+    const p = new Intl.DateTimeFormat("en-CA", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short" }).formatToParts(new Date(ms));
+    const g = (k) => p.find((x) => x.type === k)?.value ?? "";
+    return `${g("hour")}${g("minute")} ${g("timeZoneName")}`;
+  } catch {
+    return null;
+  }
+}
+var SRC = (s) => s === "cfps" ? "NAV CANADA CFPS" : s === "awc" ? "NOAA AWC" : s ?? "?";
+async function gatherWx(o) {
+  const { icao, from, to, now } = o;
+  const notes = [];
+  const text = [];
+  const images = [];
+  const tz = o.body.tz;
+  const [wxR, stR, pirR, warnR] = await Promise.allSettled([o.buildWx([icao]), awcStation(icao), awcPireps(icao), awcWarnings()]);
+  const st = stR.status === "fulfilled" ? stR.value.value : null;
+  const canada = st ? st.country === "CA" : /^C[YZ]/.test(icao);
+  const ctx = o.body.context ?? {};
+  const name = ctx.name || st?.name || icao;
+  text.push(`Airport: ${icao} \u2014 ${name}${st ? ` (${st.lat.toFixed(2)}, ${st.lon.toFixed(2)}${st.elevM != null ? `, elevation ${Math.round(st.elevM * 3.281)} ft` : ""}${st.country ? `, ${st.country}` : ""})` : ""}`);
+  text.push(`Now: ${new Date(now).toISOString().slice(0, 16).replace("T", " ")}Z${localLabel(now, tz) ? ` (${localLabel(now, tz)})` : ""}`);
+  text.push(`PERIOD TO DISCUSS: ${zSpan(from, to)}${tz && localLabel(from, tz) ? ` = ${localLabel(from, tz)} to ${localLabel(to - 6e4, tz)} local` : ""}, ${Math.round((to - from) / 36e5 * 10) / 10} h.`);
+  if (ctx.runways?.length) text.push(`Runways (true heading): ${ctx.runways.map((r) => `${r.id}${r.hdg != null ? ` ${String(Math.round(r.hdg)).padStart(3, "0")}\xB0` : ""}`).join(", ")}`);
+  if (ctx.arr?.length || ctx.dep?.length) text.push(`Runways in use (ATIS): arrivals ${ctx.arr?.join(" ") || "\u2014"}, departures ${ctx.dep?.join(" ") || "\u2014"}`);
+  if (ctx.atis) {
+    text.push(`ATIS: ${ctx.atis.slice(0, 900)}`);
+    notes.push({ k: "atis", label: "ATIS", ok: true });
+  }
+  if (ctx.rsc?.length) text.push(`Runway surface condition reports: ${ctx.rsc.slice(0, 6).join(" | ")}`);
+  const wx = wxR.status === "fulfilled" ? wxR.value.stations[icao] : null;
+  if (wx?.metar) {
+    text.push("", `METAR/SPECI, latest first (${SRC(wx.metarSource)}; older ones show the trend):`, ...wx.recent.map((r) => `- ${r.raw}`));
+    notes.push({ k: "metar", label: `METAR ${hhmmZ(Date.parse(wx.metar.time))} (${SRC(wx.metarSource)})`, ok: true });
+  } else notes.push({ k: "metar", label: "METAR", ok: false, note: wxR.status === "rejected" ? errMsg(wxR.reason) : "none" });
+  if (wx?.taf) {
+    const tv0 = Date.parse(wx.taf.validFrom), tv1 = Date.parse(wx.taf.validTo);
+    const cover = tv1 >= to ? "covers the whole period" : tv1 <= from ? "ENDS BEFORE the period" : `ends at ${hhmmZ(tv1)}, before the end of the period`;
+    text.push("", `TAF (${SRC(wx.tafSource)}, issued ${hhmmZ(Date.parse(wx.taf.issued))}, valid ${zSpan(tv0, tv1)}; ${cover}):`, wx.taf.raw);
+    notes.push({ k: "taf", label: `TAF ${hhmmZ(Date.parse(wx.taf.issued))} (${SRC(wx.tafSource)})`, ok: true });
+  } else notes.push({ k: "taf", label: "TAF", ok: false, note: "none for this airport" });
+  if (canada) {
+    const [gfaR, airR, uwR] = await Promise.allSettled([cfpsGfa(icao), cfpsAirmet(icao), cfpsUpperWind(icao)]);
+    if (gfaR.status === "fulfilled") {
+      const sets = gfaR.value.value.items.map((i) => parseGfa(i.text)).filter(Boolean);
+      for (const s of sets) for (const f of framesFor(s, from, to)) images.push({ label: `GFA ${s.region} ${s.product === "CLDWX" ? "clouds and weather" : s.product === "TURBC" ? "icing, turbulence and freezing level" : s.product} \u2014 issued ${hhmmZ(Date.parse(s.issued))}, chart valid ${hhmmZ(Date.parse(f.sv))}`, frame: f, product: s.product });
+      const region = sets[0]?.region;
+      if (!sets.length) notes.push({ k: "gfa", label: "GFA", ok: false, note: "no chart for this site" });
+      else if (!images.length) notes.push({ k: "gfa", label: `GFA ${region}`, ok: false, note: "no chart covers the period" });
+    } else notes.push({ k: "gfa", label: "GFA", ok: false, note: errMsg(gfaR.reason) });
+    if (airR.status === "fulfilled") {
+      const items = airR.value.value.items.filter((i) => !i.endValidity || Date.parse(`${i.endValidity}Z`) > from);
+      if (items.length) text.push("", "AIRMETs (NAV CANADA, for this site):", ...items.map((i) => `- ${plain(i.text)}`));
+      notes.push({ k: "airmet", label: `AIRMET ${items.length}`, ok: true });
+    } else notes.push({ k: "airmet", label: "AIRMET", ok: false, note: errMsg(airR.reason) });
+    if (uwR.status === "fulfilled") {
+      const uws = uwR.value.value.items.map((i) => parseUpperWind(i.text)).filter(Boolean);
+      const use = uws.filter((u) => !u.useFrom || !u.useTo || Date.parse(u.useFrom) < to && Date.parse(u.useTo) > from);
+      if (use.length) text.push("", "Upper winds and temperatures (FB, nearest station):", ...use.map((u) => `- for use ${u.useFrom && u.useTo ? zSpan(Date.parse(u.useFrom), Date.parse(u.useTo) + 6e4) : "?"}: ${upperWindText(u)}`));
+      notes.push({ k: "fb", label: `Upper winds ${use.length}`, ok: use.length > 0, ...use.length ? {} : { note: "none for the period" } });
+    } else notes.push({ k: "fb", label: "Upper winds", ok: false, note: errMsg(uwR.reason) });
+  }
+  if (warnR.status === "fulfilled" && st) {
+    const near = warningsNear(warnR.value.value, { lat: st.lat, lon: st.lon }, from, to, 100);
+    if (near.length) text.push("", "SIGMETs/AIRMETs valid in the period within 100 NM (AWC):", ...near.slice(0, 8).map((w) => `- (${Math.round(w.nm)} NM away; valid ${zSpan(w.from, w.to + 6e4)}) ${w.raw.replace(/\s+/g, " ")}`));
+    notes.push({ k: "sigmet", label: `SIGMET ${near.length}`, ok: true });
+  } else notes.push({ k: "sigmet", label: "SIGMET", ok: false, note: warnR.status === "rejected" ? errMsg(warnR.reason) : "airport position unknown" });
+  if (pirR.status === "fulfilled") {
+    const ps = pirR.value.value.slice(0, 12);
+    if (ps.length) text.push("", "PIREPs within 100 NM, last 3 h (AWC):", ...ps.map((p) => `- ${p.raw.replace(/\s+/g, " ")}`));
+    notes.push({ k: "pirep", label: `PIREP ${pirR.value.value.length}`, ok: true });
+  } else notes.push({ k: "pirep", label: "PIREP", ok: false, note: errMsg(pirR.reason) });
+  if (ECCC_CITY[icao]) {
+    try {
+      const r = await ecccCity(icao, "en");
+      const c = r.value;
+      text.push("", `ECCC public forecast for ${c.city} (issued ${c.issued ?? "?"}):`, ...c.periods.slice(0, 4).map((p) => `- ${p.name}: ${p.summary ?? ""}`), ...c.warnings.filter((w) => w.description).map((w) => `- Warning: ${w.description}`));
+      notes.push({ k: "eccc", label: `ECCC ${c.city}`, ok: true });
+    } catch (e) {
+      notes.push({ k: "eccc", label: "ECCC", ok: false, note: errMsg(e) });
+    }
+  }
+  const blocks = [];
+  let got = 0;
+  const imgs = await Promise.allSettled(images.slice(0, 8).map((i) => cfpsImage(i.frame.image)));
+  imgs.forEach((r, i) => {
+    if (r.status !== "fulfilled") return;
+    got++;
+    blocks.push({ type: "text", text: images[i].label }, { type: "image", source: { type: "base64", media_type: r.value.value.mediaType, data: r.value.value.data } });
+  });
+  if (images.length) {
+    const region = images[0].label.split(" ")[1];
+    const frames = [...new Set(images.map((i) => hhmmZ(Date.parse(i.frame.sv))))];
+    notes.push({ k: "gfa", label: `GFA ${region} ${frames.join(", ")}`, ok: got > 0, ...got < images.length ? { note: `${images.length - got} chart(s) could not be read` } : {} });
+    text.push("", `GFA charts attached (${got}): ${images.filter((_, i) => imgs[i].status === "fulfilled").map((i) => i.label).join(" | ")}. The airport is at ${st ? `${st.lat.toFixed(2)}N ${Math.abs(st.lon).toFixed(2)}W` : icao}.`);
+  }
+  const missing = notes.filter((n) => !n.ok).map((n) => `${n.label}${n.note ? ` (${n.note})` : ""}`);
+  if (missing.length) text.push("", `Not available: ${missing.join("; ")}.`);
+  return { text: text.join("\n"), blocks, notes, canada, name };
+}
+function plain(t) {
+  try {
+    const j = JSON.parse(t);
+    if (j && typeof j.raw === "string") return j.raw;
+    if (j && typeof j.text === "string") return j.text;
+  } catch {
+  }
+  return t.replace(/\s+/g, " ").trim();
+}
+function wxDiscPrompt(lang) {
+  return [
+    `You are the aviation meteorologist supporting NAV CANADA's National Operations Centre (NOC). Write the weather discussion for one airport and ONLY for the period the user chose (given as "PERIOD TO DISCUSS"). A National Operations Manager reads it to plan the operation.`,
+    "",
+    "Sources you get: METAR/SPECI (latest first; use them for the trend and to check how the TAF is verifying), the TAF, for Canadian airports the GFA charts covering the period (clouds and weather; icing, turbulence and freezing level \u2014 read the chart at the airport's position: frontal positions and movement, cloud layers and tops, visibility and weather, the IFR outlook on the last chart, icing and turbulence areas with their levels, freezing level contours), NAV CANADA AIRMETs, upper winds (low levels: wind shear and gust potential), SIGMETs and PIREPs near the airport, the ECCC public forecast where there is one, and the ATIS with the runways in use when known.",
+    "",
+    'Write exactly these sections, each title on its own line starting with "## ":',
+    "## Summary \u2014 two or three sentences: what matters operationally in the period and when (ceilings and visibility category, wind, precipitation type).",
+    '## Through the period \u2014 "- " bullets in time order, each starting with the time span: ceiling and visibility (with the flight category: VFR, MVFR, IFR, LIFR), wind with gusts, precipitation type and intensity. TEMPO and PROB groups are risks, say so. When runways are given, give the crosswind and tailwind components on the runways in use where wind matters (state the runway).',
+    "## Hazards \u2014 only the ones that apply in the period: freezing precipitation, snow (runway contamination, de-icing), thunderstorms, low-level wind shear, icing, turbulence, freezing level, fog. Say where each comes from (GFA, SIGMET, PIREP, upper winds). If none, one line saying so.",
+    '## Confidence and watch \u2014 how well the sources agree (TAF vs GFA vs public forecast vs the latest observations), which part of the period is less certain (beyond the TAF validity: say the GFA or public forecast is all there is), and what to watch for and when (next TAF issue, a front or a wind shift, a SPECI trend). Two or three "- " bullets.',
+    lang === "fr" ? "Translate the section titles into French (R\xE9sum\xE9, Au fil de la p\xE9riode, Dangers, Confiance et points \xE0 surveiller)." : "",
+    "",
+    "Rules: stay inside the period (mention what happens right after it only if it changes the plan). Times as HHMMZ with the local time in parentheses the first time each span appears, e.g. 1800Z (1300 EST). Use the data as given; never invent values; when a source is missing, stale or contradicts another, say so in one clause. Do not recommend traffic management initiatives (the capacity check does that); you may state the likely operational effect (for example: IFR approaches, de-icing, a runway change because of the wind).",
+    'Style: formal, plain and short, like a briefing between experienced operations people. Complete sentences, no filler, no hedging boilerplate, no restating of the raw messages, no tables, no bold. "- " bullets only in "Through the period" and "Confidence and watch". About 250 to 350 words.',
+    `Language: ${lang === "fr" ? "French as written at NAV CANADA (Canadian usage; keep the usual abbreviations such as TAF, METAR, GFA, VFR, IFR, SIGMET, PIREP)" : "English"}.`
+  ].filter(Boolean).join("\n");
+}
+
+// server/traffic.ts
+var ADSB_BASE = "https://api.adsb.lol";
+var TRAFFIC_TTL_MS = 15e3;
+var MAX_AC = 1500;
+var num2 = (v) => typeof v === "number" && Number.isFinite(v) ? v : null;
+var str = (v) => typeof v === "string" && v.trim() ? v.trim() : null;
+function normalizeAdsb(j) {
+  const list = j && typeof j === "object" ? j.ac ?? j.aircraft : null;
+  if (!Array.isArray(list)) return { ac: [], total: 0 };
+  const out = [];
+  for (const x of list) {
+    const lat = num2(x.lat), lon = num2(x.lon), h = str(x.hex);
+    if (lat == null || lon == null || !h) continue;
+    const age = num2(x.seen_pos) ?? num2(x.seen);
+    if (age != null && age > 60) continue;
+    const alt = x.alt_baro === "ground" ? "gnd" : num2(x.alt_baro);
+    const em = str(x.emergency);
+    out.push({
+      h: h.toLowerCase(),
+      c: str(x.flight),
+      r: str(x.r),
+      t: str(x.t),
+      a: alt,
+      gs: num2(x.gs),
+      trk: num2(x.track) ?? num2(x.true_heading),
+      vr: num2(x.baro_rate) ?? num2(x.geom_rate),
+      sq: str(x.squawk),
+      em: em && em !== "none" ? em : null,
+      lat: Math.round(lat * 1e5) / 1e5,
+      lon: Math.round(lon * 1e5) / 1e5,
+      age,
+      src: str(x.type) ?? "other"
+    });
+    if (out.length >= MAX_AC) break;
+  }
+  return { ac: out, total: list.length };
+}
+function trafficArea(lat, lon, r) {
+  const s = (v) => Math.round(v * 4) / 4;
+  return { lat: Math.max(-89.75, Math.min(89.75, s(lat))), lon: Math.max(-180, Math.min(180, s(lon))), r: Math.max(25, Math.min(250, Math.ceil(r / 25) * 25)) };
+}
+var retryUntil = 0;
+var QuotaError = class extends Error {
+  constructor(until) {
+    super("adsb.lol daily quota reached");
+    this.until = until;
+  }
+  until;
+};
+async function traffic(lat, lon, r) {
+  const key = env("VIGIE_ADSB_KEY");
+  const area = trafficArea(lat, lon, r);
+  const source = "adsb.lol \u2014 community ADS-B / MLAT (ODbL 1.0); not ATC surveillance";
+  const now = Date.now();
+  if (now < retryUntil) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(retryUntil).toISOString(), source };
+  try {
+    const res = await cached(`traffic:${area.lat}:${area.lon}:${area.r}`, TRAFFIC_TTL_MS, async () => {
+      const url = `${ADSB_BASE}/v2/point/${area.lat}/${area.lon}/${area.r}`;
+      const t0 = Date.now();
+      let resp;
+      try {
+        resp = await fetch(url, { headers: { accept: "application/json", "user-agent": "Vigie (personal ops dashboard)", ...key ? { "x-api-key": key } : {} }, signal: AbortSignal.timeout(8e3) });
+      } catch (e) {
+        throw new Error(e instanceof Error && e.name === "TimeoutError" ? "adsb.lol: timeout after 8 s" : `adsb.lol: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      if (resp.status === 429) {
+        const ra = Number(resp.headers.get("retry-after"));
+        const d = /* @__PURE__ */ new Date();
+        const midnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+        retryUntil = Number.isFinite(ra) && ra > 0 ? Date.now() + ra * 1e3 : midnight;
+        console.log(`[traffic] adsb.lol 429 \u2014 quota reached, next try ${new Date(retryUntil).toISOString()}`);
+        throw new QuotaError(retryUntil);
+      }
+      if (!resp.ok) throw new Error(`adsb.lol: HTTP ${resp.status}`);
+      const n = normalizeAdsb(await resp.json());
+      const left = Number(resp.headers.get("x-ratelimit-remaining"));
+      console.log(`[traffic] adsb.lol ${resp.status} ${n.ac.length}/${n.total} aircraft r=${area.r} ${Date.now() - t0} ms key=${key ? "yes" : "no"} left=${Number.isFinite(left) ? left : "?"}`);
+      return { ...n, quotaLeft: resp.headers.get("x-ratelimit-remaining") != null && Number.isFinite(left) ? left : null };
+    }, { staleMaxMs: 12e4 });
+    const quota = retryUntil > Date.now() ? { retryAt: new Date(retryUntil).toISOString() } : {};
+    return { configured: Boolean(key), fetchedAt: new Date(res.fetchedAt).toISOString(), area, ac: res.value.ac, total: res.value.total, quotaLeft: res.value.quotaLeft, stale: res.stale || void 0, error: res.error, source, ...quota };
+  } catch (e) {
+    if (e instanceof QuotaError) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(e.until).toISOString(), source };
+    return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: e instanceof Error ? e.message : String(e), source };
+  }
+}
+
+// shared/traffic.ts
+var FR24_CREDITS_FULL = 8;
+var FR24_CREDITS_EMPTY = 1;
+function fr24Query(callsign, reg) {
+  const cs = (callsign ?? "").trim().toUpperCase();
+  if (/^[A-Z0-9-]{3,8}$/.test(cs)) return { callsigns: cs };
+  const r = (reg ?? "").trim().toUpperCase();
+  if (/^[A-Z0-9-]{2,12}$/.test(r)) return { registrations: r };
+  return null;
+}
+var FR24_CREDITS_LIGHT = 6;
+var FR24_AIRPORT_LIMIT = 50;
+
+// server/fr24.ts
+var FR24_BASE = "https://fr24api.flightradar24.com";
+var FR24_TTL_MS = 10 * 6e4;
+var FR24_EMPTY_TTL_MS = 2 * 6e4;
+var FR24_PER_MIN = 8;
+var str2 = (v) => typeof v === "string" && v.trim() ? v.trim() : null;
+var recent = [];
+var memo = /* @__PURE__ */ new Map();
+var inflight2 = /* @__PURE__ */ new Map();
+function normalizeFr24(j) {
+  const list = j && typeof j === "object" ? j.data : null;
+  if (!Array.isArray(list) || !list.length) return null;
+  const x = list[0];
+  return {
+    flight: str2(x.flight),
+    callsign: str2(x.callsign),
+    type: str2(x.type),
+    reg: str2(x.reg),
+    orig: str2(x.orig_icao) ?? str2(x.orig_iata),
+    dest: str2(x.dest_icao) ?? str2(x.dest_iata),
+    eta: str2(x.eta),
+    painted: str2(x.painted_as),
+    operating: str2(x.operating_as),
+    at: str2(x.timestamp)
+  };
+}
+function refusal(status2) {
+  if (status2 === 401 || status2 === 403) return "Flightradar24 refused the key (HTTP " + status2 + ")";
+  if (status2 === 402) return "Flightradar24 credits used up (HTTP 402)";
+  if (status2 === 429) return "Flightradar24: too many requests, try again in a minute (HTTP 429)";
+  return "Flightradar24: HTTP " + status2;
+}
+async function fr24Lookup(callsign, reg) {
+  const key = env("VIGIE_FR24_KEY");
+  const base = { configured: Boolean(key), found: false, flight: null, fetchedAt: null, credits: 0, cached: false, error: null };
+  if (!key) return base;
+  const q = fr24Query(callsign, reg);
+  if (!q) return { ...base, error: "no callsign or registration to look up" };
+  const id = q.callsigns ?? q.registrations;
+  const ck = q.callsigns ? "cs:" + id : "reg:" + id;
+  const hit = memo.get(ck);
+  if (hit && hit.expires > Date.now()) {
+    return { ...base, found: Boolean(hit.flight), flight: hit.flight, fetchedAt: new Date(hit.at).toISOString(), cached: true };
+  }
+  let p = inflight2.get(ck);
+  const mine = !p;
+  if (!p) {
+    const now = Date.now();
+    recent = recent.filter((t) => now - t < 6e4);
+    if (recent.length >= FR24_PER_MIN) return { ...base, error: `Vigie limit: at most ${FR24_PER_MIN} Flightradar24 lookups a minute, try again shortly` };
+    recent.push(now);
+    p = (async () => {
+      const u = new URL("/api/live/flight-positions/full", FR24_BASE);
+      for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v);
+      u.searchParams.set("limit", "1");
+      const t0 = Date.now();
+      const res = await fetch(u, { headers: { Accept: "application/json", "Accept-Version": "v1", Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(8e3) });
+      if (!res.ok) {
+        console.log(`[fr24] ${res.status} ${id} ${Date.now() - t0} ms`);
+        throw new Error(refusal(res.status));
+      }
+      const f = normalizeFr24(await res.json());
+      console.log(`[fr24] 200 ${f ? "found" : "empty"} ${id} ${Date.now() - t0} ms`);
+      return f;
+    })();
+    inflight2.set(ck, p);
+    p.finally(() => inflight2.delete(ck)).catch(() => {
+    });
+  }
+  try {
+    const f = await p;
+    const at = Date.now();
+    if (!memo.has(ck) || memo.get(ck).expires <= at) {
+      if (memo.size > 500) memo.delete(memo.keys().next().value);
+      memo.set(ck, { flight: f, at, expires: at + (f ? FR24_TTL_MS : FR24_EMPTY_TTL_MS) });
+    }
+    return { ...base, found: Boolean(f), flight: f, fetchedAt: new Date(at).toISOString(), cached: !mine, credits: !mine ? 0 : f ? FR24_CREDITS_FULL : FR24_CREDITS_EMPTY };
+  } catch (e) {
+    return { ...base, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+var apMemo = /* @__PURE__ */ new Map();
+var FR24_AP_TTL_MS = 6e4;
+function normalizeFr24Light(j) {
+  const list = j && typeof j === "object" ? j.data : null;
+  if (!Array.isArray(list)) return [];
+  return list.map((x) => ({ h: str2(x.hex)?.toLowerCase() ?? null, c: str2(x.callsign)?.toUpperCase() ?? null })).filter((x) => x.h || x.c);
+}
+async function fr24Airport(ap, dir, bounds, limit = FR24_AIRPORT_LIMIT) {
+  const key = env("VIGIE_FR24_KEY");
+  const lim = Math.max(1, Math.min(200, Math.round(limit)));
+  const base = { configured: Boolean(key), ap, dir, ac: [], fetchedAt: null, credits: 0, cached: false, capped: false, limit: lim, error: null };
+  if (!key) return base;
+  const ck = `${dir}:${ap}:${bounds}:${lim}`;
+  const hit = apMemo.get(ck);
+  if (hit && hit.expires > Date.now()) return { ...hit.value, cached: true, credits: 0 };
+  const now = Date.now();
+  recent = recent.filter((x) => now - x < 6e4);
+  if (recent.length >= FR24_PER_MIN) return { ...base, error: `Vigie limit: at most ${FR24_PER_MIN} Flightradar24 requests a minute, try again shortly` };
+  recent.push(now);
+  try {
+    const u = new URL("/api/live/flight-positions/light", FR24_BASE);
+    u.searchParams.set("bounds", bounds);
+    u.searchParams.set("airports", `${dir === "in" ? "inbound" : "outbound"}:${ap}`);
+    u.searchParams.set("limit", String(lim));
+    const t0 = Date.now();
+    const res = await fetch(u, { headers: { Accept: "application/json", "Accept-Version": "v1", Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(1e4) });
+    if (!res.ok) {
+      console.log(`[fr24] ${res.status} ${dir}:${ap} ${Date.now() - t0} ms`);
+      return { ...base, error: refusal(res.status) };
+    }
+    const ac = normalizeFr24Light(await res.json());
+    console.log(`[fr24] 200 ${dir === "in" ? "inbound" : "outbound"}:${ap} ${ac.length} flights (limit ${lim}) ${Date.now() - t0} ms`);
+    const value = { ...base, ac, fetchedAt: (/* @__PURE__ */ new Date()).toISOString(), credits: ac.length ? ac.length * FR24_CREDITS_LIGHT : FR24_CREDITS_EMPTY, capped: ac.length >= lim };
+    apMemo.set(ck, { value, expires: Date.now() + FR24_AP_TTL_MS });
+    return value;
+  } catch (e) {
+    return { ...base, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+// server/handlers.ts
+var errMsg2 = (e) => e instanceof Error ? e.message : String(e);
 var SOURCE_PRIORITY = ["cfps", "awc"];
 async function buildWx(ids, force = false) {
   const now = /* @__PURE__ */ new Date();
@@ -6491,11 +6779,11 @@ async function buildWx(ids, force = false) {
   const awcM = awcMetars(ids, force).then((r) => {
     r.value.forEach((x) => add(metarCands, x));
     statuses.push(status("awc-metar", r, { url: "https://aviationweather.gov/api/data/metar" }));
-  }).catch((e) => statuses.push({ source: "awc-metar", ok: false, error: errMsg(e) }));
+  }).catch((e) => statuses.push({ source: "awc-metar", ok: false, error: errMsg2(e) }));
   const awcT = awcTafs(ids, force).then((r) => {
     r.value.forEach((x) => add(tafCands, x));
     statuses.push(status("awc-taf", r, { url: "https://aviationweather.gov/api/data/taf" }));
-  }).catch((e) => statuses.push({ source: "awc-taf", ok: false, error: errMsg(e) }));
+  }).catch((e) => statuses.push({ source: "awc-taf", ok: false, error: errMsg2(e) }));
   const cfpsErr = [];
   let cfpsOk = 0, cfpsLatest = 0;
   const cf = mapLimit(ids, 4, async (site) => {
@@ -6505,12 +6793,12 @@ async function buildWx(ids, force = false) {
         else cfpsOk++;
         cfpsLatest = Math.max(cfpsLatest, r.fetchedAt);
         r.value.items.forEach((i) => add(metarCands, { station: i.location ?? site, raw: i.text, source: "cfps", time: i.startValidity ?? void 0 }));
-      }).catch((e) => cfpsErr.push(`${site} metar: ${errMsg(e)}`)),
+      }).catch((e) => cfpsErr.push(`${site} metar: ${errMsg2(e)}`)),
       cfpsTaf(site, force).then((r) => {
         if (r.stale) cfpsErr.push(`${site} taf: upstream failed (${r.error}); last good copy`);
         else cfpsOk++;
         r.value.items.forEach((i) => add(tafCands, { station: i.location ?? site, raw: i.text, source: "cfps", time: i.startValidity ?? void 0 }));
-      }).catch((e) => cfpsErr.push(`${site} taf: ${errMsg(e)}`))
+      }).catch((e) => cfpsErr.push(`${site} taf: ${errMsg2(e)}`))
     ]);
   });
   await Promise.all([awcM, awcT, cf]);
@@ -6571,7 +6859,7 @@ var handleNotam = wrap(async (_req, url) => {
       }
       perSite[site] = status("cfps-notam", r, { note: `${r.value.items.length} items` });
     } catch (e) {
-      perSite[site] = { source: "cfps-notam", ok: false, error: errMsg(e) };
+      perSite[site] = { source: "cfps-notam", ok: false, error: errMsg2(e) };
     }
   });
   const res = resolveNotamSet(all, now);
@@ -6609,7 +6897,7 @@ var handleAtis = wrap(async (_req, url) => {
       }
       if (f.note) stations[id].notes[s] = f.note;
     } catch (e) {
-      stations[id].errors[s] = errMsg(e);
+      stations[id].errors[s] = errMsg2(e);
     }
   };
   const serial = enabled.filter((s) => s === "arinc");
@@ -6639,8 +6927,8 @@ var handleOutlook = wrap(async (_req, url) => {
         city[id][lang] = { ...r.value, fetchedAt: new Date(r.fetchedAt).toISOString(), stale: r.stale };
         if (lang === "en") sources.push(status(`eccc-${id}`, r, { url: r.value.url }));
       } catch (e) {
-        city[id].errors.push(`${lang}: ${errMsg(e)}`);
-        if (lang === "en") sources.push({ source: `eccc-${id}`, ok: false, error: errMsg(e) });
+        city[id].errors.push(`${lang}: ${errMsg2(e)}`);
+        if (lang === "en") sources.push({ source: `eccc-${id}`, ok: false, error: errMsg2(e) });
       }
     }));
   });
@@ -6655,7 +6943,7 @@ var handleDemand = wrap(async (_req, url) => {
   try {
     coverage = (await aadcList(force)).value;
   } catch (e) {
-    coverageError = errMsg(e);
+    coverageError = errMsg2(e);
   }
   const airports = {};
   await mapLimit(ids, 4, async (id) => {
@@ -6667,7 +6955,7 @@ var handleDemand = wrap(async (_req, url) => {
       const r = await aadcAirport(id, force);
       airports[id] = { ok: true, covered: true, fetchedAt: new Date(r.fetchedAt).toISOString(), stale: r.stale, data: r.value };
     } catch (e) {
-      airports[id] = { ok: false, covered: coverage ? true : null, error: errMsg(e) };
+      airports[id] = { ok: false, covered: coverage ? true : null, error: errMsg2(e) };
     }
   });
   return json({ generatedAt: (/* @__PURE__ */ new Date()).toISOString(), airports, coverage, coverageError, source: "FAA ATCSCC \u2014 Airport Arrival Demand Chart (fly.faa.gov/aadc)" }, { sMaxAge: 60, swr: 120 });
@@ -6685,6 +6973,7 @@ Output only the table: no markdown, no code fences, no commentary.`;
 var OCR_TYPES = /* @__PURE__ */ new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 var handleOcr = wrap(async (req, url) => {
   if (url.searchParams.get("what") === "assess") return assess(req);
+  if (url.searchParams.get("what") === "wxdisc") return wxDiscussion(req);
   if (req.method !== "POST") return errorJson("POST an image", 405);
   const key = env("ANTHROPIC_API_KEY");
   if (!key) return json({ configured: false, error: "Photo reading is not set up: ANTHROPIC_API_KEY is not configured on the server." }, { status: 501 });
@@ -6814,6 +7103,59 @@ ${JSON.stringify(body.check)}`;
   });
   return new Response(r.stream, { headers: head(model, at, false) });
 }
+var WXD_PER_MIN = 6;
+var wxdLog = [];
+var wxdCache = /* @__PURE__ */ new Map();
+async function wxDiscussion(req) {
+  if (req.method !== "POST") return errorJson("POST the airport and period", 405);
+  const key = env("ANTHROPIC_API_KEY");
+  if (!key) return json({ configured: false, error: "Claude is not set up: ANTHROPIC_API_KEY is not configured on the server." }, { status: 501 });
+  const raw = await req.text();
+  if (raw.length > 5e4) return errorJson("request too large", 413);
+  let body = {};
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return errorJson("invalid JSON body");
+  }
+  const icao = String(body.icao ?? "").toUpperCase();
+  if (!/^[A-Z0-9]{4}$/.test(icao)) return errorJson("a four-letter ICAO code is required");
+  const now = Date.now();
+  const from = Date.parse(String(body.from ?? "")), to = Date.parse(String(body.to ?? ""));
+  const pe = periodError(from, to, now);
+  if (pe) return errorJson(pe);
+  const lang = body.lang === "fr" ? "fr" : "en";
+  const model = env("ANTHROPIC_WXDISC_MODEL") || env("ANTHROPIC_ASSESS_MODEL") || ASSESS_MODEL;
+  const effort = env("ANTHROPIC_WXDISC_EFFORT") || env("ANTHROPIC_ASSESS_EFFORT") || ASSESS_EFFORT;
+  const g = await gatherWx({ icao, from, to, now, body, buildWx: (ids) => buildWx(ids) });
+  if (!g.notes.some((n) => (n.k === "metar" || n.k === "taf") && n.ok)) return json({ configured: true, error: `No METAR or TAF found for ${icao}.`, sources: g.notes }, { status: 404 });
+  const sources = encodeURIComponent(JSON.stringify(g.notes));
+  const ck = cacheKey([icao, lang, model, effort, from, to, g.text.replace(/^Now: .*$/m, ""), g.blocks.filter((b) => b.type === "text")]);
+  const head = (m, at2, cachedHit, src) => ({ "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", "x-vigie-model": m, "x-vigie-at": at2, "x-vigie-cached": cachedHit ? "1" : "0", "x-vigie-sources": src });
+  for (const [k, v] of wxdCache) if (v.exp < now) wxdCache.delete(k);
+  const hit = wxdCache.get(ck);
+  if (hit && !body.fresh) {
+    console.log(`[wxdisc] ${icao} cache ${model}`);
+    return new Response(hit.text, { headers: head(hit.model, hit.at, true, hit.sources) });
+  }
+  while (wxdLog.length && now - wxdLog[0] > 6e4) wxdLog.shift();
+  if (wxdLog.length >= WXD_PER_MIN) return json({ configured: true, error: `Too many requests: at most ${WXD_PER_MIN} per minute.` }, { status: 429 });
+  wxdLog.push(now);
+  const user = [{ type: "text", text: `Sources for ${icao} (times UTC unless marked local):
+${g.text}` }, ...g.blocks];
+  const r = await streamClaude({ key, model, effort, system: wxDiscPrompt(lang), user, timeoutMs: Math.max(6e4, 11e4 - (Date.now() - now)) });
+  if (!r.ok) {
+    console.log(`[wxdisc] ${icao} ${r.status} ${model} ${r.error}`);
+    return json({ configured: true, error: r.error }, { status: 502 });
+  }
+  const at = new Date(now).toISOString();
+  r.done.then((d) => {
+    console.log(`[wxdisc] ${icao} 200 ${model} charts=${g.blocks.filter((b) => b.type === "image").length} stop=${d.stop ?? "-"} chars=${d.text.length}${d.error ? ` error=${d.error}` : ""} ${Math.round((Date.now() - now) / 1e3)}s`);
+    if (d.text && !d.error && d.stop === "end_turn") wxdCache.set(ck, { text: d.text, model, at, sources, exp: Date.now() + 15 * 6e4 });
+  }).catch(() => {
+  });
+  return new Response(r.stream, { headers: head(model, at, false, sources) });
+}
 function bedposts() {
   const raw = env("VIGIE_BEDPOST_POS");
   if (!raw) return json({ configured: false, positions: {} });
@@ -6860,7 +7202,7 @@ var handleWmsTimes = wrap(async (_req, url) => {
       const r = await wmsTimes(l);
       return { ...r.value, fetchedAt: new Date(r.fetchedAt).toISOString() };
     } catch (e) {
-      return { layer: l, error: errMsg(e) };
+      return { layer: l, error: errMsg2(e) };
     }
   }));
   return json({ generatedAt: (/* @__PURE__ */ new Date()).toISOString(), layers: out }, { sMaxAge: 60, swr: 120 });
@@ -6879,7 +7221,7 @@ var handleAuthRoute = async (req) => {
   try {
     return await handleAuth(req);
   } catch (e) {
-    return json({ error: errMsg(e) }, { status: 500 });
+    return json({ error: errMsg2(e) }, { status: 500 });
   }
 };
 

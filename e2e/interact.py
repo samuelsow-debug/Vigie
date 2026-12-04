@@ -260,7 +260,7 @@ with sync_playwright() as p:
         page.locator(f'.nav button:has-text("{v}")').click(); time.sleep(.7)
         body = page.locator('body').inner_text()
         leftovers = re.findall(r'\b(?:rw|nt|xw|wx|ol|map|set|al|att|src|side)\.[a-zA-Z]+', body)
-        eng = [w for w in ['Runways in use', 'Arrivals', 'Departures', 'Crosswind', 'Details', 'Airport weather', 'Layers', 'Discussion ', 'Temperature', 'Monitoring scope', 'Latest METAR', 'Visibility', 'Ceiling', 'Busiest hour', 'Needs attention', 'Go to', 'Arrival rate'] if w in body]
+        eng = [w for w in ['Runways in use', 'Arrivals', 'Departures', 'Crosswind', 'Details', 'Airport weather', 'Layers', 'Temperature', 'Monitoring scope', 'Latest METAR', 'Visibility', 'Ceiling', 'Busiest hour', 'Needs attention', 'Go to', 'Arrival rate'] if w in body]
         check(f'FR view "{v}": no untranslated keys or English UI labels', not leftovers and not eng, (leftovers + eng)[:5])
     page.locator('.topbar .seg button:has-text("EN")').click()
     page.locator('.nav button:has-text("Runways & NOTAMs")').click(); time.sleep(.5)

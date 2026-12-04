@@ -14,12 +14,14 @@ function parts(ms: number, mode: TimeMode, tz: string) {
   return { y: p.year, mo: p.month, d: p.day, h: p.hour, mi: p.minute };
 }
 
-export function TimeField({ label, value, onChange, tz, now, min, end, id }: {
+export function TimeField({ label, value, onChange, tz, now, min, end, id, rollover }: {
   label: string; value: number; onChange: (ms: number) => void; tz: string; now: number;
   /** values at or before this are refused (an end before its start) */
   min?: number;
   /** an end time: hh59 is read as the next minute */
   end?: boolean;
+  /** an end typed earlier than `min` without a day moves to the next day when that keeps it within this many hours */
+  rollover?: number;
   id?: string;
 }) {
   const t = useT();
@@ -52,7 +54,11 @@ export function TimeField({ label, value, onChange, tz, now, min, end, id }: {
       if (!cands.length) { setBad(t('tf.bad')); return; }
       dayMs = cands.reduce((a, b) => (Math.abs(b - now) < Math.abs(a - now) ? b : a));
     }
-    const ms = at(dayMs, c.h, c.m);
+    let ms = at(dayMs, c.h, c.m);
+    if (min != null && ms <= min && c.day == null && rollover) {
+      const next = at(addDays(startOfDay(dayMs + 12 * 3600_000, mode, tz), 1, mode, tz).getTime(), c.h, c.m);
+      if (next > min && next - min <= rollover * 3600_000) ms = next;
+    }
     if (min != null && ms <= min) { setBad(t('tf.beforeStart')); return; }
     setBad(null);
     if (ms !== value) onChange(ms); else setText(shown);

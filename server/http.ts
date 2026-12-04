@@ -2,7 +2,7 @@
 // request de-duplication, JSON responses, and optional passcode protection.
 import type { SourceStatus } from '../shared/types';
 
-export const VERSION = '1.31.0';
+export const VERSION = '1.32.0';
 export const USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 
 const env = (k: string): string | undefined => {
@@ -30,6 +30,19 @@ export async function fetchUpstream(url: string, opts: { timeoutMs?: number; hea
   const text = await res.text();
   if (!res.ok) throw new UpstreamError(`HTTP ${res.status}`, res.status);
   return { text, status: res.status, ms: Date.now() - t0, contentType: res.headers.get('content-type') ?? '' };
+}
+
+/** Binary upstream fetch (images), same timeouts and errors as fetchUpstream. */
+export async function fetchUpstreamBytes(url: string, opts: { timeoutMs?: number; accept?: string } = {}): Promise<{ base64: string; bytes: number; contentType: string }> {
+  let res: Response;
+  try {
+    res = await fetch(url, { headers: { 'user-agent': USER_AGENT, accept: opts.accept ?? '*/*' }, signal: AbortSignal.timeout(opts.timeoutMs ?? 8000), redirect: 'follow' });
+  } catch (e) {
+    throw new UpstreamError(e instanceof Error ? (e.name === 'TimeoutError' ? `timeout after ${opts.timeoutMs ?? 8000} ms` : e.message) : String(e));
+  }
+  if (!res.ok) throw new UpstreamError(`HTTP ${res.status}`, res.status);
+  const buf = new Uint8Array(await res.arrayBuffer());
+  return { base64: Buffer.from(buf).toString('base64'), bytes: buf.length, contentType: res.headers.get('content-type') ?? '' };
 }
 
 interface Entry<T> { value: T; expires: number; fetchedAt: number; }

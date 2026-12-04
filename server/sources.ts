@@ -2,7 +2,7 @@
 import { XMLParser } from 'fast-xml-parser';
 import { parseAadc } from '../shared/aadc';
 import { parseNmsNat } from '../shared/tracks';
-import { cached, env, fetchUpstream, UpstreamError } from './http';
+import { cached, env, fetchUpstream, fetchUpstreamBytes, UpstreamError } from './http';
 
 // ---------------------------------------------------------------- aviationweather.gov (NOAA AWC) Data API
 // Public, documented: https://aviationweather.gov/data/api/  (rate-limited; we batch stations)
@@ -16,6 +16,42 @@ export async function awcMetars(ids: string[], force = false) {
     if (!r.text.trim()) return [] as RawWx[];
     const arr = JSON.parse(r.text) as Array<{ icaoId: string; rawOb: string; reportTime?: string; name?: string }>;
     return arr.filter(x => x.rawOb).map(x => ({ station: x.icaoId, raw: x.rawOb, source: 'awc', time: x.reportTime }));
+  }, { force });
+}
+
+/** Station name, position and country (documented AWC Data API). */
+export async function awcStation(icao: string) {
+  const url = `https://aviationweather.gov/api/data/stationinfo?ids=${icao}&format=json`;
+  return cached(`awc:station:${icao}`, 24 * 3600_000, async () => {
+    const r = await fetchUpstream(url, { accept: 'application/json' });
+    const arr = r.text.trim() ? JSON.parse(r.text) as Array<{ icaoId?: string; site?: string; lat?: number; lon?: number; elev?: number; state?: string; country?: string }> : [];
+    const x = arr.find(a => a.icaoId === icao) ?? null;
+    return x ? { icao, name: x.site ?? icao, lat: Number(x.lat), lon: Number(x.lon), elevM: x.elev ?? null, state: x.state ?? null, country: x.country ?? null } : null;
+  });
+}
+
+/** PIREPs within `nm` of the airport over the last `hours` (documented AWC Data API). */
+export async function awcPireps(icao: string, nm = 100, hours = 3, force = false) {
+  const url = `https://aviationweather.gov/api/data/pirep?id=${icao}&distance=${nm}&age=${hours}&format=json`;
+  return cached(`awc:pirep:${icao}:${nm}:${hours}`, 3 * 60_000, async () => {
+    const r = await fetchUpstream(url, { accept: 'application/json' });
+    const arr = r.text.trim() ? JSON.parse(r.text) as Array<{ rawOb?: string; obsTime?: number }> : [];
+    return arr.filter(x => x.rawOb).map(x => ({ raw: String(x.rawOb), time: x.obsTime ? new Date(x.obsTime * 1000).toISOString() : null }));
+  }, { force });
+}
+
+export interface AwcWarning { raw: string; from: number; to: number; coords: Array<{ lat: number; lon: number }>; area: boolean; hazard: string | null }
+/** International SIGMETs (Canadian FIRs included) and US SIGMETs/AIRMETs with their areas (documented AWC Data API). */
+export async function awcWarnings(force = false) {
+  return cached('awc:warnings', 5 * 60_000, async () => {
+    const get = async (path: string) => { const r = await fetchUpstream(`https://aviationweather.gov/api/data/${path}?format=json`, { accept: 'application/json' }); return r.text.trim() ? JSON.parse(r.text) as Array<Record<string, unknown>> : []; };
+    const [intl, us] = await Promise.all([get('isigmet'), get('airsigmet').catch(() => [])]);
+    const conv = (x: Record<string, unknown>, raw: unknown): AwcWarning => ({
+      raw: String(raw ?? '').trim(), from: Number(x.validTimeFrom) * 1000, to: Number(x.validTimeTo) * 1000,
+      coords: Array.isArray(x.coords) ? (x.coords as Array<{ lat: number; lon: number }>).map(c => ({ lat: Number(c.lat), lon: Number(c.lon) })) : [],
+      area: x.geom == null || x.geom === 'AREA', hazard: (x.hazard as string) ?? null,
+    });
+    return [...intl.map(x => conv(x, x.rawSigmet)), ...us.map(x => conv(x, x.rawAirSigmet))].filter(w => w.raw && w.coords.length);
   }, { force });
 }
 
@@ -48,6 +84,29 @@ async function cfps(site: string, alpha: string, extra = '', ttl = 60_000, force
 export const cfpsMetar = (site: string, force = false) => cfps(site, 'metar', '&metar_choice=3', 60_000, force);
 export const cfpsTaf = (site: string, force = false) => cfps(site, 'taf', '', 5 * 60_000, force);
 export const cfpsNotam = (site: string, force = false) => cfps(site, 'notam', '', 2 * 60_000, force);
+export const cfpsAirmet = (site: string, force = false) => cfps(site, 'airmet', '', 5 * 60_000, force);
+export const cfpsUpperWind = (site: string, force = false) => cfps(site, 'upperwind', '', 30 * 60_000, force);
+
+/** GFA (Graphic Area Forecast) frame lists for the region of `site`: clouds & weather and icing, turbulence &
+ *  freezing level. Same CFPS back end and request form as the products above (verified live 2026-12-04). */
+export async function cfpsGfa(site: string, force = false) {
+  const url = `https://plan.navcanada.ca/weather/api/alpha/?site=${site}&image=GFA/CLDWX&image=GFA/TURBC`;
+  return cached(`cfps:gfa:${site}`, 10 * 60_000, async () => {
+    const r = await fetchUpstream(url, { accept: 'application/json', timeoutMs: 9000 });
+    const j = JSON.parse(r.text) as { data?: CfpsItem[] };
+    return { items: (j.data ?? []).filter(d => d.type === 'image'), url };
+  }, { force });
+}
+
+/** One GFA chart (PNG), by the image id of its frame. Charts do not change once issued (an amendment is a new id). */
+export async function cfpsImage(id: number) {
+  const url = `https://plan.navcanada.ca/weather/images/${id}.image`;
+  return cached(`cfps:img:${id}`, 6 * 3600_000, async () => {
+    const r = await fetchUpstreamBytes(url, { accept: 'image/*', timeoutMs: 9000 });
+    if (!/^image\//.test(r.contentType)) throw new UpstreamError(`not an image (${r.contentType || 'no type'})`);
+    return { data: r.base64, mediaType: r.contentType.split(';')[0], bytes: r.bytes };
+  });
+}
 
 // ---------------------------------------------------------------- ECCC City Page Weather (MSC Datamart, open licence)
 // https://dd.weather.gc.ca/today/citypage_weather/{PROV}/{HH}/{timestamp}_MSC_CitypageWeather_{code}_{lang}.xml

@@ -9,11 +9,12 @@ import { hasTailwind, maxCross, runwayWind } from '../../shared/wind';
 import { rvrText } from '../../shared/rvr';
 import { allEnds, findEnd } from '../airports';
 import { ceilingText, condSummary, coverGlyphs, coverName, feet, isCeilingLayer, oktas, tafNext, visShort, visText, windLong, windShort, wxText } from '../decode';
-import { assessWinds, type AirportView } from '../derive';
+import { assessWinds, useNow, type AirportView } from '../derive';
 import { useT } from '../i18n';
 import { useLive, usePersist, type Lang } from '../store';
 import { CatBadge, Disclosure, Fresh, Icon, Kv, Panel, Seg, SourceTag, useFmt } from '../ui';
 import { CrosswindDetail, RunwayWindDiagram, XwSummary } from '../components/Wind';
+import { WxDiscussion } from './WxDiscussion';
 
 const HOUR = 3600_000;
 
@@ -393,7 +394,7 @@ function TafPanel({ v }: { v: AirportView }) {
 const fmtRel = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${String(min % 60).padStart(2, '0')}` : ''}`);
 
 // ---------------------------------------------------------------- detail
-function WxDetail({ v }: { v: AirportView }) {
+function WxDetail({ v, views }: { v: AirportView; views: AirportView[] }) {
   const visM = usePersist(s => s.prefs.visMetres);
   const t = useT();
   const f = useFmt();
@@ -406,6 +407,7 @@ function WxDetail({ v }: { v: AirportView }) {
   const toggle = useLive(s => s.toggleExpanded);
   const tafAt = useLive(s => s.ui.tafAt[v.icao]) ?? null;
   const tafSel = useLive(s => s.ui.tafGroup[v.icao]) ?? null;
+  const now = useNow(60_000);
   const m = v.metar, taf = v.taf;
   // Wind used for the crosswind bar: METAR, or the selected TAF element at the cursor time.
   const tafWind = useMemo(() => {
@@ -443,6 +445,7 @@ function WxDetail({ v }: { v: AirportView }) {
       <div className="pill-tabs" role="tablist" aria-label={t('wx.title')}>
         <button role="tab" aria-selected={tab === 'metar'} className={tab === 'metar' ? 'on' : ''} onClick={() => setPref('wxTab', 'metar')}>{t('wx.tabMetar')}</button>
         <button role="tab" aria-selected={tab === 'taf'} className={tab === 'taf' ? 'on' : ''} onClick={() => setPref('wxTab', 'taf')}>{t('wx.tabTaf')}</button>
+        <button role="tab" aria-selected={tab === 'disc'} className={tab === 'disc' ? 'on' : ''} onClick={() => setPref('wxTab', 'disc')}>{t('wx.tabDisc')}</button>
       </div>
 
       {tab === 'metar' && (
@@ -471,6 +474,7 @@ function WxDetail({ v }: { v: AirportView }) {
         ) : <p className="empty">{t('wx.noMetar')}</p>
       )}
       {tab === 'taf' && (taf ? <TafPanel v={v} /> : <p className="empty">{t('wx.noTaf')}</p>)}
+      {tab === 'disc' && <WxDiscussion v={v} views={views} now={now} />}
       <p className="small muted">{t('wx.catNote')}</p>
     </div>
   );
@@ -546,7 +550,7 @@ function WxStack({ views }: { views: AirportView[] }) {
                 )}
               </details>
             )}
-            {isOpen && <div className="wxs-detail wxd-panel"><WxDetail v={v} /></div>}
+            {isOpen && <div className="wxs-detail wxd-panel"><WxDetail v={v} views={views} /></div>}
           </div>
         );
       })}
@@ -582,7 +586,7 @@ export function WeatherView({ views }: { views: AirportView[] }) {
       </Panel>
       {v && (
         <section className="panel wxd-panel" aria-label={`${v.icao} ${t('wx.title')}`}>
-          <div className="panel-b" style={{ paddingTop: 18 }}><WxDetail v={v} /></div>
+          <div className="panel-b" style={{ paddingTop: 18 }}><WxDetail v={v} views={views} /></div>
         </section>
       )}
     </div>
