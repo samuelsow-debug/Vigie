@@ -4,7 +4,7 @@
 import { createDecipheriv } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
-const FILES = [['procedures.sealed.json', d => Object.keys(d)], ['atfm.sealed.json', d => Object.keys(d.airports ?? {})]];
+const FILES = [['procedures.sealed.json', d => Object.keys(d)], ['atfm.sealed.json', d => Object.keys(d.airports ?? {})], ['navdah.sealed.json', d => [`issue ${d.issue}`, `${d.fixes?.length ?? 0} fixes`, `${d.navaids?.length ?? 0} navaids`]]];
 const keyB64 = process.env.VIGIE_DATA_KEY;
 if (!keyB64) {
   console.log('[data-key] VIGIE_DATA_KEY not set: the procedures layer and the capacity check will say they are not configured');

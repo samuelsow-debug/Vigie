@@ -1349,3 +1349,20 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 /* NOTAM filters toggle (folded on phones) */
 .nt-ftoggle { margin: 0 0 8px; }
 @media (min-width: 900px) { .nt-ftoggle { display: none; } }
+
+/* ---------------------------------------------------------------- waypoints & navaids layer */
+.nav-canvas { position: absolute; left: 0; top: 0; pointer-events: none; }
+.leaflet-container.nav-hover { cursor: pointer; }
+.nav-tip, .nav-pop .leaflet-popup-content { font-size: 12px; line-height: 1.45; }
+.nv-panel { margin: 4px 0 8px 24px; display: grid; gap: 6px; }
+.nv-panel p { margin: 0; }
+.nv-kinds { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.nv-kinds .lyr { min-height: 28px; }
+.nv-find input { width: 100%; max-width: 240px; }
+.nv-found { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 2px; }
+.nv-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.nv-legend li { display: inline-flex; align-items: center; gap: 4px; }
+.nv-legend svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.3; }
+.nv-legend svg .fill { fill: currentColor; }
+.nv-src ul { margin: 4px 0; padding-left: 18px; }
+.nv-src li { margin: 2px 0; }

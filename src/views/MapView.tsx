@@ -11,6 +11,7 @@ import { refreshDemand } from '../api';
 import { BedpostsPanel, bedpostAirports, drawBedposts } from './MapBedposts';
 import { drawRunways } from './MapRunways';
 import { drawProcedures } from './MapProcedures';
+import { NavLayer, NavPanel, navDate, navText, useNavData, type NavOpts } from './MapNav';
 import type { DemandAirport } from '../../shared/aadc';
 import { getAirport } from '../airports';
 import { Icon, Panel, useFmt } from '../ui';
@@ -184,6 +185,7 @@ const LAYERS: Array<{ key: string; group: Grp; timed?: 'obs' | 'fcst'; src?: boo
   { key: 'nat', group: 'live', src: true },
   { key: 'artcc', group: 'charts', src: true },
   { key: 'firFaa', group: 'charts', src: true },
+  { key: 'nav', group: 'charts', src: true },
   { key: 'ifrHigh', group: 'charts', src: true },
   { key: 'ifrLow', group: 'charts', src: true },
 ];
@@ -575,11 +577,32 @@ export function MapView({ views }: { views: AirportView[] }) {
   }, [lp.on.traffic, mapReady]); // eslint-disable-line react-hooks/exhaustive-deps
   const [tfNow, setTfNow] = useState(Date.now());
   useEffect(() => { if (!lp.on.traffic) return; const i = window.setInterval(() => setTfNow(Date.now()), 5000); return () => window.clearInterval(i); }, [lp.on.traffic]);
-  // point names only once zoomed in enough to read them
+  // enroute waypoints and navaids (FAA live, DAH behind the passcode, OurAirports bundled), on one canvas
+  const navOn = Boolean(lp.on.nav);
+  const nav = useNavData(navOn);
+  const navOpts: NavOpts = { strata: lp.nav?.strata ?? 'both', points: lp.nav?.points !== false, navaids: lp.nav?.navaids !== false };
+  const navLayer = useRef<NavLayer | null>(null);
   useEffect(() => {
     const m = map.current;
     if (!m) return;
-    const upd = () => { const z = m.getZoom(), c = m.getContainer().classList; c.toggle('z-lo', z < 8); c.toggle('z-mid', z < 10); };
+    if (!navOn || !nav.merged) { if (navLayer.current) { m.removeLayer(navLayer.current); navLayer.current = null; } return; }
+    const text = navText(nav.feed, t, navDate(lang));
+    if (!navLayer.current) { navLayer.current = new NavLayer(nav.merged, navOpts, text); navLayer.current.addTo(m); }
+    else navLayer.current.update(nav.merged, navOpts, text);
+  }, [navOn, nav.merged, navOpts.strata, navOpts.points, navOpts.navaids, lang, mapReady, base, dark, nav.feed.faa.data, nav.feed.dah.data, nav.feed.oa]); // eslint-disable-line react-hooks/exhaustive-deps
+  const findNav = (lat: number, lon: number) => {
+    const m = map.current;
+    if (!m) return;
+    m.flyTo([lat, lon], Math.max(m.getZoom(), 9), { duration: 0.6 });
+    m.once('moveend', () => navLayer.current?.openAt(lat, lon));
+  };
+
+  // point names only once zoomed in enough to read them
+  const [zoom, setZoom] = useState(() => usePersist.getState().layerPrefs.view?.zoom ?? 4);
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    const upd = () => { const z = m.getZoom(), c = m.getContainer().classList; c.toggle('z-lo', z < 8); c.toggle('z-mid', z < 10); setZoom(z); };
     upd();
     m.on('zoomend', upd);
     return () => { m.off('zoomend', upd); };
@@ -733,6 +756,7 @@ export function MapView({ views }: { views: AirportView[] }) {
     if (key === 'runways') return <p className="muted small bp-panel">{t('map.rw.note', { n: 10, m: 15 })}</p>;
     if (key === 'procs') return <ProcPanel procs={procs} views={views} prefs={lp.proc ?? {}} set={proc => setLayerPrefs({ proc })} t={t} />;
     if (key === 'traffic') return <TrafficPanel st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: flowSt, ap: tfAp, choices: apChoices, shown: tfList, demo }} />;
+    if (key === 'nav') return <NavPanel feed={nav.feed} merged={nav.merged} prefs={navOpts} set={p => setLayerPrefs({ nav: p })} zoom={zoom} t={t} onFind={findNav} onReload={nav.reload} />;
     if (key === 'bedposts') return <BedpostsPanel items={bpItems} userPos={lp.fixPos ?? {}} setUserPos={u => setLayerPrefs({ fixPos: u })} userLists={lp.bpLists ?? {}} setUserLists={u => setLayerPrefs({ bpLists: u })} t={t} />;
     return null;
   };
