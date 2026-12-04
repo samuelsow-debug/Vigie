@@ -1,0 +1,126 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { altBand, altHundreds, altLabel, demoTraffic, emergencyOf, filterTraffic, trafficTooltip, type TrafficAc } from '../shared/traffic';
+import { normalizeAdsb, trafficArea, _resetTraffic } from '../server/traffic';
+
+const ac = (o: Partial<TrafficAc>): TrafficAc => ({ h: 'abc123', c: 'TEST1', r: null, t: null, a: 30000, gs: 450, trk: 90, vr: 0, sq: '2345', em: null, lat: 44, lon: -79, age: 1, src: 'adsb_icao', ...o });
+
+describe('adsb.lol response → compact aircraft list', () => {
+  it('keeps positioned aircraft, trims callsigns, reads ground and emergencies, drops stale positions', () => {
+    const n = normalizeAdsb({ ac: [
+      { hex: 'C0FFEE', flight: 'ACA123  ', r: 'C-FABC', t: 'B38M', alt_baro: 35000, gs: 452.3, track: 245.6, baro_rate: -64, squawk: '2345', emergency: 'none', lat: 43.712345678, lon: -79.5, seen_pos: 1.2, type: 'adsb_icao' },
+      { hex: 'c0ffef', alt_baro: 'ground', lat: 43.68, lon: -79.63, seen_pos: 3, type: 'mlat' },
+      { hex: 'c0fff0', alt_baro: 9000, lat: 44, lon: -80, seen_pos: 95, type: 'adsb_icao' }, // stale: over 60 s
+      { hex: 'c0fff1', alt_baro: 9000, type: 'adsb_icao' }, // no position
+      { hex: 'c0fff2', alt_baro: 12000, lat: 45, lon: -75, squawk: '7700', emergency: 'general', type: 'adsb_icao' },
+    ], now: 1 });
+    expect(n.total).toBe(5);
+    expect(n.ac.map(x => x.h)).toEqual(['c0ffee', 'c0ffef', 'c0fff2']);
+    expect(n.ac[0]).toMatchObject({ c: 'ACA123', r: 'C-FABC', t: 'B38M', a: 35000, trk: 245.6, em: null, lat: 43.71235, src: 'adsb_icao' });
+    expect(n.ac[1]).toMatchObject({ a: 'gnd', c: null, src: 'mlat' });
+    expect(n.ac[2].em).toBe('general');
+    expect(normalizeAdsb(null)).toEqual({ ac: [], total: 0 });
+    expect(normalizeAdsb({ msg: 'No error' })).toEqual({ ac: [], total: 0 });
+  });
+  it('snaps areas so the PC and the iPad share one upstream call (centre 0.25°, radius up to 25 NM steps, 250 max)', () => {
+    expect(trafficArea(43.71, -79.62, 101)).toEqual({ lat: 43.75, lon: -79.5, r: 125 });
+    expect(trafficArea(43.62, -79.6, 300).r).toBe(250);
+    expect(trafficArea(43.62, -79.6, 3).r).toBe(25);
+  });
+});
+
+describe('a real adsb.lol answer shape (checked live on 2026-12-04: ac, msg, now, total, ctime, ptime)', () => {
+  it('reads it', () => {
+    const n = normalizeAdsb({ ac: [{ hex: 'c02f9b', flight: 'CFSAS   ', r: 'C-FSAS', t: 'DA40', alt_baro: 3775, gs: 124.8, track: 52.49, baro_rate: 0, squawk: '4312', emergency: 'none', seen_pos: 0.093, type: 'adsb_icao', lat: 43.7, lon: -79.5 }], msg: 'No error', now: 1796347465000, total: 1, ctime: 1796347465000, ptime: 3 });
+    expect(n.ac[0]).toMatchObject({ h: 'c02f9b', c: 'CFSAS', r: 'C-FSAS', t: 'DA40', a: 3775, em: null, src: 'adsb_icao' });
+  });
+});
+
+describe('bands, emergencies, filters and labels', () => {
+  it('altitude bands and emergency squawks', () => {
+    expect(['gnd', null, 9999, 10000, 24400, 24500].map(a => altBand(a as TrafficAc['a']))).toEqual(['gnd', 'unk', 'low', 'mid', 'mid', 'high']);
+    expect([['7500', null], ['7600', null], ['7700', null], ['2345', 'nordo'], ['2345', 'lifeguard'], ['2345', null]].map(([sq, em]) => emergencyOf({ sq, em }))).toEqual(['7500', '7600', '7700', '7600', 'other', null]);
+  });
+  it('filters: FL180 split, ground hidden unless asked, an emergency always shown', () => {
+    const l = [ac({ h: 'hi', a: 35000 }), ac({ h: 'lo', a: 8000 }), ac({ h: 'g', a: 'gnd' }), ac({ h: 'em', a: 'gnd', sq: '7700' }), ac({ h: 'u', a: null })];
+    const ids = (o: Parameters<typeof filterTraffic>[1]) => filterTraffic(l, o).map(x => x.h);
+    expect(ids({ alt: 'all', ground: false })).toEqual(['hi', 'lo', 'em', 'u']);
+    expect(ids({ alt: 'all', ground: true })).toEqual(['hi', 'lo', 'g', 'em', 'u']);
+    expect(ids({ alt: 'high', ground: false })).toEqual(['hi', 'em']);
+    expect(ids({ alt: 'low', ground: false })).toEqual(['lo', 'em']);
+  });
+  it('labels: FL at 18,000 ft and above, feet below, radar-style hundreds', () => {
+    expect([altLabel(35000, 'en'), altLabel(18000, 'en'), altLabel(8460, 'en'), altLabel(8500, 'fr'), altLabel('gnd', 'fr')]).toEqual(['FL350', 'FL180', '8,500 ft', '8 500 pi', 'SOL']);
+    expect([altHundreds(35000), altHundreds(8500), altHundreds('gnd'), altHundreds(null)]).toEqual(['350', '085', 'GND', '']);
+  });
+  it('hover text: callsign, registration and type, altitude and trend, speed and track, squawk, source and age, emergency', () => {
+    const t = (k: string, v?: Record<string, string | number>) => ({ 'tf.level': 'level', 'tf.track': 'track', 'tf.squawk': 'squawk', 'tf.ago': `${v?.s} s ago`, 'tf.em.7700': '7700 — emergency' } as Record<string, string>)[k] ?? k;
+    const s = trafficTooltip(ac({ c: 'ACA123', r: 'C-FABC', t: 'B38M', a: 24000, vr: -1500, gs: 300, trk: 5, sq: '7700', age: 2, src: 'mlat' }), t, 'en');
+    expect(s).toBe('<b>ACA123</b> <span class="muted">C-FABC · B38M</span><br>FL240 · ↓ 1,500 ft/min<br>300 kt · track 005°T<br>squawk 7700 · MLAT · 2 s ago<br><span class="ac-em-t">7700 — emergency</span>');
+    expect(trafficTooltip(ac({ c: '<x>' }), t, 'en')).toContain('&lt;x&gt;');
+  });
+  it('demo aircraft: invented (DEMO callsigns), the same for everyone at a given time, moving with the clock', () => {
+    const a = demoTraffic(Date.UTC(2026, 11, 4, 1, 20)), b = demoTraffic(Date.UTC(2026, 11, 4, 1, 20)), c = demoTraffic(Date.UTC(2026, 11, 4, 1, 25));
+    expect(a).toEqual(b);
+    expect(a.every(x => x.c!.startsWith('DEMO') && x.r === 'DEMO')).toBe(true);
+    expect(a.filter(x => x.a === 'gnd')).toHaveLength(2);
+    expect(a.filter(x => emergencyOf(x))).toHaveLength(1);
+    expect(c[0].lat).not.toBe(a[0].lat);
+  });
+});
+
+describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
+  let calls: Array<{ url: string; key: string | null }> = [];
+  let reply: () => Response;
+  beforeEach(() => {
+    _resetTraffic();
+    calls = [];
+    reply = () => Response.json({ ac: [{ hex: 'c0ffee', flight: 'ACA1', alt_baro: 30000, lat: 44, lon: -79, seen_pos: 1, type: 'adsb_icao' }], now: 1 }, { headers: { 'x-ratelimit-remaining': '987', 'x-ratelimit-limit': '1000, 1000;w=86400' } });
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), key: new Headers(init?.headers).get('x-api-key') });
+      return reply();
+    }));
+  });
+  afterEach(() => { vi.unstubAllGlobals(); delete process.env.VIGIE_ADSB_KEY; delete process.env.VIGIE_PASSCODE; });
+  const get = async (path: string) => {
+    const { handleTracks } = await import('../server/handlers');
+    const r = await handleTracks(new Request(`http://localhost${path}`));
+    return { status: r.status, headers: r.headers, body: await r.json() };
+  };
+
+  it('asks the documented point endpoint with the key from the server, snapped, and answers privately', async () => {
+    process.env.VIGIE_ADSB_KEY = 'TESTKEY';
+    const r = await get('/api/tracks?what=traffic&lat=43.71&lon=-79.62&r=101');
+    expect(r.status).toBe(200);
+    expect(calls).toEqual([{ url: 'https://api.adsb.lol/v2/point/43.75/-79.5/125', key: 'TESTKEY' }]);
+    expect(r.body).toMatchObject({ configured: true, area: { lat: 43.75, lon: -79.5, r: 125 }, total: 1, quotaLeft: 987 });
+    expect(r.body.ac[0]).toMatchObject({ h: 'c0ffee', c: 'ACA1', a: 30000 });
+    expect(JSON.stringify(r.body)).not.toContain('TESTKEY');
+    expect(r.headers.get('cache-control')).toBe('private, no-store');
+  });
+  it('shares one upstream call for 15 s between nearby requests', async () => {
+    await get('/api/tracks?what=traffic&lat=50.01&lon=-100.01&r=90');
+    await get('/api/tracks?what=traffic&lat=49.99&lon=-99.99&r=80');
+    expect(calls).toHaveLength(1);
+  });
+  it('after a 429 sends nothing until adsb.lol says, and says when', async () => {
+    reply = () => new Response('quota', { status: 429, headers: { 'retry-after': '3600' } });
+    const r = await get('/api/tracks?what=traffic&lat=60&lon=-110&r=50');
+    expect(r.body.retryAt).toBeTruthy();
+    expect(Date.parse(r.body.retryAt) - Date.now()).toBeGreaterThan(3500_000);
+    const again = await get('/api/tracks?what=traffic&lat=61&lon=-111&r=50');
+    expect(again.body.retryAt).toBe(r.body.retryAt);
+    expect(calls).toHaveLength(1);
+  });
+  it('reports an upstream failure without inventing aircraft', async () => {
+    reply = () => new Response('down', { status: 503 });
+    const r = await get('/api/tracks?what=traffic&lat=55&lon=-120&r=50');
+    expect(r.body.ac).toEqual([]);
+    expect(r.body.error).toMatch(/HTTP 503/);
+    expect(r.body.configured).toBe(false);
+  });
+  it('rejects a request without a position, and stays behind the passcode', async () => {
+    expect((await get('/api/tracks?what=traffic&lat=x&lon=1')).status).toBe(400);
+    process.env.VIGIE_PASSCODE = 'correct horse';
+    expect((await get('/api/tracks?what=traffic&lat=44&lon=-79&r=50')).status).toBe(401);
+  });
+});

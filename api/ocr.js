@@ -443,9 +443,9 @@ function parseMetar(rawIn, ref = /* @__PURE__ */ new Date()) {
     }
     const tdm = /^(M?\d{2})\/(M?\d{2})?$/.exec(s);
     if (tdm) {
-      const num2 = (x) => x ? x.startsWith("M") ? -Number(x.slice(1)) : Number(x) : null;
-      tempC = num2(tdm[1]);
-      dewC = num2(tdm[2]);
+      const num3 = (x) => x ? x.startsWith("M") ? -Number(x.slice(1)) : Number(x) : null;
+      tempC = num3(tdm[1]);
+      dewC = num3(tdm[2]);
       tokens.push({ ...t, kind: "temp" });
       continue;
     }
@@ -1370,6 +1370,93 @@ function wrap(handler) {
   };
 }
 
+// server/traffic.ts
+var ADSB_BASE = "https://api.adsb.lol";
+var TRAFFIC_TTL_MS = 15e3;
+var MAX_AC = 1500;
+var num2 = (v) => typeof v === "number" && Number.isFinite(v) ? v : null;
+var str = (v) => typeof v === "string" && v.trim() ? v.trim() : null;
+function normalizeAdsb(j) {
+  const list = j && typeof j === "object" ? j.ac ?? j.aircraft : null;
+  if (!Array.isArray(list)) return { ac: [], total: 0 };
+  const out = [];
+  for (const x of list) {
+    const lat = num2(x.lat), lon = num2(x.lon), h = str(x.hex);
+    if (lat == null || lon == null || !h) continue;
+    const age = num2(x.seen_pos) ?? num2(x.seen);
+    if (age != null && age > 60) continue;
+    const alt = x.alt_baro === "ground" ? "gnd" : num2(x.alt_baro);
+    const em = str(x.emergency);
+    out.push({
+      h: h.toLowerCase(),
+      c: str(x.flight),
+      r: str(x.r),
+      t: str(x.t),
+      a: alt,
+      gs: num2(x.gs),
+      trk: num2(x.track) ?? num2(x.true_heading),
+      vr: num2(x.baro_rate) ?? num2(x.geom_rate),
+      sq: str(x.squawk),
+      em: em && em !== "none" ? em : null,
+      lat: Math.round(lat * 1e5) / 1e5,
+      lon: Math.round(lon * 1e5) / 1e5,
+      age,
+      src: str(x.type) ?? "other"
+    });
+    if (out.length >= MAX_AC) break;
+  }
+  return { ac: out, total: list.length };
+}
+function trafficArea(lat, lon, r) {
+  const s = (v) => Math.round(v * 4) / 4;
+  return { lat: Math.max(-89.75, Math.min(89.75, s(lat))), lon: Math.max(-180, Math.min(180, s(lon))), r: Math.max(25, Math.min(250, Math.ceil(r / 25) * 25)) };
+}
+var retryUntil = 0;
+var QuotaError = class extends Error {
+  constructor(until) {
+    super("adsb.lol daily quota reached");
+    this.until = until;
+  }
+  until;
+};
+async function traffic(lat, lon, r) {
+  const key = env("VIGIE_ADSB_KEY");
+  const area = trafficArea(lat, lon, r);
+  const source = "adsb.lol \u2014 community ADS-B / MLAT (ODbL 1.0); not ATC surveillance";
+  const now = Date.now();
+  if (now < retryUntil) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(retryUntil).toISOString(), source };
+  try {
+    const res = await cached(`traffic:${area.lat}:${area.lon}:${area.r}`, TRAFFIC_TTL_MS, async () => {
+      const url = `${ADSB_BASE}/v2/point/${area.lat}/${area.lon}/${area.r}`;
+      const t0 = Date.now();
+      let resp;
+      try {
+        resp = await fetch(url, { headers: { accept: "application/json", "user-agent": "Vigie (personal ops dashboard)", ...key ? { "x-api-key": key } : {} }, signal: AbortSignal.timeout(8e3) });
+      } catch (e) {
+        throw new Error(e instanceof Error && e.name === "TimeoutError" ? "adsb.lol: timeout after 8 s" : `adsb.lol: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      if (resp.status === 429) {
+        const ra = Number(resp.headers.get("retry-after"));
+        const d = /* @__PURE__ */ new Date();
+        const midnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+        retryUntil = Number.isFinite(ra) && ra > 0 ? Date.now() + ra * 1e3 : midnight;
+        console.log(`[traffic] adsb.lol 429 \u2014 quota reached, next try ${new Date(retryUntil).toISOString()}`);
+        throw new QuotaError(retryUntil);
+      }
+      if (!resp.ok) throw new Error(`adsb.lol: HTTP ${resp.status}`);
+      const n = normalizeAdsb(await resp.json());
+      const left = Number(resp.headers.get("x-ratelimit-remaining"));
+      console.log(`[traffic] adsb.lol ${resp.status} ${n.ac.length}/${n.total} aircraft r=${area.r} ${Date.now() - t0} ms key=${key ? "yes" : "no"} left=${Number.isFinite(left) ? left : "?"}`);
+      return { ...n, quotaLeft: resp.headers.get("x-ratelimit-remaining") != null && Number.isFinite(left) ? left : null };
+    }, { staleMaxMs: 12e4 });
+    const quota = retryUntil > Date.now() ? { retryAt: new Date(retryUntil).toISOString() } : {};
+    return { configured: Boolean(key), fetchedAt: new Date(res.fetchedAt).toISOString(), area, ac: res.value.ac, total: res.value.total, quotaLeft: res.value.quotaLeft, stale: res.stale || void 0, error: res.error, source, ...quota };
+  } catch (e) {
+    if (e instanceof QuotaError) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(e.until).toISOString(), source };
+    return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: e instanceof Error ? e.message : String(e), source };
+  }
+}
+
 // node_modules/fast-xml-parser/src/util.js
 var nameStartChar = ":A-Za-z_\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD";
 var nameChar = nameStartChar + "\\-.\\d\\u00B7\\u0300-\\u036F\\u203F-\\u2040";
@@ -2059,29 +2146,29 @@ var EntityDecoder = class {
    * @param {string} str
    * @returns {string}
    */
-  decode(str) {
-    if (typeof str !== "string" || str.length === 0) return str;
-    if (str.indexOf("&") === -1) return str;
-    const original = str;
+  decode(str2) {
+    if (typeof str2 !== "string" || str2.length === 0) return str2;
+    if (str2.indexOf("&") === -1) return str2;
+    const original = str2;
     const chunks = [];
-    const len = str.length;
+    const len = str2.length;
     let last = 0;
     let i = 0;
     const limitExpansions = this._maxTotalExpansions > 0;
     const limitLength = this._maxExpandedLength > 0;
     const checkLimits = limitExpansions || limitLength;
     while (i < len) {
-      if (str.charCodeAt(i) !== 38) {
+      if (str2.charCodeAt(i) !== 38) {
         i++;
         continue;
       }
       let j = i + 1;
-      while (j < len && str.charCodeAt(j) !== 59 && j - i <= 32) j++;
-      if (j >= len || str.charCodeAt(j) !== 59) {
+      while (j < len && str2.charCodeAt(j) !== 59 && j - i <= 32) j++;
+      if (j >= len || str2.charCodeAt(j) !== 59) {
         i++;
         continue;
       }
-      const token = str.slice(i + 1, j);
+      const token = str2.slice(i + 1, j);
       if (token.length === 0) {
         i++;
         continue;
@@ -2113,7 +2200,7 @@ var EntityDecoder = class {
         i++;
         continue;
       }
-      if (i > last) chunks.push(str.slice(last, i));
+      if (i > last) chunks.push(str2.slice(last, i));
       chunks.push(replacement);
       last = j + 1;
       i = last;
@@ -2139,8 +2226,8 @@ var EntityDecoder = class {
         }
       }
     }
-    if (last < len) chunks.push(str.slice(last));
-    const result = chunks.length === 0 ? str : chunks.join("");
+    if (last < len) chunks.push(str2.slice(last));
+    const result = chunks.length === 0 ? str2 : chunks.join("");
     return this._postCheck(result, original);
   }
   // -------------------------------------------------------------------------
@@ -2460,7 +2547,7 @@ var getRegexes = (xmlVersion = "1.0", asciiOnly = false) => {
   if (asciiOnly) return regexesAscii;
   return xmlVersion === "1.1" ? regexes11 : regexes10;
 };
-var qName = (str, { xmlVersion = "1.0", asciiOnly = false } = {}) => typeof str === "string" && getRegexes(xmlVersion, asciiOnly).qName.test(str);
+var qName = (str2, { xmlVersion = "1.0", asciiOnly = false } = {}) => typeof str2 === "string" && getRegexes(xmlVersion, asciiOnly).qName.test(str2);
 
 // node_modules/fast-xml-parser/src/xmlparser/DocTypeReader.js
 var DocTypeReader = class {
@@ -2908,13 +2995,13 @@ var CHAR_0 = 48;
 var CHAR_9 = 57;
 var CHAR_MINUS = 45;
 var MINUS_SET = /* @__PURE__ */ new Set([8722, 65293, 65123]);
-function anynum(str) {
-  if (typeof str !== "string") return str;
-  const len = str.length;
-  if (len === 0) return str;
+function anynum(str2) {
+  if (typeof str2 !== "string") return str2;
+  const len = str2.length;
+  if (len === 0) return str2;
   let firstHit = -1;
   for (let i = 0; i < len; i++) {
-    const cc = str.charCodeAt(i);
+    const cc = str2.charCodeAt(i);
     if (cc >= CHAR_0 && cc <= CHAR_9 || cc === CHAR_MINUS) continue;
     if (cc < TABLE_OFFSET) {
       if (MINUS_SET.has(cc)) {
@@ -2925,7 +3012,7 @@ function anynum(str) {
     }
     if (cc >= 55296 && cc <= 56319) {
       if (i + 1 < len) {
-        const low = str.charCodeAt(i + 1);
+        const low = str2.charCodeAt(i + 1);
         if (low >= 56320 && low <= 57343) {
           const cp = 65536 + (cc - 55296 << 10) + (low - 56320);
           if (HIGH_MAP.has(cp)) {
@@ -2941,22 +3028,22 @@ function anynum(str) {
       break;
     }
   }
-  if (firstHit === -1) return str;
+  if (firstHit === -1) return str2;
   const chars = [];
-  if (firstHit > 0) chars.push(str.slice(0, firstHit));
+  if (firstHit > 0) chars.push(str2.slice(0, firstHit));
   for (let i = firstHit; i < len; i++) {
-    const cc = str.charCodeAt(i);
+    const cc = str2.charCodeAt(i);
     if (cc >= CHAR_0 && cc <= CHAR_9 || cc === CHAR_MINUS) {
-      chars.push(str[i]);
+      chars.push(str2[i]);
       continue;
     }
     if (cc < TABLE_OFFSET) {
-      chars.push(MINUS_SET.has(cc) ? "-" : str[i]);
+      chars.push(MINUS_SET.has(cc) ? "-" : str2[i]);
       continue;
     }
     if (cc >= 55296 && cc <= 56319) {
       if (i + 1 < len) {
-        const low = str.charCodeAt(i + 1);
+        const low = str2.charCodeAt(i + 1);
         if (low >= 56320 && low <= 57343) {
           const cp = 65536 + (cc - 55296 << 10) + (low - 56320);
           const d2 = HIGH_MAP.get(cp);
@@ -2967,7 +3054,7 @@ function anynum(str) {
           }
         }
       }
-      chars.push(str[i]);
+      chars.push(str2[i]);
       continue;
     }
     if (MINUS_SET.has(cc)) {
@@ -2975,7 +3062,7 @@ function anynum(str) {
       continue;
     }
     const d = TABLE[cc - TABLE_OFFSET];
-    chars.push(d !== NOT_DIGIT ? String.fromCharCode(d + 48) : str[i]);
+    chars.push(d !== NOT_DIGIT ? String.fromCharCode(d + 48) : str2[i]);
   }
   return chars.join("");
 }
@@ -2998,12 +3085,12 @@ var consider = {
   // "null", "infinity" (Infinity type), "string" ("Infinity" (the string literal))
   unicode: false
 };
-function toNumber(str, options = {}) {
+function toNumber(str2, options = {}) {
   options = Object.assign({}, consider, options);
-  if (!str || typeof str !== "string") return str;
-  let trimmedStr = str.trim();
-  if (trimmedStr.length === 0) return str;
-  else if (options.skipLike !== void 0 && options.skipLike.test(trimmedStr)) return str;
+  if (!str2 || typeof str2 !== "string") return str2;
+  let trimmedStr = str2.trim();
+  if (trimmedStr.length === 0) return str2;
+  else if (options.skipLike !== void 0 && options.skipLike.test(trimmedStr)) return str2;
   else if (trimmedStr === "0") return 0;
   if (options.unicode) {
     trimmedStr = anynum_default(trimmedStr);
@@ -3016,11 +3103,11 @@ function toNumber(str, options = {}) {
   } else if (options.octal && octRegex.test(trimmedStr)) {
     return parse_int(trimmedStr, 8);
   } else if (!isFinite(trimmedStr)) {
-    const num2 = Number(trimmedStr);
-    if (Number.isNaN(num2)) return str;
-    return handleInfinity(str, num2, options);
+    const num3 = Number(trimmedStr);
+    if (Number.isNaN(num3)) return str2;
+    return handleInfinity(str2, num3, options);
   } else if (trimmedStr.includes("e") || trimmedStr.includes("E")) {
-    return resolveEnotation(str, trimmedStr, options);
+    return resolveEnotation(str2, trimmedStr, options);
   } else {
     const match = numRegex.exec(trimmedStr);
     if (match) {
@@ -3032,35 +3119,35 @@ function toNumber(str, options = {}) {
         trimmedStr[leadingZeros.length + 1] === "."
       ) : trimmedStr[leadingZeros.length] === ".";
       if (!options.leadingZeros && (leadingZeros.length > 1 || leadingZeros.length === 1 && !decimalAdjacentToLeadingZeros)) {
-        return str;
+        return str2;
       } else {
-        const num2 = Number(trimmedStr);
-        const parsedStr = String(num2);
-        if (num2 === 0) return num2;
+        const num3 = Number(trimmedStr);
+        const parsedStr = String(num3);
+        if (num3 === 0) return num3;
         if (parsedStr.search(/[eE]/) !== -1) {
-          if (options.eNotation) return num2;
-          else return str;
+          if (options.eNotation) return num3;
+          else return str2;
         } else if (trimmedStr.indexOf(".") !== -1) {
-          if (parsedStr === "0") return num2;
-          else if (parsedStr === numTrimmedByZeros) return num2;
-          else if (parsedStr === `${sign}${numTrimmedByZeros}`) return num2;
-          else return str;
+          if (parsedStr === "0") return num3;
+          else if (parsedStr === numTrimmedByZeros) return num3;
+          else if (parsedStr === `${sign}${numTrimmedByZeros}`) return num3;
+          else return str2;
         }
         let n = leadingZeros ? numTrimmedByZeros : trimmedStr;
         if (leadingZeros) {
-          return n === parsedStr || sign + n === parsedStr ? num2 : str;
+          return n === parsedStr || sign + n === parsedStr ? num3 : str2;
         } else {
-          return n === parsedStr || n === sign + parsedStr ? num2 : str;
+          return n === parsedStr || n === sign + parsedStr ? num3 : str2;
         }
       }
     } else {
-      return str;
+      return str2;
     }
   }
 }
 var eNotationRegx = /^([-+])?(0*)(\d*(\.\d*)?[eE][-\+]?\d+)$/;
-function resolveEnotation(str, trimmedStr, options) {
-  if (!options.eNotation) return str;
+function resolveEnotation(str2, trimmedStr, options) {
+  if (!options.eNotation) return str2;
   const notation = trimmedStr.match(eNotationRegx);
   if (notation) {
     let sign = notation[1] || "";
@@ -3070,18 +3157,18 @@ function resolveEnotation(str, trimmedStr, options) {
       // 0E.
       trimmedStr[leadingZeros.length + 1] === eChar
     ) : trimmedStr[leadingZeros.length] === eChar;
-    if (leadingZeros.length > 1 && eAdjacentToLeadingZeros) return str;
+    if (leadingZeros.length > 1 && eAdjacentToLeadingZeros) return str2;
     else if (leadingZeros.length === 1 && (notation[3].startsWith(`.${eChar}`) || notation[3][0] === eChar)) {
       return Number(trimmedStr);
     } else if (leadingZeros.length > 0) {
       if (options.leadingZeros && !eAdjacentToLeadingZeros) {
         return Number(trimmedStr);
-      } else return str;
+      } else return str2;
     } else {
       return Number(trimmedStr);
     }
   } else {
-    return str;
+    return str2;
   }
 }
 function trimZeros(numStr) {
@@ -3097,26 +3184,26 @@ function trimZeros(numStr) {
   return numStr;
 }
 function parse_int(numStr, base) {
-  const str = numStr.trim();
-  if (base === 2 || base === 8) numStr = str.substring(2);
+  const str2 = numStr.trim();
+  if (base === 2 || base === 8) numStr = str2.substring(2);
   if (parseInt) return parseInt(numStr, base);
   else if (Number.parseInt) return Number.parseInt(numStr, base);
   else if (window && window.parseInt) return window.parseInt(numStr, base);
   else throw new Error("parseInt, Number.parseInt, window.parseInt are not supported");
 }
-function handleInfinity(str, num2, options) {
-  const isPositive = num2 === Infinity;
+function handleInfinity(str2, num3, options) {
+  const isPositive = num3 === Infinity;
   switch (options.infinity.toLowerCase()) {
     case "null":
       return null;
     case "infinity":
-      return num2;
+      return num3;
     // Return Infinity or -Infinity
     case "string":
       return isPositive ? "Infinity" : "-Infinity";
     case "original":
     default:
-      return str;
+      return str2;
   }
 }
 
@@ -5244,12 +5331,12 @@ function tagExpWithClosingIndex(xmlData, i, closingChar = ">") {
     }
   }
 }
-function findClosingIndex(xmlData, str, i, errMsg2) {
-  const closingIndex = xmlData.indexOf(str, i);
+function findClosingIndex(xmlData, str2, i, errMsg2) {
+  const closingIndex = xmlData.indexOf(str2, i);
   if (closingIndex === -1) {
     throw new Error(errMsg2);
   } else {
-    return closingIndex + str.length - 1;
+    return closingIndex + str2.length - 1;
   }
 }
 function findClosingChar(xmlData, char, i, errMsg2) {
@@ -6358,6 +6445,11 @@ function bedposts() {
   }
 }
 var handleTracks = wrap(async (_req, url) => {
+  if (url.searchParams.get("what") === "traffic") {
+    const lat = Number(url.searchParams.get("lat")), lon = Number(url.searchParams.get("lon")), r2 = Number(url.searchParams.get("r") ?? 100);
+    if (![lat, lon, r2].every(Number.isFinite) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return errorJson("lat, lon and r (NM) are required");
+    return json(await traffic(lat, lon, r2));
+  }
   const force = url.searchParams.get("fresh") === "1";
   const r = await natTracks(force);
   return json({
@@ -6391,7 +6483,7 @@ var handleHealth = wrap(async () => {
   const arincUrl = env("ARINC_DATIS_URL");
   if (arincUrl && !/\{icao\}/i.test(arincUrl)) warnings.push("ARINC_DATIS_URL has no {icao} placeholder: every airport would receive the same station \u2014 replace the station code with {icao}");
   const probe = await cached("health:boot", 36e5, async () => (/* @__PURE__ */ new Date()).toISOString());
-  return json({ version: VERSION, now: (/* @__PURE__ */ new Date()).toISOString(), instanceStarted: probe.value, auth, atis, warnings });
+  return json({ version: VERSION, now: (/* @__PURE__ */ new Date()).toISOString(), instanceStarted: probe.value, auth, atis, traffic: { adsbKey: Boolean(env("VIGIE_ADSB_KEY")) }, warnings });
 });
 
 // server/entries/ocr.ts

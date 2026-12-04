@@ -215,6 +215,8 @@ interface PersistedState {
     /** procedures layer: every runway direction (else the arrival runways in use), STARs and approaches shown,
      *  and the STARs / runway approaches unticked one by one (keys from procKey, e.g. 'star:CYUL:CARTR5', 'iap:CYUL:24L') */
     proc?: { all?: boolean; stars?: boolean; iaps?: boolean; off?: string[] };
+    /** live traffic layer: altitude filter (high = FL180 and above), aircraft on the ground, refresh interval (s) */
+    traffic?: { alt?: 'all' | 'high' | 'low'; ground?: boolean; every?: 15 | 30 | 60 };
     /** oceanic tracks: which directions to draw */
     trkDir?: 'both' | 'east' | 'west';
     /** track messages pasted by the user (kept in this browser only) */

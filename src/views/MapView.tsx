@@ -21,6 +21,8 @@ import { aviationBase } from './MapBase';
 import { boundaryLabel, edgeLabelLayer, type Labelled } from './firLabels';
 import { FLTPLAN_URL, fr24Url, skyVectorUrl } from '../extLinks';
 import { ProcPanel, type ProcFeed } from './ProcPanel';
+import { drawTraffic, useTraffic } from './MapTraffic';
+import { TrafficPanel } from './TrafficPanel';
 import { drawTracks, parsePasted, trackKey, TracksPanel, useTrackText, visibleSets, type DirFilter, type TracksFeed } from './MapTracks';
 
 const GEOMET = 'https://geo.weather.gc.ca/geomet';
@@ -173,6 +175,7 @@ const LAYERS: Array<{ key: string; label: string; group: 'wx' | 'airspace'; time
   { key: 'bedposts', label: 'map.bedposts', group: 'airspace' },
   { key: 'runways', label: 'map.runways', group: 'airspace' },
   { key: 'procs', label: 'map.procs', group: 'airspace' },
+  { key: 'traffic', label: 'map.traffic', group: 'airspace' },
   { key: 'artcc', label: 'map.artcc', group: 'airspace' },
   { key: 'firFaa', label: 'map.firFaa', group: 'airspace' },
   { key: 'ifrHigh', label: 'map.ifrHigh', group: 'airspace' },
@@ -530,6 +533,27 @@ export function MapView({ views }: { views: AirportView[] }) {
     g.addTo(m);
     layers.current.__pr = g;
   }, [views, lp.on.procs, procs, procOpts.all, procOpts.stars, procOpts.iaps, procOffKey, lang]); // eslint-disable-line react-hooks/exhaustive-deps
+  // live traffic (adsb.lol through the server, or invented demo aircraft)
+  const tf = useTraffic(map, mapReady, Boolean(lp.on.traffic), demo, lp.traffic?.every ?? 30);
+  const tfAlt = lp.traffic?.alt ?? 'all', tfGround = lp.traffic?.ground ?? false;
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    if (layers.current.__tf) { m.removeLayer(layers.current.__tf); delete layers.current.__tf; }
+    if (!lp.on.traffic || !tf.ac.length) return;
+    const g = drawTraffic(tf.ac, { alt: tfAlt, ground: tfGround }, t, lang);
+    g.addTo(m);
+    layers.current.__tf = g;
+  }, [tf, lp.on.traffic, tfAlt, tfGround, lang]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !lp.on.traffic) return;
+    const a = 'Traffic: <a href="https://www.adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL)';
+    m.attributionControl.addAttribution(a);
+    return () => { m.attributionControl.removeAttribution(a); };
+  }, [lp.on.traffic, mapReady]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [tfNow, setTfNow] = useState(Date.now());
+  useEffect(() => { if (!lp.on.traffic) return; const i = window.setInterval(() => setTfNow(Date.now()), 5000); return () => window.clearInterval(i); }, [lp.on.traffic]);
   // point names only once zoomed in enough to read them
   useEffect(() => {
     const m = map.current;
@@ -704,6 +728,7 @@ export function MapView({ views }: { views: AirportView[] }) {
                 {lp.on[l.key] && OPACITY_DEFAULT[l.key] != null && <OpacityRow k={l.key} label={t(l.label)} value={opOf(l.key)} set={setOpacity} t={t} />}
                 {l.key === 'runways' && lp.on.runways && <p className="muted small bp-panel">{t('map.rw.note', { n: 10, m: 15 })}</p>}
                 {l.key === 'procs' && lp.on.procs && <ProcPanel procs={procs} views={views} prefs={lp.proc ?? {}} set={proc => setLayerPrefs({ proc })} t={t} />}
+                {l.key === 'traffic' && lp.on.traffic && <TrafficPanel st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} />}
                 {l.key === 'bedposts' && lp.on.bedposts && <BedpostsPanel items={bpItems} userPos={lp.fixPos ?? {}} setUserPos={u => setLayerPrefs({ fixPos: u })} userLists={lp.bpLists ?? {}} setUserLists={u => setLayerPrefs({ bpLists: u })} t={t} />}
               </div>
             ))}

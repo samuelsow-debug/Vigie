@@ -9,6 +9,7 @@ import { GANDER_SOURCE_LONG, withGander } from '../shared/ganderFir';
 import { parseNocPositions } from '../shared/arrivalFixes';
 import { unseal, type Sealed } from './privateData';
 import sealedProcedures from '../data/procedures.sealed.json';
+import { traffic } from './traffic';
 import type { AtisBulletin, Metar, Notam, RscReport, SourceStatus, Taf } from '../shared/types';
 import { cached, env, errorJson, handleAuth, json, mapLimit, parseIds, status, VERSION, wrap } from './http';
 import {
@@ -289,6 +290,12 @@ function bedposts(): Response {
 /** Organised oceanic tracks. NAT: FAA NOTAM Management Service public feed (Gander + Shanwick messages).
  *  PACOTS has no public feed: the FAA publishes it through the NMS-API, which needs FAA-issued credentials. */
 export const handleTracks = wrap(async (_req, url) => {
+  // live traffic rides on this function (Hobby plan: 12 functions): /api/tracks?what=traffic&lat=&lon=&r=
+  if (url.searchParams.get('what') === 'traffic') {
+    const lat = Number(url.searchParams.get('lat')), lon = Number(url.searchParams.get('lon')), r = Number(url.searchParams.get('r') ?? 100);
+    if (![lat, lon, r].every(Number.isFinite) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return errorJson('lat, lon and r (NM) are required');
+    return json(await traffic(lat, lon, r)); // private: behind the passcode, never cached by the CDN
+  }
   const force = url.searchParams.get('fresh') === '1';
   const r = await natTracks(force);
   return json({
@@ -319,7 +326,7 @@ export const handleHealth = wrap(async () => {
   if (arincUrl && !/\{icao\}/i.test(arincUrl)) warnings.push('ARINC_DATIS_URL has no {icao} placeholder: every airport would receive the same station — replace the station code with {icao}');
   // probe nothing upstream here; just report configuration
   const probe = await cached('health:boot', 3600_000, async () => new Date().toISOString());
-  return json({ version: VERSION, now: new Date().toISOString(), instanceStarted: probe.value, auth, atis, warnings });
+  return json({ version: VERSION, now: new Date().toISOString(), instanceStarted: probe.value, auth, atis, traffic: { adsbKey: Boolean(env('VIGIE_ADSB_KEY')) }, warnings });
 });
 
 export const handleAuthRoute = async (req: Request) => {
