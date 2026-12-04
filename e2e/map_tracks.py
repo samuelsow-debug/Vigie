@@ -4,6 +4,7 @@
 and the Shanwick set is next. Usage: python3 e2e/map_tracks.py [base_url]"""
 import json, subprocess, sys, time
 from playwright.sync_api import sync_playwright
+from layers_helper import layer_box, layer_row
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8787'
 res = []
@@ -42,23 +43,23 @@ with sync_playwright() as p:
     # ---------------------------------------------------------------- opacity (demo data)
     ctx, page = new_page({'demo': True})
     page.goto(BASE + '/', wait_until='networkidle'); time.sleep(1)
-    radar = page.locator('.lyrrow', has=page.locator('text=Radar — observed (ECCC')).first
+    radar = layer_row(page, 'radar')
     check('An opacity slider sits under each weather layer that is on', radar.locator('.opac input[type=range]').count() == 1 and page.locator('.opac').count() >= 1)
     check('Radar starts at its default opacity (72%)', '0.72' in opacities(page), opacities(page))
     sl = radar.locator('.opac input[type=range]')
     sl.fill('40'); time.sleep(.3)
     check('Moving the slider changes the radar layer opacity at once', '0.4' in opacities(page) and '0.72' not in opacities(page), opacities(page))
     check('The value is shown as a percentage', radar.locator('.opac output').inner_text().strip() == '40%')
-    page.locator('.lyr', has=page.locator('text=Sea-level pressure')).locator('input').check(); time.sleep(.4)
+    layer_box(page, 'pressure').check(); time.sleep(.4)
     check('Each layer has its own setting (pressure keeps 90%)', '0.9' in opacities(page) and '0.4' in opacities(page), opacities(page))
     page.reload(wait_until='networkidle'); time.sleep(1)
     check('Opacity is kept after a reload', '0.4' in opacities(page), opacities(page))
     page.get_by_role('button', name='Reset weather opacity').click(); time.sleep(.3)
     check('"Reset weather opacity" restores the defaults', '0.72' in opacities(page) and '0.4' not in opacities(page), opacities(page))
-    page.locator('.lyr', has=page.locator('text=FAA IFR enroute high')).locator('input').check(); time.sleep(.3)
-    check('Chart layers have an opacity slider too', page.locator('.lyrrow', has=page.locator('text=FAA IFR enroute high')).locator('.opac').count() == 1)
+    layer_box(page, 'ifrHigh').check(); time.sleep(.3)
+    check('Chart layers have an opacity slider too', layer_row(page, 'ifrHigh').locator('.opac').count() == 1)
     # demo tracks are labelled
-    page.locator('.lyr', has=page.locator('text=North Atlantic tracks')).locator('input').check(); time.sleep(.6)
+    layer_box(page, 'nat').check(); time.sleep(.6)
     check('With demonstration data on, tracks are labelled as invented', 'invented' in page.locator('.trkpanel').inner_text() and 'DEMO' in page.locator('.trkpanel').inner_text())
     ctx.close()
 
@@ -71,7 +72,7 @@ with sync_playwright() as p:
     page.route('**/api/tracks**', tracks_route)
     page.goto(BASE + '/', wait_until='networkidle'); time.sleep(1)
     check('No track request while the layer is off', not calls)
-    page.locator('.lyr', has=page.locator('text=North Atlantic tracks')).locator('input').check(); time.sleep(1)
+    layer_box(page, 'nat').check(); time.sleep(1)
     sets = page.locator('.trkset')
     check('Two sets listed: Gander (in force) and Shanwick (next)', sets.count() == 2 and 'CZQX Gander' in sets.nth(0).inner_text() and 'In force now' in sets.nth(0).inner_text() and 'EGGX Shanwick' in sets.nth(1).inner_text() and 'Next' in sets.nth(1).inner_text(), [s.inner_text()[:60] for s in sets.all()])
     check('Validity and TMI shown', '0100Z–0800Z' in sets.nth(0).inner_text() and 'TMI 334' in sets.nth(0).inner_text(), sets.nth(0).inner_text())
@@ -113,7 +114,8 @@ with sync_playwright() as p:
     page.goto(BASE + '/', wait_until='networkidle'); time.sleep(1)
     t = page.locator('.trkpanel').inner_text()
     check('Feed failure is stated, in French', 'Flux des routes indisponible' in t and 'HTTP 503' in t, t[:160])
-    check('PACOTS note explains the missing public feed', 'aucun flux public' in t)
+    page.locator('.trkpaste summary').click(); time.sleep(.2)
+    check('PACOTS note (inside the paste section) explains the missing public feed', 'aucun flux public' in page.locator('.trkpanel').inner_text())
     ctx.close()
 
     check('No page errors', not errs, errs)

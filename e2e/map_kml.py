@@ -2,6 +2,7 @@
 Usage: python3 e2e/map_kml.py [base_url]"""
 import io, json, subprocess, sys, time, zipfile
 from playwright.sync_api import sync_playwright
+from layers_helper import open_group
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8787'
 res = []
@@ -45,6 +46,7 @@ with sync_playwright() as p:
     page.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ localStorage.setItem('vigie.v1', {json.dumps(json.dumps(st))}); sessionStorage.setItem('seeded', '1'); }}")
     page.goto(BASE + '/', wait_until='networkidle'); time.sleep(1)
 
+    open_group(page, 'kml')
     page.locator('.kml-add input[type=file]').first.set_input_files(files=[
         {'name': 'package.zip', 'mimeType': 'application/zip', 'buffer': package},
         {'name': 'notes.txt', 'mimeType': 'text/plain', 'buffer': b'not a map'},
@@ -109,7 +111,7 @@ with sync_playwright() as p:
     check('Leaving and coming back to the map keeps the position', center() == c0)
     page.reload(wait_until='networkidle'); time.sleep(1.5)
     check('The position is kept after reloading', center() == c0)
-    page.locator('.layerpanel label:has-text("Fly to the airport") input').check()
+    page.locator('[data-follow]').click()
     page.locator('.scope li:has-text("CYVR") .sc-code').click(); time.sleep(1.8)
     c2 = center()
     check('With the option on, picking an airport flies to it', c2 is not None and abs(c2[0] - 49.19) < 1.5 and abs(c2[1] + 123.18) < 2.5, c2)

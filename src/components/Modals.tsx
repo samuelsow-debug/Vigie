@@ -62,6 +62,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
       <section className="set">
         <button className="btn btn-quiet" onClick={() => { setUi({ modal: 'about' }); }}>{t('set.about')}</button>{' '}
         <button className="btn btn-quiet danger" onClick={() => { reset(); onClose(); }}>{t('set.reset')}</button>
+        <p className="small muted">{t('side.keys')}</p>
         {health?.version && <p className="small muted">Vigie {health.version}</p>}
       </section>
     </Drawer>
@@ -238,9 +239,10 @@ export function AuthGate() {
       <form className="drawer auth" onSubmit={e => { e.preventDefault(); submit(); }}>
         <header className="drawer-h"><h2>{t('auth.title')}</h2></header>
         <div className="drawer-b">
-          <input type="password" autoFocus value={pass} onChange={e => { setPass(e.target.value); setErr(false); }} aria-label={t('auth.title')} autoComplete="current-password" />
-          {err && <p className="note warn">{t('auth.bad')}</p>}
-          <button className="btn" type="submit">{t('auth.submit')}</button>
+          <p className="small muted">{t('auth.hint')}</p>
+          <input type="password" autoFocus value={pass} onChange={e => { setPass(e.target.value); setErr(false); }} aria-label={t('auth.title')} placeholder={t('auth.ph')} autoComplete="current-password" />
+          {err && <p className="note warn" role="alert">{t('auth.bad')}</p>}
+          <button className="btn mail-pri" type="submit" disabled={!pass}>{t('auth.submit')}</button>
         </div>
       </form>
     </div>

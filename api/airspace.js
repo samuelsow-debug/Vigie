@@ -5866,7 +5866,7 @@ function parseNmsNat(records, now = /* @__PURE__ */ new Date()) {
 }
 
 // server/http.ts
-var VERSION = "1.34.0";
+var VERSION = "1.35.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {

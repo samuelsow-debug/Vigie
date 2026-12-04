@@ -3,6 +3,7 @@ server answer mocked in the browser (never the real adsb.lol). Usage: python3 e2
 import json, sys, time
 from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright
+from layers_helper import layer_box
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8787'
 res = []
@@ -196,7 +197,7 @@ with sync_playwright() as p:
     check('French panel', 'aéronefs affichés' in txt and 'Pas une surveillance ATC' in txt and 'Afficher les aéronefs au sol' in txt, txt[:120])
     tt = tip(page, 'i[data-ac="DEMO106"]')
     check('French hover (route, transpondeur, urgence)', 'route' in tt and 'transpondeur 7700' in tt and '7700 — urgence' in tt, tt.replace('\n', ' | '))
-    page.locator('.layerpanel label:has-text("Trafic en direct") input').first.uncheck(); time.sleep(.5)
+    layer_box(page, 'traffic').uncheck(); time.sleep(.5)
     check('Layer off: no aircraft, no credit line', page.locator('.ac i').count() == 0 and 'adsb.lol' not in page.locator('.leaflet-control-attribution').inner_text())
     ctx.close()
 

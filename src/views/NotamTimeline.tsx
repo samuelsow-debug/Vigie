@@ -609,6 +609,8 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
   const activeRwyClosures = inView.filter(n => n.category === 'RWY_CLOSURE' && isActiveAt(n, Date.now())).length;
 
   const [customOpen, setCustomOpen] = useState(false);
+  // the category chips are also the colour legend: open on wide screens, folded on phones
+  const [filtersOpen, setFiltersOpen] = useState(() => typeof window === 'undefined' || window.innerWidth >= 900);
   const pickRange = (r: TimelineRange) => {
     if (r === 'custom') { setCustomOpen(true); return; }
     setCustomOpen(false);
@@ -640,7 +642,8 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
         <CustomRange mode={mode} tz={axisTz} c0={c0} c1={c1} onClose={() => setCustomOpen(false)}
           onApply={(a, b) => { const h = clampSpan((b - a) / H); patch({ notamWindow: 'custom', notamSpanH: h }); goTo(a, h); setCustomOpen(false); }} />
       )}
-      <div className="filters" role="group" aria-label="filters">
+      <button className={`btn btn-sm nt-ftoggle${filtersOpen ? ' on' : ''}`} aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}>{t('nt.filters')}{hidden > 0 ? ` · ${t('nt.nHidden', { n: hidden })}` : ''}</button>
+      {filtersOpen && <div className="filters" role="group" aria-label="filters">
         {NOTAM_CATS.filter(c => counts[c] > 0 || prefs.notamFilters[c]).map(c => (
           <button key={c} className={`fchip cat-${c}${prefs.notamFilters[c] ? ' on' : ''}`} aria-pressed={prefs.notamFilters[c]} onClick={() => toggleCat(c)}>
             <i aria-hidden />{t(`nt.cat.${c}`)} <span className="n">{counts[c]}</span>
@@ -653,7 +656,7 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
         {hidden > 0 && (
           <span className="hidden-note">{t('nt.hidden', { n: hidden })} <button className="linkish" onClick={() => patch({ notamFilters: Object.fromEntries(NOTAM_CATS.map(c => [c, true])) as Record<NotamCategory, boolean>, notamRelations: { AD: true, FIR: true, AREA: true } })}>{t('nt.showAll')}</button></span>
         )}
-      </div>
+      </div>}
       {feed && <SourceBanner feed={feed} scope={scopeAirports} demo={prefs.demo} />}
       {feedState.error && <p className="note warn">{t('refresh.failed', { t: feedState.lastOk ? new Date(feedState.lastOk).toISOString().slice(11, 16).replace(':', '') + 'Z' : '—' })} ({feedState.error})</p>}
       {feed && Object.entries(feed.perSite).filter(([k, s]) => !s.ok && scopeAirports.includes(k)).length > 0 && (

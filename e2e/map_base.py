@@ -91,23 +91,25 @@ with sync_playwright() as p:
     # outside viewers: the links carry the current centre and zoom
     v = lp(page)['view']
     with ctx.expect_page() as np_:
-        page.locator('.map-ext a[data-ext="sv-hi"]').click()
+        page.locator('[data-ext-btn]').click(); page.locator('.map-ext a[data-ext="sv-hi"]').click()
     url = np_.value.url; np_.value.close()
     m = re.match(r'https://skyvector\.com/\?ll=([-\d.]+),([-\d.]+)&chart=(\d+)&zoom=(\d+)', url)
     check('SkyVector Hi opens World Hi (chart 304) at the map centre', m and m.group(3) == '304' and abs(float(m.group(1)) - v['lat']) < 0.01 and abs(float(m.group(2)) - v['lon']) < 0.01, url)
     with ctx.expect_page() as np_:
-        page.locator('.map-ext a[data-ext="sv-lo"]').click()
+        page.locator('[data-ext-btn]').click(); page.locator('.map-ext a[data-ext="sv-lo"]').click()
     url = np_.value.url; np_.value.close()
     check('SkyVector Lo opens World Lo (chart 302)', '&chart=302&' in url, url)
     with ctx.expect_page() as np_:
-        page.locator('.map-ext a[data-ext="fr24"]').click()
+        page.locator('[data-ext-btn]').click(); page.locator('.map-ext a[data-ext="fr24"]').click()
     url = np_.value.url; np_.value.close()
     check('FR24 opens /lat,lon/zoom at the map centre', re.match(rf'https://www\.flightradar24\.com/{round(v["lat"], 2):g},{round(v["lon"], 2):g}/{v["zoom"]}$', url) is not None, url)
     with ctx.expect_page() as np_:
-        page.locator('.map-ext a[data-ext="fltplan"]').click()
+        page.locator('[data-ext-btn]').click(); page.locator('.map-ext a[data-ext="fltplan"]').click()
     url = np_.value.url; np_.value.close()
     check('FltPlan opens the site', url.startswith('https://www.fltplan.com/'), url)
+    page.locator('[data-ext-btn]').click(); time.sleep(.2)
     tips = [page.locator(f'.map-ext a[data-ext="{k}"]').get_attribute('title') or '' for k in ['sv-hi', 'fr24', 'fltplan']]
+    page.locator('[data-ext-btn]').click()
     check('Tooltips say what each is (not official / Gold / NAV CANADA licence)', 'not official' in tips[0] and 'Gold' in tips[1] and 'NAV CANADA' in tips[2], tips)
 
     page.reload(wait_until='networkidle'); time.sleep(1.5)
@@ -127,15 +129,18 @@ with sync_playwright() as p:
     land = pixel_at(page, 38.6, -101.6)
     check('Light theme: the aviation base is still navy / black', close(land, (36, 62, 84)), land)
     fr = page.locator('.base-seg').inner_text().replace('\n', ' ')
-    check('French labels', 'Clair' in fr and 'Sombre' in fr and 'Ouvrir cette vue dans' in page.locator('.map-ext').inner_text().replace('\n', ' ').upper().replace('OUVRIR CETTE VUE DANS', 'Ouvrir cette vue dans'), fr)
+    check('French labels', 'Clair' in fr and 'Sombre' in fr and 'OUVRIR DANS' in page.locator('.map-ext').inner_text().upper() and 'Suivre' in page.locator('.map-tools').inner_text(), fr)
     check('No page errors (light / French)', not errs, errs[:3])
     ctx.close()
 
     # phone: the button bar stays inside the map
     ctx, page, errs = open_ctx(b, vw=390, vh=844, base='aviation')
-    page.locator('button:has-text("Layers")').first.click(); time.sleep(0.4)
-    bar, mapb = page.locator('.map-ext').bounding_box(), page.locator('.mapbox').bounding_box()
-    check('Phone: the outside-viewer buttons fit inside the map', bar and mapb and bar['x'] + bar['width'] <= mapb['x'] + mapb['width'] + 1, (bar, mapb))
+    check('Phone: the layer panel starts closed', page.locator('.layerpanel').count() == 0)
+    bar, mapb = page.locator('.map-tools').bounding_box(), page.locator('.mapbox').bounding_box()
+    check('Phone: the map tools fit inside the map', bar and mapb and bar['x'] + bar['width'] <= mapb['x'] + mapb['width'] + 1, (bar, mapb))
+    page.locator('[data-layers-btn]').click(); time.sleep(0.4)
+    lpb = page.locator('.layerpanel').bounding_box()
+    check('Phone: the layer panel opens inside the map', lpb and lpb['x'] >= mapb['x'] and lpb['x'] + lpb['width'] <= mapb['x'] + mapb['width'] + 1, (lpb, mapb))
     check('No page errors (phone)', not errs, errs[:3])
     ctx.close()
     b.close()

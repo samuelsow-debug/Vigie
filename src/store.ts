@@ -235,6 +235,9 @@ interface PersistedState {
     trkDir?: 'both' | 'east' | 'west';
     /** track messages pasted by the user (kept in this browser only) */
     pastedTracks?: Array<{ id: string; text: string; at: string }>;
+    /** layer panel shown (unset: shown on wide screens) and its groups opened or closed by the user */
+    panel?: boolean;
+    lpOpen?: Record<string, boolean>;
   };
 }
 

@@ -193,7 +193,7 @@ export function buildOutlook(o: {
   const maxGust = Math.max(0, ...tafWinds.map(x => x.w.gust ?? 0));
   if (maxGust >= 30) sigs.push(L(lang, `gusts ${maxGust} kt`, `rafales ${maxGust} kt`));
   if (o.dayIdx <= 1 && city?.warnings?.length) sigs.push(...city.warnings.map(w => w.description ?? '').filter(Boolean));
-  const sig = sigs.length ? sigs.join(' · ') : L(lang, 'none identified', 'rien de signalé');
+  const sig = sigs.join(' · '); // empty: nothing significant (the row is not shown)
 
   // ---------------- confidence
   let confidence: OutlookResult['confidence'] = 'high';

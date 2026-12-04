@@ -88,7 +88,6 @@ function SideInfo({ v }: { v: AirportView }) {
         </button>
       )}
       {tags.length > 0 && <span className="tags">{tags.map(a => <span key={a.code} className={`tag tag-${a.level}`} title={a.detail}>{t(`att.${a.code}`)}</span>)}</span>}
-      {!rsc.length && !v.atis?.rsc.length && !v.closuresNow.length && !v.nextClosure && !tags.length && !v.rvr.length && !v.atis?.cat23.reported && !v.atis?.cat23.negative && <span className="muted small nothing">{t('rw.nothingToFlag')}</span>}
     </div>
   );
 }
@@ -266,7 +265,7 @@ export function RunwaysPanel({ views }: { views: AirportView[] }) {
   const feed = useLive(s => s.feeds.atis);
   const changed = views.filter(v => v.alerts.some(a => a.kind === 'config')).length;
   return (
-    <Panel id="runways" title={t('rw.title')} sub={t('rw.sub')} actions={
+    <Panel id="runways" title={t('rw.title')} actions={
       <>
         {changed > 0 && <span className="tag tag-warn">{t('rw.changedN', { n: changed })}</span>}
         {feed.error && <span className="tag tag-warn" title={feed.error}>ATIS: {feed.error}</span>}

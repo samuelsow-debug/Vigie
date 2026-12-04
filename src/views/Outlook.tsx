@@ -56,7 +56,7 @@ export function OutlookView() {
                   <Kv k={t('ol.precip')}>{r.precip}</Kv>
                   <Kv k={t('ol.wind')}>{r.wind}</Kv>
                   <Kv k={t('ol.ifr')}>{r.ifr}</Kv>
-                  <Kv k={t('ol.sig')}>{r.sig}</Kv>
+                  {r.sig && <Kv k={t('ol.sig')}>{r.sig}</Kv>}
                 </div>
                 <div className="discussion">
                   <h4>{t('ol.discussion')}</h4>

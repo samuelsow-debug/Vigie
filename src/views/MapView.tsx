@@ -1,5 +1,5 @@
 // Map: observed radar vs model forecast on one compact time slider; airspace/charts; KML/KMZ with folder tree.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { kmlWithFolders } from '@tmcw/togeojson';
@@ -168,24 +168,28 @@ function collectVisible(fl: KmlFile, onIds: Set<string>, firOn: Set<string>, fir
 /** Default opacity per raster layer (the user can change each one; kept in this browser). */
 const OPACITY_DEFAULT: Record<string, number> = { radar: 0.72, radarSnow: 0.72, model: 0.6, pressure: 0.9, fronts: 0.9, ifrHigh: 0.85, ifrLow: 0.85 };
 
-const LAYERS: Array<{ key: string; label: string; group: 'wx' | 'airspace'; timed?: 'obs' | 'fcst' }> = [
-  { key: 'radar', label: 'map.radar', group: 'wx', timed: 'obs' },
-  { key: 'radarSnow', label: 'map.radarSnow', group: 'wx', timed: 'obs' },
-  { key: 'model', label: 'map.model', group: 'wx', timed: 'fcst' },
-  { key: 'pressure', label: 'map.pressure', group: 'wx', timed: 'fcst' },
-  { key: 'fronts', label: 'map.fronts', group: 'wx' },
-  { key: 'airports', label: 'map.airports', group: 'airspace' },
-  { key: 'bedposts', label: 'map.bedposts', group: 'airspace' },
-  { key: 'runways', label: 'map.runways', group: 'airspace' },
-  { key: 'procs', label: 'map.procs', group: 'airspace' },
-  { key: 'traffic', label: 'map.traffic', group: 'airspace' },
-  { key: 'artcc', label: 'map.artcc', group: 'airspace' },
-  { key: 'firFaa', label: 'map.firFaa', group: 'airspace' },
-  { key: 'ifrHigh', label: 'map.ifrHigh', group: 'airspace' },
-  { key: 'ifrLow', label: 'map.ifrLow', group: 'airspace' },
+type Grp = 'wx' | 'ops' | 'live' | 'charts';
+/** Layers by group, in panel order. Labels are short (map.l.<key>); the source line (map.s.<key>) shows when the layer is on. */
+const LAYERS: Array<{ key: string; group: Grp; timed?: 'obs' | 'fcst'; src?: boolean }> = [
+  { key: 'radar', group: 'wx', timed: 'obs', src: true },
+  { key: 'radarSnow', group: 'wx', timed: 'obs', src: true },
+  { key: 'model', group: 'wx', timed: 'fcst', src: true },
+  { key: 'pressure', group: 'wx', timed: 'fcst', src: true },
+  { key: 'fronts', group: 'wx', src: true },
+  { key: 'airports', group: 'ops', src: true },
+  { key: 'runways', group: 'ops' },
+  { key: 'procs', group: 'ops', src: true },
+  { key: 'bedposts', group: 'ops' },
+  { key: 'traffic', group: 'live', src: true },
+  { key: 'nat', group: 'live', src: true },
+  { key: 'artcc', group: 'charts', src: true },
+  { key: 'firFaa', group: 'charts', src: true },
+  { key: 'ifrHigh', group: 'charts', src: true },
+  { key: 'ifrLow', group: 'charts', src: true },
 ];
+const GROUPS: Grp[] = ['wx', 'ops', 'live', 'charts'];
 const OpacityRow = ({ k, label, value, set, t }: { k: string; label: string; value: number; set: (k: string, v: number) => void; t: (key: string) => string }) => (
-  <div className="opac">
+  <div className="opac" title={t('map.opacity')}>
     <span className="small muted">{t('map.opacity')}</span>
     <input type="range" min={10} max={100} step={5} value={Math.round(value * 100)} onChange={e => set(k, Number(e.target.value) / 100)} aria-label={`${t('map.opacity')} — ${label}`} />
     <output className="small mono">{Math.round(value * 100)}%</output>
@@ -215,7 +219,9 @@ export function MapView({ views }: { views: AirportView[] }) {
   const [dragging, setDragging] = useState(false);
   const [openFirs, setOpenFirs] = useState<Set<string>>(new Set());
   const [kmlMsg, setKmlMsg] = useState<string | null>(null);
-  const [panelOpen, setPanelOpen] = useState(true);
+  const panelOpen = lp.panel ?? (typeof window === 'undefined' || window.innerWidth >= 900);
+  const setPanelOpen = (open: boolean) => setLayerPrefs({ panel: open });
+  const [extOpen, setExtOpen] = useState(false);
   const baseTiles = useRef<L.TileLayer | null>(null);
   const aviLayer = useRef<L.LayerGroup | null>(null);
   const [mapReady, setMapReady] = useState(false);
@@ -702,134 +708,177 @@ export function MapView({ views }: { views: AirportView[] }) {
   };
 
   const setOpacity = (k: string, v: number) => setLayerPrefs({ opacity: { ...(lp.opacity ?? {}), [k]: v } });
-  const resetWxOpacity = () => { const o = { ...(lp.opacity ?? {}) }; for (const l of LAYERS) if (l.group === 'wx') delete o[l.key]; setLayerPrefs({ opacity: o }); };
   const sliderLabel = cur ? `${cur.k === 'obs' ? t('map.observed') : t('map.forecast')} · ${f.time(new Date(cur.x).toISOString(), homeTz)}${cur.k === 'fcst' ? ` (+${Math.round((cur.x - Date.now()) / 3600_000)} h)` : ''}` : t('map.noTimes');
   const timedOn = LAYERS.some(l => l.timed && lp.on[l.key]);
+  const nOn = (g?: Grp) => LAYERS.filter(l => (!g || l.group === g) && lp.on[l.key]).length;
+  const kmlShown = (lp.kmlFirOn ?? []).length + Object.values(lp.kmlOn ?? {}).reduce((n, x) => n + x.length, 0) + Object.values(lp.kmlFirNodes ?? {}).reduce((n, x) => n + x.length, 0);
+  const totalOn = nOn() + (kmlShown > 0 ? 1 : 0);
+  // a group not opened or closed by the user starts open when it has layers on (decided once, so unticking the last
+  // layer does not fold the group under the pointer)
+  const [grpDefault] = useState<Record<string, boolean>>(() => Object.fromEntries([...GROUPS.map(g => [g, g === 'wx' || g === 'ops' || LAYERS.some(l => l.group === g && lp.on[l.key])]), ['kml', false], ['saved', false]]));
+  const grpOpen = (id: string, active: number) => lp.lpOpen?.[id] ?? (grpDefault[id] || active > 0);
+  const toggleGrp = (id: string, open: boolean) => setLayerPrefs({ lpOpen: { ...(lp.lpOpen ?? {}), [id]: !open } });
+  const clearAll = () => setLayerPrefs({ on: {}, kmlOn: {}, kmlFirOn: [], kmlFirNodes: {} });
+  // plain functions, not components: defined in render, a component would remount (and lose focus) on every render
+  const group = (id: string, title: string, n: number, children: ReactNode) => {
+    const open = grpOpen(id, n);
+    return (
+      <section key={id} className={`lp-grp${open ? ' open' : ''}`} data-grp={id}>
+        <button className="lp-gh" aria-expanded={open} onClick={() => toggleGrp(id, open)}><Icon.chevron /><span>{title}</span>{n > 0 && <span className="lp-badge" aria-label={t('map.nOn', { n })}>{n}</span>}</button>
+        {open && <div className="lp-gb">{children}</div>}
+      </section>
+    );
+  };
+  const extra = (key: string) => {
+    if (key === 'runways') return <p className="muted small bp-panel">{t('map.rw.note', { n: 10, m: 15 })}</p>;
+    if (key === 'procs') return <ProcPanel procs={procs} views={views} prefs={lp.proc ?? {}} set={proc => setLayerPrefs({ proc })} t={t} />;
+    if (key === 'traffic') return <TrafficPanel st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: flowSt, ap: tfAp, choices: apChoices, shown: tfList, demo }} />;
+    if (key === 'bedposts') return <BedpostsPanel items={bpItems} userPos={lp.fixPos ?? {}} setUserPos={u => setLayerPrefs({ fixPos: u })} userLists={lp.bpLists ?? {}} setUserLists={u => setLayerPrefs({ bpLists: u })} t={t} />;
+    return null;
+  };
+  const row = (l: typeof LAYERS[number]) => {
+    const on = Boolean(lp.on[l.key]);
+    return (
+      <div key={l.key} className={`lyrrow${on ? ' on' : ''}`} data-layer={l.key}>
+        <label className="lyr"><input type="checkbox" checked={on} onChange={e => setLayer(l.key, e.target.checked)} /><span>{t(`map.l.${l.key}`)}</span></label>
+        {on && (l.src || OPACITY_DEFAULT[l.key] != null) && (
+          <div className="lr-more">
+            {l.src && <span className="small muted lr-src">{t(`map.s.${l.key}`)}</span>}
+            {OPACITY_DEFAULT[l.key] != null && <OpacityRow k={l.key} label={t(`map.l.${l.key}`)} value={opOf(l.key)} set={setOpacity} t={t} />}
+          </div>
+        )}
+        {on && extra(l.key)}
+      </div>
+    );
+  };
 
   return (
-    <Panel id="map" title={t('nav.map')} className="mappanel" actions={<button className="btn btn-quiet" onClick={() => setPanelOpen(!panelOpen)} aria-expanded={panelOpen}>{t('map.layers')}</button>}>
+    <Panel id="map" title={t('nav.map')} className="mappanel" actions={<button className={`btn${panelOpen ? '' : ' btn-quiet'}`} data-layers-btn onClick={() => setPanelOpen(!panelOpen)} aria-expanded={panelOpen}>{t('map.layers')}{totalOn > 0 && <span className="lp-badge">{totalOn}</span>}</button>}>
       <div className="mapwrap" onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDragging(true); } }}
         onDragLeave={e => { if (e.currentTarget === e.target || !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setDragging(false); }} onDrop={onDrop}>
         <div ref={box} className="mapbox" role="application" aria-label={t('nav.map')} />
-        <nav className="map-ext" aria-label={t('map.ext')}>
-          <span className="map-ext-l">{t('map.ext')}</span>
-          <a href="https://skyvector.com/" target="_blank" rel="noopener noreferrer" data-ext="sv-hi" title={t('map.ext.svHi')} onClick={e => openExt(e, (a, b, z) => skyVectorUrl(a, b, z, 'hi'))}>SkyVector Hi</a>
-          <a href="https://skyvector.com/" target="_blank" rel="noopener noreferrer" data-ext="sv-lo" title={t('map.ext.svLo')} onClick={e => openExt(e, (a, b, z) => skyVectorUrl(a, b, z, 'lo'))}>SkyVector Lo</a>
-          <a href="https://www.flightradar24.com/" target="_blank" rel="noopener noreferrer" data-ext="fr24" title={t('map.ext.fr24')} onClick={e => openExt(e, fr24Url)}>FR24</a>
-          <a href={FLTPLAN_URL} target="_blank" rel="noopener noreferrer" data-ext="fltplan" title={t('map.ext.fltplan')}>FltPlan</a>
-        </nav>
+        <div className="map-tools">
+          <button className="btn btn-sm map-tool" data-home onClick={() => map.current?.flyTo([52, -92], 4, { duration: 0.5 })} title={t('map.resetView')}>{t('map.home')}</button>
+          <button className={`btn btn-sm map-tool${lp.follow ? ' on' : ''}`} data-follow aria-pressed={Boolean(lp.follow)} onClick={() => setLayerPrefs({ follow: !lp.follow })} title={t('map.follow')}>{t('map.followShort')}</button>
+          <div className="map-ext">
+            <button className="btn btn-sm map-tool" data-ext-btn aria-expanded={extOpen} onClick={() => setExtOpen(!extOpen)}>{t('map.ext')} ▾</button>
+            {extOpen && (
+              <nav className="map-ext-menu" aria-label={t('map.ext')} onClick={() => setExtOpen(false)}>
+                <a href="https://skyvector.com/" target="_blank" rel="noopener noreferrer" data-ext="sv-hi" title={t('map.ext.svHi')} onClick={e => openExt(e, (a, b, z) => skyVectorUrl(a, b, z, 'hi'))}>SkyVector Hi</a>
+                <a href="https://skyvector.com/" target="_blank" rel="noopener noreferrer" data-ext="sv-lo" title={t('map.ext.svLo')} onClick={e => openExt(e, (a, b, z) => skyVectorUrl(a, b, z, 'lo'))}>SkyVector Lo</a>
+                <a href="https://www.flightradar24.com/" target="_blank" rel="noopener noreferrer" data-ext="fr24" title={t('map.ext.fr24')} onClick={e => openExt(e, fr24Url)}>Flightradar24</a>
+                <a href={FLTPLAN_URL} target="_blank" rel="noopener noreferrer" data-ext="fltplan" title={t('map.ext.fltplan')}>FltPlan</a>
+              </nav>
+            )}
+          </div>
+        </div>
         {dragging && <div className="drop-zone" aria-hidden><span>{t('map.drop')}</span></div>}
         {panelOpen && (
-          <aside className="layerpanel">
-            <h4>{t('map.base')}</h4>
-            <div className="seg sm base-seg" role="radiogroup" aria-label={t('map.base')}>
-              {(['auto', 'light', 'dark', 'aviation'] as const).map(b => (
-                <button key={b} role="radio" aria-checked={base === b} className={base === b ? 'on' : ''} title={t(`map.base.${b}`)} onClick={() => setLayerPrefs({ base: b })}>{t(`map.base.${b}.short`)}</button>
-              ))}
+          <aside className="layerpanel" aria-label={t('map.layers')}>
+            <div className="lp-h">
+              <b>{t('map.layers')}</b>
+              {totalOn > 0 && <span className="small muted">{t('map.nOn', { n: totalOn })}</span>}
+              <span className="lp-sp" />
+              {totalOn > 0 && <button className="linkish small" data-clear onClick={clearAll}>{t('map.clearAll')}</button>}
+              <button className="icon-btn" onClick={() => setPanelOpen(false)} aria-label={t('close')} title={t('close')}><Icon.x /></button>
             </div>
-            {base === 'aviation' && <p className={`small ${baseErr ? 'note warn' : 'muted'}`}>{baseErr ? t('map.base.err') : t('map.base.aviationNote')}</p>}
-            <h4>{t('map.grp.wx')}</h4>
-            {LAYERS.filter(l => l.group === 'wx').map(l => (
-              <div key={l.key} className="lyrrow">
-                <label className="lyr"><input type="checkbox" checked={Boolean(lp.on[l.key])} onChange={e => setLayer(l.key, e.target.checked)} /><span>{t(l.label)}{l.timed && <span className={`tag ${l.timed === 'obs' ? 'tag-obs' : 'tag-fcst'}`}>{l.timed === 'obs' ? t('map.observed') : t('map.forecast')}</span>}</span></label>
-                {lp.on[l.key] && <OpacityRow k={l.key} label={t(l.label)} value={opOf(l.key)} set={setOpacity} t={t} />}
+            <div className="lp-body">
+              <div className="seg sm base-seg" role="radiogroup" aria-label={t('map.base')}>
+                {(['auto', 'light', 'dark', 'aviation'] as const).map(b => (
+                  <button key={b} role="radio" aria-checked={base === b} className={base === b ? 'on' : ''} title={t(`map.base.${b}`)} onClick={() => setLayerPrefs({ base: b })}>{t(`map.base.${b}.short`)}</button>
+                ))}
               </div>
-            ))}
-            {LAYERS.some(l => l.group === 'wx' && lp.on[l.key] && lp.opacity?.[l.key] != null) && <button className="btn btn-sm btn-quiet" onClick={resetWxOpacity}>{t('map.opacityReset')}</button>}
-            <h4>{t('map.grp.airspace')}</h4>
-            {LAYERS.filter(l => l.group === 'airspace').map(l => (
-              <div key={l.key} className="lyrrow">
-                <label className="lyr"><input type="checkbox" checked={Boolean(lp.on[l.key])} onChange={e => setLayer(l.key, e.target.checked)} /> {t(l.label)}</label>
-                {lp.on[l.key] && OPACITY_DEFAULT[l.key] != null && <OpacityRow k={l.key} label={t(l.label)} value={opOf(l.key)} set={setOpacity} t={t} />}
-                {l.key === 'runways' && lp.on.runways && <p className="muted small bp-panel">{t('map.rw.note', { n: 10, m: 15 })}</p>}
-                {l.key === 'procs' && lp.on.procs && <ProcPanel procs={procs} views={views} prefs={lp.proc ?? {}} set={proc => setLayerPrefs({ proc })} t={t} />}
-                {l.key === 'traffic' && lp.on.traffic && <TrafficPanel st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: flowSt, ap: tfAp, choices: apChoices, shown: tfList, demo }} />}
-                {l.key === 'bedposts' && lp.on.bedposts && <BedpostsPanel items={bpItems} userPos={lp.fixPos ?? {}} setUserPos={u => setLayerPrefs({ fixPos: u })} userLists={lp.bpLists ?? {}} setUserLists={u => setLayerPrefs({ bpLists: u })} t={t} />}
+              {base === 'aviation' && <p className={`small ${baseErr ? 'note warn' : 'muted'}`}>{baseErr ? t('map.base.err') : t('map.base.aviationNote')}</p>}
+              {GROUPS.map(g => group(g, t(`map.grp.${g}`), nOn(g), <>
+                  {LAYERS.filter(l => l.group === g).map(row)}
+                  {g === 'wx' && LAYERS.some(l => l.group === 'wx' && lp.on[l.key] && lp.opacity?.[l.key] != null) && <button className="btn btn-sm btn-quiet" onClick={() => { const o = { ...(lp.opacity ?? {}) }; for (const l of LAYERS) if (l.group === 'wx') delete o[l.key]; setLayerPrefs({ opacity: o }); }}>{t('map.opacityReset')}</button>}
+                  {g === 'live' && (
+                    <TracksPanel natOn={Boolean(lp.on.nat)} feed={lp.on.nat ? trk : null} loading={trkLoading} demo={demo} dir={(lp.trkDir ?? 'both') as DirFilter} setDir={d => setLayerPrefs({ trkDir: d })}
+                      pasted={pastedSets} onPaste={addPasted} onRemovePasted={i => setLayerPrefs({ pastedTracks: (lp.pastedTracks ?? []).filter((_, k) => k !== i) })}
+                      onFocus={focusTrack} onRefresh={() => setTrkTick(x => x + 1)} />
+                  )}
+                </>))}
+              {group('kml', t('map.grp.kml'), kmlShown > 0 ? files.length : 0, <>
+              <div className="kml-add">
+                <label className="btn btn-sm upload">{t('map.upload')}<input type="file" multiple onChange={e => { onUpload(e.target.files); e.target.value = ''; }} /></label>
+                {canPickFolder && <label className="btn btn-sm btn-quiet upload">{t('map.uploadFolder')}<input type="file" multiple ref={el => { if (el) el.setAttribute('webkitdirectory', ''); }} onChange={e => { onUpload(e.target.files, true); e.target.value = ''; }} /></label>}
               </div>
-            ))}
-            <label className="lyr"><input type="checkbox" checked={Boolean(lp.follow)} onChange={e => setLayerPrefs({ follow: e.target.checked })} /> {t('map.follow')}</label>
-            <button className="btn btn-sm btn-quiet" onClick={() => map.current?.flyTo([52, -92], 4, { duration: 0.5 })}>{t('map.resetView')}</button>
-            <p className="small muted">{t('map.licence')}</p>
-            <h4>{t('map.grp.tracks')}</h4>
-            <label className="lyr"><input type="checkbox" checked={Boolean(lp.on.nat)} onChange={e => setLayer('nat', e.target.checked)} /> {t('map.nat')}</label>
-            {(
-              <TracksPanel natOn={Boolean(lp.on.nat)} feed={lp.on.nat ? trk : null} loading={trkLoading} demo={demo} dir={(lp.trkDir ?? 'both') as DirFilter} setDir={d => setLayerPrefs({ trkDir: d })}
-                pasted={pastedSets} onPaste={addPasted} onRemovePasted={i => setLayerPrefs({ pastedTracks: (lp.pastedTracks ?? []).filter((_, k) => k !== i) })}
-                onFocus={focusTrack} onRefresh={() => setTrkTick(x => x + 1)} />
-            )}
-            <h4>{t('map.grp.kml')}</h4>
-            <div className="kml-add">
-              <label className="btn btn-sm upload">{t('map.upload')}<input type="file" multiple onChange={e => { onUpload(e.target.files); e.target.value = ''; }} /></label>
-              {canPickFolder && <label className="btn btn-sm btn-quiet upload">{t('map.uploadFolder')}<input type="file" multiple ref={el => { if (el) el.setAttribute('webkitdirectory', ''); }} onChange={e => { onUpload(e.target.files, true); e.target.value = ''; }} /></label>}
-            </div>
-            <p className="small muted">{t('map.kmlHelp')}</p>
-            {kmlMsg && <p className="note small">{kmlMsg}</p>}
-            {kmlErr && <p className="note warn small">{kmlErr}</p>}
-            {files.length > 0 && (
-              <div className="seg sm kml-group" role="radiogroup" aria-label={t('map.groupBy')}>
-                {(['fir', 'file'] as const).map(g => <button key={g} role="radio" aria-checked={(lp.kmlGroup ?? 'fir') === g} className={(lp.kmlGroup ?? 'fir') === g ? 'on' : ''} onClick={() => setLayerPrefs({ kmlGroup: g })}>{t(g === 'fir' ? 'map.byFir' : 'map.byFile')}</button>)}
-              </div>
-            )}
-            {files.length > 0 && (lp.kmlGroup ?? 'fir') === 'fir' && (
-              <div className="firgroups">
-                {firGroups.map(g => {
-                  const meta = CA_FIRS.find(x => x.code === g.code);
-                  const open = openFirs.has(g.code);
-                  const partial = !(lp.kmlFirOn ?? []).includes(g.code) && g.items.some(x => (lp.kmlFirNodes?.[x.fl.id] ?? []).some(k => k.startsWith(`${g.code}|`)));
-                  return (
-                    <div key={g.code} className={`firgroup${open ? ' open' : ''}`} data-fir={g.code}>
-                      <div className="fg-h">
-                        <button className={`tn-x${open ? ' open' : ''}`} onClick={() => { const n = new Set(openFirs); if (n.has(g.code)) n.delete(g.code); else n.add(g.code); setOpenFirs(n); }} aria-expanded={open} aria-label={g.code}><Icon.chevron /></button>
-                        <label>
-                          <input type="checkbox" checked={(lp.kmlFirOn ?? []).includes(g.code)} ref={el => { if (el) el.indeterminate = partial; }} onChange={() => toggleFir(g.code)} disabled={g.code === 'PENDING'} />
-                          {meta ? <b className="mono">{meta.code}</b> : <b>{t(g.code === 'OTHER' ? 'map.firOther' : 'map.firPending')}</b>}
-                        </label>
-                        <span className="muted small">{(g.n === 1 ? t('map.kmlFeature1') : t('map.kmlFeatures', { n: g.n }))}</span>
-                      </div>
-                      {open && g.items.map(({ fl, tree }) => (
-                        <div key={fl.id} className="fg-file">
-                          <div className="fg-fname small">{fl.name}</div>
-                          <ul className="tree">{tree.map(n => <TreeNode key={n.id} n={n} on={new Set((lp.kmlFirNodes?.[fl.id] ?? []).filter(k => k.startsWith(`${g.code}|`)).map(k => k.slice(g.code.length + 1)))} toggle={id => toggleFirNode(fl.id, g.code, id)} openDepth={3} />)}</ul>
+              <p className="small muted">{t('map.kmlHelp')}</p>
+              {!files.length && <p className="small muted">{t('map.licence')}</p>}
+              {kmlMsg && <p className="note small">{kmlMsg}</p>}
+              {kmlErr && <p className="note warn small">{kmlErr}</p>}
+              {files.length > 0 && (
+                <div className="seg sm kml-group" role="radiogroup" aria-label={t('map.groupBy')}>
+                  {(['fir', 'file'] as const).map(g => <button key={g} role="radio" aria-checked={(lp.kmlGroup ?? 'fir') === g} className={(lp.kmlGroup ?? 'fir') === g ? 'on' : ''} onClick={() => setLayerPrefs({ kmlGroup: g })}>{t(g === 'fir' ? 'map.byFir' : 'map.byFile')}</button>)}
+                </div>
+              )}
+              {files.length > 0 && (lp.kmlGroup ?? 'fir') === 'fir' && (
+                <div className="firgroups">
+                  {firGroups.map(g => {
+                    const meta = CA_FIRS.find(x => x.code === g.code);
+                    const open = openFirs.has(g.code);
+                    const partial = !(lp.kmlFirOn ?? []).includes(g.code) && g.items.some(x => (lp.kmlFirNodes?.[x.fl.id] ?? []).some(k => k.startsWith(`${g.code}|`)));
+                    return (
+                      <div key={g.code} className={`firgroup${open ? ' open' : ''}`} data-fir={g.code}>
+                        <div className="fg-h">
+                          <button className={`tn-x${open ? ' open' : ''}`} onClick={() => { const n = new Set(openFirs); if (n.has(g.code)) n.delete(g.code); else n.add(g.code); setOpenFirs(n); }} aria-expanded={open} aria-label={g.code}><Icon.chevron /></button>
+                          <label>
+                            <input type="checkbox" checked={(lp.kmlFirOn ?? []).includes(g.code)} ref={el => { if (el) el.indeterminate = partial; }} onChange={() => toggleFir(g.code)} disabled={g.code === 'PENDING'} />
+                            {meta ? <b className="mono">{meta.code}</b> : <b>{t(g.code === 'OTHER' ? 'map.firOther' : 'map.firPending')}</b>}
+                          </label>
+                          <span className="muted small">{(g.n === 1 ? t('map.kmlFeature1') : t('map.kmlFeatures', { n: g.n }))}</span>
                         </div>
-                      ))}
-                    </div>
-                  );
-                })}
-                <p className="small muted">{firErr ? t('map.firNoBounds') : t('map.firNote')}</p>
-              </div>
-            )}
-            {files.map(fl => (
-              <div key={fl.id} className="kmlfile">
-                <div className="kf-h"><b title={fl.name}>{fl.name}</b> <span className="muted small">{(fl.count === 1 ? t('map.kmlFeature1') : t('map.kmlFeatures', { n: fl.count }))}</span><button className="icon-btn" onClick={() => removeFile(fl.id)} title={t('map.kmlRemove')} aria-label={t('map.kmlRemove')}><Icon.x /></button></div>
-                <label className="kf-fir small">{t('map.firAssign')}
-                  <select value={fl.fir ?? ''} onChange={e => setFileFir(fl.id, (e.target.value || null) as FirCode | null)}>
-                    <option value="">{t('map.firAuto')}</option>
-                    {CA_FIRS.map(x => <option key={x.code} value={x.code}>{x.code}</option>)}
-                    <option value="OTHER">{t('map.firOther')}</option>
-                  </select>
-                </label>
-                {(lp.kmlGroup ?? 'fir') === 'file' && <ul className="tree">{fl.tree.map(n => <TreeNode key={n.id} n={n} on={new Set(lp.kmlOn[fl.id] ?? [])} toggle={id => toggleNode(fl.id, id)} />)}</ul>}
-              </div>
-            ))}
-            {files.length > 0 && <label className="lyr"><input type="checkbox" checked={labels} onChange={e => setLabels(e.target.checked)} /> {t('map.labels')}</label>}
-            <h4>{t('map.saved')}</h4>
-            <div className="savesel"><input value={selName} onChange={e => setSelName(e.target.value)} placeholder={t('map.saveName')} aria-label={t('map.saveName')} /><button className="btn btn-quiet" onClick={saveSel}>{t('map.save')}</button></div>
-            <ul className="saved">
-              {lp.saved.map((s, i) => (
-                <li key={i}><button className="linkish" onClick={() => setLayerPrefs({ on: s.on, kmlOn: s.kml, kmlFirOn: s.firOn ?? [], kmlFirNodes: s.firNodes ?? {} })}>{s.name}</button> <button className="icon-btn" onClick={() => setLayerPrefs({ saved: lp.saved.filter((_, k) => k !== i) })} aria-label="delete"><Icon.x /></button></li>
+                        {open && g.items.map(({ fl, tree }) => (
+                          <div key={fl.id} className="fg-file">
+                            <div className="fg-fname small">{fl.name}</div>
+                            <ul className="tree">{tree.map(n => <TreeNode key={n.id} n={n} on={new Set((lp.kmlFirNodes?.[fl.id] ?? []).filter(k => k.startsWith(`${g.code}|`)).map(k => k.slice(g.code.length + 1)))} toggle={id => toggleFirNode(fl.id, g.code, id)} openDepth={3} />)}</ul>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })}
+                  <p className="small muted">{firErr ? t('map.firNoBounds') : t('map.firNote')}</p>
+                </div>
+              )}
+              {files.map(fl => (
+                <div key={fl.id} className="kmlfile">
+                  <div className="kf-h"><b title={fl.name}>{fl.name}</b> <span className="muted small">{(fl.count === 1 ? t('map.kmlFeature1') : t('map.kmlFeatures', { n: fl.count }))}</span><button className="icon-btn" onClick={() => removeFile(fl.id)} title={t('map.kmlRemove')} aria-label={t('map.kmlRemove')}><Icon.x /></button></div>
+                  <label className="kf-fir small">{t('map.firAssign')}
+                    <select value={fl.fir ?? ''} onChange={e => setFileFir(fl.id, (e.target.value || null) as FirCode | null)}>
+                      <option value="">{t('map.firAuto')}</option>
+                      {CA_FIRS.map(x => <option key={x.code} value={x.code}>{x.code}</option>)}
+                      <option value="OTHER">{t('map.firOther')}</option>
+                    </select>
+                  </label>
+                  {(lp.kmlGroup ?? 'fir') === 'file' && <ul className="tree">{fl.tree.map(n => <TreeNode key={n.id} n={n} on={new Set(lp.kmlOn[fl.id] ?? [])} toggle={id => toggleNode(fl.id, id)} />)}</ul>}
+                </div>
               ))}
-            </ul>
+              {files.length > 0 && <label className="lyr"><input type="checkbox" checked={labels} onChange={e => setLabels(e.target.checked)} /> {t('map.labels')}</label>}
+              </>)}
+              {group('saved', t('map.saved'), 0, <>
+                {lp.saved.length > 0 && (
+                  <ul className="saved">
+                    {lp.saved.map((sv, i) => (
+                      <li key={i}><button className="linkish" onClick={() => setLayerPrefs({ on: sv.on, kmlOn: sv.kml, kmlFirOn: sv.firOn ?? [], kmlFirNodes: sv.firNodes ?? {} })}>{sv.name}</button> <button className="icon-btn" onClick={() => setLayerPrefs({ saved: lp.saved.filter((_, k) => k !== i) })} aria-label={t('map.savedDelete', { a: sv.name })} title={t('map.savedDelete', { a: sv.name })}><Icon.x /></button></li>
+                    ))}
+                  </ul>
+                )}
+                <div className="savesel"><input value={selName} onChange={e => setSelName(e.target.value)} placeholder={t('map.saveName')} aria-label={t('map.saveName')} /><button className="btn btn-sm" onClick={saveSel} disabled={!selName.trim()}>{t('map.saveShort')}</button></div>
+              </>)}
+            </div>
           </aside>
         )}
-        <div className={`timebar${timedOn ? '' : ' dim'}`}>
+        {timedOn && (
+        <div className="timebar">
           <button className="icon-btn" onClick={() => setPlaying(!playing)} disabled={!times.obs.length} aria-label={playing ? t('map.pause') : t('map.play')} title={playing ? t('map.pause') : t('map.play')}>{playing ? '❚❚' : '▶'}</button>
           <div className="tb-track">
             <div className="tb-seg obs" style={{ flexGrow: Math.max(1, times.obs.length) }}><span>{t('map.observed')}</span></div>
             <div className="tb-seg fcst" style={{ flexGrow: Math.max(1, times.fcst.length) }}><span>{t('map.forecast')}</span></div>
             <input type="range" min={0} max={Math.max(0, all.length - 1)} value={idx ?? 0} onChange={e => { setPlaying(false); setIdx(Number(e.target.value)); }} aria-label="time" disabled={!all.length} />
           </div>
-          <span className={`tb-label ${cur?.k ?? ''}`}>{timedOn ? sliderLabel : t('map.timeOff')}</span>
+          <span className={`tb-label ${cur?.k ?? ''}`}>{sliderLabel}</span>
         </div>
+        )}
         {cur?.k === 'fcst' && (lp.on.radar || lp.on.radarSnow) && <p className="map-note">{t('map.radarRange')}</p>}
       </div>
     </Panel>

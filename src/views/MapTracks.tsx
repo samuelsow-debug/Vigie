@@ -140,9 +140,9 @@ export function TracksPanel({ natOn, feed, loading, demo, dir, setDir, pasted, o
       {pasted.length > 0 && <div className="small muted trk-sub">{t('trk.pastedHead')}</div>}
       {pasted.map((set, i) => <SetCard key={`p${i}`} set={set} status={setStatus(set)} remove={() => onRemovePasted(i)} />)}
       {[...shown.map(x => x.set), ...pasted].some(st => st.tracks.some(tr => tr.pbcs)) && <p className="small muted trk-legend">{t('trk.pbcsLegend')}</p>}
-      <p className="small muted">{t('trk.pacotsNote')}</p>
       <details className="trkpaste">
         <summary>{t('trk.paste')}</summary>
+        <p className="small muted">{t('trk.pacotsNote')}</p>
         <textarea value={text} onChange={e => setText(e.target.value)} rows={5} placeholder={t('trk.pastePh')} aria-label={t('trk.paste')} spellCheck={false} />
         <div className="row-gap">
           <button className="btn btn-sm" disabled={!text.trim()} onClick={() => { const r = onPaste(text); setMsg(r); if (!r) setText(''); }}>{t('trk.draw')}</button>

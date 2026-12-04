@@ -394,7 +394,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
   const series = d ? seriesFor(colorBy, d, list, t) : [];
   const chartTitle = d && sel ? t('dc.chartTitle', { a: sel, d: f.date(hourly[0]?.start ?? new Date().toISOString(), tz, { day: '2-digit', month: 'short', year: 'numeric' }), u: d.updated ? `${f.time(d.updated, tz)}` : '—' }) : '';
   return (
-    <Panel id="demand" title={t('dc.title')} sub={t('dc.sub')} actions={
+    <Panel id="demand" title={t('dc.title')} actions={
       <>
         {d?.updated && <Fresh stale={Date.now() - Date.parse(d.updated) > 20 * 60_000} label={t('dc.updated', { t: f.time(d.updated, tz) })} />}
         <button className={`btn btn-sm${editing ? ' on' : ''}`} onClick={() => setEditing(e => !e)} aria-expanded={editing} data-edit-ap>{t('dc.editAp')}</button>

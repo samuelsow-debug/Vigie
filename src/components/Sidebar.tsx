@@ -45,7 +45,6 @@ export function Sidebar({ views }: { views: AirportView[] }) {
   const prefs = usePersist(s => s.prefs);
   const patch = usePersist(s => s.patchPrefs);
   const move = usePersist(s => s.moveAirport);
-  const alerts = usePersist(s => s.alerts.length);
   const setUi = useLive(s => s.setUi);
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
@@ -105,6 +104,7 @@ export function Sidebar({ views }: { views: AirportView[] }) {
         })}
       </nav>
       <div className="side-sep" />
+      <div className="side-scroll">
       <div className="scope-h">
         <span className="eyebrow">{t('side.scope')} <span className="scope-n">{monitored}/{prefs.airports.length}</span></span>
         <span className="scope-acts">
@@ -125,17 +125,12 @@ export function Sidebar({ views }: { views: AirportView[] }) {
           <button onClick={restore}>{t('side.undo')}</button>
         </div>
       )}
-      <p className="scope-hint">{editing ? t('side.editHint') : t('side.hint')}</p>
-      <p className="scope-hint keys">{t('side.keys')}</p>
+      {editing && <p className="scope-hint">{t('side.editHint')} {t('side.hint')}</p>}
+      </div>
       <div className="side-foot">
-        <div className="side-sep" />
-        <button className="side-link" onClick={() => setUi({ modal: 'alerts', menuOpen: false })}>
-          <span style={{ display: 'flex', gap: 12, alignItems: 'center' }}><NavIcon.bell />{t('alerts')}</span>
-          {alerts > 0 && <span className="nav-badge">{alerts}</span>}
-        </button>
-        <button className="side-link" onClick={() => setUi({ modal: 'settings', menuOpen: false })}><span style={{ display: 'flex', gap: 12, alignItems: 'center' }}><NavIcon.gear />{t('settings')}</span></button>
-        <button className="side-link" onClick={() => setUi({ modal: 'about', menuOpen: false })}><span style={{ display: 'flex', gap: 12, alignItems: 'center' }}><NavIcon.info />{t('side.sources')}</span></button>
-        <a className="side-link" href="https://plan.navcanada.ca/" target="_blank" rel="noreferrer"><span style={{ display: 'flex', gap: 12, alignItems: 'center' }}><NavIcon.ext />{t('side.cfps')}</span></a>
+        <button className="side-link" onClick={() => setUi({ modal: 'settings', menuOpen: false })} title={t('settings')}><NavIcon.gear /><span>{t('settings')}</span></button>
+        <button className="side-link" onClick={() => setUi({ modal: 'about', menuOpen: false })} title={t('side.sources')}><NavIcon.info /><span>{t('side.sourcesShort')}</span></button>
+        <a className="side-link" href="https://plan.navcanada.ca/" target="_blank" rel="noreferrer" title={t('side.cfps')}><NavIcon.ext /><span>CFPS</span></a>
       </div>
     </aside>
   );

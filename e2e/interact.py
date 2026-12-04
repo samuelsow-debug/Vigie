@@ -129,6 +129,7 @@ with sync_playwright() as p:
     check('Unticking an airport pauses it (card removed, preference saved)', page.locator('#rw-CYOW').count() == 0 and 'CYOW' in prefs(page)['paused'])
     page.locator('.scope li:has-text("CYOW") input[type=checkbox]').check(); time.sleep(.6)
     check('Re-ticking resumes monitoring', page.locator('#rw-CYOW').count() == 1)
+    page.evaluate("document.querySelector('.side-scroll').scrollTop = 0"); time.sleep(.2)  # the list scrolls on its own (1.35): start from the top, away from the auto-scroll edge
     src = page.locator('.scope li:has-text("CYUL") .sc-grip').bounding_box(); dst = page.locator('.scope li:has-text("CYVR") .sc-grip').bounding_box()
     page.mouse.move(src['x'] + 12, src['y'] + 14); page.mouse.down(); page.mouse.move(src['x'] + 12, src['y'] + 24, steps=4)
     page.mouse.move(dst['x'] + 12, dst['y'] + dst['height'] - 4, steps=14); page.mouse.up(); time.sleep(.4)
