@@ -12,6 +12,7 @@ import { DEMAND_MAX, demandAirports, useLive, usePersist, type Lang } from '../s
 import { CatBadge, Disclosure, Fresh, Icon, Panel, Seg, useFmt } from '../ui';
 import { GdpModel } from './GdpModel';
 import { GdpEval } from './GdpEval';
+import { CapacityCheck } from './CapacityCheck';
 
 interface DemandFeed {
   generatedAt: string;
@@ -427,7 +428,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
                 <span className="small muted">{t('dc.window', { a: f.timeDay(hourly[0]?.start, tz, null), b: f.timeDay(hourly.length ? new Date(Date.parse(hourly[hourly.length - 1].start) + H).toISOString() : null, tz, hourly[0]?.start), z: f.zone(hourly[0]?.start ?? new Date().toISOString(), tz) })}{d.cancelled ? ` · ${t('dc.cancelled', { n: d.cancelled })}` : ''}</span>
               </div>
               <div className="fsm-tabs d-mode" role="tablist" aria-label={t('gdp.mode')}>
-                {(['demand', 'gdp', 'eval'] as const).map(m => (
+                {(['demand', 'gdp', 'eval', 'check'] as const).map(m => (
                   <button key={m} role="tab" aria-selected={prefs.demandMode === m} className={prefs.demandMode === m ? 'on' : ''} onClick={() => patch({ demandMode: m })}>{t(`gdp.tab.${m}`)}</button>
                 ))}
               </div>
@@ -441,6 +442,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
                 </>
               )}
               {prefs.demandMode === 'eval' && <GdpEval icao={sel} d={d} tz={tz} now={now} />}
+              {prefs.demandMode === 'check' && <CapacityCheck icao={sel} d={d} v={v} now={now} tz={tz} />}
               {prefs.demandMode === 'demand' && <>
               <div className="d-controls">
                 <Seg label={t('dc.frame')} small value={prefs.demandFrame} onChange={x => patch({ demandFrame: x })} options={[

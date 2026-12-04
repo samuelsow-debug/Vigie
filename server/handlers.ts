@@ -9,6 +9,9 @@ import { GANDER_SOURCE_LONG, withGander } from '../shared/ganderFir';
 import { parseNocPositions } from '../shared/arrivalFixes';
 import { unseal, type Sealed } from './privateData';
 import sealedProcedures from '../data/procedures.sealed.json';
+import sealedAtfm from '../data/atfm.sealed.json';
+import { askClaude, assessPrompt, type AssessBody } from './assess';
+import type { AtfmData } from '../shared/capacity';
 import { traffic } from './traffic';
 import { fr24Airport, fr24Lookup } from './fr24';
 import type { AtisBulletin, Metar, Notam, RscReport, SourceStatus, Taf } from '../shared/types';
@@ -225,7 +228,9 @@ const OCR_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']
 /** Reads an FSM flight-table photo with the Anthropic Messages API (key in ANTHROPIC_API_KEY, server only).
  *  When the answer is cut off at max_tokens, the last partial row is dropped and the rest is requested again
  *  from the last complete row, up to five times. */
-export const handleOcr = wrap(async req => {
+export const handleOcr = wrap(async (req, url) => {
+  // "Ask Claude" capacity assessment rides on this function (Hobby plan: 12 functions): POST /api/ocr?what=assess
+  if (url.searchParams.get('what') === 'assess') return assess(req);
   if (req.method !== 'POST') return errorJson('POST an image', 405);
   const key = env('ANTHROPIC_API_KEY');
   if (!key) return json({ configured: false, error: 'Photo reading is not set up: ANTHROPIC_API_KEY is not configured on the server.' }, { status: 501 });
@@ -264,6 +269,7 @@ export const handleTiers = wrap(async (_req, url) => {
   // NOC bedpost positions ride on this function (?what=bedposts): the Hobby plan allows 12 functions per deployment
   if (url.searchParams.get('what') === 'bedposts') return bedposts();
   if (url.searchParams.get('what') === 'procedures') return procedures();
+  if (url.searchParams.get('what') === 'atfm') return atfm();
   const raw = env('VIGIE_GDP_TIERS');
   if (!raw) return json({ configured: false, tiers: {} });
   try { return json({ configured: true, tiers: parseTiers(JSON.parse(raw)) }); }
@@ -279,6 +285,49 @@ function procedures(): Response {
   if (!key) return json({ configured: false, airports: {} });
   try { return json({ configured: true, airports: unseal(sealedProcedures as Sealed, key) }); }
   catch (e) { return json({ configured: false, airports: {}, error: `procedure data could not be read: ${e instanceof Error ? e.message : String(e)}` }); }
+}
+
+/** ATFM Policy Manual arrival-rate tables, crosswind criteria and TMI rules (NAV CANADA proprietary), stored sealed in
+ *  data/atfm.sealed.json, for the capacity check. Served behind the passcode, never cached by the CDN. */
+function atfmData(): AtfmData | null {
+  const key = env('VIGIE_DATA_KEY');
+  return key ? (unseal(sealedAtfm as Sealed, key) as AtfmData) : null;
+}
+function atfm(): Response {
+  try {
+    const data = atfmData();
+    return data ? json({ configured: true, data }) : json({ configured: false });
+  } catch (e) { return json({ configured: false, error: `ATFM data could not be read: ${e instanceof Error ? e.message : String(e)}` }); }
+}
+
+const ASSESS_PER_MIN = 6;
+const assessLog: number[] = [];
+export function _resetAssess(): void { assessLog.length = 0; }
+/** Written assessment by Claude (Anthropic Messages API) of the capacity check the browser sends; the manual's
+ *  extracts are added here from the sealed file. */
+async function assess(req: Request): Promise<Response> {
+  if (req.method !== 'POST') return errorJson('POST the capacity check', 405);
+  const key = env('ANTHROPIC_API_KEY');
+  if (!key) return json({ configured: false, error: 'Claude is not set up: ANTHROPIC_API_KEY is not configured on the server.' }, { status: 501 });
+  let data: AtfmData | null;
+  try { data = atfmData(); } catch (e) { return json({ configured: false, error: `ATFM data could not be read: ${e instanceof Error ? e.message : String(e)}` }, { status: 501 }); }
+  if (!data) return json({ configured: false, error: 'The ATFM data is not set up: VIGIE_DATA_KEY is not configured on the server.' }, { status: 501 });
+  const raw = await req.text();
+  if (raw.length > 300_000) return errorJson('check too large', 413);
+  let body: AssessBody = {};
+  try { body = JSON.parse(raw); } catch { return errorJson('invalid JSON body'); }
+  const icao = String(body.icao ?? '').toUpperCase();
+  if (!data.airports[icao]) return errorJson(`no ATFM table for ${icao || '(none)'}`);
+  if (!body.check || typeof body.check !== 'object') return errorJson('check required');
+  const now = Date.now();
+  while (assessLog.length && now - assessLog[0] > 60_000) assessLog.shift();
+  if (assessLog.length >= ASSESS_PER_MIN) return json({ configured: true, error: `Too many requests: at most ${ASSESS_PER_MIN} per minute.` }, { status: 429 });
+  assessLog.push(now);
+  const model = env('ANTHROPIC_MODEL') || 'claude-sonnet-5-5';
+  const r = await askClaude({ key, model, system: assessPrompt(data, icao, body.lang === 'fr' ? 'fr' : 'en'), check: body.check, icao });
+  console.log(`[assess] ${icao} ${r.ok ? 200 : r.status} ${model}`);
+  if (!r.ok) return json({ configured: true, error: r.error }, { status: 502 });
+  return json({ configured: true, text: r.text, model: r.model, at: new Date(now).toISOString() });
 }
 
 function bedposts(): Response {

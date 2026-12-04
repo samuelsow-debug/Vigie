@@ -92,8 +92,12 @@ export interface Prefs {
   demandColor: 'status' | 'afix' | 'center';
   /** user-entered arrival rate per airport (replaces the FAA AAR in the analysis) */
   aarOverride: Record<string, number>;
-  /** Demand section: demand view or GDP model */
-  demandMode: 'demand' | 'gdp' | 'eval';
+  /** Demand section: demand view, GDP model, GDP evaluation or capacity check */
+  demandMode: 'demand' | 'gdp' | 'eval' | 'check';
+  /** capacity check: table row chosen per airport (unset: from the ATIS), hours shown, winter-storm rates */
+  capRow: Record<string, string>;
+  capHours: 3 | 6 | 9 | 12;
+  capWinter: 'auto' | 'on' | 'off';
   /** GDP evaluation inputs per airport */
   gdpEval: Record<string, GdpEvalForm>;
   /** pop-up levels for the GDP model, in % of each hour's program rate */
@@ -151,6 +155,9 @@ export const defaultPrefs: Prefs = {
   demandColor: 'status',
   aarOverride: {},
   demandMode: 'demand',
+  capRow: {},
+  capHours: 6,
+  capWinter: 'auto',
   popupPct: { low: 5, medium: 10, high: 20 },
   gdpEval: {},
   gdpForm: {},

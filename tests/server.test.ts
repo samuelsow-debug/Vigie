@@ -4,6 +4,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NAT_FEED } from './fixtures/nat-feed';
 
+// The real data/atfm.sealed.json holds NAV CANADA proprietary tables under a key the tests do not have: here it is
+// replaced by an invented data set sealed with a test key.
+const ATFM_TEST_KEY = Buffer.alloc(32, 9).toString('base64');
+vi.mock('../data/atfm.sealed.json', async () => {
+  const { createCipheriv } = await import('node:crypto');
+  const data = {
+    source: 'Invented manual', rateNote: 'invented', crosswind: { mats: { dry: 22, wet: 12, ref: 'M', text: ['MATS text'] }, airports: {} },
+    airports: { CXXX: { name: 'Testville', appendix: 'Z', pages: '1', headers: { visual: 'V', vmc: 'M', imc: 'I', cat23: 'C' }, thresholds: { visual: { ceilFt: 3000, visSm: 5 }, vmc: { ceilFt: 1500, visSm: 3 } },
+      rows: [{ id: 'DUAL', kind: 'dual', arr: '09L/09R', dep: '09L/09R', cells: { visual: '40', vmc: '36', imc: '30', cat2: 'N/A', cat3: 'N/A' }, cat23Raw: 'N/A', use: [{ a: ['09L', '09R'], d: ['09L', '09R'] }], note: 'test note' }], notes: [], winter: [] } },
+    rules: {}, refs: {}, decisionFields: [], factors: ['Fog'], matrix: [{ situation: 'Over', examples: ['x'], issues: ['y'], points: ['z'] }],
+    excerpts: { gs: 'Ground Stops (GS) invented excerpt' },
+  };
+  const iv = Buffer.alloc(12, 1), c = createCipheriv('aes-256-gcm', Buffer.from(Buffer.alloc(32, 9).toString('base64'), 'base64'), iv);
+  const enc = Buffer.concat([c.update(Buffer.from(JSON.stringify(data))), c.final()]);
+  return { default: { v: 1, alg: 'aes-256-gcm', iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: enc.toString('base64') } };
+});
+
 const NOW = new Date('2026-11-30T01:10:00Z');
 let failHosts = new Set<string>();
 let calls: string[] = [];
@@ -395,5 +412,71 @@ describe('FSM photo reading (/api/ocr, Anthropic API mocked)', () => {
     expect(r.status).toBe(502);
     expect((await r.json()).error).toMatch(/401: invalid x-api-key/);
     delete process.env.ANTHROPIC_API_KEY;
+  });
+});
+
+describe('ATFM data and the Claude assessment (/api/tiers?what=atfm, /api/ocr?what=assess; invented data, API mocked)', () => {
+  const post = (body: unknown, path = '/api/ocr?what=assess') => new Request(`http://localhost${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  afterEach(() => { delete process.env.VIGIE_DATA_KEY; delete process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_MODEL; });
+  it('serves the sealed tables only with the key, never cached, behind the passcode', async () => {
+    const { handleTiers } = await import('../server/handlers');
+    expect((await get(handleTiers, '/api/tiers?what=atfm')).body).toEqual({ configured: false });
+    process.env.VIGIE_DATA_KEY = ATFM_TEST_KEY;
+    const r = await get(handleTiers, '/api/tiers?what=atfm');
+    expect(r.body.configured).toBe(true);
+    expect(Object.keys(r.body.data.airports)).toEqual(['CXXX']);
+    expect(r.headers.get('cache-control')).toBe('private, no-store');
+    process.env.VIGIE_DATA_KEY = Buffer.alloc(32, 3).toString('base64');
+    expect((await get(handleTiers, '/api/tiers?what=atfm')).body.error).toMatch(/could not be read/);
+    process.env.VIGIE_PASSCODE = 'correct horse';
+    expect((await get(handleTiers, '/api/tiers?what=atfm')).status).toBe(401);
+  });
+  it('says what is missing, and checks the request', async () => {
+    const { handleOcr, _resetAssess } = await import('../server/handlers');
+    _resetAssess();
+    expect((await handleOcr(post({ icao: 'CXXX', check: {} }))).status).toBe(501);
+    process.env.ANTHROPIC_API_KEY = 'sk-test';
+    const noData = await handleOcr(post({ icao: 'CXXX', check: {} }));
+    expect(noData.status).toBe(501);
+    expect((await noData.json()).error).toMatch(/VIGIE_DATA_KEY/);
+    process.env.VIGIE_DATA_KEY = ATFM_TEST_KEY;
+    expect((await handleOcr(new Request('http://localhost/api/ocr?what=assess'))).status).toBe(405);
+    expect((await handleOcr(post({ icao: 'KJFK', check: {} }))).status).toBe(400);
+    expect((await handleOcr(post({ icao: 'CXXX' }))).status).toBe(400);
+  });
+  it('adds the manual extracts on the server, sends the check, keeps the key server-side, and limits the rate', async () => {
+    process.env.ANTHROPIC_API_KEY = 'sk-test';
+    process.env.VIGIE_DATA_KEY = ATFM_TEST_KEY;
+    process.env.ANTHROPIC_MODEL = 'claude-test';
+    const sent: any[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
+      expect(String(input)).toBe('https://api.anthropic.com/v1/messages');
+      sent.push({ headers: init!.headers, body: JSON.parse(String(init!.body)) });
+      return Response.json({ content: [{ type: 'text', text: 'Situation\n- demand under the rate' }], model: 'claude-test', stop_reason: 'end_turn' });
+    }));
+    const { handleOcr, _resetAssess } = await import('../server/handlers');
+    _resetAssess();
+    const r = await handleOcr(post({ icao: 'cxxx', lang: 'fr', check: { hours: [{ h: '1200Z', demand: 30, rate: '40' }] } }));
+    const j = await r.json();
+    expect(r.status).toBe(200);
+    expect(j).toMatchObject({ configured: true, text: 'Situation\n- demand under the rate', model: 'claude-test' });
+    expect(sent[0].headers['x-api-key']).toBe('sk-test');
+    expect(sent[0].body.model).toBe('claude-test');
+    const system = sent[0].body.system[0].text as string;
+    expect(system).toContain('Testville');
+    expect(system).toContain('09L/09R | dep 09L/09R | V: 40 | M: 36 | I: 30');
+    expect(system).toContain('Ground Stops (GS) invented excerpt');
+    expect(system).toContain('Answer in French');
+    expect(sent[0].body.system[0].cache_control).toEqual({ type: 'ephemeral' });
+    expect(sent[0].body.messages[0].content).toContain('"demand":30');
+    expect(JSON.stringify(j)).not.toContain('sk-test');
+    expect(r.headers.get('cache-control')).toBe('private, no-store');
+    for (let i = 0; i < 5; i++) await handleOcr(post({ icao: 'CXXX', check: { n: i } }));
+    expect((await handleOcr(post({ icao: 'CXXX', check: {} }))).status).toBe(429);
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: { message: 'overloaded' } }, { status: 529 })));
+    _resetAssess();
+    const bad = await handleOcr(post({ icao: 'CXXX', check: {} }));
+    expect(bad.status).toBe(502);
+    expect((await bad.json()).error).toMatch(/529: overloaded/);
   });
 });
