@@ -12,6 +12,7 @@ import { useT } from '../i18n';
 import { usePersist, type GdpEvalForm } from '../store';
 import { Disclosure, Icon, Seg, useFmt } from '../ui';
 import { useTiers } from './GdpModel';
+import { AarByHour } from './AarByHour';
 import { TimeField } from './TimeField';
 
 const H = 3600_000;
@@ -94,10 +95,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   const zEnd = (ms: number) => z(ms - 60_000);
   const tierLabel = form.tier ? `${form.tier}${edited ? ` (${t('gdp.edited')})` : ''}` : t('gdp.custom');
   const sourceLabel = fsm ? t('ge.src.fsm') : demo ? `${t('ge.src.aadc')} — ${t('trk.demo')}` : t('ge.src.aadc');
-  const progHours: number[] = [];
-  for (let h = Math.floor(start / H) * H; h < end; h += H) progHours.push(h);
   const runs = rateRuns(start, end, form.rate, form.byHour);
-  const setRate = (h: number, n: number) => { const k = new Date(h).toISOString(); const next = { ...form.byHour }; if (n > 0 && n !== form.rate) next[k] = n; else delete next[k]; set({ byHour: next }); };
   const report = reportText({ icao, tier: tierLabel, scopeText, start, end, from, to, by, source: sourceLabel, r, fmt: ms => z(ms), levelName: n => t(`gdp.lvl.${n}`), aar: aarText(form.rate, runs, ms => z(ms)) });
   const [reportEdit, setReportEdit] = useState<string | null>(null);
   useEffect(() => setReportEdit(null), [report]);
@@ -162,25 +160,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
           <p className="small muted">{tiersResp == null ? t('loading') : tiersResp.configured ? t('gdp.tiersSource') : t('gdp.tiersMissing')}</p>
         </div>
         <p className="small muted">{t('ge.timeHint', { z: f.mode === 'utc' ? 'UTC' : t('ge.localTime') })}</p>
-        {progHours.length > 0 && (
-          <div className="gde-aar" data-ge-aar>
-            <div className="gde-aar-h">
-              <span className="small"><b>{t('ge.aarByHour')}</b> · {t('ge.aarHint', { r: form.rate })}</span>
-              {runs.length > 0 && <button className="btn btn-sm btn-quiet" onClick={() => set({ byHour: {} })}>{t('ge.aarReset', { r: form.rate })}</button>}
-            </div>
-            <div className="gdp-hours">
-              {progHours.map(h => {
-                const v = rateAt(h);
-                return (
-                  <label key={h} className={`gdp-f sm${v !== form.rate ? ' changed' : ''}`}>
-                    <span>{z(Math.max(h, start))}</span>
-                    <input type="number" min={1} max={120} inputMode="numeric" value={v} aria-label={t('ge.aarAt', { h: z(Math.max(h, start)) })} onChange={e => setRate(h, Number(e.target.value))} />
-                  </label>
-                );
-              })}
-            </div>
-          </div>
-        )}
+        <AarByHour start={start} end={end} rate={form.rate} byHour={form.byHour} onChange={byHour => set({ byHour })} z={ms => z(ms)} />
       </section>
 
       {/* 2. period */}

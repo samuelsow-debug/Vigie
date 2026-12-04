@@ -70,6 +70,23 @@ describe('model', () => {
     expect(r.byCenter.map(g => g.name)).toEqual(['ZNY', 'CZU', 'CZY']);
   });
 
+  it('runs from and to any minute, with one rate per clock hour', () => {
+    // program 1215–1345: 1200 hour at 4/h (slots 1215, 1230, 1245), 1300 hour at 2/h (1300, 1330), then the after rate
+    const d = aadc({ '1200': [
+      { acid: 'A', etd: 'P30/1100', eta: 'E30/1200', c: 'CZY' },
+      { acid: 'B', etd: 'P30/1100', eta: 'E30/1215', c: 'CZY' },
+      { acid: 'C', etd: 'P30/1100', eta: 'E30/1220', c: 'CZY' },
+      { acid: 'D', etd: 'P30/1100', eta: 'E30/1225', c: 'CZY' },
+      { acid: 'E', etd: 'P30/1100', eta: 'E30/1240', c: 'CZY' },
+    ] });
+    const r = modelGdp(d, base({ start: T('1215'), end: T('1345'), rates: [4, 2] }));
+    const byId = Object.fromEntries(r.flights.map(f => [f.acid, f]));
+    expect(byId.A.controlled).toBe(false); // before the start
+    expect([byId.B.slot, byId.C.slot, byId.D.slot, byId.E.slot]).toEqual([T('1215'), T('1230'), T('1245'), T('1300')]);
+    expect(byId.E.delay).toBe(20);
+    expect(r.hours.map(h => h.rate)).toEqual([4, 2]);
+  });
+
   it('holds pop-up slots back evenly', () => {
     const d = aadc({ '1200': [{ acid: 'G1', etd: 'P30/1100', eta: 'E30/1200', c: 'CZY' }, { acid: 'G2', etd: 'P30/1100', eta: 'E30/1200', c: 'CZY' }] });
     const r = modelGdp(d, base({ popups: 2 }));

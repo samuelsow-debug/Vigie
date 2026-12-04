@@ -58,6 +58,9 @@ describe('GDP notification (NOC approved examples)', () => {
   it('takes the GDP model program', () => {
     const m = gdpFromModel('CYUL', { start: '2026-12-03T19:00:00.000Z', end: '2026-12-04T00:00:00.000Z', rate: 26, byHour: { '2026-12-03T19:00:00.000Z': 22, '2026-12-03T22:00:00.000Z': 30 }, tier: 'Tier 2' });
     expect(m).toEqual({ kind: 'gdp', apt: 'CYUL', from: '1900', to: '2359', rate: '22', changes: [{ at: '2000', rate: '26' }, { at: '2200', rate: '30' }, { at: '2300', rate: '26' }], tier: '2' });
+    // a program from 1915 to 2330: the 1900 hour's rate applies from 1915, changes on the clock hours
+    const p = gdpFromModel('CYUL', { start: '2026-12-03T19:15:00.000Z', end: '2026-12-03T23:30:00.000Z', rate: 26, byHour: { '2026-12-03T19:00:00.000Z': 22, '2026-12-03T22:00:00.000Z': 30 }, tier: 'Tier 2' });
+    expect(p).toMatchObject({ from: '1915', to: '2329', rate: '22', changes: [{ at: '2000', rate: '26' }, { at: '2200', rate: '30' }, { at: '2300', rate: '26' }] });
   });
 });
 

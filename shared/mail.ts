@@ -104,10 +104,12 @@ export function gdpFromModel(apt: string, m: { start: string; end: string; rate:
   const s = Date.parse(m.start), e = Date.parse(m.end);
   if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) return {};
   const hhmm = (ms: number) => { const d = new Date(ms); return pad(d.getUTCHours()) + pad(d.getUTCMinutes()); };
-  const rateAt = (ms: number) => { const k = Object.keys(m.byHour).find(x => Date.parse(x) === ms); return k ? m.byHour[k] : m.rate; };
+  // rates are kept per clock hour; a program may start or end inside an hour
+  const H = 3600_000;
+  const rateAt = (ms: number) => { const h = Math.floor(ms / H) * H; const k = Object.keys(m.byHour).find(x => Date.parse(x) === h); return k ? m.byHour[k] : m.rate; };
   const changes: GdpMail['changes'] = [];
   let prev = rateAt(s);
-  for (let h = s + 3600_000; h < e; h += 3600_000) { const r = rateAt(h); if (r !== prev) { changes.push({ at: hhmm(h), rate: String(r) }); prev = r; } }
+  for (let h = Math.floor(s / H) * H + H; h < e; h += H) { const r = rateAt(h); if (r !== prev) { changes.push({ at: hhmm(h), rate: String(r) }); prev = r; } }
   return { kind: 'gdp', apt, from: hhmm(s), to: hhmm(e - 60_000), rate: String(rateAt(s)), changes, tier: m.tier?.match(/\d+\+?/)?.[0] ?? '' };
 }
 

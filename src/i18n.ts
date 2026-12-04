@@ -1081,7 +1081,7 @@ export const DICT: Record<string, Entry> = {
   'ge.timeHint': ['Times are typed as HHMM in {z}, any minute (Enter or leaving the field applies them); an end is “until”: 1459 counts as 1500.', 'Les heures s’entrent en HHMM, {z}, à la minute près (Entrée ou sortie du champ pour appliquer); une fin est « jusqu’à » : 1459 compte comme 1500.'],
   'ge.localTime': ['local time', 'heure locale'],
   'ge.aarByHour': ['AAR by hour', 'AAR par heure'],
-  'ge.aarHint': ['program rate {r}; change any hour the AAR differed', 'taux du programme {r}; changez toute heure où l’AAR a différé'],
+  'ge.aarHint': ['program rate {r}; set another AAR for any hour', 'taux du programme {r}; indiquez un autre AAR pour toute heure'],
   'ge.aarReset': ['All hours back to {r}', 'Toutes les heures à {r}'],
   'ge.aarAt': ['AAR from {h}', 'AAR à partir de {h}'],
   'ge.vsRate': ['Arrivals vs program rate (AADC)', 'Arrivées vs taux du programme (AADC)'],

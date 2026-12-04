@@ -33,7 +33,7 @@ with sync_playwright() as p:
     check('A "GDP model" tab sits next to "Demand & analysis"', tab.count() == 1 and page.get_by_role('tab', name='Demand & analysis').count() == 1)
     tab.click(); time.sleep(.6)
     form = page.locator('.gdp-form')
-    check('Inputs: start, end, program rate, scope, pop-ups', all(form.get_by_text(x, exact=True).count() for x in ['Start', 'End', 'Program rate', 'Scope', 'Pop-ups']))
+    check('Inputs: start, end, program rate, scope, pop-ups', all(form.get_by_text(x, exact=True).count() for x in ['Start', 'End (until)', 'Program rate', 'Scope', 'Pop-ups']))
     check('The first tier is preselected and fills the facilities field', page.locator('.gdp-form select').nth(2).input_value() == 'Test tier 1' and page.locator('.gdp-scope textarea').input_value() == 'CZY CZU ZNY')
     check('Tier source stated (server, not code)', 'held on the server' in page.locator('.gdp-scope').inner_text())
     c1 = num(kpi(page, 'Controlled flights')); a1 = num(kpi(page, 'Average delay'))
@@ -80,6 +80,33 @@ with sync_playwright() as p:
     check('The modelled program is kept after a reload', page.get_by_role('tab', name='GDP model').get_attribute('aria-selected') == 'true' and page.locator('.gdp-form input[type=number]').first.input_value() == str(max(4, r0 - 8)))
     page.get_by_role('button', name='Start over').click(); time.sleep(.4)
     check('"Start over" returns to the suggested program', page.locator('.gdp-form input[type=number]').first.input_value() == str(r0))
+    ctx.close()
+
+    # typed times to the minute and AAR by hour
+    ctx, page = new_page(TIERS)
+    page.get_by_role('tab', name='GDP model').click(); time.sleep(.6)
+    st_in, en_in = page.locator('[data-tf=start] input'), page.locator('[data-tf=end] input')
+    h0 = int(st_in.input_value()[:2])
+    s_txt, e_txt = f'{h0:02d}15', f'{(h0 + 3) % 24:02d}59'
+    st_in.fill(s_txt); st_in.press('Enter'); time.sleep(.3)
+    en_in.fill(e_txt); en_in.press('Enter'); time.sleep(.4)
+    check('Start and end typed to the minute (an end at hh59 is read as until the next hour)', st_in.input_value() == s_txt and en_in.input_value() == f'{(h0 + 4) % 24:02d}00', (st_in.input_value(), en_in.input_value()))
+    labels = [x.inner_text() for x in page.locator('[data-ge-aar] label > span').all()]
+    check('AAR by hour shown with the program: one field per clock hour, the first from the start', len(labels) == 4 and labels[0] == f'{s_txt}Z' and labels[1] == f'{(h0 + 1) % 24:02d}00Z', labels)
+    summ = page.locator('.gdp-summary p').inner_text()
+    check('The program window follows the typed times', f'{s_txt}Z–{(h0 + 3) % 24:02d}59Z' in summ, summ[:160])
+    avg = lambda: int(re.search(r'average delay (\d+) min', page.locator('.gdp-summary p').inner_text()).group(1))
+    a0 = avg()
+    aar = page.locator('[data-ge-aar] input')
+    base = aar.first.input_value()
+    aar.nth(1).fill('6'); time.sleep(.5)
+    summ = page.locator('.gdp-summary p').inner_text()
+    check('A changed hour is marked, used by the model and written in the summary', page.locator('[data-ge-aar] label.changed').count() == 1 and f'6 ({(h0 + 1) % 24:02d}00Z–{(h0 + 1) % 24:02d}59Z)' in summ, summ[:220])
+    check('…and the model uses it: a lower AAR for that hour adds delay', avg() > a0, (a0, avg()))
+    page.reload(wait_until='networkidle'); time.sleep(1)
+    check('Typed times and hourly AAR kept after a reload', page.locator('[data-tf=start] input').input_value() == s_txt and page.locator('[data-ge-aar] label.changed').count() == 1)
+    page.get_by_role('button', name=re.compile(r'All hours back to')).click(); time.sleep(.3)
+    check('"All hours back" resets the hourly AAR', page.locator('[data-ge-aar] label.changed').count() == 0 and all(x.input_value() == base for x in page.locator('[data-ge-aar] input').all()))
     ctx.close()
 
     # CYYZ demo has a program in effect

@@ -6,7 +6,9 @@ import { impactOf, modelGdp, modelPeriods, parseScope, parseTiers, popupsFor, ty
 import { useT } from '../i18n';
 import { usePersist, type GdpForm } from '../store';
 import { Disclosure, Icon, useFmt } from '../ui';
+import { AarByHour, programHours } from './AarByHour';
 import { DemandChart, seriesFor } from './Demand';
+import { TimeField } from './TimeField';
 
 const H = 3600_000;
 export interface TiersResp { configured: boolean; tiers: GdpTiers; error?: string }
@@ -59,7 +61,8 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
   const [sortBy, setSortBy] = useState<'eta' | 'delay'>('delay');
 
   const start = Date.parse(form.start), end = Date.parse(form.end);
-  const progHours = Array.from({ length: Math.max(0, Math.round((end - start) / H)) }, (_, i) => start + i * H);
+  // clock hours of the program (the first and last may be partial): the model takes one rate per clock hour
+  const progHours = programHours(start, end);
   const rateAt = (h: number) => form.byHour[new Date(h).toISOString()] ?? form.rate;
   const faaAt = (h: number) => d.rates.find(r => Date.parse(r.start) === h)?.aar ?? d.defaultAar ?? null;
   const aarAt = (h: number) => override ?? faaAt(h);
@@ -78,8 +81,6 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
   // data window and selectable hours
   const dataStart = d.buckets.length ? Math.floor(Date.parse(d.buckets[0].start) / H) * H : Math.floor(now / H) * H;
   const dataEnd = d.buckets.length ? Math.ceil((Date.parse(d.buckets[d.buckets.length - 1].start) + 15 * 60_000) / H) * H : dataStart + 12 * H;
-  const hourList: number[] = [];
-  for (let h = Math.max(dataStart, Math.floor(now / H) * H - 2 * H); h <= dataEnd + 4 * H; h += H) hourList.push(h);
   const z = (ms: number) => f.time(new Date(ms).toISOString(), tz);
   const zEnd = (ms: number) => f.time(new Date(ms - 60_000).toISOString(), tz); // 2359Z style
   const zone = tz === 'UTC' ? '' : f.zone(form.start, tz);
@@ -92,7 +93,11 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
   const tierLabel = form.tier ? `${form.tier}${edited ? ` (${t('gdp.edited')})` : ''}` : t('gdp.custom');
   const rateText = (() => {
     const segs: Array<{ from: number; to: number; rate: number }> = [];
-    for (const h of progHours) { const v = rateAt(h); const last = segs[segs.length - 1]; if (last && last.rate === v) last.to = h + H; else segs.push({ from: h, to: h + H, rate: v }); }
+    for (const h of progHours) {
+      const v = rateAt(h), from = Math.max(h, start), to = Math.min(h + H, end);
+      const last = segs[segs.length - 1];
+      if (last && last.rate === v) last.to = to; else segs.push({ from, to, rate: v });
+    }
     return segs.length <= 1 ? String(segs[0]?.rate ?? form.rate) : segs.map(s => `${s.rate} (${z(s.from)}–${zEnd(s.to)})`).join(', ');
   })();
   const summary = r ? t('gdp.summary', {
@@ -107,18 +112,8 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
   return (
     <div className="gdp">
       <div className="gdp-form" role="group" aria-label={t('gdp.inputs')}>
-        <label className="gdp-f">
-          <span>{t('gdp.start')}</span>
-          <select value={start} onChange={e => { const s = Number(e.target.value); set({ start: new Date(s).toISOString(), end: new Date(Math.max(s + H, end)).toISOString() }); }}>
-            {hourList.map(h => <option key={h} value={h}>{z(h)}</option>)}
-          </select>
-        </label>
-        <label className="gdp-f">
-          <span>{t('gdp.end')}</span>
-          <select value={end} onChange={e => set({ end: new Date(Number(e.target.value)).toISOString() })}>
-            {hourList.filter(h => h > start).concat([hourList[hourList.length - 1] + H]).map(h => <option key={h} value={h}>{zEnd(h)}</option>)}
-          </select>
-        </label>
+        <TimeField id="start" label={t('gdp.start')} value={start} tz={tz} now={now} onChange={s => set({ start: new Date(s).toISOString(), end: new Date(end > s ? end : s + H).toISOString() })} />
+        <TimeField id="end" label={t('ge.endUntil')} value={end} tz={tz} now={now} end min={start} onChange={e => set({ end: new Date(e).toISOString() })} />
         <label className="gdp-f">
           <span>{t('gdp.rate')}</span>
           <input type="number" min={1} max={120} inputMode="numeric" value={form.rate} onChange={e => { const n = Number(e.target.value); if (n > 0) set({ rate: n }); }} />
@@ -158,6 +153,8 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
           {tiersResp?.error ? ` (${tiersResp.error})` : ''} {t('gdp.scopeHelp')}
         </p>
       </div>
+      <p className="small muted">{t('ge.timeHint', { z: f.mode === 'utc' ? 'UTC' : t('ge.localTime') })}</p>
+      <AarByHour start={start} end={end} rate={form.rate} byHour={form.byHour} onChange={byHour => set({ byHour })} z={z} />
       <Disclosure summary={t('gdp.pu.levels')}>
         <div className="gdp-hours">
           {(['low', 'medium', 'high'] as const).map(k => (
@@ -170,19 +167,6 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
         </div>
         <p className="small muted">{t('gdp.pu.help')}</p>
       </Disclosure>
-      {progHours.length > 1 && (
-        <Disclosure summary={t('gdp.byHour')}>
-          <div className="gdp-hours">
-            {progHours.map(h => (
-              <label key={h} className="gdp-f sm">
-                <span>{z(h)}</span>
-                <input type="number" min={1} max={120} inputMode="numeric" value={rateAt(h)} onChange={e => { const n = Number(e.target.value); const k = new Date(h).toISOString(); const next = { ...form.byHour }; if (n > 0 && n !== form.rate) next[k] = n; else delete next[k]; set({ byHour: next }); }} />
-              </label>
-            ))}
-          </div>
-        </Disclosure>
-      )}
-
       {!r && <p className="note warn">{t('gdp.needScope')}</p>}
       {r && (
         <div className="d-body">

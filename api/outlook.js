@@ -1410,7 +1410,7 @@ async function streamClaude(o) {
 }
 
 // server/http.ts
-var VERSION = "1.28.0";
+var VERSION = "1.29.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
