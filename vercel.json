@@ -3,7 +3,7 @@
   "framework": "vite",
   "buildCommand": "node scripts/check-data-key.mjs && npx vite build",
   "outputDirectory": "dist",
-  "functions": { "api/*.js": { "maxDuration": 30 } },
+  "functions": { "api/ocr.js": { "maxDuration": 120 }, "api/*.js": { "maxDuration": 30 } },
   "headers": [
     { "source": "/(.*)", "headers": [
       { "key": "X-Content-Type-Options", "value": "nosniff" },

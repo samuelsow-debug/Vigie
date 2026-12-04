@@ -10,7 +10,7 @@ import { parseNocPositions } from '../shared/arrivalFixes';
 import { unseal, type Sealed } from './privateData';
 import sealedProcedures from '../data/procedures.sealed.json';
 import sealedAtfm from '../data/atfm.sealed.json';
-import { askClaude, assessPrompt, type AssessBody } from './assess';
+import { ASSESS_EFFORT, ASSESS_MODEL, assessPrompt, cacheKey, streamClaude, type AssessBody } from './assess';
 import type { AtfmData } from '../shared/capacity';
 import { traffic } from './traffic';
 import { fr24Airport, fr24Lookup } from './fr24';
@@ -249,7 +249,7 @@ export const handleOcr = wrap(async (req, url) => {
     const r = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model, max_tokens: 4096, messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: mediaType, data } }, { type: 'text', text: ask }] }] }),
+      body: JSON.stringify({ model, max_tokens: 16000, messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: mediaType, data } }, { type: 'text', text: ask }] }] }),
     });
     const j = await r.json().catch(() => ({})) as { content?: Array<{ type: string; text?: string }>; stop_reason?: string; error?: { message?: string } };
     if (!r.ok) return json({ configured: true, error: `Anthropic API ${r.status}: ${j.error?.message ?? 'request failed'}` }, { status: 502 });
@@ -302,9 +302,10 @@ function atfm(): Response {
 
 const ASSESS_PER_MIN = 6;
 const assessLog: number[] = [];
-export function _resetAssess(): void { assessLog.length = 0; }
-/** Written assessment by Claude (Anthropic Messages API) of the capacity check the browser sends; the manual's
- *  extracts are added here from the sealed file. */
+const assessCache = new Map<string, { text: string; model: string; at: string; exp: number }>();
+export function _resetAssess(): void { assessLog.length = 0; assessCache.clear(); }
+/** Capacity briefing by Claude (Anthropic Messages API, streamed as plain text) from the check the browser sends; the
+ *  manual's extracts are added here from the sealed file. The same check within 15 min is answered from the cache. */
 async function assess(req: Request): Promise<Response> {
   if (req.method !== 'POST') return errorJson('POST the capacity check', 405);
   const key = env('ANTHROPIC_API_KEY');
@@ -319,15 +320,27 @@ async function assess(req: Request): Promise<Response> {
   const icao = String(body.icao ?? '').toUpperCase();
   if (!data.airports[icao]) return errorJson(`no ATFM table for ${icao || '(none)'}`);
   if (!body.check || typeof body.check !== 'object') return errorJson('check required');
+  const lang = body.lang === 'fr' ? 'fr' : 'en';
+  const model = env('ANTHROPIC_ASSESS_MODEL') || ASSESS_MODEL;
+  const effort = env('ANTHROPIC_ASSESS_EFFORT') || ASSESS_EFFORT;
   const now = Date.now();
+  const ck = cacheKey([icao, lang, model, effort, body.check]);
+  const head = (m: string, at: string, cached: boolean) => ({ 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'private, no-store', 'x-vigie-model': m, 'x-vigie-at': at, 'x-vigie-cached': cached ? '1' : '0' });
+  for (const [k, v] of assessCache) if (v.exp < now) assessCache.delete(k);
+  const hit = assessCache.get(ck);
+  if (hit && !body.fresh) { console.log(`[assess] ${icao} cache ${model}`); return new Response(hit.text, { headers: head(hit.model, hit.at, true) }); }
   while (assessLog.length && now - assessLog[0] > 60_000) assessLog.shift();
   if (assessLog.length >= ASSESS_PER_MIN) return json({ configured: true, error: `Too many requests: at most ${ASSESS_PER_MIN} per minute.` }, { status: 429 });
   assessLog.push(now);
-  const model = env('ANTHROPIC_MODEL') || 'claude-sonnet-5-5';
-  const r = await askClaude({ key, model, system: assessPrompt(data, icao, body.lang === 'fr' ? 'fr' : 'en'), check: body.check, icao });
-  console.log(`[assess] ${icao} ${r.ok ? 200 : r.status} ${model}`);
-  if (!r.ok) return json({ configured: true, error: r.error }, { status: 502 });
-  return json({ configured: true, text: r.text, model: r.model, at: new Date(now).toISOString() });
+  const user = `Live data and Vigie's capacity check for ${icao} (JSON; times UTC):\n${JSON.stringify(body.check)}`;
+  const r = await streamClaude({ key, model, effort, system: assessPrompt(data, icao, lang), user });
+  if (!r.ok) { console.log(`[assess] ${icao} ${r.status} ${model} ${r.error}`); return json({ configured: true, error: r.error }, { status: 502 }); }
+  const at = new Date(now).toISOString();
+  r.done.then(d => {
+    console.log(`[assess] ${icao} 200 ${model} stop=${d.stop ?? '-'} chars=${d.text.length}${d.error ? ` error=${d.error}` : ''} ${Math.round((Date.now() - now) / 1000)}s`);
+    if (d.text && !d.error && d.stop === 'end_turn') assessCache.set(ck, { text: d.text, model, at, exp: Date.now() + 15 * 60_000 });
+  }).catch(() => {});
+  return new Response(r.stream, { headers: head(model, at, false) });
 }
 
 function bedposts(): Response {

@@ -31,13 +31,13 @@ ATFM = {'configured': True, 'data': {
               'advisoryAirports': ['CYYZ', 'CYUL'], 'delayReportMin': 10},
     'refs': {'aar': 'Test appendix', 'xw': 'Test chart', 'odm': 'Test ODM', 'apreq': 'Test APREQ', 'gs': 'Test GS', 'matrix': 'Test matrix'},
     'decisionFields': FIELDS, 'decisionFieldsFr': ['FR ' + f for f in FIELDS], 'factors': [], 'matrix': [], 'excerpts': {}}}
-ANSWER = 'Situation\n- Test answer from the mocked API.\nOptions\n- Airborne holding first.'
+ANSWER = '## Bottom line\nTest answer from the mocked API: GDP recommended.\n## Watch\n- TAF amendment\n- Wind shift'
 
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
     errs = []
     def new_page(atfm=ATFM, lang='en', sel='CYYZ', assess=None):
-        ctx = b.new_context(viewport={'width': 1440, 'height': 1100})
+        ctx = b.new_context(viewport={'width': 1440, 'height': 1200})
         page = ctx.new_page()
         page.on('pageerror', lambda e: errs.append(str(e)))
         page.route('**/api/tiers?what=atfm', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(atfm)))
@@ -45,8 +45,10 @@ with sync_playwright() as p:
         sent = []
         def on_assess(r):
             sent.append(json.loads(r.request.post_data or '{}'))
-            st, body = assess or (200, {'configured': True, 'text': ANSWER, 'model': 'claude-test', 'at': '2026-12-04T12:00:00Z'})
-            r.fulfill(status=st, content_type='application/json', body=json.dumps(body))
+            if assess:
+                r.fulfill(status=assess[0], content_type='application/json', body=json.dumps(assess[1]))
+            else:
+                r.fulfill(status=200, headers={'content-type': 'text/plain; charset=utf-8', 'x-vigie-model': 'claude-test', 'x-vigie-at': '2026-12-04T12:00:00Z', 'x-vigie-cached': '0'}, body=ANSWER)
         page.route('**/api/ocr?what=assess', on_assess)
         st = {'state': {'prefs': {'lang': lang, 'view': 'demand', 'demo': True, 'demandSel': sel, 'timeMode': 'utc', 'demandMode': 'check'}}, 'version': 2}
         page.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ localStorage.setItem('vigie.v1', {json.dumps(json.dumps(st))}); sessionStorage.setItem('seeded', '1'); }}")
@@ -58,51 +60,54 @@ with sync_playwright() as p:
     check('A "Capacity check" tab sits next to the GDP tabs, selected', tab.count() == 1 and tab.get_attribute('aria-selected') == 'true')
     sel = page.locator('[data-cc-row]')
     opt0 = sel.locator('option').first.inner_text()
-    check('Configuration from the ATIS matched to the table row', opt0 == 'From the ATIS: 06R/05 → 05' and 'matches a table row' in page.locator('.cc-atis').inner_text(), opt0)
+    check('Configuration now matched from the ATIS', opt0 == 'From the ATIS: 06R/05 → 05', opt0)
     rows = page.locator('[data-cc-hours] tbody tr')
-    check('Six hours by default, each with weather, wind, manual rate, FAA rate, demand', rows.count() == 6 and all(rows.first.locator('td').nth(i).inner_text().strip() for i in range(6)), rows.first.inner_text().replace('\n', ' | '))
-    cats = [rows.nth(i).locator('.cc-cat').inner_text() for i in range(rows.count())]
-    check('Weather category from the METAR then the TAF', rows.first.locator('td').nth(1).inner_text().find('METAR') > 0 and rows.nth(2).locator('td').nth(1).inner_text().find('TAF') > 0, cats)
-    rates = [rows.nth(i).locator('td').nth(3).locator('b').inner_text() for i in range(rows.count())]
-    check('Rates come from the (mocked) table, not the FAA AAR', all(re.match(r'^(≤)?\d+(–\d+)?$|^—$', r) for r in rates) and any(r in ('30–34', '28–32', '26', '10', '8', '20', '18') for r in rates), rates)
-    v = page.locator('[data-cc-verdict]')
-    check('A verdict with the manual-based classification', v.count() == 1 and v.get_attribute('data-cc-verdict') in ('none', 'absorbed', 'holding', 'apreq', 'gdpLiberal', 'gdp', 'gs'), v.get_attribute('data-cc-verdict'))
-    vt = v.inner_text()
-    check('Verdict states holding (slot − ETA) and the APREQ test with the rules from the data', ('slot − ETA' in vt and ('≤ 29 min' in vt)) or v.get_attribute('data-cc-verdict') == 'none', vt[:300])
-    dec = page.locator('[data-cc-decision]').inner_text()
-    lines = dec.split('\n')
-    check('TMI decision text: 16 fields from the data, airport and configuration filled', len(lines) == 16 and lines[1] == '• Airport: CYYZ' and lines[4].startswith('• Runway Configuration: 06R/05 / 05'), lines[:5])
+    head = [x.inner_text() for x in page.locator('[data-cc-hours] thead th').all()]
+    check('Table columns: FSM AAR, manual range and planning AAR, demand', rows.count() == 6 and head[4:7] == ['FSM AAR', 'MANUAL', 'PLANNING'] or head[4:7] == ['FSM AAR', 'Manual', 'Planning'], head)
+    r0 = [rows.first.locator('td').nth(i).inner_text() for i in range(9)]
+    check('Planning AAR = FSM AAR capped at the top of the (mocked) manual range', r0[4].strip() == '48' and r0[5].strip() == '30–34' and r0[6].startswith('34') and 'manual top' in r0[6], r0)
+    hl = page.locator('[data-cc-headline]').inner_text()
+    check('One plain headline with the excess and the delay picture', re.search(r'(Sustained|Short) excess \d{4}Z–\d{4}Z: \d+ arrivals over the planning AAR', hl) and 'FSM AAR 48 is above the manual’s 30–34' in hl and 'Ground Stop' not in hl, hl)
+    check('Demonstration data: the briefing is not written on its own', len(sent) == 0 and 'not written automatically' in page.locator('[data-cc-brief]').inner_text())
+    page.locator('[data-cc-ask]').click(); page.wait_for_timeout(900)
+    body = sent[0] if sent else {}
+    chk = body.get('check', {})
+    check('"Write the briefing" posts the airport, language and the check — live data, hours, periods — and no manual text',
+          body.get('icao') == 'CYYZ' and body.get('lang') == 'en' and body.get('fresh') is False and len(chk.get('hours', [])) == 6 and chk.get('metar', '').startswith('SPECI CYYZ')
+          and 'fsmAar' in chk['hours'][0] and 'planAar' in chk['hours'][0] and 'excessPeriods' in chk and 'generatedAt' not in chk and 'excerpts' not in json.dumps(body), list(chk.keys()))
+    bt = page.locator('[data-cc-brief-text]')
+    check('The briefing shows as sections with headings and bullets', bt.count() == 1 and bt.locator('h4').count() == 2 and bt.locator('li').count() == 2 and 'GDP recommended' in bt.inner_text())
+    check('Signed with the model and time, as advice', 'Written by Claude (claude-test) at 1200Z' in page.locator('[data-cc-brief]').inner_text())
+    check('Copy and Rewrite offered', page.locator('[data-cc-copy]').count() == 1 and page.locator('[data-cc-ask]').inner_text().strip() == 'Rewrite')
+    page.get_by_role('tab', name='GDP model').click(); page.wait_for_timeout(300)
+    page.get_by_role('tab', name='Capacity check').click(); page.wait_for_timeout(500)
+    check('Coming back shows the same briefing without asking again', len(sent) == 1 and page.locator('[data-cc-brief-text]').count() == 1)
+    page.locator('[data-cc-ask]').click(); page.wait_for_timeout(800)
+    check('"Rewrite" asks again, fresh', len(sent) == 2 and sent[1].get('fresh') is True)
     page.get_by_role('radiogroup', name='Hours').get_by_role('radio', name='3 h').click(); page.wait_for_timeout(300)
     check('Hours: 3', rows.count() == 3)
     sel.select_option('T-24'); page.wait_for_timeout(300)
-    check('A row chosen by hand replaces the ATIS match', 'row chosen by you' in page.locator('.cc-atis').inner_text() and '24L/23 / 23' in page.locator('[data-cc-decision]').inner_text())
+    check('A row chosen by hand replaces the ATIS match', '24L/23' in rows.first.locator('td').nth(3).inner_text())
     sel.select_option(''); page.wait_for_timeout(300)
-    page.get_by_role('radiogroup', name='Winter-storm rates').get_by_role('radio', name='On').click(); page.wait_for_timeout(300)
-    r0 = rows.first.locator('td').nth(3).inner_text()
-    check('Winter-storm rates cap the rate and say so', 'winter storm' in r0 and re.search(r'1[68]', r0), r0.replace('\n', ' | '))
-    page.get_by_role('radiogroup', name='Winter-storm rates').get_by_role('radio', name='Auto').click(); page.wait_for_timeout(200)
-    # Ask Claude
-    page.locator('[data-cc-ask]').click(); page.wait_for_timeout(800)
-    body = sent[0] if sent else {}
-    chk = body.get('check', {})
-    check('Ask Claude posts the airport, language and the check (live data, hours) — no manual text', body.get('icao') == 'CYYZ' and body.get('lang') == 'en' and len(chk.get('hours', [])) == 3 and chk.get('metar', '').startswith('SPECI CYYZ') and 'excerpts' not in json.dumps(body) and 'decisionFields' not in json.dumps(body), list(chk.keys()))
-    ct = page.locator('[data-cc-claude-text]')
-    check('Claude’s answer shown, labelled advisory with the model', ct.count() == 1 and 'Test answer from the mocked API.' in ct.inner_text() and 'Written by Claude (claude-test)' in page.locator('[data-cc-claude]').inner_text())
-    page.get_by_role('radiogroup', name='Hours').get_by_role('radio', name='6 h').click(); page.wait_for_timeout(300)
+    page.get_by_role('radiogroup', name='Hours').get_by_role('radio', name='6 h').click(); page.wait_for_timeout(400)
     page.screenshot(path='docs/screenshots/demand-capacity-check.png', full_page=False)
-    page.locator('.cc .disc summary', has_text='About this check').click(); page.wait_for_timeout(200)
-    check('About: source, rate note and Vigie’s assumptions', all(x in page.locator('.cc').inner_text() for x in ['TEST TABLE (invented)', 'Invented rates for the test.', 'slot − ETA', 'Not modelled']))
+    page.locator('.cc .disc summary', has_text='How this check works').click(); page.wait_for_timeout(200)
+    ab = page.locator('.cc-about').inner_text()
+    check('How it works: sources, FSM AAR rule, runways follow the wind, delays, Claude', all(x in ab for x in ['TEST TABLE (invented)', 'Invented rates for the test.', 'starts from the FSM AAR', 'Runways follow the wind', 'slot − ETA', 'Claude (Anthropic)']))
+    page.get_by_role('radiogroup', name='Winter-storm rates').get_by_role('radio', name='On').click(); page.wait_for_timeout(300)
+    check('Winter-storm rates (in How it works) cap the manual range', '16–18*' in rows.first.locator('td').nth(5).inner_text(), rows.first.locator('td').nth(5).inner_text())
+    page.get_by_role('radiogroup', name='Winter-storm rates').get_by_role('radio', name='Auto').click(); page.wait_for_timeout(200)
     page.reload(wait_until='networkidle'); page.wait_for_timeout(1000)
-    check('The tab and the hour choice are kept after a reload', page.get_by_role('tab', name='Capacity check').get_attribute('aria-selected') == 'true' and page.locator('[data-cc-hours] tbody tr').count() == 6)
+    check('The tab and the choices are kept after a reload', page.get_by_role('tab', name='Capacity check').get_attribute('aria-selected') == 'true' and page.locator('[data-cc-hours] tbody tr').count() == 6)
     ctx.close()
 
     ctx, page, sent = new_page(assess=(501, {'configured': False, 'error': 'Claude is not set up: ANTHROPIC_API_KEY is not configured on the server.'}))
     page.locator('[data-cc-ask]').click(); page.wait_for_timeout(600)
-    check('Without the API key the reason is shown', 'ANTHROPIC_API_KEY is not configured' in page.locator('[data-cc-claude]').inner_text())
+    check('Without the API key the reason is shown and the headline still stands', 'ANTHROPIC_API_KEY is not configured' in page.locator('[data-cc-brief]').inner_text() and page.locator('[data-cc-headline]').inner_text().strip() != '')
     ctx.close()
 
     ctx, page, sent = new_page(lang='fr')
-    check('French: tab and field labels (from the data)', page.get_by_role('tab', name='Vérification de capacité').count() == 1 and page.locator('[data-cc-decision]').inner_text().startswith('• FR Date:'))
+    check('French: tab and columns', page.get_by_role('tab', name='Vérification de capacité').count() == 1 and 'AAR FSM' in page.locator('[data-cc-hours] thead').inner_text())
     page.locator('[data-cc-ask]').click(); page.wait_for_timeout(600)
     check('French: Claude is asked in French', sent and sent[0].get('lang') == 'fr')
     ctx.close()

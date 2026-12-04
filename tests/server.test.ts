@@ -444,39 +444,92 @@ describe('ATFM data and the Claude assessment (/api/tiers?what=atfm, /api/ocr?wh
     expect((await handleOcr(post({ icao: 'KJFK', check: {} }))).status).toBe(400);
     expect((await handleOcr(post({ icao: 'CXXX' }))).status).toBe(400);
   });
-  it('adds the manual extracts on the server, sends the check, keeps the key server-side, and limits the rate', async () => {
+  it('adds the manual extracts on the server, streams Claude\'s answer as text, caches it, keeps the key server-side, and limits the rate', async () => {
     process.env.ANTHROPIC_API_KEY = 'sk-test';
     process.env.VIGIE_DATA_KEY = ATFM_TEST_KEY;
-    process.env.ANTHROPIC_MODEL = 'claude-test';
     const sent: any[] = [];
+    const sse = (parts: string[], stop = 'end_turn') => new Response(new ReadableStream({
+      start(c) {
+        const e = new TextEncoder();
+        const ev = (o: unknown) => c.enqueue(e.encode(`event: x\ndata: ${JSON.stringify(o)}\n\n`));
+        ev({ type: 'message_start', message: { id: 'm' } });
+        ev({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } });
+        ev({ type: 'content_block_stop', index: 0 });
+        for (const p of parts) ev({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: p } });
+        ev({ type: 'message_delta', delta: { stop_reason: stop }, usage: { output_tokens: 9 } });
+        ev({ type: 'message_stop' });
+        c.close();
+      },
+    }), { headers: { 'content-type': 'text/event-stream' } });
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
       expect(String(input)).toBe('https://api.anthropic.com/v1/messages');
       sent.push({ headers: init!.headers, body: JSON.parse(String(init!.body)) });
-      return Response.json({ content: [{ type: 'text', text: 'Situation\n- demand under the rate' }], model: 'claude-test', stop_reason: 'end_turn' });
+      return sse(['## Bottom line\nNo TMI ', 'needed.']);
     }));
     const { handleOcr, _resetAssess } = await import('../server/handlers');
     _resetAssess();
-    const r = await handleOcr(post({ icao: 'cxxx', lang: 'fr', check: { hours: [{ h: '1200Z', demand: 30, rate: '40' }] } }));
-    const j = await r.json();
+    const body = { icao: 'cxxx', lang: 'fr', check: { hours: [{ hour: '1200Z', demand: 30, fsmAar: 40 }] } };
+    const r = await handleOcr(post(body));
     expect(r.status).toBe(200);
-    expect(j).toMatchObject({ configured: true, text: 'Situation\n- demand under the rate', model: 'claude-test' });
+    expect(r.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+    expect(r.headers.get('cache-control')).toBe('private, no-store');
+    expect(r.headers.get('x-vigie-model')).toBe('claude-opus-5-5');
+    expect(r.headers.get('x-vigie-cached')).toBe('0');
+    expect(await r.text()).toBe('## Bottom line\nNo TMI needed.');
+    const req = sent[0].body;
     expect(sent[0].headers['x-api-key']).toBe('sk-test');
-    expect(sent[0].body.model).toBe('claude-test');
-    const system = sent[0].body.system[0].text as string;
+    expect(req).toMatchObject({ model: 'claude-opus-5-5', stream: true, max_tokens: 16000, output_config: { effort: 'medium' } });
+    expect(req.thinking).toBeUndefined();
+    const system = req.system[0].text as string;
     expect(system).toContain('Testville');
     expect(system).toContain('09L/09R | dep 09L/09R | V: 40 | M: 36 | I: 30');
     expect(system).toContain('Ground Stops (GS) invented excerpt');
-    expect(system).toContain('Answer in French');
-    expect(sent[0].body.system[0].cache_control).toEqual({ type: 'ephemeral' });
-    expect(sent[0].body.messages[0].content).toContain('"demand":30');
-    expect(JSON.stringify(j)).not.toContain('sk-test');
-    expect(r.headers.get('cache-control')).toBe('private, no-store');
-    for (let i = 0; i < 5; i++) await handleOcr(post({ icao: 'CXXX', check: { n: i } }));
-    expect((await handleOcr(post({ icao: 'CXXX', check: {} }))).status).toBe(429);
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: { message: 'overloaded' } }, { status: 529 })));
+    expect(system).toContain('Start from the FSM AAR');
+    expect(system).toContain('bring it up only if the data shows arrivals cannot be accepted');
+    expect(system).toContain('Language: French');
+    expect(req.system[0].cache_control).toEqual({ type: 'ephemeral' });
+    expect(req.messages[0].content).toContain('"fsmAar":40');
+    await new Promise(res => setTimeout(res, 0));
+    // the same check again: from the server's copy, no new call
+    const again = await handleOcr(post(body));
+    expect(again.headers.get('x-vigie-cached')).toBe('1');
+    expect(await again.text()).toBe('## Bottom line\nNo TMI needed.');
+    expect(sent).toHaveLength(1);
+    // "Rewrite" asks again
+    expect(await (await handleOcr(post({ ...body, fresh: true }))).text()).toContain('No TMI');
+    expect(sent).toHaveLength(2);
+    for (let i = 0; i < 4; i++) await (await handleOcr(post({ icao: 'CXXX', check: { n: i } }))).text();
+    const limited = await handleOcr(post({ icao: 'CXXX', check: {} }));
+    expect(limited.status).toBe(429);
+  });
+  it('says when the answer was cut off, declined or empty, and reports an API error', async () => {
+    process.env.ANTHROPIC_API_KEY = 'sk-test';
+    process.env.VIGIE_DATA_KEY = ATFM_TEST_KEY;
+    const { handleOcr, _resetAssess } = await import('../server/handlers');
+    const stream = (text: string | null, stop: string) => new Response(new ReadableStream({
+      start(c) {
+        const e = new TextEncoder();
+        if (text) c.enqueue(e.encode(`data: ${JSON.stringify({ type: 'content_block_delta', delta: { type: 'text_delta', text } })}\n\n`));
+        c.enqueue(e.encode(`data: ${JSON.stringify({ type: 'message_delta', delta: { stop_reason: stop } })}\n\n`));
+        c.close();
+      },
+    }));
     _resetAssess();
-    const bad = await handleOcr(post({ icao: 'CXXX', check: {} }));
+    vi.stubGlobal('fetch', vi.fn(async () => stream(null, 'max_tokens')));
+    expect(await (await handleOcr(post({ icao: 'CXXX', check: { a: 1 } }))).text()).toContain('cut off at the length limit');
+    vi.stubGlobal('fetch', vi.fn(async () => stream(null, 'refusal')));
+    expect(await (await handleOcr(post({ icao: 'CXXX', check: { a: 2 } }))).text()).toContain('declined');
+    vi.stubGlobal('fetch', vi.fn(async () => stream(null, 'end_turn')));
+    expect(await (await handleOcr(post({ icao: 'CXXX', check: { a: 3 } }))).text()).toContain('no text');
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: { message: 'overloaded' } }, { status: 529 })));
+    const bad = await handleOcr(post({ icao: 'CXXX', check: { a: 4 } }));
     expect(bad.status).toBe(502);
     expect((await bad.json()).error).toMatch(/529: overloaded/);
+    process.env.ANTHROPIC_ASSESS_MODEL = 'claude-sonnet-5-5';
+    vi.stubGlobal('fetch', vi.fn(async (_i: string | URL, init?: RequestInit) => { expect(JSON.parse(String(init!.body)).model).toBe('claude-sonnet-5-5'); return stream('ok', 'end_turn'); }));
+    const m = await handleOcr(post({ icao: 'CXXX', check: { a: 5 } }));
+    expect(m.headers.get('x-vigie-model')).toBe('claude-sonnet-5-5');
+    expect(await m.text()).toBe('ok');
+    delete process.env.ANTHROPIC_ASSESS_MODEL;
   });
 });

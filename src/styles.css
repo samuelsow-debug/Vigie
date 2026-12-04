@@ -1274,18 +1274,21 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .cc { display: flex; flex-direction: column; gap: 12px; }
 .cc-cfg { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
 .cc-cfg select { max-width: 380px; }
-.cc-atis { margin: -4px 0 0; }
-.cc-verdict { border: 1px solid var(--line); border-left: 4px solid var(--info); border-radius: 12px; padding: 10px 14px; background: var(--panel-2); }
-.cc-verdict.tone-ok { border-left-color: var(--ok); }
-.cc-verdict.tone-warn { border-left-color: var(--warn); }
-.cc-verdict.tone-bad { border-left-color: var(--crit); }
-.cc-v-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 15px; }
-.cc-v-list { margin: 6px 0 0; padding-left: 18px; font-size: 13.5px; display: grid; gap: 3px; }
+.cc-headline { margin: 0; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
+.cc-brief { border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; background: var(--panel-2); }
+.cc-brief .raw-h h4 { margin: 0; }
+.cc-brief-actions { display: inline-flex; gap: 8px; }
+.cc-brief-text { font-size: 14.5px; line-height: 1.55; max-width: 92ch; }
+.cc-brief-text h4 { margin: 14px 0 4px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); }
+.cc-brief-text p { margin: 0 0 6px; }
+.cc-brief-text ul { margin: 0 0 6px; padding-left: 20px; }
+.cc-thinking { margin: 8px 0; }
+.cc-brief-foot { margin: 10px 0 0; }
 .cc-tab td { vertical-align: top; }
-.cc-tab .tag { margin: 2px 4px 0 0; }
 .cc-cat { font: 600 12px var(--mono); padding: 1px 6px; border-radius: 6px; border: 1px solid currentColor; }
 .cc-visual { color: var(--t-VFR); } .cc-vmc { color: var(--t-MVFR); } .cc-imc { color: var(--t-IFR); } .cc-cat2, .cc-cat3 { color: var(--t-LIFR); } .cc-none { color: var(--ink-2); }
-.cc-pre { white-space: pre-wrap; font: 12.5px/1.55 var(--mono); background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 6px 0; }
-.cc-claude-text { white-space: pre-wrap; font-size: 14px; line-height: 1.55; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+.cc-changed { font-weight: 600; }
 .cc-tab tr.over td { background: color-mix(in srgb, var(--crit) 10%, transparent); }
 .cc-tab td.over { color: var(--crit); font-weight: 700; }
+.cc-about p { margin: 0 0 8px; }
+.cc-winter { display: flex; align-items: center; gap: 10px; }

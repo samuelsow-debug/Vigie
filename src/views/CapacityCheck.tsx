@@ -1,10 +1,10 @@
-// Capacity check (Demand & capacity → fourth tab): FAA AADC demand against the ATFM Policy Manual's arrival rates,
-// hour by hour, with the weather category, crosswind criteria, closures and surface condition, the airborne-holding
-// model and the manual's TMI triggers; the TMI decision-making text ready to copy; and, on request, a written
-// assessment by Claude. The manual's tables come from the server (sealed, behind the passcode).
-import { useEffect, useMemo, useState } from 'react';
+// Capacity check (Demand & capacity → fourth tab): a written briefing by Claude, on top of Vigie's hour-by-hour check —
+// the FSM AAR (as published in the FAA AADC) checked against the ATFM Policy Manual's rates for the configuration the
+// wind allows and the weather category, AADC demand, and the delay estimates. The manual's tables come from the
+// server (sealed, behind the passcode); the manual's text is added to Claude's request on the server.
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { DemandAirport } from '../../shared/aadc';
-import { cellText, decisionText, runCheck, type AtfmData, type CatKey, type CheckResult, type DecisionLabels, type HourCheck, type RateUse, type Tmi } from '../../shared/capacity';
+import { rowLabel, rowShort, runCheck, type AtfmData, type CatKey, type CheckResult, type HourCheck } from '../../shared/capacity';
 import type { NotamFeed } from '../api';
 import { findEnd, getAirport } from '../airports';
 import { condFor, type AirportView } from '../derive';
@@ -14,7 +14,6 @@ import { Disclosure, Icon, Seg, useFmt } from '../ui';
 import { useTiers } from './GdpModel';
 
 const H = 3600_000;
-const hrs = (min: number) => Math.round((min / 60) * 10) / 10;
 
 interface AtfmResp { configured: boolean; data?: AtfmData; error?: string }
 let atfmReq: Promise<AtfmResp> | null = null;
@@ -31,9 +30,12 @@ function useAtfm() {
 }
 
 const toFt = (v: number, unit: 'ft' | 'm') => (unit === 'ft' ? v : Math.round(v * 3.28084));
+const z = (ms: number | null | undefined) => (ms == null ? null : `${new Date(ms).toISOString().slice(11, 16).replace(':', '')}Z`);
 const windText = (w: { dir: number | null; speed: number; gust: number | null; variable: boolean; calm: boolean } | null | undefined) =>
   !w ? '—' : w.calm ? 'CALM' : `${w.variable || w.dir == null ? 'VRB' : String(w.dir).padStart(3, '0')}${String(w.speed).padStart(2, '0')}${w.gust ? `G${w.gust}` : ''}KT`;
-const rateText = (u: RateUse | null) => (!u || u.lo == null ? '—' : `${u.upper ? '≤' : ''}${u.lo === u.hi ? u.lo : `${u.lo}–${u.hi}`}`);
+const range = (lo: number, hi: number, open = false, upper = false) => `${upper ? '≤' : ''}${lo === hi ? lo : `${lo}–${hi}`}${open ? '+' : ''}`;
+const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
+type T = (k: string, p?: Record<string, string | number>) => string;
 
 export function CapacityCheck({ icao, d, v, now, tz }: { icao: string; d: DemandAirport; v: AirportView | undefined; now: number; tz: string }) {
   const t = useT();
@@ -43,15 +45,15 @@ export function CapacityCheck({ icao, d, v, now, tz }: { icao: string; d: Demand
   const prefs = usePersist(s => s.prefs);
   const patch = usePersist(s => s.patchPrefs);
   const notam = useLive(s => s.feeds.notam.data) as NotamFeed | null;
-  const [copied, setCopied] = useState(false);
   const data = atfm?.data ?? null;
   const ap = data?.airports[icao] ?? null;
   const rowId = prefs.capRow[icao] ?? null;
   const closures = useMemo(() => (notam?.notams ?? []).filter(n => n.locations.includes(icao) && n.relation === 'AD' && n.category === 'RWY_CLOSURE'), [notam, icao]);
+  const hourStart = Math.floor(now / H) * H;
   const res: CheckResult | null = useMemo(() => {
     if (!data || !ap || !v) return null;
     const apDb = getAirport(icao);
-    const ends = (subject: string) => (subject.replace(/^RWY\s+/, '').split('/'));
+    const ends = (subject: string) => subject.replace(/^RWY\s+/, '').split('/');
     const rvr = v.rvr.filter(r => !v.arr.length || v.arr.includes(r.rwy)).map(r => toFt(r.min, r.unit));
     return runCheck({
       icao, data, now, hours: prefs.capHours, rowId,
@@ -59,211 +61,258 @@ export function CapacityCheck({ icao, d, v, now, tz }: { icao: string; d: Demand
       rvrFt: rvr.length ? Math.min(...rvr) : null,
       surfaceNow: rwy => condFor(v, rwy, v.condOverride).cond,
       hdg: rwy => findEnd(apDb, rwy)?.end.hdgTrue ?? null,
+      recip: rwy => { const e = findEnd(apDb, rwy); return e?.runway.ends.map(x => x.id).find(id => id !== e.end.id) ?? null; },
       closed: (rwy, from, to) => closures.some(n => n.subjects.some(s => s.startsWith('RWY') && ends(s).some(e => e.replace(/^0/, '') === rwy.replace(/^0/, '')))
         && n.intervals.some(iv => Date.parse(iv.start) < to && (iv.end == null || Date.parse(iv.end) > from))),
       vigie: { contam: v.limits.contam, tail: v.limits.tail },
       demand: d, winter: prefs.capWinter, tiers: tiers?.tiers[icao] ?? [],
     });
-  }, [data, ap, v, d, now, prefs.capHours, prefs.capWinter, rowId, closures, tiers, icao]);
+    // the check moves with the hour, not with every clock tick
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, ap, v, d, hourStart, prefs.capHours, prefs.capWinter, rowId, closures, tiers, icao]);
+  const catLabel = (c: CatKey | null) => (c ? t(`cc.cat.${c}`) : '—');
+  const payload = useMemo(() => (res && v ? checkPayload(icao, res, v, closures.map(n => n.text), tiers?.tiers[icao] ?? [], catLabel) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [res, v, closures, tiers, icao, prefs.lang]);
 
   if (!atfm) return <p className="empty">{t('loading')}</p>;
   if (!atfm.configured || !data) return <p className="note warn">{t('cc.notConfigured')}{atfm.error ? ` (${atfm.error})` : ''}</p>;
   if (!ap) return <p className="note">{t('cc.noTable', { x: Object.keys(data.airports).sort().join(', ') })}</p>;
   if (!v) return <p className="note">{t('cc.notMonitored', { x: icao })}</p>;
-  if (!res) return null;
-  const a = res.assessment;
-  const hhmm = (ms: number) => (f.mode === 'utc' ? `${new Date(ms).toISOString().slice(11, 16).replace(':', '')}Z` : f.time(new Date(ms).toISOString(), tz));
-  const catLabel = (c: CatKey | null) => (c ? t(`cc.cat.${c}`) : '—');
-  const L: DecisionLabels = {
-    fields: (prefs.lang === 'fr' && data.decisionFieldsFr?.length ? data.decisionFieldsFr : data.decisionFields).map(x => x.replace(/:.*$/, '')),
-    yes: t('cc.yes'), no: t('cc.no'), marginally: t('cc.marginally'), continuously: t('cc.continuously'),
-    tmi: x => t(`cc.tmi.${x}`), option: o => t(`cc.opt.${o}`), revision: r => t(`cc.rev.${r}`), cat: catLabel,
-    time: ms => `${new Date(ms).toISOString().slice(11, 16).replace(':', '')}Z`, date: ms => new Date(ms).toISOString().slice(0, 10),
-    none: t('cc.none'), hold: (m, x, y) => t('cc.holdTiming', { m, a: x, b: y }), rateList: s => s,
-  };
-  const text = decisionText(icao, res, L);
-  const R = data.rules;
-  const rowLabel = (id: string) => { const r = ap.rows.find(x => x.id === id); return r ? `${r.arr} → ${r.dep}` : id; };
+  if (!res || !payload) return null;
+  const hhmm = (ms: number) => (f.mode === 'utc' ? z(ms)! : f.time(new Date(ms).toISOString(), tz));
   return (
     <div className="cc">
       <div className="d-controls cc-controls">
         <label className="cc-cfg">
           <span>{t('cc.config')}</span>
           <select value={rowId ?? ''} data-cc-row onChange={e => { const next = { ...prefs.capRow }; if (e.target.value) next[icao] = e.target.value; else delete next[icao]; patch({ capRow: next }); }}>
-            <option value="">{res.match.row ? t('cc.fromAtis', { x: rowLabel(res.match.row.id) }) : t('cc.noAtis')}</option>
-            {ap.rows.map(r => <option key={r.id} value={r.id}>{rowLabel(r.id)}</option>)}
+            <option value="">{res.match.row ? t('cc.fromAtis', { x: rowLabel(res.match.row) }) : t('cc.fromWind')}</option>
+            {ap.rows.map(r => <option key={r.id} value={r.id}>{rowLabel(r)}</option>)}
           </select>
         </label>
         <Seg label={t('cc.hours')} small value={prefs.capHours} onChange={x => patch({ capHours: x })} options={[3, 6, 9, 12].map(n => ({ v: n as 3 | 6 | 9 | 12, label: `${n} h` }))} />
-        <span className="small muted">{t('cc.winter')}</span>
-        <Seg label={t('cc.winter')} small value={prefs.capWinter} onChange={x => patch({ capWinter: x })} options={[{ v: 'auto', label: t('cc.auto') }, { v: 'on', label: t('cc.on') }, { v: 'off', label: t('cc.off') }]} />
       </div>
-      <p className="small muted cc-atis">
-        {t('cc.atis', { a: v.arr.join(' ') || '—', d: v.dep.join(' ') || '—' })}
-        {!res.manual && res.match.row && <> · {res.match.exact ? t('cc.exact') : <span className="src-warn">{t('cc.nearest')}</span>}</>}
-        {!res.manual && res.match.alternates.length > 0 && <> · {t('cc.alternates', { x: res.match.alternates.map(r => rowLabel(r.id)).join(' · ') })}</>}
-        {res.manual && <> · {t('cc.manualRow')}</>}
-        {!res.row && <> · <span className="src-warn">{t('cc.bestUsed')}</span></>}
-      </p>
-      {a && <Verdict res={res} R={R} hhmm={hhmm} />}
-      <div className="scroll">
-        <table className="xwtab cc-tab" data-cc-hours>
-          <thead><tr>
-            <th>{t('dc.hour')}</th><th>{t('cc.wx')}</th><th>{t('cc.wind')}</th><th className="num">{t('cc.rate')}</th><th className="num">FAA</th>
-            <th className="num">{t('dc.demand')}</th><th className="num">Δ</th><th className="num">{t('cc.hold')}</th>
-          </tr></thead>
-          <tbody>{res.hours.map(h => <HourRow key={h.start} h={h} res={res} hhmm={hhmm} catLabel={catLabel} />)}</tbody>
-        </table>
-      </div>
-      <div className="cc-dm">
-        <div className="raw-h">
-          <h4>{t('cc.decision')}</h4>
-          <button className="btn btn-sm" data-cc-copy onClick={() => navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => {})}><Icon.copy />{copied ? t('gdp.copied') : t('ge.copy')}</button>
-        </div>
-        <pre className="cc-pre" data-cc-decision>{text}</pre>
-        <p className="small muted">{t('cc.decisionHint')}</p>
-      </div>
-      <AskClaude icao={icao} res={res} v={v} closures={closures.map(n => n.text)} lang={prefs.lang} hhmm={hhmm} />
+      <p className="cc-headline" data-cc-headline>{headline(res, t, hhmm, catLabel)}</p>
+      <Briefing icao={icao} lang={prefs.lang} payload={payload} cacheKey={`${icao}|${prefs.lang}|${hourStart}|${rowId ?? 'auto'}|${prefs.capHours}|${prefs.capWinter}`} demo={prefs.demo} hhmm={hhmm} />
+      <HourTable res={res} hhmm={hhmm} catLabel={catLabel} />
       <Disclosure summary={t('cc.about')}>
-        <div className="small">
-          <p>{t('cc.aboutText', { src: data.source, ref: data.refs.aar ?? '' })}</p>
+        <div className="small cc-about">
+          <p>{t('cc.aboutText', { src: data.source })}</p>
           <p className="src-warn">{data.rateNote}</p>
           {[...ap.notes, ...(ap.vigieNotes ?? [])].map((n, i) => <p key={i}>{n}</p>)}
+          <p>{t('cc.aboutAar')}</p>
+          <p>{t('cc.aboutRwy')}</p>
           <p>{t('cc.aboutWx')}</p>
-          <p>{t('cc.aboutXw', { ref: data.refs.xw ?? '' })}</p>
-          <p>{t('cc.aboutModel')}</p>
-          <p>{t('cc.aboutRules', { odm: data.refs.odm ?? '', apreq: data.refs.apreq ?? '', gs: data.refs.gs ?? '', matrix: data.refs.matrix ?? '' })}</p>
-          <p>{t('cc.aboutData')}</p>
+          <p>{t('cc.aboutDelay')}</p>
+          <p>{t('cc.aboutClaude')}</p>
+          <div className="cc-winter"><span>{t('cc.winter')}</span>
+            <Seg label={t('cc.winter')} small value={prefs.capWinter} onChange={x => patch({ capWinter: x })} options={[{ v: 'auto', label: t('cc.auto') }, { v: 'on', label: t('cc.on') }, { v: 'off', label: t('cc.off') }]} />
+          </div>
         </div>
       </Disclosure>
     </div>
   );
 }
 
-function Verdict({ res, R, hhmm }: { res: CheckResult; R: AtfmData['rules']; hhmm: (ms: number) => string }) {
+/** One to three plain sentences from Vigie's own reading (above the briefing, and alone when Claude is unavailable). */
+function headline(res: CheckResult, t: T, hhmm: (ms: number) => string, catLabel: (c: CatKey | null) => string): string {
+  const a = res.assessment;
+  if (!a) return t('cc.h.noDemand');
+  const parts: string[] = [];
+  if (a.status === 'ok') parts.push(t('cc.h.ok', { n: res.hours.length }));
+  else if (a.status === 'peaks') parts.push(t('cc.h.peaks', { max: a.noTmi.maxDelay }));
+  else {
+    const m = a.main!;
+    parts.push(t(a.status === 'spike' ? 'cc.h.spike' : 'cc.h.sustained', { s: `${hhmm(m.from)}–${hhmm(m.to)}`, n: m.excess, d: t(`cc.deg.${a.degree}`) }));
+    const others = a.periods.filter(p => p !== m).slice(0, 2);
+    if (others.length) parts.push(t('cc.h.also', { x: others.map(p => `${hhmm(p.from)}–${hhmm(p.to)} (+${p.excess})`).join(', ') }));
+    parts.push(m.maxDelay < 5 ? t('cc.h.holdNone')
+      : a.holdingFits ? t('cc.h.holdOk', { max: m.maxDelay, t: m.clearsAt ? hhmm(m.clearsAt) : '—' })
+      : t('cc.h.holdNo', { max: m.maxDelay, avg: m.avgDelay }) + (a.gdp ? ` ${t('cc.h.gdp', { x: a.gdp.scopeName, a: hhmm(a.gdp.start), b: hhmm(a.gdp.end), n: a.gdp.controlled, avg: a.gdp.avgDelay ?? 0, max: a.gdp.maxDelay })}` : ''));
+  }
+  const ch = a.configChanges[0];
+  if (ch) {
+    const h = res.hours.find(x => x.start === ch.at);
+    parts.push(ch.to ? t('cc.h.change', { t: hhmm(ch.at), a: ch.from ? rowShort(ch.from) : '—', b: rowShort(ch.to), why: t(`cc.why.${ch.why}`) })
+      : t('cc.h.noConfig', { t: hhmm(ch.at), w: h?.wx.winds.map(windText).join(' / ') || '—' }));
+  }
+  const c = a.capped[0];
+  if (c != null) { const h = res.hours[c]; parts.push(t('cc.h.capped', { t: hhmm(h.start), a: h.fsm ?? '—', r: h.config ? range(h.config.lo, h.config.hi) : '—', c: catLabel(h.config?.col ?? null) })); }
+  else if (a.below.length) { const h = res.hours[a.below[0]]; parts.push(t('cc.h.below', { t: hhmm(h.start), a: h.fsm ?? '—', r: h.config ? range(h.config.lo, h.config.hi, h.config.open) : '—' })); }
+  return parts.join(' ');
+}
+
+function HourTable({ res, hhmm, catLabel }: { res: CheckResult; hhmm: (ms: number) => string; catLabel: (c: CatKey | null) => string }) {
   const t = useT();
-  const a = res.assessment!;
-  const tone = a.tmi === 'none' || a.tmi === 'absorbed' ? 'ok' : a.tmi === 'holding' || a.tmi === 'apreq' ? 'warn' : 'bad';
-  const span = a.span ? `${hhmm(a.span.from)}–${hhmm(a.span.to)}` : '';
-  const m = a.model;
   return (
-    <div className={`cc-verdict tone-${tone}`} data-cc-verdict={a.tmi} role="status">
-      <div className="cc-v-head">
-        <b>{t(`cc.v.${a.tmi}`)}</b>
-        {a.demandGtCap !== 'no' && <span className={`tag ${a.demandGtCap === 'continuously' ? 'tag-crit' : 'tag-warn'}`}>{t('cc.dgc', { x: t(`cc.${a.demandGtCap}`) })}</span>}
-        {a.advisory && <span className="tag tag-warn">{t('cc.advisory')}</span>}
-        {a.hotline && <span className="tag tag-crit">{t('cc.hotline')}</span>}
-      </div>
-      <ul className="cc-v-list">
-        {a.span && <li>{t('cc.excess', { s: span, n: a.excess, h: a.excessMin / 60 })}{a.continuous ? ` ${t('cc.overTop')}` : ''}</li>}
-        {(m.maxDelay > 0 || a.span) && (
-          <li>{t('cc.holding', { max: m.maxDelay, avg: m.avgDelay, n: m.delayed })}
-            {a.modelHi && a.modelHi.maxDelay !== m.maxDelay ? ` ${t('cc.holdingHi', { max: a.modelHi.maxDelay })}` : ''}
-            {m.clearsAt != null && m.maxDelay > 0 ? ` ${t('cc.clears', { t: hhmm(m.clearsAt) })}` : ''}
-            {m.unserved > 0 ? ` ${t('cc.unserved', { n: m.unserved })}` : ''}
-          </li>
-        )}
-        {a.span && <li>{a.sustained ? t('cc.sustained', { n: R.sustainedMin }) : a.recovers ? t('cc.recovers') : t('cc.noRecovery')}</li>}
-        {a.span && <li>{a.apreqFits ? t('cc.apreqYes', { d: R.apreqMaxDelayMin, h: hrs(R.apreqMaxConstraintMin) }) : t('cc.apreqNo', { d: R.apreqMaxDelayMin, h: hrs(R.apreqMaxConstraintMin), c: a.constraintMin ?? '—' })}</li>}
-        {(m.maxDelay > 0) && <li>{t('cc.holdBand', { a: R.holdMin, b: R.holdMax })}</li>}
-        {a.gs.indicated && <li className="src-warn"><b>{t('cc.gsIndicated')}</b> {a.gs.reasons.filter(r => r !== 'adverse').map(r => t(`cc.gs.${r}`, { max: a.airborneOnly.maxDelay, b: R.holdMax })).join(' ')} {t('cc.gsThen')}</li>}
-        {a.gs.possible && <li className="src-warn">{t('cc.gsPossible')}</li>}
-        {a.configChange && <li>{t('cc.configChange')}</li>}
-        {a.tier && a.span && <li>{a.tier.ground >= a.tierNeed ? t('cc.tier', { x: a.tier.name, n: a.tier.ground, need: a.tierNeed }) : t('cc.tierShort', { x: a.tier.name, n: a.tier.ground, need: a.tierNeed })}</li>}
-        {a.tmi !== 'none' && <li className="muted">{t('cc.least')}</li>}
-      </ul>
+    <div className="scroll">
+      <table className="xwtab cc-tab" data-cc-hours>
+        <thead><tr>
+          <th>{t('dc.hour')}</th><th>{t('cc.wx')}</th><th>{t('cc.wind')}</th><th>{t('cc.rwys')}</th>
+          <th className="num">{t('cc.fsm')}</th><th className="num">{t('cc.manual')}</th><th className="num">{t('cc.plan')}</th>
+          <th className="num">{t('dc.demand')}</th><th className="num">±</th>
+        </tr></thead>
+        <tbody>{res.hours.map(h => <HourRow key={h.start} h={h} res={res} hhmm={hhmm} catLabel={catLabel} />)}</tbody>
+      </table>
     </div>
   );
 }
 
 function HourRow({ h, res, hhmm, catLabel }: { h: HourCheck; res: CheckResult; hhmm: (ms: number) => string; catLabel: (c: CatKey | null) => string }) {
   const t = useT();
-  const m = res.assessment?.model.byHour.find(x => x.start === h.start);
-  const worst = h.rwys.reduce<HourCheck['rwys'][number] | null>((w, c) => (c.cross != null && (!w || (c.cross / c.limit) > ((w.cross ?? 0) / w.limit)) ? c : w), null);
-  const blockedTxt = h.blocked.map(b => t(`cc.blk.${b}`)).join(', ');
-  const usingAlt = h.plan && res.row && h.plan.row.id !== res.row.id;
+  const worst = h.rwys.reduce<HourCheck['rwys'][number] | null>((w, c) => (c.cross != null && (!w || c.cross / c.limit > (w.cross ?? 0) / w.limit) ? c : w), null);
+  const q = res.assessment?.noTmi.byHour.find(x => x.start === h.start);
+  const over = h.plan != null && h.over > 0;
   return (
-    <tr className={h.over > 0 || (!h.plan && h.demand > 0) ? 'over' : ''} data-cc-hour={new Date(h.start).toISOString().slice(11, 13)}>
+    <tr className={over ? 'over' : ''} data-cc-hour={new Date(h.start).toISOString().slice(11, 13)}>
       <td className="mono">{hhmm(h.start)}</td>
       <td>
         <span className={`cc-cat cc-${h.wx.cat ?? 'none'}`}>{catLabel(h.wx.cat)}</span>
-        <span className="small muted"> {h.wx.source === 'none' ? t('cc.noWx') : h.wx.source.toUpperCase()}</span>
-        {h.wx.risk && <div className="small src-warn">{h.wx.risk.label}{h.wx.risk.cat ? ` ${catLabel(h.wx.risk.cat)}` : ''}{h.wx.risk.wx.length ? ` ${h.wx.risk.wx.join(' ')}` : ''}</div>}
-        {(h.winter || h.adverse) && <div className="small">{h.winter && <span className="tag tag-warn">{t('cc.winterTag')}</span>}{h.adverse && <span className="tag tag-crit">{t('cc.adverseTag')}</span>}</div>}
+        {h.wx.risk && <span className="small muted"> · {h.wx.risk.label}{h.wx.risk.cat ? ` ${catLabel(h.wx.risk.cat)}` : ''}</span>}
+      </td>
+      <td className="small"><span className="mono">{h.wx.winds.map(windText).join(' / ') || '—'}</span>
+        {worst && <div className={worst.over || worst.tailOver ? 'src-warn' : 'muted'}>{t('cc.xw', { r: worst.rwy, x: worst.cross ?? '—', l: worst.limit, c: t(`cc.surf.${worst.cond}`) })}</div>}
       </td>
       <td className="small">
-        <span className="mono">{h.wx.winds.map(windText).join(' / ') || '—'}</span>
-        {worst && <div className={worst.over ? 'src-warn' : 'muted'}>{t('cc.xw', { r: worst.rwy, x: worst.cross ?? '—', l: worst.limit, c: t(`cc.surf.${worst.cond}`) })}{worst.risk ? ` · ${t('cc.xwRisk')}` : ''}</div>}
-        {h.rwys.some(c => c.tailOver) && <div className="src-warn">{t('cc.tail', { r: h.rwys.filter(c => c.tailOver).map(c => c.rwy).join(' ') })}</div>}
+        {h.config
+          ? <span className={h.changedFrom ? 'cc-changed' : ''}>{h.changedFrom ? '↻ ' : ''}{rowShort(h.config.row)}{h.config.row.dep !== h.config.row.arr && <span className="muted"> · {t('cc.dep', { x: h.config.row.dep })}</span>}</span>
+          : <span className="src-warn">{t('cc.noConfig')}</span>}
+        {h.changedFrom && <div className="small muted">{t('cc.changedFrom', { x: rowShort(h.changedFrom), why: t(`cc.why.${h.why}`) })}</div>}
+        {h.blockedBy.length > 0 && !h.changedFrom && <div className="src-warn">{h.blockedBy.map(b => t(`cc.blk.${b}`)).join(', ')}</div>}
       </td>
-      <td className="num">
-        <b>{rateText(h.plan)}</b>
-        {h.plan && <div className="small muted">{h.plan.fallback ? t('cc.fallback') : catLabel(h.plan.col)}{h.plan.winter ? ` · ${t('cc.winterTag')}` : ''}</div>}
-        {h.blocked.length > 0 && <div className="small src-warn">{blockedTxt}{usingAlt ? ` → ${h.plan!.row.arr}` : ''}</div>}
-        {h.plan && (h.plan.cell.star || h.plan.cell.plus || h.plan.cell.loading) && <div className="small muted">{cellText(h.plan.cell)}</div>}
-      </td>
-      <td className="num muted">{h.faa ?? '—'}</td>
-      <td className="num"><b>{h.demand}</b>{h.airborne > 0 && <div className="small muted">{t('cc.air', { n: h.airborne })}</div>}</td>
-      <td className={`num${h.over > 0 ? ' over' : ''}`}>{h.plan ? (h.over > 0 ? `+${h.over}` : h.over) : h.demand > 0 ? `+${h.demand}` : '—'}</td>
-      <td className="num">{m && m.max > 0 ? <>{m.max}′<div className="small muted">{t('cc.avg', { n: m.avg })}</div></> : '—'}</td>
+      <td className="num">{h.fsm ?? '—'}</td>
+      <td className="num muted">{h.config ? range(h.config.lo, h.config.hi, h.config.open, h.config.upper) : '—'}{h.config?.winter ? '*' : ''}</td>
+      <td className="num"><b>{h.plan ?? '—'}</b>{h.planWhy === 'capped' && <div className="small src-warn">{t('cc.cappedShort')}</div>}</td>
+      <td className="num"><b>{h.demand}</b><div className="small muted">{t('cc.firm', { n: h.firm })}</div></td>
+      <td className={`num${over ? ' over' : ''}`}>{h.plan == null ? '—' : h.over > 0 ? `+${h.over}` : h.over}{q && q.max >= 5 && <div className="small muted">{q.max}′</div>}</td>
     </tr>
   );
 }
 
-function AskClaude({ icao, res, v, closures, lang, hhmm }: { icao: string; res: CheckResult; v: AirportView; closures: string[]; lang: 'en' | 'fr'; hhmm: (ms: number) => string }) {
+// ---------------------------------------------------------------- Claude's briefing
+
+interface Brief { text: string; model: string; at: string; sig: string; done: boolean }
+const briefs = new Map<string, Brief>();
+let claudeOff: string | null = null;
+
+/** "## Title" lines as headings, "- " lines as bullets, the rest as paragraphs. */
+function BriefText({ text }: { text: string }) {
+  const blocks: ReactElement[] = [];
+  let list: string[] = [];
+  const flush = () => { if (list.length) { blocks.push(<ul key={`u${blocks.length}`}>{list.map((x, i) => <li key={i}>{x}</li>)}</ul>); list = []; } };
+  text.split('\n').forEach((line, i) => {
+    const l = line.trim();
+    if (!l) { flush(); return; }
+    if (l.startsWith('## ')) { flush(); blocks.push(<h4 key={i}>{l.slice(3)}</h4>); return; }
+    if (/^[-•] /.test(l)) { list.push(l.slice(2)); return; }
+    flush();
+    blocks.push(<p key={i}>{l}</p>);
+  });
+  flush();
+  return <div className="cc-brief-text" data-cc-brief-text>{blocks}</div>;
+}
+
+function Briefing({ icao, lang, payload, cacheKey, demo, hhmm }: { icao: string; lang: 'en' | 'fr'; payload: ReturnType<typeof checkPayload>; cacheKey: string; demo: boolean; hhmm: (ms: number) => string }) {
   const t = useT();
-  const [st, setSt] = useState<{ loading: boolean; text?: string; error?: string; model?: string; at?: string; key?: string }>({ loading: false });
-  const key = `${icao}|${res.row?.id ?? ''}|${res.hours[0]?.start ?? ''}`;
-  const ask = async () => {
+  const body = useMemo(() => ({ ...payload, generatedAt: undefined }), [payload]);
+  // ages tick every minute: they go to Claude but do not make a briefing out of date
+  const sig = useMemo(() => hash(JSON.stringify({ ...body, metarAgeMin: undefined, atis: { ...body.atis, ageMin: undefined } })), [body]);
+  const [brief, setBrief] = useState<Brief | null>(() => briefs.get(cacheKey) ?? null);
+  const [st, setSt] = useState<{ loading: boolean; error?: string }>({ loading: false });
+  const [copied, setCopied] = useState(false);
+  const ctl = useRef<AbortController | null>(null);
+  const bodyRef = useRef({ body, sig });
+  bodyRef.current = { body, sig };
+  const run = async (fresh: boolean) => {
+    ctl.current?.abort();
+    const ac = new AbortController();
+    ctl.current = ac;
     setSt({ loading: true });
+    const { body: check, sig: s } = bodyRef.current;
     try {
-      const r = await fetch('/api/ocr?what=assess', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ icao, lang, check: checkPayload(icao, res, v, closures) }) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok || !j.text) setSt({ loading: false, error: j.error ?? `HTTP ${r.status}` });
-      else setSt({ loading: false, text: j.text, model: j.model, at: j.at, key });
-    } catch (e) { setSt({ loading: false, error: e instanceof Error ? e.message : String(e) }); }
+      const r = await fetch('/api/ocr?what=assess', { method: 'POST', signal: ac.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ icao, lang, fresh, check }) });
+      if (!r.ok || !(r.headers.get('content-type') ?? '').startsWith('text/plain') || !r.body) {
+        const j = await r.json().catch(() => ({}));
+        if (r.status === 501) claudeOff = j.error ?? `HTTP ${r.status}`;
+        setSt({ loading: false, error: j.error ?? `HTTP ${r.status}` });
+        return;
+      }
+      const b: Brief = { text: '', model: r.headers.get('x-vigie-model') ?? '', at: r.headers.get('x-vigie-at') ?? new Date().toISOString(), sig: s, done: false };
+      setBrief({ ...b });
+      const reader = r.body.getReader();
+      const dec = new TextDecoder();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        b.text += dec.decode(value, { stream: true });
+        setBrief({ ...b });
+      }
+      b.done = true;
+      briefs.set(cacheKey, b);
+      setBrief({ ...b });
+      setSt({ loading: false });
+    } catch (e) {
+      if (ac.signal.aborted) return;
+      setSt({ loading: false, error: e instanceof Error ? e.message : String(e) });
+    }
   };
+  useEffect(() => {
+    const have = briefs.get(cacheKey) ?? null;
+    setBrief(have);
+    setSt({ loading: false });
+    if (!have && !demo && !claudeOff) run(false);
+    return () => ctl.current?.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cacheKey, demo]);
+  const stale = brief?.done && brief.sig !== sig;
+  const copyText = brief?.text.replace(/^## /gm, '') ?? '';
   return (
-    <div className="cc-claude" data-cc-claude>
+    <section className="cc-brief" data-cc-brief aria-busy={st.loading}>
       <div className="raw-h">
-        <h4>{t('cc.claude')}</h4>
-        <button className={`btn btn-sm${st.loading ? ' spin' : ''}`} onClick={ask} disabled={st.loading} data-cc-ask><Icon.refresh />{st.loading ? t('cc.asking') : st.text ? t('cc.askAgain') : t('cc.ask')}</button>
+        <h4>{t('cc.brief')}</h4>
+        <span className="cc-brief-actions">
+          {brief?.done && <button className="btn btn-sm" data-cc-copy onClick={() => navigator.clipboard?.writeText(copyText).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => {})}><Icon.copy />{copied ? t('gdp.copied') : t('cc.copy')}</button>}
+          <button className={`btn btn-sm${st.loading ? ' spin' : ''}`} data-cc-ask disabled={st.loading} onClick={() => run(Boolean(brief))}><Icon.refresh />{brief ? t('cc.regenerate') : t('cc.generate')}</button>
+        </span>
       </div>
-      <p className="small muted">{t('cc.claudeHint')}</p>
+      {st.loading && !brief?.text && <p className="small muted cc-thinking">{t('cc.thinking')}</p>}
+      {!st.loading && !brief && !st.error && (demo ? <p className="small muted">{t('cc.demoNoAuto')}</p> : claudeOff ? <p className="small muted">{claudeOff}</p> : null)}
       {st.error && <p className="note warn" role="alert">{st.error}</p>}
-      {st.text && (
-        <>
-          {st.key !== key && <p className="small src-warn">{t('cc.claudeOld')}</p>}
-          <div className="cc-claude-text" data-cc-claude-text>{st.text}</div>
-          <p className="small muted">{t('cc.claudeBy', { m: st.model ?? '', t: st.at ? hhmm(Date.parse(st.at)) : '' })}</p>
-        </>
+      {brief?.text && <BriefText text={brief.text} />}
+      {brief?.done && (
+        <p className="small muted cc-brief-foot">
+          {t('cc.by', { m: brief.model, t: hhmm(Date.parse(brief.at)) })}
+          {stale && <span className="src-warn"> · {t('cc.stale')}</span>}
+        </p>
       )}
-    </div>
+    </section>
   );
 }
 
-/** What the browser sends to Claude: the live data used and the check (no manual text: the server adds it). */
-export function checkPayload(icao: string, res: CheckResult, v: AirportView, closures: string[]) {
+/** What goes to Claude: the live data used and the check, compact (no manual text: the server adds it). */
+export function checkPayload(icao: string, res: CheckResult, v: AirportView, closures: string[], tiers: Array<{ name: string; scope: string }>, catLabel: (c: CatKey | null) => string) {
   const a = res.assessment;
-  const z = (ms: number | null | undefined) => (ms == null ? null : `${new Date(ms).toISOString().slice(11, 16).replace(':', '')}Z`);
-  const rate = (u: RateUse | null) => (u ? { config: `${u.row.arr} → ${u.row.dep}`, column: u.col, fallbackFromVisual: u.fallback, cell: u.cell.raw, lo: u.lo, hi: u.hi, upperBoundOnly: u.upper, winterStorm: u.winter?.label ?? null } : null);
   return {
-    airport: icao, generatedAt: new Date().toISOString(),
-    atis: { arrival: v.arr, departure: v.dep, ageMin: v.atisAge, stale: v.atisStale, cat23Reported: v.atis?.cat23.reported ?? false, text: v.atis?.raw?.slice(0, 900) ?? null },
-    metar: v.metar?.raw ?? null, metarAgeMin: v.metarAge, metarStale: v.metarStale, taf: v.taf?.raw ?? null,
-    rvr: v.rvr.map(r => r.raw), rsc: v.rsc.map(r => ({ rwy: r.rwy, codes: r.codes })), runwayClosureNotams: closures.slice(0, 8).map(s => s.slice(0, 300)),
-    configuration: { row: res.row ? `${res.row.arr} → ${res.row.dep} (${res.row.kind})` : null, matchedFromAtis: !res.manual, exact: res.match.exact, sameRunwaysAlso: res.match.alternates.map(r => `${r.arr} → ${r.dep}`) },
+    airport: icao, generatedAt: new Date().toISOString() as string | undefined,
+    atis: { arrival: v.arr, departure: v.dep, ageMin: v.atisAge, stale: v.atisStale, cat23Reported: v.atis?.cat23.reported ?? false, text: v.atis?.raw?.slice(0, 700) ?? null },
+    metar: v.metar?.raw ?? null, metarAgeMin: v.metarAge, taf: v.taf?.raw ?? null,
+    rvr: v.rvr.map(r => r.raw), rsc: v.rsc.map(r => ({ rwy: r.rwy, codes: r.codes })), runwayClosureNotams: closures.slice(0, 8).map(s => s.slice(0, 240)),
+    tiers,
+    configNow: { row: res.start.row ? rowLabel(res.start.row) : null, from: res.start.why, exactAtisMatch: res.match.exact, sameRunwaysAlso: res.match.alternates.map(rowLabel) },
     hours: res.hours.map(h => ({
-      hour: z(h.start), weatherFrom: h.wx.source, category: h.wx.cat, risk: h.wx.risk ? { group: h.wx.risk.label, category: h.wx.risk.cat, wx: h.wx.risk.wx } : null,
-      wind: h.wx.winds.map(windText), wx: h.wx.wx, winterStorm: h.winter, adverse: h.adverse,
-      runways: h.rwys.map(c => ({ rwy: c.rwy, surface: c.cond, crosswind: c.cross, limit: c.limit, over: c.over, tailwind: c.tail, tailOver: c.tailOver, tempoOver: c.risk, closed: c.closed })),
-      selectedBlocked: h.blocked, selectedRate: rate(h.sel), rateUsed: rate(h.plan), bestUsable: rate(h.best),
-      faaAar: h.faa, demand: h.demand, airborneOrLanded: h.airborne, overRate: h.over,
-      holding: a?.model.byHour.find(x => x.start === h.start) ?? null,
+      hour: z(h.start),
+      weather: { from: h.wx.source, category: catLabel(h.wx.cat), risk: h.wx.risk ? `${h.wx.risk.label}${h.wx.risk.cat ? ` ${catLabel(h.wx.risk.cat)}` : ''}${h.wx.risk.wx.length ? ` ${h.wx.risk.wx.join(' ')}` : ''}` : null, wind: h.wx.winds.map(windText), wx: h.wx.wx, winterStorm: h.winter, adverse: h.adverse },
+      config: h.config ? rowLabel(h.config.row) : null, why: h.why, changedFrom: h.changedFrom ? rowLabel(h.changedFrom) : null, blockedBy: h.blockedBy,
+      runways: h.rwys.map(c => ({ rwy: c.rwy, surface: c.cond, crosswind: c.cross, xwLimit: c.limit, tailwind: c.tail, tailLimit: c.tailLimit, over: c.over || c.tailOver, tempoOver: c.risk, closed: c.closed })),
+      manual: h.config ? { range: range(h.config.lo, h.config.hi, h.config.open, h.config.upper), column: catLabel(h.config.col), fallbackFromVisual: h.config.fallback, winterStorm: h.config.winter?.label ?? null } : null,
+      fsmAar: h.fsm, planAar: h.plan, planNote: h.planWhy, fsmBelowManual: h.belowManual,
+      demand: { total: h.demand, airborneOrLanded: h.firm, notDeparted: h.ground, quarters: h.quarters }, overPlan: h.plan != null ? h.over : null,
+      noTmiDelay: a?.noTmi.byHour.find(x => x.start === h.start) ?? null,
     })),
-    holdingModel: a ? { maxDelayMin: a.model.maxDelay, avgDelayOfDelayedMin: a.model.avgDelay, delayedFlights: a.model.delayed, queueFrom: z(a.model.queueFrom), queueTo: z(a.model.queueTo), clearsAt: z(a.model.clearsAt), unserved: a.model.unserved, maxDelayAtTopOfRange: a.modelHi?.maxDelay ?? null, airborneOnlyMaxDelay: a.airborneOnly.maxDelay } : null,
-    vigieAssessment: a ? { tmi: a.tmi, demandGtCapacity: a.demandGtCap, excessHours: a.overHours.map(i => z(res.hours[i].start)), excessFlights: a.excess, longestExcessMin: a.excessMin, sustained: a.sustained, continuous: a.continuous, recovers: a.recovers, constraintMin: a.constraintMin, apreqFits: a.apreqFits, groundStop: a.gs, advisoryRequired: a.advisory, hotlineSuggested: a.hotline, revisionProbability: a.revision, tier: a.tier, configChangeNeeded: a.configChange, options: a.options } : null,
+    noTmi: a ? { maxDelay: a.noTmi.maxDelay, avgDelayOfDelayed: a.noTmi.avgDelay, delayedFlights: a.noTmi.delayed, queue: a.noTmi.queueFrom ? `${z(a.noTmi.queueFrom)}–${z(a.noTmi.queueTo)}` : null, unserved: a.noTmi.unserved, airborneOnlyMaxDelay: a.airborneOnly.maxDelay } : null,
+    gdpEstimate: a?.gdp ? { window: `${z(a.gdp.start)}–${z(a.gdp.end)}`, ratesByHour: a.gdp.rates, tier: a.gdp.scopeName, byTier: a.gdpByTier.map(g => ({ tier: g.scopeName, scope: g.scope, controlled: g.controlled, avgDelay: g.avgDelay, maxDelay: g.maxDelay, airborneExempt: g.airborneExempt, landingAfterWindow: g.spill })) } : null,
+    excessPeriods: a ? a.periods.map(p => ({ window: `${z(p.from)}–${z(p.to)}`, excessFlights: p.excess, hoursWithRealExcess: p.significant, noTmiMaxDelay: p.maxDelay, noTmiAvgDelay: p.avgDelay, delayedFlights: p.delayed, queueClearsAt: z(p.clearsAt), clearsWithinData: p.cleared, main: p === a.main })) : [],
+    vigieReading: a ? { status: a.status, demandOverCapacity: a.degree, mainPeriod: a.main ? `${z(a.main.from)}–${z(a.main.to)}` : null, excessFlightsMain: a.excess, excessFlightsAll: a.totalExcess, longestExcessMin: a.longestMin, recovers: a.recovers, holdingWithinManualRange: a.holdingFits, apreqCriteriaMet: a.apreqFits, constraintMin: a.constraintMin, advisoryRequired: a.advisory } : null,
   };
 }
-
-export type { Tmi };

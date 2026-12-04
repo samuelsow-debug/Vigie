@@ -1,22 +1,18 @@
-// "Ask Claude": a written assessment of demand against capacity for one airport, from the capacity check the browser
-// computed (live METAR/TAF/ATIS/RSC/NOTAM/AADC data and the hour-by-hour check) and the ATFM Policy Manual extracts,
-// which the server adds itself from the sealed file — the browser never sends or receives the manual's text here.
-// Anthropic Messages API, key in ANTHROPIC_API_KEY (server only). Advisory: the ODM / NOC decide through CDM.
+// Capacity briefing by Claude: the browser sends the live data and Vigie's capacity check for one airport; the server
+// adds the ATFM Policy Manual extracts from the sealed file (the browser never sends or receives the manual's text
+// here), asks the Anthropic Messages API and streams the answer back as plain text. Key in ANTHROPIC_API_KEY.
+// The briefing is advice for CDM: the ODM / NOC decide.
+import { createHash } from 'node:crypto';
 import type { AtfmData } from '../shared/capacity';
 
-/** The FSM notions the assessment leans on, paraphrased from the FAA FSM User's Guide (v13). */
+/** The FSM notions the briefing leans on, paraphrased from the FAA FSM User's Guide (v13). */
 const FSM_NOTES = `FSM notions (FAA Flight Schedule Monitor User's Guide v13, paraphrased):
-- Evaluating demand vs capacity (ch. 7): when arrival demand exceeds the AAR a TMI may be needed; an excess absorbed in the next hour rarely needs one, several hours significantly over the AAR may. A GDP, a Ground Stop, or both may be necessary.
-- Airborne holding model (ch. 18): expected airborne delay = ASLOT − ETA when flights take arrival slots at the program rate. If average and maximum delays are minimal, airborne holding can be a valid option instead of a GDP.
-- Ground Stop (glossary, ch. 19–20): holds flights at their departure airports for a specified time; a GS can be extended, reduced in scope, purged, or followed by a GDP when the constraint lasts.
-- GDP (glossary): assigns ground delay (EDCTs) before departure; revision and compression adjust it as conditions change.`;
+- Evaluating demand vs capacity (ch. 7): when arrival demand exceeds the AAR a TMI may be needed; an excess absorbed in the next hour rarely needs one; several hours significantly over the AAR may. A GDP, a Ground Stop, or both may be necessary.
+- Airborne holding model (ch. 18): expected airborne delay = ASLOT − ETA at the program rate; if average and maximum delays are minimal, airborne holding can be a valid option instead of a GDP.
+- GDP (glossary, ch. 15–17): ground delay (EDCTs) before departure, rationed by original ETA; airborne flights are exempt; revision and compression adjust it as conditions change.
+- Ground Stop (ch. 19–20): holds flights at their departure airports; can be followed by a GDP when the constraint lasts.`;
 
-export interface AssessBody {
-  lang?: 'en' | 'fr';
-  icao?: string;
-  /** what the browser computed and the live data it used */
-  check?: unknown;
-}
+export interface AssessBody { lang?: 'en' | 'fr'; icao?: string; check?: unknown; fresh?: boolean }
 
 function rowsText(data: AtfmData, icao: string): string {
   const ap = data.airports[icao];
@@ -28,20 +24,36 @@ function rowsText(data: AtfmData, icao: string): string {
     ...(ap.vigieNotes ?? []).map(n => `- (Vigie reading) ${n}`)].join('\n');
 }
 
+const hrs = (min: number) => Math.round((min / 60) * 10) / 10;
+
 export function assessPrompt(data: AtfmData, icao: string, lang: 'en' | 'fr'): string {
   const xw = data.crosswind.airports[icao];
   const m = data.crosswind.mats;
-  const ex = data.excerpts;
+  const ex = data.excerpts ?? {};
   const R = data.rules;
-  const matrix = data.matrix.map(r => `- ${r.situation}. Examples: ${r.examples.join('; ')}. TMI issues: ${r.issues.join(' ')} Points for consideration: ${r.points.join(' ')}`).join('\n');
+  const fields = (lang === 'fr' && data.decisionFieldsFr?.length ? data.decisionFieldsFr : data.decisionFields ?? []).map(f => f.replace(/:.*$/, ''));
+  const matrix = (data.matrix ?? []).map(r => `- ${r.situation}. Examples: ${r.examples.join('; ')}. TMI issues: ${r.issues.join(' ')} Points for consideration: ${r.points.join(' ')}`).join('\n');
   return [
-    `You support a NAV CANADA National Operations Centre (NOC) manager. Assess arrival demand against capacity at ${icao} for the hours given, in the light of the ATFM Policy Manual extracts below, the weather, runway availability, runway surface condition and any other condition in the data.`,
-    'Rules:',
-    '- Use only the data and extracts given here. Do not invent rates, flights, weather or procedures. Say when data is missing, stale or ambiguous.',
-    '- The manual\'s rates are for estimating purposes only; the hour-by-hour check is Vigie\'s deterministic reading of them (weather category from METAR/TAF, crosswind criteria, closures, AADC demand, airborne-holding model slot − ETA). Point out where you disagree with it and why.',
-    `- Follow the manual's principles: least restrictive TMI consistent with safety; spikes looked at for recovery in the following ${R.spikeRecoveryMin}-minute periods; ${R.holdMin}–${R.holdMax} min airborne holding communicated by advisory; APREQ when the delay is ${R.apreqMaxDelayMin} min or less and the constraint ${Math.round((R.apreqMaxConstraintMin / 60) * 10) / 10} h or less; sustained excess over ${R.sustainedMin} min typically requires a TMI; Ground Stop when holding is saturated or will be, or arrivals cannot be accepted. Quote page references when you rely on them.`,
-    '- This is advisory input to CDM. The ACC Operational Duty Manager determines the need for a TMI; the NOC coordinates. Never present the result as a decision.',
-    `- Answer in ${lang === 'fr' ? 'French (Canadian usage, aviation terms as used at NAV CANADA)' : 'English'}. Use these sections with short headings: Situation; Capacity by hour (rate, why); Demand vs capacity; Options (least restrictive first, with trade-offs and timing); Suggested course of action; What to watch (triggers to revise). Keep it under about 450 words. Plain text with simple "-" bullets; no tables.`,
+    `You are the traffic-flow analyst of NAV CANADA's National Operations Centre (NOC). Write the demand–capacity briefing for ${icao} that a National Operations Manager reads before the CDM planning webinar.`,
+    '',
+    'Work through it in this order (think it through before writing):',
+    '1. Capacity. Start from the FSM AAR (set by NTMU; the "fsmAar" values, as published in the FAA AADC). Check it against the manual\'s table for the runway configuration and weather category of each hour ("config" and "manual" in the data). Say plainly whether the AAR fits, and when and why it should change: TAF category changes (TEMPO/PROB are risks, not the plan), a wind shift that forces a runway change (the configuration follows the wind: it stays while crosswind and tailwind allow, then turns to the opposite direction), runway closures, runway surface condition (RSC) and winter operations. Vigie\'s "planAar" is the FSM AAR capped at the top of the manual range; question it if the data says otherwise. The manual\'s rates are for estimating purposes only.',
+    '2. Demand. AADC arrivals per hour and per 15 minutes; how firm they are (airborne or landed vs not yet departed); where the peaks are.',
+    `3. Demand against capacity. Find the periods over the planning AAR. Separate spikes (look for recovery in the following 15-minute periods) from sustained excess (over ${R.sustainedMin} min). Use the delay estimates in the data as given ("excessPeriods" and "noTmi" = delay to absorb if nothing is done, in ETA order at the planning AAR; "gdpEstimate.byTier" = a GDP at the planning AAR over the main excess period on each scope tier, airborne flights exempt — a narrow tier with few flights on the ground gives very long delays). Never invent figures.`,
+    `4. Decision, per the manual: the least restrictive initiative consistent with safety. Short spikes: no TMI, or ${R.holdMin}–${R.holdMax} min of airborne holding communicated by advisory, with APREQs to limit holding. APREQ when the expected maximum delay is ${R.apreqMaxDelayMin} min or less and the constraint ${hrs(R.apreqMaxConstraintMin)} h or less. Demand over capacity continuously for a prolonged period: GDP — give the program rate by hour, the start (the manual suggests considering the hour before the first excess hour), the end and the scope tier (use the tiers given: the smallest one that holds enough flights still on the ground). Marginal excess: say whether a program is needed at all, a liberal program, airborne holding instead of a GDP, or APREQ. A Ground Stop is the most restrictive TMI: bring it up only if the data shows arrivals cannot be accepted or holding would saturate; otherwise do not mention it.`,
+    '5. Advisories are required when demand is projected to exceed capacity at CYUL, CYYZ, CYYC and CYVR.',
+    '',
+    'Write exactly these sections, each title on its own line starting with "## ":',
+    '## Bottom line — one or two sentences: the answer (for example: no TMI needed; or GDP recommended HHMM–HHMMZ at NN).',
+    '## Capacity — the AAR now, whether it fits the configuration and weather, and the changes expected (time, cause, new range).',
+    '## Demand vs capacity — the periods that matter, with times in Z and numbers (demand, AAR, excess, delay).',
+    '## Recommendation — the initiative (or none) with its parameters and why it is the least restrictive one that works; then at most two alternatives with their trade-off, one line each.',
+    '## Watch — two or three "- " bullets: what would change the plan and when to look again (TAF amendment, wind shift time, RSC, demand firming up).',
+    `## TMI decision data — the manual's ${fields.length} fields, one per line as "Field: value", filled from your analysis ("—" when not applicable; Historical Pop-Up: not available in Vigie). Fields: ${fields.join('; ')}.`,
+    lang === 'fr' ? 'Translate the section titles into French (Essentiel, Capacité, Demande et capacité, Recommandation, À surveiller, Données de décision TMI).' : '',
+    '',
+    'Style: an experienced NOM briefing peers. Direct and specific: times in Z (HHMMZ), rates and counts as numbers, NAV CANADA / FAA ATFM terms (AAR, GDP, APREQ, EDCT, MIT, RSC). No filler, no hedging boilerplate, no restating the raw data, no list of every possible option. Plain text; "- " bullets only in Watch; no tables, no bold. About 300 words before the TMI decision data. Say so in one short clause when data is missing, stale or ambiguous. This is advice for the ODM and the NOC (CDM): never write that a decision has been taken.',
+    `Language: ${lang === 'fr' ? 'French as written at NAV CANADA (Canadian usage; keep the usual abbreviations such as AAR, GDP, APREQ, EDCT, TAF, RSC)' : 'English'}.`,
     '',
     `=== ${data.source} — extracts ===`,
     rowsText(data, icao),
@@ -53,27 +65,77 @@ export function assessPrompt(data: AtfmData, icao: string, lang: 'en' | 'fr'): s
     '',
     `Appendix J — TMI Matrix:\n${matrix}`,
     '',
-    `Appendix E — Factors impacting published AAR: ${data.factors.join('; ')}.`,
+    `Appendix E — Factors impacting published AAR: ${(data.factors ?? []).join('; ')}.`,
     '',
     FSM_NOTES,
-  ].filter(x => x != null).join('\n');
+  ].filter(x => x != null && x !== undefined).join('\n');
 }
 
-export async function askClaude(o: { key: string; model: string; system: string; check: unknown; icao: string }): Promise<{ ok: true; text: string; model: string; usage?: unknown } | { ok: false; status: number; error: string }> {
+export const ASSESS_MODEL = 'claude-opus-5-5';
+export const ASSESS_EFFORT = 'medium';
+export const ASSESS_MAX_TOKENS = 16000;
+
+export const cacheKey = (parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+
+export interface StreamDone { text: string; stop: string | null; error: string | null }
+
+/** Calls the Messages API with streaming. Returns the upstream error, or a plain-text stream of the answer and a
+ *  promise of the whole result (for the log and the cache). Thinking runs first (adaptive; not shown). */
+export async function streamClaude(o: { key: string; model: string; effort: string; system: string; user: string; timeoutMs?: number }):
+  Promise<{ ok: false; status: number; error: string } | { ok: true; stream: ReadableStream<Uint8Array>; done: Promise<StreamDone> }> {
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'x-api-key': o.key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    signal: AbortSignal.timeout(55_000),
+    signal: AbortSignal.timeout(o.timeoutMs ?? 115_000),
     body: JSON.stringify({
       model: o.model,
-      max_tokens: 1800,
+      max_tokens: ASSESS_MAX_TOKENS,
+      stream: true,
+      output_config: { effort: o.effort },
       system: [{ type: 'text', text: o.system, cache_control: { type: 'ephemeral' } }],
-      messages: [{ role: 'user', content: `Live data and Vigie's capacity check for ${o.icao} (JSON; times UTC):\n${JSON.stringify(o.check)}` }],
+      messages: [{ role: 'user', content: o.user }],
     }),
   });
-  const j = await r.json().catch(() => ({})) as { content?: Array<{ type: string; text?: string }>; error?: { message?: string }; model?: string; usage?: unknown };
-  if (!r.ok) return { ok: false, status: r.status, error: `Anthropic API ${r.status}: ${j.error?.message ?? 'request failed'}` };
-  const text = (j.content ?? []).filter(c => c.type === 'text').map(c => c.text ?? '').join('').trim();
-  if (!text) return { ok: false, status: 502, error: 'the Anthropic API returned no text' };
-  return { ok: true, text, model: j.model ?? o.model, usage: j.usage };
+  if (!r.ok || !r.body) {
+    const j = await r.json().catch(() => ({})) as { error?: { message?: string } };
+    return { ok: false, status: r.status, error: `Anthropic API ${r.status}: ${j.error?.message ?? 'request failed'}` };
+  }
+  const enc = new TextEncoder();
+  let resolve!: (d: StreamDone) => void;
+  const done = new Promise<StreamDone>(res => { resolve = res; });
+  const upstream = r.body.getReader();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const dec = new TextDecoder();
+      let buf = '', text = '', stop: string | null = null, error: string | null = null;
+      const handle = (data: string) => {
+        let ev: { type?: string; delta?: { type?: string; text?: string; stop_reason?: string }; error?: { message?: string } };
+        try { ev = JSON.parse(data); } catch { return; }
+        if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && typeof ev.delta.text === 'string') {
+          text += ev.delta.text;
+          controller.enqueue(enc.encode(ev.delta.text));
+        } else if (ev.type === 'message_delta') stop = ev.delta?.stop_reason ?? stop;
+        else if (ev.type === 'error') error = ev.error?.message ?? 'stream error';
+      };
+      try {
+        for (;;) {
+          const { value, done: end } = await upstream.read();
+          if (end) break;
+          buf += dec.decode(value, { stream: true });
+          let i: number;
+          while ((i = buf.indexOf('\n')) >= 0) {
+            const line = buf.slice(0, i).trim();
+            buf = buf.slice(i + 1);
+            if (line.startsWith('data:')) handle(line.slice(5).trim());
+          }
+        }
+        if (buf.trim().startsWith('data:')) handle(buf.trim().slice(5).trim());
+      } catch (e) { error = e instanceof Error ? (e.name === 'TimeoutError' ? 'timed out' : e.message) : String(e); }
+      const note = error ? `\n\n[${error}]` : stop === 'refusal' ? '\n\n[Claude declined to answer this request.]' : stop === 'max_tokens' ? '\n\n[The answer was cut off at the length limit.]' : !text ? '\n\n[Claude returned no text.]' : '';
+      if (note) controller.enqueue(enc.encode(note));
+      controller.close();
+      resolve({ text, stop, error });
+    },
+  });
+  return { ok: true, stream, done };
 }

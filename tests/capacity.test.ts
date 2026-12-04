@@ -3,8 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseAadc } from '../shared/aadc';
 import {
-  categoryOf, decisionText, holdingModel, hourWeather, isAdverse, isWinterWx, matchConfig, parseCell, rateFor, runCheck, surfaceLater, xwLimits,
-  type AtfmData, type AtfmRow, type CheckInput, type DecisionLabels,
+  categoryOf, holdingModel, hourWeather, isAdverse, isWinterWx, matchConfig, parseCell, rateFor, runCheck, surfaceLater, xwLimits,
+  type AtfmData, type AtfmRow, type CheckInput,
 } from '../shared/capacity';
 import { parseMetar } from '../shared/metar';
 import { parseTaf } from '../shared/taf';
@@ -24,6 +24,8 @@ const DATA: AtfmData = {
         row('SEG-B', 'land1', '09R', '09L', ['29', '27', '22', 'N/A', 'N/A'], [{ a: ['09R'], d: ['09L'] }]),
         row('S18', 'single', '18', '18', ['_', '20', '16 or less', 'N/A', 'N/A'], [{ a: ['18'], d: ['18'] }]),
         row('S27', 'single', '27R', '27R', ['22', '22', '<20', '6', '6'], [{ a: ['27R'], d: ['27R'] }]),
+        row('DUAL27', 'dual', '27L/27R', '27L/27R', ['40-44+', '36-40', '30', 'N/A', 'N/A'], [{ a: ['27L', '27R'], d: ['27L', '27R'] }]),
+        row('S36', 'single', '36', '36', ['18', '18', '16', 'N/A', 'N/A'], [{ a: ['36'], d: ['36'] }]),
       ],
       notes: [], winter: [{ label: 'storm', aar: '18-20', kinds: ['dual', 'land1'] }],
     },
@@ -40,9 +42,10 @@ const THR = AP.thresholds;
 const REF = new Date('2026-11-30T11:30:00Z');
 const T = (hhmm: string) => Date.parse(`2026-11-30T${hhmm.slice(0, 2)}:${hhmm.slice(2)}:00Z`);
 const HDG: Record<string, number> = { '09L': 90, '09R': 90, '27L': 270, '27R': 270, '18': 180, '36': 0 };
+const RECIP: Record<string, string> = { '09L': '27R', '27R': '09L', '09R': '27L', '27L': '09R', '18': '36', '36': '18' };
 
-/** AADC feed: `n[i]` flights per 15-min bucket from 11:00; flights before `airborneUntil` are airborne. */
-function demand(n: number[], airborneUntil = '1100') {
+/** AADC feed: `n[i]` flights per 15-min bucket from 11:00; flights before `airborneUntil` are airborne; FSM AAR `aar`. */
+function demand(n: number[], airborneUntil = '1100', aar = 40) {
   const buckets = n.map((k, i) => {
     const ms = T('1100') + i * 15 * 60_000;
     const hhmm = new Date(ms).toISOString().slice(11, 16).replace(':', '');
@@ -53,7 +56,7 @@ function demand(n: number[], airborneUntil = '1100') {
     const counts = [{ type: 'STATUS', name: 'Flight Active', count: String(air ? k : 0) }, { type: 'STATUS', name: 'Departing', count: String(air ? 0 : k) }];
     return { day: 30, time: hhmm, counts, flights };
   });
-  return parseAadc({ name: 'CXXX', dateTime: '301100', month: 11, day: 30, year: 2026, defaultAarRate: 34, control: 'No GDP', rates: Array(16).fill(34), fixes: [], timeBuckets: buckets }, REF);
+  return parseAadc({ name: 'CXXX', dateTime: '301100', month: 11, day: 30, year: 2026, defaultAarRate: aar, control: 'No GDP', rates: Array(16).fill(aar), fixes: [], timeBuckets: buckets }, REF);
 }
 
 const metar = (s: string) => parseMetar(`METAR CXXX ${s}`, REF);
@@ -61,7 +64,7 @@ const taf = (s: string) => parseTaf(`TAF CXXX 301040Z 3011/0111 ${s}`, REF);
 const input = (over: Partial<CheckInput> = {}): CheckInput => ({
   icao: 'CXXX', data: DATA, now: T('1105'), hours: 4, arr: ['09L', '09R'], dep: ['09L', '09R'],
   metar: metar('301100Z 09010KT P6SM FEW050 M02/M08 A3000'), metarFresh: true, taf: taf('09010KT P6SM FEW050'), rvrFt: null,
-  surfaceNow: () => 'dry', hdg: r => HDG[r] ?? null, closed: () => false, vigie: { contam: 10, tail: 5 },
+  surfaceNow: () => 'dry', hdg: r => HDG[r] ?? null, recip: r => RECIP[r] ?? null, closed: () => false, vigie: { contam: 10, tail: 5 },
   demand: demand(Array(16).fill(5)), winter: 'auto', ...over,
 });
 
@@ -117,7 +120,10 @@ describe('weather category', () => {
     expect(isAdverse(['-RA'])).toBe(false);
     expect(isAdverse([], true)).toBe(true);
     expect(surfaceLater('dry', ['-RA'])).toBe('wet');
-    expect(surfaceLater('wet', ['-SN'])).toBe('contam');
+    expect(surfaceLater('wet', ['-SN'])).toBe('wet');
+    expect(surfaceLater('dry', ['SN'])).toBe('contam');
+    expect(surfaceLater('dry', ['-SN', 'BLSN'])).toBe('wet');
+    expect(surfaceLater('dry', ['-FZDZ'])).toBe('contam');
     expect(surfaceLater('contam', [])).toBe('contam');
   });
   it('takes the METAR for the hour in progress and the TAF after, with TEMPO groups as a risk', () => {
@@ -136,9 +142,9 @@ describe('weather category', () => {
 });
 
 describe('crosswind criteria', () => {
-  it('uses the airport’s own values or the MATS chart (reduced in low visibility); a missing contaminated value comes from Vigie', () => {
-    expect(xwLimits(DATA, 'CYYY', 0.5, null, 10)).toMatchObject({ dry: 28, wet: 18, contam: 8, contamFromVigie: false });
-    expect(xwLimits(DATA, 'CXXX', 3, null, 10)).toMatchObject({ dry: 22, wet: 12, contam: 10, lowVis: false });
+  it('uses the airport’s own values or the MATS chart (reduced in low visibility); the chart’s wet value for contaminated', () => {
+    expect(xwLimits(DATA, 'CYYY', 0.5, null, 10)).toMatchObject({ dry: 28, wet: 18, contam: 8, contamNotInManual: false });
+    expect(xwLimits(DATA, 'CXXX', 3, null, 10)).toMatchObject({ dry: 22, wet: 12, contam: 12, lowVis: false, contamNotInManual: true });
     expect(xwLimits(DATA, 'CXXX', 0.5, null, 10)).toMatchObject({ dry: 12, lowVis: true });
     expect(xwLimits(DATA, 'CXXX', 0.5, 5000, 10)).toMatchObject({ dry: 22, lowVis: false });
     expect(xwLimits(DATA, 'CXXX', 3, null, 15).contam).toBe(12);
@@ -151,7 +157,8 @@ describe('rates', () => {
     const r = rateFor(AP, s18, s18.use[0], 'visual', false)!;
     expect(r).toMatchObject({ col: 'vmc', fallback: true, lo: 20, hi: 20 });
     const dual = AP.rows[0];
-    expect(rateFor(AP, dual, dual.use[0], 'vmc', true)).toMatchObject({ lo: 18, hi: 20, winter: { label: 'storm' } });
+    expect(rateFor(AP, dual, dual.use[0], 'visual', false)).toMatchObject({ lo: 40, hi: 44, open: true });
+    expect(rateFor(AP, dual, dual.use[0], 'vmc', true)).toMatchObject({ lo: 18, hi: 20, open: false, winter: { label: 'storm' } });
     expect(rateFor(AP, dual, dual.use[0], 'cat3', false)).toMatchObject({ lo: 8, hi: 8 });
     expect(rateFor(AP, AP.rows[1], AP.rows[1].use[0], 'cat2', false)).toBeNull();
   });
@@ -171,90 +178,108 @@ describe('airborne holding model (slot − ETA)', () => {
   });
 });
 
-const LABELS: DecisionLabels = {
-  fields: ['Date', 'Airport', 'Time', 'Constraints', 'Config', 'AAR', 'Options', 'D>C', 'TMI', 'Tier', 'Rate', 'Hold', 'Start/End', 'Popup', 'Revision', 'Hotline'],
-  yes: 'Yes', no: 'No', marginally: 'Marginally', continuously: 'Continuously',
-  tmi: t => t, option: o => o, revision: r => r, cat: c => String(c), time: ms => new Date(ms).toISOString().slice(11, 16).replace(':', '') + 'Z',
-  date: ms => new Date(ms).toISOString().slice(0, 10), none: 'none', hold: (m, a, b) => `Yes, up to ${m} min ${a}-${b}`, rateList: s => s,
-};
-
 describe('capacity check', () => {
-  it('finds no excess when demand stays under the rate', () => {
-    const r = runCheck(input())!;
-    expect(r.row?.id).toBe('DUAL');
+  it('starts from the FSM AAR, keeps the ATIS configuration while the wind allows it, and flags an AAR under the manual', () => {
+    const r = runCheck(input({ demand: demand(Array(16).fill(5), '1100', 38) }))!;
+    expect(r.start).toMatchObject({ why: 'atis' });
+    expect(r.start.row?.id).toBe('DUAL');
     expect(r.hours).toHaveLength(4);
-    expect(r.hours[0]).toMatchObject({ demand: 20, faa: 34, blocked: [] });
-    expect(r.hours[0].plan).toMatchObject({ lo: 40, hi: 44, col: 'visual' });
-    expect(r.assessment).toMatchObject({ tmi: 'none', demandGtCap: 'no', advisory: false, gs: { indicated: false } });
+    expect(r.hours[0]).toMatchObject({ fsm: 38, plan: 38, planWhy: 'fsm', belowManual: true, demand: 20, why: 'atis', blockedBy: [] });
+    expect(r.hours[1]).toMatchObject({ why: 'kept', changedFrom: null });
+    expect(r.hours[0].config).toMatchObject({ lo: 40, hi: 44, open: true, col: 'visual' });
+    expect(r.assessment).toMatchObject({ status: 'ok', degree: 'no', advisory: false, gdp: null, configChanges: [] });
+    expect(r.assessment!.below).toEqual([0, 1, 2, 3]);
   });
-  it('calls a one-hour spike that clears with short holding "holding", with an advisory', () => {
-    // 12:00–13:00: 48 flights at a 40/h rate (8 over); later hours light
-    const n = [5, 5, 5, 5, 12, 12, 12, 12, 4, 4, 4, 4, 4, 4, 4, 4];
+  it('caps an FSM AAR above the manual’s range for the forecast weather', () => {
+    const r = runCheck(input({ taf: taf('09010KT P6SM FEW050 FM301200 09010KT 2SM -RA OVC008') }))!;
+    expect(r.hours[0]).toMatchObject({ plan: 40, planWhy: 'fsm' });
+    expect(r.hours[1].wx.cat).toBe('imc');
+    expect(r.hours[1]).toMatchObject({ plan: 30, planWhy: 'capped' });
+    expect(r.assessment!.capped).toEqual([1, 2, 3]);
+  });
+  it('calls a one-hour excess that clears with short holding a spike, with an advisory', () => {
+    // 12:00–13:00: 48 flights at an FSM AAR of 40 (8 over); later hours light
+    const r = runCheck(input({ demand: demand([5, 5, 5, 5, 12, 12, 12, 12, 4, 4, 4, 4, 4, 4, 4, 4]) }))!;
+    const a = r.assessment!;
+    expect(a).toMatchObject({ status: 'spike', degree: 'marginally', overHours: [1], excess: 8, longestMin: 60, recovers: true, holdingFits: true, advisory: true, gdp: null });
+    expect(a.noTmi.maxDelay).toBeGreaterThanOrEqual(8);
+    expect(a.noTmi.maxDelay).toBeLessThanOrEqual(18);
+  });
+  it('calls two hours well over the AAR continuous, with a GDP estimate at the planning AAR on the first tier', () => {
+    const r = runCheck(input({ demand: demand([5, 5, 5, 5, 13, 13, 13, 13, 13, 13, 13, 13, 4, 4, 4, 4]), tiers: [{ name: 'T1', scope: 'CZY' }, { name: 'T2', scope: 'CZY ZBW' }] }))!;
+    const a = r.assessment!;
+    expect(a).toMatchObject({ status: 'sustained', degree: 'continuously', overHours: [1, 2], excess: 24, longestMin: 120, holdingFits: false });
+    expect(a.noTmi.maxDelay).toBeGreaterThan(18);
+    // the program runs until the queue clears, not only while demand exceeds
+    // T1 (CZY) holds half the flights: enough to spread the 24-flight excess; both tiers are estimated
+    expect(a.gdp).toMatchObject({ start: T('1200'), scopeName: 'T1', scope: 'CZY', airborneExempt: 0 });
+    expect(a.gdpByTier.map(g => g.scopeName)).toEqual(['T1', 'T2']);
+    expect(a.gdpByTier[1].controlled).toBeGreaterThan(a.gdpByTier[0].controlled);
+    expect(a.gdp!.end).toBeGreaterThan(T('1400'));
+    expect(a.gdp!.rates).toEqual(Array((a.gdp!.end - a.gdp!.start) / 3600_000).fill(40));
+    expect(a.main).toMatchObject({ from: T('1200'), to: T('1400'), excess: 24, significant: 2, cleared: true });
+    expect(a.gdp!.controlled).toBeGreaterThan(0);
+    expect(a.gdp!.avgDelay).toBeGreaterThan(0);
+  });
+  it('keeps separate excess periods apart and judges the largest one', () => {
+    const n = [5, 5, 5, 5, 11, 11, 11, 11, 4, 4, 4, 4, 13, 13, 13, 13];
     const r = runCheck(input({ demand: demand(n) }))!;
     const a = r.assessment!;
-    expect(a.overHours).toEqual([1]);
-    expect(a.sustained).toBe(false);
-    expect(a.model.maxDelay).toBeGreaterThanOrEqual(8);
-    expect(a.model.maxDelay).toBeLessThanOrEqual(18);
-    expect(a.recovers).toBe(true);
-    expect(a.tmi).toBe('holding');
-    expect(a.advisory).toBe(true);
-    expect(a.demandGtCap).toBe('marginally');
+    expect(a.periods.map(p => [p.from, p.excess])).toEqual([[T('1200'), 4], [T('1400'), 12]]);
+    expect(a.main).toMatchObject({ from: T('1400'), excess: 12 });
+    expect(a).toMatchObject({ status: 'spike', excess: 12, totalExcess: 16, span: { from: T('1400'), to: T('1500') } });
+    expect(a.periods[0].clearsAt).toBeLessThan(T('1400'));
   });
-  it('calls two hours over the top of the range "continuously" → GDP, with the tier holding enough ground flights', () => {
-    const n = [5, 5, 5, 5, 13, 13, 13, 13, 13, 13, 13, 13, 4, 4, 4, 4];
-    const r = runCheck(input({ demand: demand(n), tiers: [{ name: 'T1', scope: 'CZY' }, { name: 'T2', scope: 'CZY ZBW' }] }))!;
-    const a = r.assessment!;
-    expect(a.overHours).toEqual([1, 2]);
-    expect(a.overHiHours).toEqual([1, 2]);
-    expect(a).toMatchObject({ sustained: true, continuous: true, tmi: 'gdp', demandGtCap: 'continuously', excessMin: 120 });
-    expect(a.excess).toBe(24); // (52 − 40) × 2
-    expect(a.tier).toMatchObject({ name: 'T1', ground: 48 }); // 6 of 13 flights per quarter come from CZY
-    const txt = decisionText('CXXX', r, LABELS);
-    expect(txt).toContain('• Airport: CXXX');
-    expect(txt).toContain('• D>C: Yes (Continuously)');
-    expect(txt).toContain('• TMI: gdp');
-    expect(txt).toContain('• Tier: T1');
-    expect(txt.split('\n')).toHaveLength(16);
+  it('calls a small excess over two hours marginal', () => {
+    const r = runCheck(input({ demand: demand([5, 5, 5, 5, 11, 10, 11, 10, 11, 10, 11, 10, 4, 4, 4, 4]) }))!;
+    expect(r.assessment).toMatchObject({ status: 'sustained', degree: 'marginally', excess: 4 });
   });
-  it('moves to the best usable configuration when the crosswind blocks the selected one, and indicates a GS when no runway is usable', () => {
-    // 12:00 onwards: 18025KT — 25 kt across 09L/09R (limit 22 dry), straight down runway 18
-    const t = taf('09010KT P6SM FEW050 FM301200 18025KT P6SM FEW050');
-    const r = runCheck(input({ taf: t }))!;
-    expect(r.hours[1].blocked).toEqual(['xw']);
-    expect(r.hours[1].plan?.row.id).toBe('S18');
-    expect(r.hours[1].rwys.find(c => c.rwy === '09L')).toMatchObject({ cross: 25, limit: 22, over: true });
-    expect(r.assessment!.configChange).toBe(true);
-    // wind at 45° on every runway: 36 kt → 25 kt across every runway
+  it('turns the configuration the other way when the wind turns (tailwind), not to the highest rate', () => {
+    const r = runCheck(input({ taf: taf('09010KT P6SM FEW050 FM301200 27015KT P6SM FEW050') }))!;
+    expect(r.hours[1]).toMatchObject({ why: 'wind', blockedBy: ['tail'] });
+    expect(r.hours[1].config?.row.id).toBe('DUAL27');
+    expect(r.hours[1].changedFrom?.id).toBe('DUAL');
+    expect(r.hours[2]).toMatchObject({ why: 'kept', changedFrom: null });
+    expect(r.assessment!.configChanges).toHaveLength(1);
+    expect(r.assessment!.configChanges[0]).toMatchObject({ at: T('1200'), why: 'wind' });
+  });
+  it('goes to the runway most into the wind when both directions are over the crosswind limit', () => {
+    const r = runCheck(input({ taf: taf('09010KT P6SM FEW050 FM301200 18025KT P6SM FEW050') }))!;
+    expect(r.hours[1]).toMatchObject({ why: 'wind', blockedBy: ['xw'] });
+    expect(r.hours[1].config?.row.id).toBe('S18');
+    expect(r.hours[1].rwys.find(c => c.rwy === '18')).toMatchObject({ cross: 0, over: false });
+    // 45° on every runway: no configuration left, the FSM AAR stays the planning figure and the change is reported
     const r2 = runCheck(input({ taf: taf('09010KT P6SM FEW050 FM301200 13536KT P6SM FEW050') }))!;
-    expect(r2.hours[1].plan).toBeNull();
-    expect(r2.assessment!.gs).toMatchObject({ indicated: true, reasons: ['noRunway'] });
-    expect(r2.assessment!.tmi).toBe('gs');
-    expect(r2.assessment!.hotline).toBe(true);
+    expect(r2.hours[1]).toMatchObject({ why: 'none', config: null, plan: 40 });
+    expect(r2.assessment!.configChanges[0]).toMatchObject({ at: T('1200'), to: null });
   });
-  it('uses the closures and the CAT II/III column', () => {
-    const r = runCheck(input({ closed: rwy => rwy === '09L' }))!;
-    expect(r.hours[0].blocked).toEqual(['closed']);
-    const fog = runCheck(input({ metar: metar('301100Z 09005KT 1/8SM FG VV001 M02/M02 A3000'), taf: taf('09005KT 1/8SM FG VV001') }))!;
-    expect(fog.hours[0].wx.cat).toBe('cat3');
-    expect(fog.hours[0].plan).toMatchObject({ lo: 8, col: 'cat3' });
-    const seg = runCheck(input({ arr: ['09R'], dep: ['09L'], metar: metar('301100Z 09005KT 1/8SM FG VV001 M02/M02 A3000'), taf: taf('09005KT 1/8SM FG VV001') }))!;
-    expect(seg.hours[0].blocked).toEqual(['cat']);
-    expect(seg.hours[0].plan?.row.id).toBe('DUAL');
+  it('moves off a closed runway and off a configuration that has no rate in the weather', () => {
+    const r = runCheck(input({ closed: rwy => rwy === '09L' || rwy === '27R' }))!;
+    expect(r.hours[0].blockedBy).toEqual(['closed']);
+    expect(r.hours[1].why).toBe('closed');
+    expect(r.hours[1].config?.row.kind).toBe('single');
+    const fog = { metar: metar('301100Z 09005KT 1/8SM FG VV001 M02/M02 A3000'), taf: taf('09005KT 1/8SM FG VV001') };
+    const d = runCheck(input(fog))!;
+    expect(d.hours[0].wx.cat).toBe('cat3');
+    expect(d.hours[0].config).toMatchObject({ lo: 8, col: 'cat3' });
+    expect(d.hours[0]).toMatchObject({ plan: 8, planWhy: 'capped' });
+    const seg = runCheck(input({ ...fog, arr: ['09R'], dep: ['09L'] }))!;
+    expect(seg.hours[0]).toMatchObject({ blockedBy: ['cat'], config: null });
+    expect(seg.hours[1]).toMatchObject({ why: 'cat' });
+    expect(seg.hours[1].config?.row.id).toBe('DUAL');
   });
-  it('flags airborne inventory that alone exceeds acceptable holding (GS criterion)', () => {
-    // 30 flights already airborne for 11:15–11:30 at 40/h
-    const n = [0, 30, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2];
-    const r = runCheck(input({ demand: demand(n, '1145') }))!;
-    expect(r.assessment!.airborneOnly.maxDelay).toBeGreaterThan(18);
-    expect(r.assessment!.gs.reasons).toContain('airborne');
-    expect(r.assessment!.tmi).toBe('gs');
-  });
-  it('honours a manual row and the winter switch', () => {
-    const r = runCheck(input({ rowId: 'SEG-B', winter: 'on' }))!;
-    expect(r.manual).toBe(true);
-    expect(r.row?.id).toBe('SEG-B');
-    expect(r.hours[0].plan).toMatchObject({ lo: 18, hi: 20, winter: { label: 'storm' } });
+  it('picks the configuration into the wind when the ATIS gives no runways, honours a row chosen by hand and the winter switch', () => {
+    const w = runCheck(input({ arr: [], dep: [] }))!;
+    expect(w.start).toMatchObject({ why: 'wind0' });
+    expect(w.start.row?.id).toBe('DUAL');
+    const m = runCheck(input({ rowId: 'SEG-B', winter: 'on' }))!;
+    expect(m.start.why).toBe('manual');
+    expect(m.hours[0].config).toMatchObject({ lo: 18, hi: 20, winter: { label: 'storm' } });
+    expect(m.hours[0]).toMatchObject({ plan: 20, planWhy: 'capped' });
     expect(runCheck({ ...input(), icao: 'CZZZ' })).toBeNull();
+  });
+  it('counts firm demand and 15-minute quarters', () => {
+    const r = runCheck(input({ demand: demand([2, 3, 4, 5, 6, 6, 6, 6, 1, 1, 1, 1, 1, 1, 1, 1], '1130') }))!;
+    expect(r.hours[0]).toMatchObject({ demand: 14, firm: 5, ground: 9, quarters: [2, 3, 4, 5] });
   });
 });
