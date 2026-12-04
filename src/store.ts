@@ -212,9 +212,10 @@ interface PersistedState {
     fixPos?: Record<string, { lat: number; lon: number }>;
     /** bedpost lists edited by the user, per airport (kept in this browser only) */
     bpLists?: Record<string, string[]>;
-    /** procedures layer: every runway direction (else the arrival runways in use), STARs and approaches shown,
-     *  and the STARs / runway approaches unticked one by one (keys from procKey, e.g. 'star:CYUL:CARTR5', 'iap:CYUL:24L') */
-    proc?: { all?: boolean; stars?: boolean; iaps?: boolean; off?: string[] };
+    /** procedures layer: every runway direction (else the runways in use), SIDs / STARs / approaches shown, SIDs for
+     *  jet or non-jet aircraft only, and the SIDs / STARs / runway approaches unticked one by one (keys from procKey,
+     *  e.g. 'star:CYUL:CARTR5', 'iap:CYUL:24L', 'sid:CYYZ:ANCOL5') */
+    proc?: { all?: boolean; stars?: boolean; iaps?: boolean; sids?: boolean; sidAcft?: 'all' | 'jet' | 'nonjet'; off?: string[] };
     /** live traffic layer: altitude filter (high = FL180 and above), aircraft on the ground, refresh interval (s) */
     traffic?: { alt?: 'all' | 'high' | 'low'; ground?: boolean; every?: 15 | 30 | 60 };
     /** oceanic tracks: which directions to draw */

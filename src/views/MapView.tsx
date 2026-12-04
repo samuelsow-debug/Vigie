@@ -509,7 +509,7 @@ export function MapView({ views }: { views: AirportView[] }) {
     layers.current.__rw = g;
   }, [views, lp.on.runways, lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // STARs and approaches from the NOC's chart readings, kept on the server behind the passcode
+  // SIDs, STARs and approaches from the NOC's chart readings, kept on the server behind the passcode
   const [procs, setProcs] = useState<ProcFeed>({ state: 'idle', airports: {} });
   useEffect(() => {
     if (!lp.on.procs || procs.state !== 'idle') return;
@@ -522,7 +522,7 @@ export function MapView({ views }: { views: AirportView[] }) {
       })
       .catch(e => setProcs({ state: 'error', airports: {}, error: e instanceof Error ? e.message : String(e) }));
   }, [lp.on.procs, procs.state]);
-  const procOpts = { all: Boolean(lp.proc?.all), stars: lp.proc?.stars !== false, iaps: lp.proc?.iaps !== false, off: lp.proc?.off ?? [] };
+  const procOpts = { all: Boolean(lp.proc?.all), stars: lp.proc?.stars !== false, iaps: lp.proc?.iaps !== false, sids: lp.proc?.sids !== false, sidAcft: lp.proc?.sidAcft ?? 'all' as const, off: lp.proc?.off ?? [] };
   const procOffKey = procOpts.off.join(',');
   useEffect(() => {
     const m = map.current;
@@ -532,7 +532,7 @@ export function MapView({ views }: { views: AirportView[] }) {
     const g = drawProcedures(procs.airports, views, procOpts, t, lang);
     g.addTo(m);
     layers.current.__pr = g;
-  }, [views, lp.on.procs, procs, procOpts.all, procOpts.stars, procOpts.iaps, procOffKey, lang]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [views, lp.on.procs, procs, procOpts.all, procOpts.stars, procOpts.iaps, procOpts.sids, procOpts.sidAcft, procOffKey, lang]); // eslint-disable-line react-hooks/exhaustive-deps
   // live traffic (adsb.lol through the server, or invented demo aircraft)
   const tf = useTraffic(map, mapReady, Boolean(lp.on.traffic), demo, lp.traffic?.every ?? 30);
   const tfAlt = lp.traffic?.alt ?? 'all', tfGround = lp.traffic?.ground ?? false;

@@ -2,7 +2,7 @@
 // Test data only: invented points near a made-up airport — the real chart data never appears in this repository.
 import { describe, expect, it } from 'vitest';
 import { createCipheriv, randomBytes } from 'node:crypto';
-import { approachShortName, centreline, destination, distBrg, procKey, restrictionAt, restrictionText, rwyDir, selectProcedures, trackEnd, withoutHidden, type AirportProcedures } from '../shared/procedures';
+import { approachShortName, centreline, destination, distBrg, initialClimb, procKey, restrictionAt, restrictionText, rwyDir, selectProcedures, selectSids, trackEnd, withoutHidden, type AirportProcedures, type Sid } from '../shared/procedures';
 import { unseal } from '../server/privateData';
 
 const P: AirportProcedures = {
@@ -94,6 +94,49 @@ describe('procedures', () => {
     expect(restrictionText('3000', 'en')).toBe('3000');
     expect(restrictionText('@6000 S=210', 'en')).toBe('at 6,000 · at 210 kt');
     expect(restrictionText('B13000 A10000 S=250', 'fr')).toBe('≤ 13 000 · ≥ 10 000 · à 250 kt');
+  });
+});
+
+// invented SIDs on the test airport: one jet RNAV SID with two runway groups and a transition, one non-jet, one vectors-only
+const SID_J: Sid = {
+  id: 'TSTJ1', name: 'TEST JET ONE', code: 'TSTJ1', chart: 'X-1', kind: 'RNAV', acft: 'jet', climb: 5000,
+  rwys: [{ rwy: '06L', hdg: 57, to: 1000, hdg2: 57, vec: 'AAAAA', grad: [400, 2700] }, { rwy: '24R', hdg: 237, to: 1000, turn: 'L', hdg2: 235, vec: 'DDDDD' }],
+  routes: [{ rwys: ['06L', '06R'], pts: ['AAAAA', 'BBBBB'] }, { rwys: ['24L', '24R'], pts: ['DDDDD', 'BBBBB'] }],
+  trans: [{ name: 'CCCCC', pts: ['BBBBB', 'CCCCC'] }], restr: { CCCCC: 'BFL220' },
+};
+const SID_N: Sid = { ...SID_J, id: 'TSTN1', name: 'TEST PROP ONE', code: 'TSTN1', acft: 'nonjet', climb: 3000, routes: [{ rwys: ['06L', '06R', '24L', '24R'], pts: ['EEEEE'] }], trans: [], restr: {} };
+const SID_V: Sid = { id: 'TSTV1', name: 'TEST VECTOR', code: 'TSTV1', chart: 'X-3', kind: 'VECTOR', rwys: [{ rwy: '06L', text: 'Depart hdg 057° (test).' }], routes: [], trans: [], restr: {} };
+const PS: AirportProcedures = { ...P, sids: [SID_J, SID_N, SID_V] };
+
+describe('SIDs', () => {
+  it('draws the routes of the departure runways in use; every runway when asked or when none is known', () => {
+    const r = (dep: string[], all = false) => selectSids(PS, 'CTST', dep, all).map(s => `${s.sid.id}:${s.routes.map(x => x.pts[0]).join('/')}`);
+    expect(r(['24R'])).toEqual(['TSTJ1:DDDDD', 'TSTN1:EEEEE']);
+    expect(r(['06L'])).toEqual(['TSTJ1:AAAAA', 'TSTN1:EEEEE']);
+    expect(r(['24R'], true)).toEqual(['TSTJ1:AAAAA/DDDDD', 'TSTN1:EEEEE']);
+    expect(r([])).toEqual(['TSTJ1:AAAAA/DDDDD', 'TSTN1:EEEEE']);
+    expect(r(['15'])).toEqual([]);
+  });
+  it('never draws a vectors-only SID; keeps jet or non-jet SIDs on request; leaves out the ones unticked at that airport', () => {
+    expect(selectSids(PS, 'CTST', [], true).map(s => s.sid.id)).not.toContain('TSTV1');
+    expect(selectSids(PS, 'CTST', [], true, 'jet').map(s => s.sid.id)).toEqual(['TSTJ1']);
+    expect(selectSids(PS, 'CTST', [], true, 'nonjet').map(s => s.sid.id)).toEqual(['TSTN1']);
+    expect(selectSids(PS, 'CTST', [], true, 'all', [procKey('sid', 'CTST', 'TSTJ1')]).map(s => s.sid.id)).toEqual(['TSTN1']);
+    expect(selectSids(PS, 'CTST', [], true, 'all', [procKey('sid', 'CXXX', 'TSTJ1')]).map(s => s.sid.id)).toEqual(['TSTJ1', 'TSTN1']);
+    expect(selectSids(P, 'CTST', [], true)).toEqual([]);
+    expect(procKey('sid', 'CYYZ', 'ANCOL5')).toBe('sid:CYYZ:ANCOL5');
+  });
+  it('initial climb: take-off heading, then the heading after the turn, on their true bearings, short and schematic', () => {
+    const end: [number, number] = [45.47, -73.73];
+    const [a, b, c] = initialClimb(end, SID_J.rwys[1], -15);
+    expect(a).toEqual(end);
+    expect(distBrg(a, b).brg).toBeCloseTo(222, 3);
+    expect(distBrg(a, b).nm).toBeCloseTo(1.5, 6);
+    expect(distBrg(b, c).brg).toBeCloseTo(220, 1);
+    expect(distBrg(b, c).nm).toBeCloseTo(3, 6);
+    const same = initialClimb(end, SID_J.rwys[0], -15);
+    expect(distBrg(same[1], same[2]).brg).toBeCloseTo(42, 1);
+    expect(initialClimb(end, SID_V.rwys[0], -15)).toEqual([]);
   });
 });
 

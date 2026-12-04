@@ -46,6 +46,7 @@ with sync_playwright() as p:
         page.locator(sel).first.dispatch_event('mouseout'); return t
 
     names = lambda page: sorted(x.get_attribute('data-pw') for x in page.locator('.pw').all())
+    lp_state = lambda page: json.loads(page.evaluate("localStorage.getItem('vigie.v1')"))['state']['layerPrefs']
 
     # ---------------------------------------------------------------- runways
     ctx, page = new_page({'runways': True})
@@ -125,6 +126,62 @@ with sync_playwright() as p:
     ctx, page = new_page({'procs': True}, lang='fr')
     t = page.locator('.pr-panel').inner_text()
     check('French: Toutes / Aucune, Piste 06L, "pas pour les pistes en service"', 'Toutes' in t and 'Aucune' in t and 'Piste 06L' in t and 'pas pour les pistes en service' in t, t[-260:])
+    ctx.close()
+
+    # ---------------------------------------------------------------- SIDs (1.23) — invented test SIDs on CYUL (demo ATIS: DEP RWY 06L)
+    SIDT = json.loads(json.dumps(TEST))
+    SIDT['CYUL']['wpts'].update({'TESTG': [45.55, -73.55], 'TESTH': [45.40, -73.95], 'TESTI': [45.70, -73.85], 'TESTJ': [45.90, -74.10], 'TESTK': [45.60, -73.70]})
+    climb06 = {'hdg': 57, 'to': 1000, 'hdg2': 57, 'grad': [400, 2700]}
+    climb24 = {'hdg': 237, 'to': 1000, 'turn': 'L', 'hdg2': 235}
+    SIDT['CYUL']['sids'] = [
+        {'id': 'TSJ1', 'name': 'TEST JET ONE', 'code': 'TSJ1', 'chart': 'T-S1', 'kind': 'RNAV', 'acft': 'jet', 'climb': 5000,
+         'rwys': [{'rwy': r, 'vec': 'TESTG', **climb06} for r in ['06L', '06R']] + [{'rwy': r, 'vec': 'TESTH', **climb24} for r in ['24L', '24R']],
+         'routes': [{'rwys': ['06L', '06R'], 'pts': ['TESTG', 'TESTI']}, {'rwys': ['24L', '24R'], 'pts': ['TESTH', 'TESTI']}],
+         'trans': [{'name': 'TESTJ', 'pts': ['TESTI', 'TESTJ']}], 'restr': {'TESTJ': 'BFL220'}},
+        {'id': 'TSN1', 'name': 'TEST PROP ONE', 'code': 'TSN1', 'chart': 'T-S2', 'kind': 'RNAV', 'acft': 'nonjet', 'climb': 3000,
+         'rwys': [{'rwy': r, 'vec': 'TESTK', **(climb06 if r.startswith('06') else climb24)} for r in ['06L', '06R', '24L', '24R']],
+         'routes': [{'rwys': ['06L', '06R', '24L', '24R'], 'pts': ['TESTK', 'TESTI']}], 'trans': [], 'restr': {}},
+        {'id': 'TSV1', 'name': 'TEST VECTORS', 'code': 'TSV1', 'chart': 'T-S3', 'kind': 'VECTOR', 'rwys': [{'rwy': '06L', 'text': 'Depart hdg 057° (test).'}], 'routes': [], 'trans': [], 'restr': {}},
+    ]
+    sidans = {'configured': True, 'airports': SIDT}
+    sids = lambda page: sorted(x.get_attribute('data-pw') for x in page.locator('.pw.sid').all())
+    n_sid = lambda page, cls='': page.evaluate(f"document.querySelectorAll('path.pr-sid{cls}').length")
+    ctx, page = new_page({'procs': True}, proc={'stars': False, 'iaps': False}, answer=sidans)
+    check('SIDs for the departure runway in use (06L): vectors fixes, common fix and transition; nothing of the 24 side', sids(page) == ['TESTG', 'TESTI', 'TESTJ', 'TESTK'], sids(page))
+    check('Initial climb drawn for the departure runway in use only', n_sid(page, '.hdg') == 1, n_sid(page, '.hdg'))
+    t = tip(page, '.pw[data-pw="TESTG"]')
+    check('Vectors fix hover: radar vectors to here, with the runways', 'TEST JET ONE: radar vectors to here (runways 06L, 06R)' in t, t)
+    t = tip(page, '.pw[data-pw="TESTJ"]')
+    check('Restriction in words (≤ FL220)', 'TEST JET ONE: ≤ FL220' in t, t)
+    page.locator('path.pr-sid.hdg').first.dispatch_event('mouseover'); time.sleep(.3)
+    t = page.locator('.leaflet-tooltip').last.inner_text()
+    check('Initial climb hover: runway, heading to altitude, gradient, schematic', 'CYUL departures runway 06L' in t and 'Heading 057° to 1,000, then continue heading 057°' in t and 'Minimum climb gradient 400 ft/NM to 2,700' in t and 'schematic' in t, t)
+    page.locator('path.pr-sid:not(.hdg):not(.trans)').first.dispatch_event('mouseover'); time.sleep(.3)
+    t = page.locator('.leaflet-tooltip').last.inner_text()
+    check('Route hover: SID, aircraft, altitude to maintain, runways and the vectors fix', 'TEST' in t and 'aircraft only' in t and 'Maintain' in t and 'radar vectors to' in t, t)
+    panel = page.locator('.pr-panel').inner_text()
+    check('Panel: SIDs group with counts, jet / non-jet tags, vectors-only SID listed as nothing to draw', 'SIDs (2/2)' in panel and 'TEST VECTORS' in panel and 'radar vectors only' in panel and 'Non-jet' in panel, panel[-400:])
+    page.locator('.pr-panel .seg button:has-text("All runways")').click(); time.sleep(.4)
+    check('All runways: the 24 vectors fix and four initial climbs', 'TESTH' in sids(page) and n_sid(page, '.hdg') == 4, (sids(page), n_sid(page, '.hdg')))
+    page.locator('.pr-panel .seg button:has-text("Jet")').first.click(); time.sleep(.4)
+    check('Jet only: the non-jet SID gone, and the panel says why', 'TESTK' not in sids(page) and 'hidden by the aircraft choice' in page.locator('[data-proc="sid:CYUL:TSN1"]').inner_text(), sids(page))
+    page.locator('[data-proc="sid:CYUL:TSJ1"] input').uncheck(); time.sleep(.4)
+    check('TEST JET ONE unticked: nothing left to draw', n_sid(page) == 0 and sids(page) == [], sids(page))
+    page.reload(wait_until='networkidle'); time.sleep(1.5)
+    pr = lp_state(page).get('proc', {})
+    check('Kept after reload: aircraft choice and the unticked SID', pr.get('sidAcft') == 'jet' and 'sid:CYUL:TSJ1' in pr.get('off', []) and n_sid(page) == 0, pr)
+    page.locator('.pr-panel .seg button:has-text("All aircraft")').click(); page.locator('.pr-panel button[data-all=sid]').click(); time.sleep(.4)
+    check('All aircraft and All: both SIDs back', sids(page) == ['TESTG', 'TESTH', 'TESTI', 'TESTJ', 'TESTK'], sids(page))
+    page.locator('.pr-panel input[data-group=sid]').uncheck(); time.sleep(.4)
+    check('SIDs group off: no SID drawn', n_sid(page) == 0)
+    ctx.close()
+    ctx, page = new_page({'procs': True}, lang='fr', proc={'stars': False, 'iaps': False}, answer=sidans)
+    t = tip(page, '.pw[data-pw="TESTG"]')
+    panel = page.locator('.pr-panel').inner_text()
+    check('French: guidage radar jusqu’ici, SID (2/2), Tous / Réaction / Sans réaction, guidage radar seulement', 'guidage radar jusqu’ici (pistes 06L, 06R)' in t and 'SID (2/2)' in panel and 'Sans réaction' in panel and 'guidage radar seulement' in panel, (t, panel[-200:]))
+    ctx.close()
+    ctx, page = new_page({'procs': True})
+    check('Data without SIDs (CYUL test set): no SIDs group in the panel', page.locator('.pr-panel input[data-group=sid]').count() == 0 and n_sid(page) == 0)
     ctx.close()
 
     # ---------------------------------------------------------------- zoom: names hidden when zoomed out

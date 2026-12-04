@@ -1,4 +1,4 @@
-// Instrument procedures (STARs, approaches) and runway geometry for the map. The procedure data itself is NAV CANADA
+// Instrument procedures (SIDs, STARs, approaches) and runway geometry for the map. The procedure data itself is NAV CANADA
 // chart data read by the NOC: it is not in this repository in clear (see server/privateData.ts). This module only
 // knows its shape and how to draw it. Display only — not for navigation.
 
@@ -14,6 +14,24 @@ export interface Star {
   restrRwy?: Record<string, Record<string, string>>;
   note?: string;
 }
+/** One departure runway of a SID: initial heading to an altitude, the turn (or the same heading kept), then radar vectors to `vec`. */
+export interface SidRwy { rwy: string; hdg?: number; to?: number; turn?: 'L' | 'R'; hdg2?: number; vec?: string; grad?: [number, number]; text?: string }
+/** Route from the fix the vectors lead to, for the runways that use it (each runway's own vectors fix). */
+export interface SidRoute { rwys: string[]; pts: string[] }
+export interface Sid {
+  id: string; name: string; code: string; chart: string;
+  /** RNAV: drawn route; VECTOR: radar vectors only, nothing to draw */
+  kind: 'RNAV' | 'VECTOR';
+  acft?: 'jet' | 'nonjet';
+  /** altitude to maintain (feet) unless ATC assigns another */
+  climb?: number;
+  rwys: SidRwy[];
+  routes: SidRoute[];
+  trans: Array<{ name: string; pts: string[] }>;
+  restr: Record<string, string>;
+  /** chart notes at a point (as printed) */
+  ptNotes?: Record<string, string>;
+}
 export interface IapFix { n: string; role: 'IF' | 'FACF' | 'SD' | 'FAF'; alt: string }
 export interface Iap { rwy: string; crs: number; fixes: IapFix[]; procs: Array<{ name: string; missed: string }> }
 export interface AirportProcedures {
@@ -25,6 +43,7 @@ export interface AirportProcedures {
   computed: string[];
   stars: Star[];
   iaps: Iap[];
+  sids?: Sid[];
 }
 
 const R_NM = 3440.065;
@@ -61,8 +80,32 @@ export function selectProcedures(p: AirportProcedures, arr: string[], all: boole
   };
 }
 
-/** Key of one STAR (by id) or one runway's approaches (by runway), as kept in the list of procedures the user hid. */
-export const procKey = (kind: 'star' | 'iap', icao: string, id: string) => `${kind}:${icao}:${id}`;
+/** Key of one STAR or SID (by id) or one runway's approaches (by runway), as kept in the list of procedures the user hid. */
+export const procKey = (kind: 'star' | 'iap' | 'sid', icao: string, id: string) => `${kind}:${icao}:${id}`;
+
+export type SidAcft = 'all' | 'jet' | 'nonjet';
+/**
+ * Which SIDs and routes to draw. `dep`: the departure runways in use; empty or `all` = every runway. Vector SIDs have
+ * no route and are never drawn. `acft` keeps the jet or non-jet SIDs only; `off` the SIDs the user unticked.
+ */
+export function selectSids(p: AirportProcedures, icao: string, dep: string[], all: boolean, acft: SidAcft = 'all', off: readonly string[] = []): Array<{ sid: Sid; routes: SidRoute[] }> {
+  const want = (rwys: string[]) => all || !dep.length || rwys.some(r => dep.includes(r));
+  const hidden = new Set(off);
+  return (p.sids ?? [])
+    .filter(s => s.kind === 'RNAV' && (acft === 'all' || !s.acft || s.acft === acft) && !hidden.has(procKey('sid', icao, s.id)))
+    .map(sid => ({ sid, routes: sid.routes.filter(r => want(r.rwys)) }))
+    .filter(s => s.routes.length);
+}
+
+/**
+ * Initial climb from the departure end of a runway, as two short legs: the take-off heading for `d1` NM, then the
+ * heading after the turn (or the same heading) for `d2` NM. Schematic: the chart gives altitudes, not distances.
+ */
+export function initialClimb(depEnd: LatLon, r: SidRwy, variation: number, d1 = 1.5, d2 = 3): LatLon[] {
+  if (r.hdg == null) return [];
+  const a = destination(depEnd, (r.hdg + variation + 360) % 360, d1);
+  return [depEnd, a, destination(a, ((r.hdg2 ?? r.hdg) + variation + 360) % 360, d2)];
+}
 
 /** Drops the procedures the user unticked (`off`: keys from procKey). */
 export function withoutHidden(sel: ReturnType<typeof selectProcedures>, icao: string, off: readonly string[]): ReturnType<typeof selectProcedures> {
