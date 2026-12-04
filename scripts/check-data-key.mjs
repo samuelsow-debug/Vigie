@@ -1,0 +1,22 @@
+// Build-time check: does VIGIE_DATA_KEY open data/procedures.sealed.json? Prints only the result and the airport
+// codes, never the key or the data. Never fails the build (a deploy without the key still works: the layer says
+// "not configured"), so a wrong key shows in the build log instead.
+import { createDecipheriv } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+
+const keyB64 = process.env.VIGIE_DATA_KEY;
+if (!keyB64) {
+  console.log('[data-key] VIGIE_DATA_KEY not set: the procedures layer will say it is not configured');
+} else {
+  try {
+    const s = JSON.parse(readFileSync(new URL('../data/procedures.sealed.json', import.meta.url), 'utf8'));
+    const key = Buffer.from(keyB64, 'base64');
+    if (key.length !== 32) throw new Error('not 32 bytes (base64)');
+    const d = createDecipheriv('aes-256-gcm', key, Buffer.from(s.iv, 'base64'));
+    d.setAuthTag(Buffer.from(s.tag, 'base64'));
+    const data = JSON.parse(Buffer.concat([d.update(Buffer.from(s.data, 'base64')), d.final()]).toString('utf8'));
+    console.log(`[data-key] VIGIE_DATA_KEY opens data/procedures.sealed.json: ${Object.keys(data).sort().join(', ')}`);
+  } catch (e) {
+    console.log(`[data-key] WARNING: VIGIE_DATA_KEY does not open data/procedures.sealed.json (${e instanceof Error ? e.message : e})`);
+  }
+}
