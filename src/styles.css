@@ -1449,3 +1449,21 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .sc-sec input { margin-top: 2px; }
 .sc-sn { display: grid; min-width: 0; line-height: 1.3; }
 .sc-sn .sc-bands { white-space: normal; }
+
+/* 1.42 — Emergency email */
+.emer-strip { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel); }
+.emer-sev { font: 700 12.5px var(--mono); letter-spacing: .05em; color: #fff; background: #0f766e; padding: 4px 10px; border-radius: 6px; align-self: center; }
+.emer-strip.d-mayday .emer-sev { background: #b91c1c; }
+.emer-strip.d-panpan .emer-sev, .emer-strip.d-minfuel .emer-sev { background: #b45309; }
+.emer-strip.d-crash .emer-sev { background: #7f1d1d; }
+.emer-strip.d-none .emer-sev { background: #475569; }
+.emer-id { font-size: 20px; font-weight: 700; }
+.emer-ty { font-size: 14px; color: var(--muted); }
+.emer-rt { font-size: 17px; font-weight: 600; }
+.emer-import summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.emer-paste { width: 100%; font: 12.5px var(--mono); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--bg); color: var(--ink); resize: vertical; }
+.emer-occ dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 6px 0 0; font-size: 12.5px; }
+.emer-occ dl > div { display: contents; }
+.emer-occ dt { color: var(--muted); }
+.emer-occ dd { margin: 0; overflow-wrap: anywhere; }
+.mail-f textarea { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; background: var(--bg); color: var(--ink); resize: vertical; }

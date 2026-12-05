@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  andList, dateTag, emergencyMail, emptyEmerMail, emptyGdpMail, emptyHubSection, gdpFromModel, gdpMail, greetingFor,
+  andList, dateTag, emergencyMail, emptyEmerMail, mailtoLink, emptyGdpMail, emptyHubSection, gdpFromModel, gdpMail, greetingFor,
   hubHtml, hubMail, notation, sessionFor, zulu, type EmerMail, type GdpMail, type HubMail,
 } from '../shared/mail';
 
@@ -77,11 +77,42 @@ describe('GS notification', () => {
   });
 });
 
+describe('emergency: wording of the in-flight emergency notice tool (1.42)', () => {
+  it('MAYDAY, diversion, emergency services sentence, after-landing paragraph, ODM first and capitalised', () => {
+    const d = emergencyMail(emer({ cs: 'tst96', type: 'crj9', orig: 'cyul', dest: 'cyqy', decl: 'mayday', approx: true, time: '2335', nature: 'a flight control issue', outcome: 'divert', divert: 'cyqb', land: '2350', landApprox: true, services: 'ARFF met the aircraft on landing.', after: 'After a brief period to assess brake temperatures, the aircraft taxied under its own power to the gate.', notified: ['TOWER', 'ODM'], noImpactText: 'No significant impact to {apt} operations.' }), 'Hello');
+    expect(d.body).toBe('Hello,\n\nTST96 (CRJ9) CYUL–CYQY declared a MAYDAY at approximately 2335Z due to a flight control issue. The aircraft diverted to CYQB, landing safely at approximately 2350Z. ARFF met the aircraft on landing. No significant impact to CYQB operations.\n\nAfter a brief period to assess brake temperatures, the aircraft taxied under its own power to the gate.\n\nThe ODM and CYQB Tower were notified. AVOPs advised.');
+    expect(d.subject).toBe('TST96 MAYDAY CYUL–CYQY');
+  });
+  it('minimum fuel then emergency: the nature is optional; forced landing with its place, no runway', () => {
+    const d = emergencyMail(emer({ cs: 'CGABC', type: 'BE20', orig: 'ZZZZ', dest: 'CYXS', decl: 'minfuel', time: '2121', outcome: 'forced', loc: 'in a field near CYXS', services: 'Emergency services are on site.', noImpact: false }), 'Hello');
+    expect(d.body).toBe('Hello,\n\nCGABC (BE20) ZZZZ–CYXS advised of minimum fuel and shortly after declared an emergency at 2121Z. The flight crew performed a forced landing in a field near CYXS. Emergency services are on site.\n\nAVOPs advised.');
+    expect(d.missing).toEqual([]);
+    expect(d.subject).toBe('CGABC MINIMUM FUEL ZZZZ–CYXS');
+  });
+  it('crash: no cause asserted, where the aircraft came to rest, no landing time, airport authority and JRCC', () => {
+    const d = emergencyMail(emer({ cs: 'CFTST', type: 'C172', orig: 'CYOW', dest: 'CYND', decl: 'crash', outcome: 'return', time: '1930', loc: 'short of RWY 09 at CYND', land: '1931', notified: ['JRCC Trenton'], services: 'Emergency services are on site.', noImpact: false }), 'Good evening');
+    expect(d.body).toBe('Good evening,\n\nCFTST (C172) CYOW–CYND was involved in a crash at 1930Z. The aircraft came to rest short of RWY 09 at CYND. Emergency services are on site.\n\nJRCC Trenton was notified. AVOPs advised.');
+    const withNature = emergencyMail(emer({ cs: 'CFTST', type: 'C172', orig: 'CYOW', dest: 'CYND', decl: 'crash', time: '1930', nature: 'an engine issue' }), 'Hello');
+    expect(withNature.body).toContain('reported an engine issue and was involved in a crash at 1930Z. The aircraft came to rest [location].');
+    expect(withNature.subject).toBe('CFTST CRASH CYOW–CYND');
+  });
+  it('other outcome as a free sentence; airport authority of the landing airport', () => {
+    const d = emergencyMail(emer({ cs: 'TST1', type: 'A320', orig: 'CYVR', dest: 'CYYZ', time: '1200', nature: 'a hydraulic issue', outcome: 'custom', custom: 'the flight crew elected to hold to burn fuel before returning to CYVR' }), 'Hello');
+    expect(d.body).toContain('due to a hydraulic issue. The flight crew elected to hold to burn fuel before returning to CYVR. No operational impact.');
+    const a = emergencyMail(emer({ cs: 'TST1', type: 'A320', orig: 'CYVR', dest: 'CYYZ', time: '1200', nature: 'x', notified: ['AIRPORT', 'Transport Canada'] }), 'Hello');
+    expect(a.body).toContain('The CYVR airport authority and Transport Canada were notified.');
+  });
+  it('mailto link for the email app: recipients by ; or ,, subject and body encoded', () => {
+    expect(mailtoLink('a@x.ca; b@x.ca', 'c@x.ca', 'TST1 MAYDAY', 'Hello,\n\nLine & more')).toBe('mailto:a@x.ca,b@x.ca?cc=c%40x.ca&subject=TST1%20MAYDAY&body=Hello%2C%0A%0ALine%20%26%20more');
+    expect(mailtoLink('', '', '', 'x')).toBe('mailto:?body=x');
+  });
+});
+
 describe('declared emergency (NOC examples)', () => {
   it('emergency, return, ARFF, notified entities', () => {
     const d = emergencyMail(emer({ cs: 'pvl7678', type: 'dh8d', orig: 'cyhz', dest: 'cyyt', time: '2120', nature: 'a pressurization issue', actions: 'after reaching FL250, the flight crew descended the aircraft to 10,000 feet', land: '2205', rwy: 'RWY 23', how: 'without further event', arff: 'in attendance', notified: ['TOWER', 'JRCC Halifax'] }), 'Good evening');
     expect(d.body).toBe('Good evening,\n\nPVL7678 (DH8D) CYHZ–CYYT declared an emergency at 2120Z due to a pressurization issue. After reaching FL250, the flight crew descended the aircraft to 10,000 feet. The flight crew elected to return to CYHZ, landing without further event at 2205Z on RWY 23 with ARFF in attendance. No operational impact.\n\nJRCC Halifax and CYHZ Tower were notified. AVOPs advised.');
-    expect(d.subject).toBe('');
+    expect(d.subject).toBe('PVL7678 EMERGENCY CYHZ–CYYT');
   });
   it('PAN PAN at approximately, continued, runway closure replaces "no impact"', () => {
     const d = emergencyMail(emer({ cs: 'PSC702', type: 'SF34', orig: 'CYQB', dest: 'CYHU', decl: 'panpan', approx: true, time: '2255', nature: 'sparks emanating from the engine', outcome: 'continue', land: '2305', rwyClosed: '06', rwyUntil: '2322', closing: 'AVOPS notified.' }), 'Good evening');

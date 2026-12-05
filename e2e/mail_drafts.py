@@ -44,7 +44,7 @@ with sync_playwright() as p:
     pg.click('.mail-chips button:has-text("Tour de")'); pg.click('.mail-chips button:text-is("JRCC Halifax")')
     exp2='Good afternoon,\n\nPVL7678 (DH8D) CYHZ–CYYT declared an emergency at 2120Z due to a pressurization issue. The flight crew elected to return to CYHZ, landing safely at 2205Z on RWY 23. No operational impact.\n\nJRCC Halifax and CYHZ Tower were notified. AVOPs advised.'
     check('emergency email', body()==exp2, body())
-    check('no subject for emergency', pg.locator('.mail-subj').count()==0)
+    check('emergency subject', pg.inner_text('.mail-subj output')=='PVL7678 EMERGENCY CYHZ–CYYT', pg.inner_text('.mail-subj output'))
     pg.screenshot(path='/tmp/v-emer.png', full_page=True)
     # hub
     pg.click('.panel-actions .seg button:has-text("hubs")')

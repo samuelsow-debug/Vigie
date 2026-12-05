@@ -4,10 +4,11 @@
 import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import { ownRateAt, type DemandAirport } from '../../shared/aadc';
 import {
-  ARFF_WORDS, CLOSINGS, CYYZ_MODES, DEFAULT_CC, DEFAULT_TO, emergencyMail, emptyEmerMail, emptyGdpMail, emptyHubSection,
-  GDP_REASONS, gdpFromModel, gdpMail, GREETINGS, greetingFor, HUB_EXTRAS, HUB_ORDER, hubHtml, hubMail, LANDING_WORDS,
-  NATURES, NOTIFIED, SESSIONS, sessionFor, type Draft, type EmerMail, type GdpMail, type HubSection,
+  ACTION_SENTENCES, AFTER_LANDING, ARFF_WORDS, CLOSINGS, CYYZ_MODES, DECLARATIONS, declWord, DEFAULT_CC, DEFAULT_TO, emergencyMail, emptyEmerMail, emptyGdpMail, emptyHubSection,
+  GDP_REASONS, gdpFromModel, gdpMail, GREETINGS, greetingFor, HUB_EXTRAS, HUB_ORDER, hubHtml, hubMail, landingAirport, LANDING_WORDS, mailtoLink,
+  NATURES, NO_IMPACT, NOTIFIED, outcomeFor, SERVICES, SESSIONS, sessionFor, type Draft, type EmerMail, type GdpMail, type HubSection,
 } from '../../shared/mail';
+import { emerFromOccurrence, parseOccurrence } from '../../shared/occurrence';
 import { useNow, type AirportView } from '../derive';
 import { useT } from '../i18n';
 import { aarSpecOf, useLive, usePersist, type HubDraft, type Prefs } from '../store';
@@ -130,13 +131,84 @@ function GdpFields({ f, set, bad }: { f: GdpMail; set: (p: Partial<GdpMail>) => 
   );
 }
 
-// ---------------------------------------------------------------- declared emergency
+// ---------------------------------------------------------------- emergency
+/** Invented example of a pasted occurrence form (labels as the NAV CANADA bilingual form writes them). */
+const OCC_EXAMPLE = [
+  'Submitted by / Soumis par: noc.example@example.com',
+  'FIR: Moncton',
+  'Unit(s) / Unité(s): ["High Specialty"]',
+  'Event Type / Type d’événement: Medical Emergency - Cockpit Crew',
+  'Location of Incident / Lieu de l’Incident: YHZ',
+  'Time / Heure (zulu): 0030',
+  'Aircraft Ident/Civil Reg / Identification d’aéronef: TST924',
+  'Aircraft Type / Type d’aéronef: B789',
+  'Aircraft Details / Détails sur l’aéronef: Emergency services arranged by airline.',
+  'Flight Rules / Règles de vol: IFR',
+  'Phase of Flight / Phase de vol: Enroute',
+  'Impact to Other Aircraft / Incidence sur un autre aéronef?: No',
+  'Departure Aerodrome / Aérodrome de départ: MMUN',
+  'Planned Destination / Aérodrome de destination prévu: EGCC',
+  'Diversion? / Déroutement?: Yes',
+  'Diversion - New Destination / Aérodrome de déroutement: CYHZ',
+  'Aircraft Landed without Further Incident? / L’aéronef a-t-il atterri sans encombre?: Yes',
+  'Time of Landing / Heure de l’atterrissage (zulu): 0112',
+  'Injuries / Blessures: No',
+  'Damage to Aircraft or Infrastructure / Dommages: None',
+  'Actions Taken to Date / Mesures prises: ["Contacted ODM"]',
+  'Other Details / Autres détails: TST924 declared a MAYDAY due to a sick crew member. Aircraft diverted to Halifax. Airline made arrangements for EMS on arrival.',
+].join('\n');
+
+/** Live strip: what the email is about, as on a flight strip. */
+function EmerStrip({ f }: { f: EmerMail }) {
+  const t = useT();
+  const c = (s: string) => s.trim().toUpperCase();
+  const to = f.decl === 'crash' ? '' : landingAirport(f);
+  return (
+    <div className={`emer-strip d-${f.decl}`} data-emer-strip>
+      <span className="emer-sev">{declWord(f.decl)}</span>
+      <span className="emer-id mono">{c(f.cs) || t('mail.cs')}</span>
+      <span className="emer-ty mono">{c(f.type) || '—'}</span>
+      <span className="emer-rt mono">{c(f.orig) || '····'}–{c(f.dest) || '····'}{to && to !== c(f.dest) && <span className="muted"> → {to}</span>}</span>
+    </div>
+  );
+}
+
 function EmerFields({ f, set, bad }: { f: EmerMail; set: (p: Partial<EmerMail>) => void; bad: string[] }) {
   const t = useT();
-  const txt = (k: 'cs' | 'type' | 'orig' | 'dest' | 'nature' | 'actions' | 'divert' | 'rwy' | 'rwyClosed' | 'impact' | 'otherNotified', extra: Omit<TxtProps, 'value' | 'onChange'> = {}) =>
+  const [paste, setPaste] = useState('');
+  const [msg, setMsg] = useState('');
+  const [open, setOpen] = useState(() => !f.cs && !f.occ.length);
+  const txt = (k: 'cs' | 'type' | 'orig' | 'dest' | 'nature' | 'actions' | 'divert' | 'loc' | 'rwy' | 'rwyClosed' | 'impact' | 'otherNotified' | 'services' | 'to' | 'cc', extra: Omit<TxtProps, 'value' | 'onChange'> = {}) =>
     <Txt id={`mail-${k}`} value={f[k]} onChange={v => set({ [k]: v } as Partial<EmerMail>)} {...extra} />;
+  const importForm = (text: string) => {
+    const o = parseOccurrence(text);
+    const n = Object.keys(o).length;
+    if (!n) { setMsg(t('mail.occNone')); return; }
+    set(emerFromOccurrence(o, f));
+    setMsg(t('mail.occRead', { n }));
+  };
+  const append = (k: 'actions' | 'after', s: string) => set({ [k]: f[k].includes(s) ? f[k].replace(s, '').replace(/\s{2,}/g, ' ').trim() : `${f[k].trim()} ${s}`.trim() } as Partial<EmerMail>);
+  const crash = f.decl === 'crash';
+  const outcome = crash ? 'crash' : f.outcome;
+  const optionalNature = f.decl === 'minfuel' || crash;
   return (
     <>
+      <EmerStrip f={f} />
+      <details className="mail-sec emer-import" open={open} onToggle={e => setOpen((e.target as HTMLDetailsElement).open)}>
+        <summary><b>{t('mail.occTitle')}</b> <span className="small muted">{t('mail.occHint')}</span></summary>
+        <textarea className="emer-paste" value={paste} onChange={e => setPaste(e.target.value)} rows={5} placeholder={t('mail.occPlaceholder')} aria-label={t('mail.occTitle')} data-emer-paste />
+        <div className="mail-row">
+          <button type="button" className="btn btn-sm mail-pri" onClick={() => importForm(paste)} disabled={!paste.trim()} data-emer-import>{t('mail.occFill')}</button>
+          <button type="button" className="btn btn-sm btn-quiet" onClick={() => { setPaste(OCC_EXAMPLE); importForm(OCC_EXAMPLE); }} data-emer-example>{t('mail.occExample')}</button>
+          {msg && <span className="small muted" role="status" data-emer-msg>{msg}</span>}
+        </div>
+        {f.occ.length > 0 && (
+          <div className="emer-occ" data-emer-occ>
+            <span className="mail-lab">{t('mail.occKept')}</span>
+            <dl>{f.occ.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+          </div>
+        )}
+      </details>
       <section className="mail-sec">
         <h3>{t('mail.flight')}</h3>
         <div className="mail-row">
@@ -150,28 +222,45 @@ function EmerFields({ f, set, bad }: { f: EmerMail; set: (p: Partial<EmerMail>) 
         <h3>{t('mail.event')}</h3>
         <div className="mail-blk">
           <span className="mail-lab">{t('mail.decl')}</span>
-          <Seg label={t('mail.decl')} value={f.decl} onChange={v => set({ decl: v })} options={(['emergency', 'panpan', 'none'] as const).map(v => ({ v, label: t(`mail.decl.${v}`) }))} />
+          <Seg label={t('mail.decl')} value={f.decl} onChange={v => set({ decl: v, outcome: outcomeFor(v, f.outcome), ...(v === 'crash' && !f.services ? { services: 'Emergency services are on site.' } : {}) })}
+            options={DECLARATIONS.map(v => ({ v, label: t(`mail.decl.${v}`) }))} />
         </div>
         <div className="mail-row">
           <F label={t('mail.time')} cls="t"><Zin id="mail-time" value={f.time} onChange={v => set({ time: v })} bad={bad.includes('time')} /></F>
           <label className="mail-check"><input type="checkbox" checked={f.approx} onChange={e => set({ approx: e.target.checked })} />{t('mail.approx')}</label>
         </div>
-        <F label={t('mail.nature')}>{txt('nature', { placeholder: 'a pressurization issue' })}</F>
-        <Chips label={t('mail.nature')} items={NATURES.map(n => ({ v: n, label: n }))} on={n => f.nature === n} toggle={n => set({ nature: n })} />
+        <F label={optionalNature ? t('mail.natureOpt') : t('mail.nature')}>{txt('nature', { placeholder: 'a pressurization issue' })}</F>
+        <Chips label={t('mail.nature')} items={NATURES.map(n => ({ v: n, label: n }))} on={n => f.nature === n} toggle={n => set({ nature: f.nature === n ? '' : n })} />
         <F label={t('mail.actions')}>{txt('actions', { placeholder: 'After reaching FL250, the flight crew descended the aircraft to 10,000 feet' })}</F>
+        <Chips label={t('mail.actions')} items={ACTION_SENTENCES.map(n => ({ v: n, label: n.replace(/^The flight crew /, '').replace(/\.$/, '') }))} on={n => f.actions.includes(n)} toggle={n => append('actions', n)} />
       </section>
       <section className="mail-sec">
         <h3>{t('mail.after')}</h3>
-        <div className="mail-row">
-          <Seg label={t('mail.after')} value={f.outcome} onChange={v => set({ outcome: v })} options={(['return', 'continue', 'divert'] as const).map(v => ({ v, label: t(`mail.out.${v}`) }))} />
-          {f.outcome === 'divert' && <F label={t('mail.divert')} cls="s code">{txt('divert', { maxLength: 4, placeholder: 'CYLW' })}</F>}
-        </div>
-        <div className="mail-row">
-          <F label={t('mail.land')} cls="t"><Zin id="mail-land" value={f.land} onChange={v => set({ land: v })} bad={bad.includes('land')} /></F>
-          <F label={t('mail.rwy')} cls="xs code">{txt('rwy', { maxLength: 7, placeholder: '23' })}</F>
-          <F label={t('mail.how')}><select value={f.how} onChange={e => set({ how: e.target.value })}>{LANDING_WORDS.map(w => <option key={w}>{w}</option>)}</select></F>
-          <F label="ARFF" cls="s"><select value={f.arff} onChange={e => set({ arff: e.target.value })}><option value="">{t('mail.arffNone')}</option>{ARFF_WORDS.map(w => <option key={w}>{w}</option>)}</select></F>
-        </div>
+        {crash ? <p className="small muted">{t('mail.out.crashHint')}</p> : (
+          <div className="mail-row">
+            <Seg label={t('mail.after')} value={f.outcome} onChange={v => set({ outcome: v })} options={(['return', 'continue', 'divert', 'forced', 'custom'] as const).map(v => ({ v, label: t(`mail.out.${v}`) }))} />
+            {f.outcome === 'divert' && <F label={t('mail.divert')} cls="s code">{txt('divert', { maxLength: 4, placeholder: 'CYLW' })}</F>}
+          </div>
+        )}
+        {(outcome === 'forced' || outcome === 'crash') && <F label={outcome === 'crash' ? t('mail.locRest') : t('mail.locForced')}>{txt('loc', { placeholder: 'in a field near CYXS' })}</F>}
+        {outcome === 'custom' && <F label={t('mail.custom')}><textarea id="mail-custom" rows={2} value={f.custom} onChange={e => set({ custom: e.target.value })} placeholder="The flight crew elected to hold to burn fuel before returning to CYVR." /></F>}
+        {outcome !== 'crash' && outcome !== 'custom' && (
+          <div className="mail-row">
+            <F label={t('mail.land')} cls="t"><Zin id="mail-land" value={f.land} onChange={v => set({ land: v })} bad={bad.includes('land')} /></F>
+            <label className="mail-check"><input type="checkbox" checked={f.landApprox} onChange={e => set({ landApprox: e.target.checked })} />{t('mail.approx')}</label>
+            {outcome !== 'forced' && (
+              <>
+                <F label={t('mail.rwy')} cls="xs code">{txt('rwy', { maxLength: 7, placeholder: '23' })}</F>
+                <F label={t('mail.how')}><select value={f.how} onChange={e => set({ how: e.target.value })}>{LANDING_WORDS.map(w => <option key={w}>{w}</option>)}</select></F>
+                <F label="ARFF" cls="s"><select value={f.arff} onChange={e => set({ arff: e.target.value })}><option value="">{t('mail.arffNone')}</option>{ARFF_WORDS.map(w => <option key={w}>{w}</option>)}</select></F>
+              </>
+            )}
+          </div>
+        )}
+        <F label={t('mail.services')}>{txt('services', { placeholder: 'ARFF met the aircraft on landing.' })}</F>
+        <Chips label={t('mail.services')} items={SERVICES.map(n => ({ v: n, label: n.replace(/\.$/, '') }))} on={n => f.services === n} toggle={n => set({ services: f.services === n ? '' : n })} />
+        <F label={t('mail.afterLanding')}><textarea id="mail-after" rows={2} value={f.after} onChange={e => set({ after: e.target.value })} placeholder="The aircraft taxied under its own power to the gate." /></F>
+        <Chips label={t('mail.afterLanding')} items={AFTER_LANDING.map(n => ({ v: n, label: n.length > 64 ? `${n.slice(0, 62)}…` : n.replace(/\.$/, '') }))} on={n => f.after.includes(n)} toggle={n => append('after', n)} />
       </section>
       <section className="mail-sec">
         <h3>{t('mail.impact')}</h3>
@@ -180,15 +269,25 @@ function EmerFields({ f, set, bad }: { f: EmerMail; set: (p: Partial<EmerMail>) 
           <F label={t('mail.until')} cls="t"><Zin id="mail-until" value={f.rwyUntil} onChange={v => set({ rwyUntil: v })} bad={bad.includes('rwyUntil')} /></F>
         </div>
         <F label={t('mail.otherImpact')}>{txt('impact', { placeholder: 'WJA938 landed on runway 08 while runway 13/31 was occupied' })}</F>
-        <label className="mail-check"><input type="checkbox" checked={f.noImpact} onChange={e => set({ noImpact: e.target.checked })} />{t('mail.noImpact')}</label>
+        <div className="mail-row">
+          <label className="mail-check"><input type="checkbox" checked={f.noImpact} onChange={e => set({ noImpact: e.target.checked })} />{t('mail.noImpact')}</label>
+          {f.noImpact && <F label={t('mail.noImpactWord')}><select value={f.noImpactText} onChange={e => set({ noImpactText: e.target.value })} data-emer-noimpact>{NO_IMPACT.map(w => <option key={w} value={w}>{w.replace('{apt}', landingAirport(f) || '[ICAO]')}</option>)}</select></F>}
+        </div>
         <div className="mail-blk">
           <span className="mail-lab">{t('mail.notified')}</span>
-          <Chips label={t('mail.notified')} items={NOTIFIED.map(n => ({ v: n, label: n === 'TOWER' ? t('mail.tower') : n }))} on={n => f.notified.includes(n)}
+          <Chips label={t('mail.notified')} items={NOTIFIED.map(n => ({ v: n, label: n === 'TOWER' ? t('mail.tower') : n === 'AIRPORT' ? t('mail.airportAuth') : n }))} on={n => f.notified.includes(n)}
             toggle={n => set({ notified: f.notified.includes(n) ? f.notified.filter(x => x !== n) : [...f.notified, n] })} />
         </div>
         <div className="mail-row">
-          <F label={t('mail.otherNotified')}>{txt('otherNotified', { placeholder: 'CYQB Tower, TSB' })}</F>
+          <F label={t('mail.otherNotified')}>{txt('otherNotified', { placeholder: 'CYQB Tower, RCMP' })}</F>
           <F label={t('mail.closing')} cls="t"><select value={f.closing} onChange={e => set({ closing: e.target.value })}>{CLOSINGS.map(c => <option key={c}>{c}</option>)}</select></F>
+        </div>
+      </section>
+      <section className="mail-sec">
+        <h3>{t('mail.send')}</h3>
+        <div className="mail-row">
+          <F label={t('mail.toLine')}>{txt('to', { placeholder: t('mail.recipients') })}</F>
+          <F label="Cc">{txt('cc')}</F>
         </div>
       </section>
     </>
@@ -351,6 +450,7 @@ export function MailView({ views }: { views: AirportView[] }) {
           {draft.missing.length > 0 && <p className="note warn small mail-note">{t('mail.toFill', { x: draft.missing.map(k => t(`mail.miss.${k}`)).join(', ') })}</p>}
           <div className="mail-acts">
             <CopyBtn primary text={() => text} html={tab === 'hub' ? () => hubHtml(text) : undefined} label={t('mail.copyEmail')} />
+            {tab === 'emer' && <a className="btn" href={mailtoLink(emer.to, emer.cc, draft.subject, text)} data-emer-mailto><Icon.ext />{t('mail.openApp')}</a>}
             <button type="button" className="btn btn-quiet" onClick={clear}>{t('mail.clear')}</button>
           </div>
           <p className="small muted mail-local">{t('mail.local')}</p>

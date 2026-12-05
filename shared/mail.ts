@@ -113,69 +113,126 @@ export function gdpFromModel(apt: string, m: { start: string; end: string; rate:
   return { kind: 'gdp', apt, from: hhmm(s), to: hhmm(e - 60_000), rate: String(rateAt(s)), changes, tier: m.tier?.match(/\d+\+?/)?.[0] ?? '' };
 }
 
-// ---------------------------------------------------------------- declared emergency
+// ---------------------------------------------------------------- emergency (1.42: wording of the NOC's in-flight
+// emergency notice tool — MAYDAY, minimum fuel, forced landing, crash, emergency services, after-landing paragraph,
+// subject line, occurrence form import — kept in the house format of the NOC examples)
 
-export type Declaration = 'emergency' | 'panpan' | 'none';
-export type Outcome = 'return' | 'continue' | 'divert';
+export type Declaration = 'emergency' | 'mayday' | 'panpan' | 'minfuel' | 'crash' | 'none';
+export const DECLARATIONS: Declaration[] = ['emergency', 'mayday', 'panpan', 'minfuel', 'crash', 'none'];
+export type Outcome = 'return' | 'continue' | 'divert' | 'forced' | 'crash' | 'custom';
 export const LANDING_WORDS = ['safely', 'without further incident', 'without further problems', 'without further event'];
 export const ARFF_WORDS = ['on standby', 'in attendance'];
 export const CLOSINGS = ['AVOPs advised.', 'AVOPS advised.', 'AVOPs notified.', 'AVOPS notified.'];
-/** entities often notified; TOWER stands for the tower of the landing airport */
-export const NOTIFIED = ['JRCC Halifax', 'JRCC Trenton', 'JRCC Victoria', 'TOWER', 'TSB'];
-export const NATURES = ['an engine issue', 'a pressurization issue', 'a landing gear issue', 'a flap indication', 'a cracked windshield', 'smoke in the cockpit', 'a medical emergency', 'minimum fuel', 'a bird strike'];
+/** entities often notified; TOWER stands for the tower of the landing airport, AIRPORT for its airport authority */
+export const NOTIFIED = ['ODM', 'JRCC Halifax', 'JRCC Trenton', 'JRCC Victoria', 'TOWER', 'AIRPORT', 'Transport Canada', 'TSB'];
+export const NATURES = ['an engine issue', 'a pressurization issue', 'a landing gear issue', 'a hydraulic issue', 'a flap indication', 'a flight control issue', 'a cracked windshield',
+  'smoke in the cockpit', 'an odour in the cockpit', 'a loss of instruments', 'a medical emergency on board', 'a medical emergency involving a crew member', 'a bird strike', 'a cargo smoke indication'];
+/** crew actions before landing, as whole sentences (added to "other crew / ATC actions") */
+export const ACTION_SENTENCES = ['The flight crew performed a manual gear extension.', 'The flight crew completed a low and over.', 'The flight crew shut down the affected engine.',
+  'The flight crew initiated an emergency descent.', 'The flight crew held to burn fuel before landing.', 'The flight crew carried out a fuel dump.'];
+/** emergency services, a sentence of its own after the landing */
+export const SERVICES = ['ARFF met the aircraft on landing.', 'EMS met the aircraft at the gate.', 'Emergency services were arranged by the airline.', 'Emergency services are on site.'];
+/** after the landing: a paragraph of its own */
+export const AFTER_LANDING = ['They stopped on the runway for inspection before taxiing clear.', 'The aircraft taxied under its own power to the gate.',
+  'After a brief period to assess brake temperatures, the aircraft taxied under its own power to the gate.', 'The aircraft was towed to the gate.'];
+/** "nothing else" wording: {apt} is the landing airport */
+export const NO_IMPACT = ['No operational impact.', 'No significant impact to {apt} operations.', 'No further issues were reported and no impact to operations.'];
 
 export interface EmerMail {
   cs: string; type: string; orig: string; dest: string;
   decl: Declaration; time: string; approx: boolean;
   /** in the crew's words, as a noun phrase: "a pressurization issue" */
   nature: string;
-  /** free sentence: other crew / ATC actions */
+  /** free sentence(s): other crew / ATC actions */
   actions: string;
   outcome: Outcome; divert: string;
-  land: string; rwy: string; how: string; arff: string;
-  rwyClosed: string; rwyUntil: string; impact: string; noImpact: boolean;
+  /** where a forced landing took place / where the aircraft came to rest: "in a field near CYXS" */
+  loc: string;
+  /** the outcome in a free sentence (outcome "custom") */
+  custom: string;
+  land: string; landApprox: boolean; rwy: string; how: string; arff: string;
+  /** emergency services, a sentence of its own */
+  services: string;
+  /** after the landing, a paragraph of its own */
+  after: string;
+  rwyClosed: string; rwyUntil: string; impact: string; noImpact: boolean; noImpactText: string;
   notified: string[]; otherNotified: string; closing: string;
+  /** sending: recipients for "open in the email app" */
+  to: string; cc: string;
+  /** fields read from a pasted occurrence form, kept for reference (label → value) */
+  occ: Array<[string, string]>;
 }
 export const emptyEmerMail = (): EmerMail => ({
   cs: '', type: '', orig: '', dest: '', decl: 'emergency', time: '', approx: false, nature: '', actions: '',
-  outcome: 'return', divert: '', land: '', rwy: '', how: 'safely', arff: '', rwyClosed: '', rwyUntil: '', impact: '', noImpact: true,
-  notified: [], otherNotified: '', closing: 'AVOPs advised.',
+  outcome: 'return', divert: '', loc: '', custom: '', land: '', landApprox: false, rwy: '', how: 'safely', arff: '', services: '', after: '',
+  rwyClosed: '', rwyUntil: '', impact: '', noImpact: true, noImpactText: NO_IMPACT[0],
+  notified: [], otherNotified: '', closing: 'AVOPs advised.', to: '', cc: '', occ: [],
 });
 
 /** Airport where the flight lands (origin on a return, destination if it continued, else the diversion). */
-export const landingAirport = (f: EmerMail) => code(f.outcome === 'return' ? f.orig : f.outcome === 'continue' ? f.dest : f.divert);
+export const landingAirport = (f: EmerMail) => code(f.outcome === 'return' ? f.orig : f.outcome === 'continue' ? f.dest : f.outcome === 'divert' ? f.divert : '');
+/** Word for the subject line and the strip: MAYDAY, PAN PAN, EMERGENCY, MINIMUM FUEL, CRASH, OCCURRENCE. */
+export const declWord = (d: Declaration) => ({ emergency: 'EMERGENCY', mayday: 'MAYDAY', panpan: 'PAN PAN', minfuel: 'MINIMUM FUEL', crash: 'CRASH', none: 'OCCURRENCE' })[d];
+/** Outcome kept when the declaration changes: a crash is shown from the declaration itself, so the outcome chosen
+ *  before stays for when the declaration changes back (an imported crash falls back to a return). */
+export const outcomeFor = (d: Declaration, cur: Outcome): Outcome => (d !== 'crash' && cur === 'crash' ? 'return' : cur);
 
-export function emergencyMail(f: EmerMail, greeting: string): Draft {
+export function emergencyMail(f0: Partial<EmerMail>, greeting: string): Draft {
+  const f: EmerMail = { ...emptyEmerMail(), ...f0 };
   const missing: MissingKey[] = [], bad: string[] = [];
   const need = (v: string, ph: string, k: MissingKey) => { if (v) return v; missing.push(k); return ph; };
   const cs = need(code(f.cs), '[CALLSIGN]', 'cs'), type = need(code(f.type), '[TYPE]', 'type');
   const orig = need(code(f.orig), '[ORIG]', 'orig'), dest = need(code(f.dest), '[DEST]', 'dest');
+  const head = `${cs} (${type}) ${orig}–${dest}`;
   const z = zulu(f.time);
   if (z === null) bad.push('time');
   const at = `${f.approx ? 'at approximately' : 'at'} ${need(z ?? '', '[xxxx]', 'time')}Z`;
-  const nature = need(f.nature.trim(), '[nature]', 'nature');
-  const s1 = f.decl === 'none'
-    ? `${cs} (${type}) ${orig}–${dest} reported ${nature} ${at}.`
-    : `${cs} (${type}) ${orig}–${dest} declared ${f.decl === 'panpan' ? 'a PAN PAN' : 'an emergency'} ${at} due to ${nature}.`;
-  const apt = f.outcome === 'return' ? orig : f.outcome === 'continue' ? dest : need(code(f.divert), '[ICAO]', 'div');
-  let s2 = f.outcome === 'return' ? `The flight crew elected to return to ${apt}` : f.outcome === 'continue' ? `The flight crew continued to ${apt}` : `The aircraft diverted to ${apt}`;
+  // the nature of the problem is optional after "minimum fuel" and for a crash (the cause is not ours to state)
+  const optional = f.decl === 'minfuel' || f.decl === 'crash';
+  const nature = optional ? f.nature.trim() : need(f.nature.trim(), '[nature]', 'nature');
+  const s1 = f.decl === 'none' ? `${head} reported ${nature} ${at}.`
+    : f.decl === 'minfuel' ? `${head} advised of minimum fuel and shortly after declared an emergency ${at}${nature ? ` due to ${nature}` : ''}.`
+    : f.decl === 'crash' ? (nature ? `${head} reported ${nature} and was involved in a crash ${at}.` : `${head} was involved in a crash ${at}.`)
+    : `${head} declared ${f.decl === 'panpan' ? 'a PAN PAN' : f.decl === 'mayday' ? 'a MAYDAY' : 'an emergency'} ${at} due to ${nature}.`;
+  const outcome: Outcome = f.decl === 'crash' ? 'crash' : f.outcome;
   const land = zulu(f.land);
   if (land === null) bad.push('land');
-  if (land) {
-    s2 += `, landing ${f.how || 'safely'} at ${land}Z`;
-    if (rwy(f.rwy)) s2 += ` on RWY ${rwy(f.rwy)}`;
-    if (f.arff) s2 += ` with ARFF ${f.arff}`;
-  }
-  s2 += '.';
+  const landAt = land ? `${f.landApprox ? 'at approximately' : 'at'} ${land}Z` : '';
+  let apt = '', s2 = '';
+  if (outcome === 'return' || outcome === 'continue' || outcome === 'divert') {
+    apt = outcome === 'return' ? orig : outcome === 'continue' ? dest : need(code(f.divert), '[ICAO]', 'div');
+    s2 = outcome === 'return' ? `The flight crew elected to return to ${apt}` : outcome === 'continue' ? `The flight crew continued to ${apt}` : `The aircraft diverted to ${apt}`;
+    if (land) {
+      s2 += `, landing ${f.how || 'safely'} ${landAt}`;
+      if (rwy(f.rwy)) s2 += ` on RWY ${rwy(f.rwy)}`;
+      if (f.arff) s2 += ` with ARFF ${f.arff}`;
+    }
+    s2 += '.';
+  } else if (outcome === 'forced') {
+    s2 = `The flight crew performed a forced landing ${f.loc.trim() || 'off aerodrome'}${landAt ? ` ${landAt}` : ''}.`;
+  } else if (outcome === 'crash') {
+    s2 = `The aircraft came to rest ${f.loc.trim() || '[location]'}.`;
+  } else s2 = sentence(f.custom);
   const impact: string[] = [];
   const until = zulu(f.rwyUntil);
   if (until === null) bad.push('rwyUntil');
-  if (rwy(f.rwyClosed)) impact.push(`${apt} RWY ${rwy(f.rwyClosed)} was closed for inspection${until ? ` until ${until}Z` : ''}.`);
+  if (rwy(f.rwyClosed)) impact.push(`${apt || '[ICAO]'} RWY ${rwy(f.rwyClosed)} was closed for inspection${until ? ` until ${until}Z` : ''}.`);
   if (sentence(f.impact)) impact.push(sentence(f.impact));
-  if (!impact.length && f.noImpact) impact.push('No operational impact.');
-  const others = [...NOTIFIED.filter(n => f.notified.includes(n)).map(n => (n === 'TOWER' ? `${apt} Tower` : n)), ...f.otherNotified.split(',').map(s => s.trim()).filter(Boolean)];
-  const close = `${others.length ? `${andList(others)} ${others.length > 1 ? 'were' : 'was'} notified. ` : ''}${f.closing || 'AVOPs advised.'}`;
-  return { subject: '', body: `${greeting},\n\n${[s1, sentence(f.actions), s2, ...impact].filter(Boolean).join(' ')}\n\n${close}`, missing, bad };
+  if (!impact.length && f.noImpact) impact.push((f.noImpactText || NO_IMPACT[0]).replace('{apt}', apt || 'airport'));
+  const others = [...NOTIFIED.filter(n => f.notified.includes(n)).map(n => (n === 'TOWER' ? `${apt || '[ICAO]'} Tower` : n === 'AIRPORT' ? `the ${apt || '[ICAO]'} airport authority` : n === 'ODM' ? 'the ODM' : n)),
+    ...f.otherNotified.split(',').map(s => s.trim()).filter(Boolean)];
+  const list = andList(others);
+  const close = `${others.length ? `${list[0].toUpperCase()}${list.slice(1)} ${others.length > 1 ? 'were' : 'was'} notified. ` : ''}${f.closing || 'AVOPs advised.'}`;
+  const p1 = [s1, sentence(f.actions), s2, sentence(f.services), ...impact].filter(Boolean).join(' ');
+  const subject = code(f.cs) ? [code(f.cs), declWord(f.decl), code(f.orig) || code(f.dest) ? `${code(f.orig) || 'ZZZZ'}–${code(f.dest) || 'ZZZZ'}` : ''].filter(Boolean).join(' ') : '';
+  return { subject, body: [`${greeting},`, p1, sentence(f.after), close].filter(Boolean).join('\n\n'), missing, bad };
+}
+
+/** "mailto:" link for the email app (Outlook on a work PC): recipients separated by ";" or ",". */
+export function mailtoLink(to: string, cc: string, subject: string, body: string): string {
+  const list = (s: string) => s.split(/[;,]/).map(x => x.trim()).filter(Boolean).join(',');
+  const q = [cc.trim() ? `cc=${encodeURIComponent(list(cc))}` : '', subject ? `subject=${encodeURIComponent(subject)}` : '', `body=${encodeURIComponent(body)}`].filter(Boolean).join('&');
+  return `mailto:${list(to).split(',').map(a => encodeURIComponent(a).replace(/%40/g, '@')).join(',')}?${q}`;
 }
 
 // ---------------------------------------------------------------- hub update
