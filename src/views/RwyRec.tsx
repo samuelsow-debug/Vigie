@@ -34,8 +34,8 @@ export function RecChip({ v, pick }: { v: AirportView; pick: RunwayPick }) {
   if (!pick.best) return null;
   const off = pick.inUseOk === false;
   return (
-    <span className={`rr-chip st-${pick.best.check.status}${off ? ' off' : ''}`} data-rr-chip={pick.best.id} title={`${t('rr.title')}: ${[pick.best, ...pick.parallels].map(o => o.id).join(' / ')}${off ? ` — ${t('rr.notInUse', { x: v.inUse.join(' ') })}` : ''}`}>
-      <span className="muted">{t('rr.short')}</span> {pick.best.id}
+    <span className={`rr-chip st-${pick.best.check.status}${off ? ' off' : ''}`} data-rr-chip={pick.config.map(o => o.id).join('/')} title={`${t('rr.title')}: ${pick.config.map(o => o.id).join(' / ')}${off ? ` — ${t('rr.notInUse', { x: v.inUse.join(' ') })}` : ''}`}>
+      <span className="muted">{t('rr.short')}</span> {pick.config.map(o => o.id).join(' ')}
     </span>
   );
 }
@@ -49,7 +49,8 @@ export function RwyRec({ v, pick, wind, caption, showTaf }: { v: AirportView; pi
   const b = pick.best;
   const steps = showTaf ? recommendTaf(v, Date.now(), 12) : [];
   const inUse = pick.options.filter(o => o.inUse);
-  const inUseOut = inUse.filter(o => o !== b && !pick.parallels.includes(o));
+  const inUseOut = inUse.filter(o => !pick.config.includes(o));
+  const surfs = [...new Set(pick.config.map(o => surfText(o, t)))];
   const inUseWhy = (o: EndOption) => [o.closedBy ? `${t('rr.closed')} ${o.closedBy}` : compText(o, t), o.cond !== 'dry' ? `${t(`cc.surf.${o.cond}`)}${o.codes ? ` ${o.codes}` : ''}` : '', o.check.status === 'over' || o.check.status === 'near' ? t(`rr.st.${o.check.status}`) : ''].filter(Boolean).join(', ');
   return (
     <section className="rr" data-rr aria-label={t('rr.title')}>
@@ -60,19 +61,24 @@ export function RwyRec({ v, pick, wind, caption, showTaf }: { v: AirportView; pi
       {!v.ap?.runways.length ? <p className="small muted">{t('rr.noRunways')}</p> : !b ? <p className="note warn" data-rr-none>{t('rr.none')}</p> : (
         <>
           <div className="rr-main">
-            <span className={`rr-best st-${b.check.status}`} data-rr-best={b.id}>{b.id}</span>
-            {pick.parallels.length > 0 && <span className="rr-par" data-rr-par>{t('rr.also', { x: pick.parallels.map(o => o.id).join(', ') })}</span>}
+            <span className="rr-cfg" data-rr-best={pick.config.map(o => o.id).join('/')}>
+              {pick.config.map(o => <span key={o.id} className={`rr-best st-${o.check.status}`} data-rr-end={o.id} title={`${o.id}: ${compText(o, t)} · ${surfText(o, t)}${o.lengthFt ? ` · ${nf(o.lengthFt)} ft` : ''}`}>{o.id}</span>)}
+            </span>
             <span className="rr-why">
-              <b>{compText(b, t)}</b> · {surfText(b, t)}{b.lengthFt ? ` · ${nf(b.lengthFt)} ft` : ''}
+              <b>{compText(b, t)}</b> · {surfs.length === 1 ? surfs[0] : pick.config.map(o => `${o.id} ${surfText(o, t, true)}`).join(' · ')}
+              {pick.config.some(o => o.lengthFt) && <span className="muted"> · {pick.config.map(o => `${pick.config.length > 1 ? `${o.id} ` : ''}${o.lengthFt ? nf(o.lengthFt) : '—'} ft`).join(', ')}</span>}
               <span className="small muted" data-rr-why> — {whyText(pick, t)}{pick.basis !== 'wind' ? ` (${t(`rr.basis.${pick.basis}`)})` : ''}</span>
             </span>
           </div>
-          {pick.windBest && pick.windBest !== b && !pick.parallels.includes(pick.windBest) && (
+          {pick.parallelsOut.length > 0 && (
+            <p className="small rr-inuse off" data-rr-parout>{t('rr.parOut', { x: pick.parallelsOut.map(o => `${o.id} (${o.closedBy ? `${t('rr.closed')} ${o.closedBy}` : [o.cond === 'contam' ? `${t('cc.surf.contam')}${o.codes ? ` ${o.codes}` : ''}` : '', o.check.status === 'over' ? compText(o, t) : ''].filter(Boolean).join(', ')})`).join(' · ') })}</p>
+          )}
+          {pick.windBest && !pick.config.includes(pick.windBest) && (
             <p className="small rr-alt" data-rr-alt={pick.windBest.id}>
               {t('rr.windBest', { x: pick.windBest.id, c: compText(pick.windBest, t), s: surfText(pick.windBest, t, true) })}
             </p>
           )}
-          {pick.inUseOk && inUseOut.length > 0 && (
+          {pick.inUseOk && inUseOut.filter(o => !pick.parallelsOut.includes(o)).length > 0 && (
             <p className="small rr-inuse off" data-rr-inuse="partly">{t('rr.inUseOut', { x: inUseOut.map(o => `${o.id} (${inUseWhy(o)})`).join(' · ') })}</p>
           )}
           {pick.why.includes('inUseWithin') ? null : inUse.length > 0 ? (
@@ -86,9 +92,9 @@ export function RwyRec({ v, pick, wind, caption, showTaf }: { v: AirportView; pi
       {steps.length > 0 && (
         <p className="small rr-taf" data-rr-taf>
           <span className="muted">{t('rr.taf')}</span>{' '}
-          {steps.length === 1 && <span data-rr-taf-same>{t('rr.tafSame', { x: steps[0].pick.best?.id ?? '—' })} </span>}
+          {steps.length === 1 && <span data-rr-taf-same>{t('rr.tafSame', { x: steps[0].pick.config.map(o => o.id).join(' ') || '—' })} </span>}
           {steps.length > 1 && steps.map((s, i) => (
-            <span key={s.at} className="rr-step">{i > 0 && <span className="arr"> → </span>}<b className="mono">{f.time(new Date(s.at).toISOString(), v.tz)}</b> {s.pick.best?.id ?? '—'}{s.pick.best && s.pick.best.check.status !== 'ok' ? <span className={`tag tag-${s.pick.best.check.status === 'over' ? 'crit' : 'warn'}`}>{t(`rr.st.${s.pick.best.check.status}`)}</span> : null} <span className="muted">({windShort(s.wind, v.ap, magnetic, lang)})</span></span>
+            <span key={s.at} className="rr-step">{i > 0 && <span className="arr"> → </span>}<b className="mono">{f.time(new Date(s.at).toISOString(), v.tz)}</b> {s.pick.config.map(o => o.id).join(' ') || '—'}{s.pick.best && s.pick.best.check.status !== 'ok' ? <span className={`tag tag-${s.pick.best.check.status === 'over' ? 'crit' : 'warn'}`}>{t(`rr.st.${s.pick.best.check.status}`)}</span> : null} <span className="muted">({windShort(s.wind, v.ap, magnetic, lang)})</span></span>
           ))}
         </p>
       )}
@@ -101,7 +107,7 @@ export function RwyRec({ v, pick, wind, caption, showTaf }: { v: AirportView; pi
                 <thead><tr><th>{t('rr.col.end')}</th><th>{t('rr.col.wind')}</th><th>{t('rr.col.surface')}</th><th className="num">{t('rr.col.length')}</th><th>{t('rr.col.status')}</th></tr></thead>
                 <tbody>
                   {pick.options.map(o => (
-                    <tr key={o.id} className={`${o === b ? 'best ' : ''}${o.closedBy ? 'closed' : ''}`} data-rr-row={o.id}>
+                    <tr key={o.id} className={`${pick.config.includes(o) ? 'best ' : ''}${o.closedBy ? 'closed' : ''}`} data-rr-row={o.id}>
                       <td className="mono"><b>{o.id}</b>{o.inUse && <span className="tag">{t('rr.inUseTag')}</span>}</td>
                       <td>{o.hdgTrue == null ? '—' : compText(o, t)}</td>
                       <td title={surfText(o, t)}>{surfText(o, t, true)}</td>

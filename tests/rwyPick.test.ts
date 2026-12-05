@@ -50,6 +50,27 @@ describe('recommended runway', () => {
     expect(r.why).toContain('notContam');
   });
 
+  it('recommends the direction: every usable parallel, not just one end', () => {
+    // only 06L in use: 06R is recommended with it
+    const r = pickRunway(airport({ '06L': { inUse: true } }), W(60, 12), L);
+    expect(r.config.map(o => o.id)).toEqual(['06L', '06R']);
+    // kept in use with a better-aligned crossing runway: the parallel not in use is listed too
+    const k = pickRunway(airport({ '06L': { inUse: true } }), W(110, 10), L);
+    expect(k.why).toEqual(['inUseWithin']);
+    expect(k.config.map(o => o.id)).toEqual(['06L', '06R']);
+    // a contaminated or closed parallel is left out and named
+    const c = pickRunway(airport({ '24L': { cond: 'contam', codes: '2/2/2' } }), W(240, 12), L);
+    expect(c.config.map(o => o.id)).toEqual(['24R']);
+    expect(c.parallelsOut.map(o => o.id)).toEqual(['24L']);
+    const x = pickRunway(airport({ '24R': { closedBy: 'A0001/26' } }), W(240, 12), L);
+    expect(x.config.map(o => o.id)).toEqual(['24L']);
+    expect(x.parallelsOut.map(o => o.id)).toEqual(['24R']);
+    // a parallel in the caution band stays in (marked by its own status), one over a limit does not
+    const n = pickRunway(airport({ '24L': { cond: 'wet' } }), W(200, 22), L);
+    // 24R dry: crosswind 22 × sin 40° = 14 (limit 25); 24L wet: 14 against 15 → caution
+    expect(n.config.map(o => [o.id, o.check.status])).toEqual([['24L', 'near'], ['24R', 'ok']]);
+  });
+
   it('closed runways are left out and listed last', () => {
     const r = pickRunway(airport({ '06L': { closedBy: 'A0001/26' }, '24R': { closedBy: 'A0001/26' } }), W(240, 15), L);
     expect(r.best?.id).toBe('24L');

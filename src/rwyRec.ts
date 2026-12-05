@@ -36,7 +36,7 @@ export function recommendNow(v: AirportView, wind: Wind | null, at = Date.now(),
 
 export interface RecStep { at: number; wind: Wind | null; pick: RunwayPick }
 /** The recommendation at each TAF change (prevailing conditions) over the next `hours`, keeping only changes of
- *  recommended runway direction. The first step is the TAF at `now`. */
+ *  the recommended runways. The first step is the TAF at `now`. */
 export function recommendTaf(v: AirportView, now: number, hours = 12): RecStep[] {
   const taf = v.taf;
   if (!taf) return [];
@@ -49,7 +49,8 @@ export function recommendTaf(v: AirportView, now: number, hours = 12): RecStep[]
     if (!seg) continue;
     const pick = recommendNow(v, seg.cond.wind, at, seg.cond.wx);
     const prev = steps[steps.length - 1];
-    if (prev && prev.pick.best?.id === pick.best?.id) continue;
+    const key = (x: RunwayPick) => x.config.map(o => o.id).join('/');
+    if (prev && key(prev.pick) === key(pick)) continue;
     steps.push({ at, wind: seg.cond.wind, pick });
   }
   return steps;

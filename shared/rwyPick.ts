@@ -34,8 +34,13 @@ export interface RunwayPick {
   best: EndOption | null;
   /** the end that suits the wind and surface best, whatever is in use */
   windBest: EndOption | null;
-  /** usable ends parallel to the best one (within 10°) with the same verdict */
+  /** the other usable ends of the same direction (parallels within 10°): within limits or in the caution band
+   *  (or no worse than the best), and not contaminated unless the best one is */
   parallels: EndOption[];
+  /** the recommended direction: the best end and its parallels, by runway name (e.g. 06L, 06R) */
+  config: EndOption[];
+  /** ends of the same direction left out of it: closed, over a limit, or contaminated */
+  parallelsOut: EndOption[];
   /** every end, best first (closed ends last) */
   options: EndOption[];
   basis: PickBasis;
@@ -85,7 +90,6 @@ export function pickRunway(ends: EndIn[], wind: Wind | null, lim: LimitSettings)
   let parallels: EndOption[] = [];
   if (best && stay) {
     why.push('inUseWithin');
-    parallels = options.filter(o => o !== best && usable(o) && o.inUse && o.check.status === 'ok' && (o.cond === 'contam') === (best.cond === 'contam'));
   } else if (best) {
     const others = options.filter(o => o !== best && usable(o));
     why.push(best.check.status === 'ok' ? 'within' : best.check.status === 'near' ? 'onlyNear' : best.check.status === 'over' ? 'allOver' : 'within');
@@ -98,10 +102,18 @@ export function pickRunway(ends: EndIn[], wind: Wind | null, lim: LimitSettings)
       else if (others.some(o => COND[o.cond] > COND[best.cond])) why.push('surface');
       else if (others.some(o => (o.lengthFt ?? 0) < (best.lengthFt ?? 0))) why.push('longest');
     }
-    parallels = others.filter(o => o.hdgTrue != null && best.hdgTrue != null && angle(o.hdgTrue, best.hdgTrue) <= 10
-      && o.check.status === best.check.status && (o.cond === 'contam') === (best.cond === 'contam'));
   }
+  // the whole direction, not one end: every parallel that can be used as well as the best one
+  let parallelsOut: EndOption[] = [];
+  if (best) {
+    const sameDir = options.filter(o => o !== best && o.hdgTrue != null && best.hdgTrue != null && angle(o.hdgTrue, best.hdgTrue) <= 10);
+    const okRank = Math.max(ST[best.check.status], ST.near);
+    const fits = (o: EndOption) => usable(o) && ST[o.check.status] <= okRank && (o.cond !== 'contam' || best.cond === 'contam');
+    parallels = sameDir.filter(fits);
+    parallelsOut = sameDir.filter(o => !fits(o));
+  }
+  const config = best ? [best, ...parallels].sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true })) : [];
   const inUseEnds = options.filter(o => o.inUse);
-  const inUseOk = inUseEnds.length ? Boolean(best && (best.inUse || parallels.some(p => p.inUse))) : null;
-  return { best, windBest, parallels, options, basis, why, inUseOk };
+  const inUseOk = inUseEnds.length ? Boolean(best && config.some(p => p.inUse)) : null;
+  return { best, windBest, parallels, config, parallelsOut, options, basis, why, inUseOk };
 }

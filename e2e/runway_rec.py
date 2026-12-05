@@ -32,7 +32,9 @@ with sync_playwright() as p:
     t = txt(rr)
     check('Airport weather detail: "Recommended runway" block with the wind it is based on', rr.count() == 1 and 'RECOMMENDED RUNWAY' in t.upper() and 'METAR' in t, t[:90])
     best = page.locator('[data-rr-best]').get_attribute('data-rr-best')
-    check('Light wind, runways in use within limits: keeps 05 (also 06R) — "no change needed for the wind"', best == '05' and 'also 06R' in t and 'no change needed' in t, t[:200])
+    ends = [x.get_attribute('data-rr-end') for x in page.locator('[data-rr-end]').all()]
+    check('Recommends the direction with every usable parallel, shown equally: 05, 06L, 06R', best == '05/06L/06R' and ends == ['05', '06L', '06R'], ends)
+    check('Light wind, runways in use within limits: kept — "no change needed for the wind"', 'no change needed' in t, t[:200])
     alt = page.locator('[data-rr-alt]')
     check('…and names the runway best aligned with the wind (15L)', alt.count() == 1 and alt.get_attribute('data-rr-alt') == '15L', txt(alt))
     check('Surface from the METAR rain when there is no RSC: "wet (METAR precipitation, no RSC)"', 'wet (METAR precipitation, no RSC)' in t)
@@ -43,7 +45,7 @@ with sync_playwright() as p:
     st = {r.get_attribute('data-rr-row'): txt(r) for r in rows.all()}
     check('All runway ends ranked, with components (gusts incl.), surface, length and limit status', len(ids) == 10 and 'over' in st.get('33R', '') and 'within' in st.get('15L', ''), ids)
     chips = {c.get_attribute('data-rr-chip') for c in page.locator('[data-rr-chip]').all()}
-    check('Each airport card carries a REC chip', page.locator('[data-rr-chip]').count() >= 4, sorted(chips))
+    check('Each airport card carries a REC chip with all the recommended runways (CYYZ: 05 06L 06R)', page.locator('[data-rr-chip]').count() >= 4 and '05/06L/06R' in chips, sorted(chips))
 
     # CYUL demo: RSC 6/6/6 on its runways → dry from the RSC
     page.locator('.wxcard:has-text("CYUL")').first.click(); time.sleep(.5)
