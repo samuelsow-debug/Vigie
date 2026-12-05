@@ -1,6 +1,7 @@
 // Runways in use: one card per monitored airport, driven by the selected arrival ATIS.
 // Large runway numbers first; crosswind and the evidence (bulletin, selection, diagnostics) one tap away.
 import { AdmPanel } from './AdmDiagram';
+import { IlsLine, IlsPanel, useIlsTodayCount } from './IlsPanel';
 import { useState } from 'react';
 import { condFor, type AirportView } from '../derive';
 import { rscCovers, summarizeRsc, type RscSummary } from '../../shared/rsc';
@@ -118,12 +119,13 @@ function SideInfo({ v }: { v: AirportView }) {
   const f = useFmt();
   const nowIso = new Date().toISOString();
   // XW/TW are shown on the crosswind bar of the card itself
-  const tags = v.attention.filter(a => !['IFR', 'LIFR', 'CAT23', 'RVR1', 'RVR2', 'CLSD', 'XW', 'TW'].includes(a.code));
+  const tags = v.attention.filter(a => !['IFR', 'LIFR', 'CAT23', 'RVR1', 'RVR2', 'CLSD', 'XW', 'TW', 'ILS'].includes(a.code));
   const open = (id: string) => useLive.getState().setUi({ drawer: { kind: 'notam', id } });
   return (
     <div className="rwc-side">
       {v.atis?.cat23.reported && <span><span className="cat23" title={`${v.atis.cat23.text ?? ''}\n${t('cat23.hint')}`}>CAT II/III</span></span>}
       {!v.atis?.cat23.reported && v.atis?.cat23.negative && <span className="small muted" title={v.atis.cat23.text ?? ''}>CAT II/III {t('cat23.negative')}</span>}
+      <IlsLine v={v} />
       {v.rvr.length > 0 && <RvrLine v={v} />}
       <SurfaceLine v={v} />
       {v.closuresNow.length > 0 && (() => {
@@ -241,6 +243,8 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
   const xwOpen = Boolean(expanded[`xw:${v.icao}`]);
   const detOpen = Boolean(expanded[`rw:${v.icao}`]);
   const admOpen = Boolean(expanded[`adm:${v.icao}`]);
+  const ilsOpen = Boolean(expanded[`ils:${v.icao}`]);
+  const ilsToday = useIlsTodayCount(v);
   const twyClosed = v.movement.filter(n => n.category === 'TWY' && /\bCLSD\b/.test(n.text.toUpperCase()) && isActiveAt(n, Date.now())).length;
   const cfg = v.alerts.find(a => a.kind === 'config');
   const dot = !v.atis ? 'none' : v.atisStale ? 'stale' : '';
@@ -270,6 +274,9 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
         <SideInfo v={v} />
         <div className="rwc-actions">
           {cfg && <button className="btn btn-sm btn-ack" onClick={() => ackAll(v.icao)}>{t('ack')}</button>}
+          <button className={`btn btn-sm${ilsOpen ? '' : ' btn-quiet'}`} aria-expanded={ilsOpen} onClick={() => toggle(`ils:${v.icao}`)} data-ils-toggle={v.icao} title={t('ils.toggleHint')}>
+            ILS{ilsToday > 0 && <span className="adm-badge" title={t('ils.badge', { n: ilsToday })}>{ilsToday}</span>}
+          </button>
           <button className={`btn btn-sm${admOpen ? '' : ' btn-quiet'}`} aria-expanded={admOpen} onClick={() => toggle(`adm:${v.icao}`)} data-adm-toggle={v.icao} title={t('adm.toggleHint')}>
             {t('adm.btn')}{(v.closuresNow.length + twyClosed) > 0 && <span className="adm-badge" title={t('adm.badge', { r: v.closuresNow.length, w: twyClosed })}>{v.closuresNow.length + twyClosed}</span>}
           </button>
@@ -296,6 +303,7 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
           {v.metarStale && v.metar && <p className="note warn">{t('xw.staleObs')}</p>}
         </div>
       )}
+      {ilsOpen && <div className="rwc-panel"><IlsPanel v={v} /></div>}
       {admOpen && <div className="rwc-panel"><AdmPanel v={v} /></div>}
       {detOpen && <div className="rwc-panel"><Evidence v={v} /></div>}
     </article>

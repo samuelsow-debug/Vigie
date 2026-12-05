@@ -1,4 +1,5 @@
 // Application state: persisted preferences + acknowledgements, and non-persisted live data / UI state.
+import type { IlsLevel } from '../shared/ils';
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import type { NotamCategory } from '../shared/types';
@@ -107,6 +108,8 @@ export interface Prefs {
   aarOverride: Record<string, number>;
   /** user-entered arrival rates by period per airport (1.39): each wins over aarOverride and the FAA AAR while in force */
   aarPlan: Record<string, AarPeriod[]>;
+  /** ILS level per runway end entered by the user for airports without chart data (1.44): { CYOW: { '07': 'cat2' } } */
+  ilsEquip: Record<string, Record<string, IlsLevel>>;
   /** Demand section: demand view, GDP model, GDP evaluation or capacity check */
   demandMode: 'demand' | 'gdp' | 'eval' | 'check';
   /** capacity check: table row chosen per airport (unset: from the ATIS), hours shown, winter-storm rates */
@@ -171,6 +174,7 @@ export const defaultPrefs: Prefs = {
   demandColor: 'status',
   aarOverride: {},
   aarPlan: {},
+  ilsEquip: {},
   demandMode: 'demand',
   capRow: {},
   capHours: 6,

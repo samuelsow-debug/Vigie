@@ -1,4 +1,5 @@
 // Per-airport view model: joins weather, the selected arrival ATIS, runway geometry and NOTAMs.
+import { blocks, ilsImpacts, type IlsImpact } from '../shared/ils';
 import { useEffect, useMemo, useState } from 'react';
 import { arrivalRunways, departureRunways } from '../shared/atis';
 import { isActiveAt } from '../shared/notam';
@@ -15,7 +16,7 @@ export interface StationWxView {
   recent: Array<{ raw: string; time: string; source: string }>; alternates: Array<{ kind: string; source: string; raw: string; time: string }>; errors: string[];
 }
 
-export type Attention = { code: 'IFR' | 'LIFR' | 'XW' | 'TW' | 'CLSD' | 'CFG' | 'STALE' | 'NOATIS' | 'CAT23' | 'RVR1' | 'RVR2' | 'TS' | 'FZ' | 'NOTAM' | 'DATA'; level: 'info' | 'warn' | 'crit'; detail?: string };
+export type Attention = { code: 'IFR' | 'LIFR' | 'XW' | 'TW' | 'CLSD' | 'CFG' | 'STALE' | 'NOATIS' | 'CAT23' | 'RVR1' | 'RVR2' | 'TS' | 'FZ' | 'NOTAM' | 'DATA' | 'ILS'; level: 'info' | 'warn' | 'crit'; detail?: string };
 
 export interface AirportView {
   icao: string;
@@ -47,6 +48,8 @@ export interface AirportView {
   closures: Notam[];
   /** runway and taxiway NOTAMs of the airport (closures and restrictions), for the airport diagram */
   movement: Notam[];
+  /** ILS / CAT II-III / low-visibility support items out of service per the aerodrome NOTAMs (1.44), any time */
+  ils: IlsImpact[];
   nextClosure: { n: Notam; start: string; end: string | null } | null;
   restrictions: number;
   attention: Attention[];
@@ -133,6 +136,7 @@ export function buildAirportView(icao: string, opts: {
     if (Date.parse(iv.start) > opts.now && (!nextClosure || iv.start < nextClosure.start)) nextClosure = { n, start: iv.start, end: iv.end };
   }
   const restrictions = notams.filter(n => ['RWY', 'TWY', 'NAV'].includes(n.category) && isActiveAt(n, opts.now)).length;
+  const ils = ilsImpacts(notams, allEnds(ap).map(e => e.end.id));
 
   const alerts = opts.alerts.filter(a => a.icao === icao);
   const attention: Attention[] = [];
@@ -150,6 +154,9 @@ export function buildAirportView(icao: string, opts: {
     attention.push({ code: wr.band === 'belowCat2' ? 'RVR2' : 'RVR1', level: wr.band === 'belowCat2' ? 'crit' : 'warn', detail: `${r.rwy} ${r.minMod === 'M' ? '<' : ''}${r.min}${r.max != null ? `–${r.max}` : ''} ${r.unit}` });
   }
   if (closuresNow.length) attention.push({ code: 'CLSD', level: 'warn', detail: closuresNow.flatMap(n => n.subjects.filter(s => s.startsWith('RWY'))).join(', ') });
+  // the ILS (or glide path) of an arrival runway in use out now; CAT II/III taken away matters when it is in use or visibility is low
+  const ilsNow = ils.filter(x => isActiveAt(x.notam, opts.now) && x.rwys.some(r => arr.includes(r)) && (blocks(x.effect) === 'ils' || ((x.effect === 'cat23' || x.effect === 'cat3') && (atis?.cat23.reported || cat === 'LIFR'))));
+  if (ilsNow.length) attention.push({ code: 'ILS', level: atis?.cat23.reported || cat === 'LIFR' ? 'crit' : 'warn', detail: ilsNow.map(x => `${x.item} ${x.rwys.filter(r => arr.includes(r)).join(' ')} ${x.cond}`).join(', ') });
   if (alerts.some(a => a.kind === 'config')) attention.push({ code: 'CFG', level: 'warn' });
   if (alerts.some(a => a.kind.startsWith('notam'))) attention.push({ code: 'NOTAM', level: 'warn' });
   if (metar && (metar.wx.some(w => /TS/.test(w)) || metar.clouds.some(c => c.type === 'CB'))) attention.push({ code: 'TS', level: 'warn' });
@@ -168,7 +175,7 @@ export function buildAirportView(icao: string, opts: {
   if (unknownRunways.length) attention.push({ code: 'DATA', level: 'crit', detail: unknownRunways.join(' ') });
   return {
     icao, ap, tz, wx, metar, metarAge, metarStale, taf, tafExpired, atis, atisReason: sel.reason, atisConsidered: sel.considered, atisAge, atisStale,
-    arr, dep, inUse, rvr, unknownRunways, rsc, winds, windsInUse: inUse.length > 0, worstXw, tail, closuresNow, closures, movement: notams.filter(n => ['RWY_CLOSURE', 'RWY', 'TWY'].includes(n.category)), nextClosure, restrictions, attention, alerts,
+    arr, dep, inUse, rvr, unknownRunways, rsc, winds, windsInUse: inUse.length > 0, worstXw, tail, closuresNow, closures, movement: notams.filter(n => ['RWY_CLOSURE', 'RWY', 'TWY'].includes(n.category)), ils, nextClosure, restrictions, attention, alerts,
     atisErrors: opts.atis?.stations[icao]?.errors ?? {}, atisNotes: opts.atis?.stations[icao]?.notes ?? {},
     limits: opts.limits, condOverride, assess, windStatus,
   };
