@@ -15,6 +15,8 @@ import { useLive, usePersist, type Lang } from '../store';
 import { CatBadge, Disclosure, Fresh, Icon, Kv, Panel, Seg, SourceTag, useFmt } from '../ui';
 import { CrosswindDetail, RunwayWindDiagram, XwSummary } from '../components/Wind';
 import { WxDiscussion } from './WxDiscussion';
+import { RecChip, RwyRec } from './RwyRec';
+import { recommendNow } from '../rwyRec';
 
 const HOUR = 3600_000;
 
@@ -114,6 +116,7 @@ function WxCard({ v, on, onSelect }: { v: AirportView; on: boolean; onSelect: ()
               <span className="wxc-rwy"><span className="muted">{t('wx.arrShort')}</span> {v.arr.join(' ') || '—'}{v.dep.length > 0 && <> <span className="muted">{t('wx.depShort')}</span> {v.dep.join(' ')}</>}</span>
             ) : <span className="muted small">{t('rw.noAtis')}</span>}
             {xw?.sustained && <span className="wxc-xw" title={t('xw.title')}><span className="muted">XW</span> {Math.round(xw.sustained.cross)}{xw.gust && Math.round(xw.gust.cross) > Math.round(xw.sustained.cross) ? `G${Math.round(xw.gust.cross)}` : ''}</span>}
+            <RecChip v={v} pick={recommendNow(v, m.wind)} />
             <span className="sp" />
             <span className="muted mono">{m.tempC ?? '—'}/{m.dewC ?? '—'}°{m.altimInHg != null ? ` A${m.altimInHg.toFixed(2)}` : ''}</span>
           </span>
@@ -417,7 +420,7 @@ function WxDetail({ v, views }: { v: AirportView; views: AirportView[] }) {
     const p = prevailingAt(taf, new Date(at));
     const ov = overlaysAt(taf, new Date(at));
     const g = tafSel != null ? (ov.find(o => o.idx === tafSel) ?? null) : null;
-    return { wind: (g ? g.cond.wind : p?.cond.wind) ?? null, at };
+    return { wind: (g ? g.cond.wind : p?.cond.wind) ?? null, wx: (g ? g.cond.wx : p?.cond.wx) ?? [], at };
   }, [tab, taf, tafAt, tafSel]);
   const wind = tafWind ? tafWind.wind : m?.wind ?? null;
   const xw = tafWind ? xwFor(v, wind) : { worst: v.worstXw, tail: v.windsInUse ? v.tail : [], assess: v.assess, status: v.windStatus };
@@ -441,6 +444,8 @@ function WxDetail({ v, views }: { v: AirportView; views: AirportView[] }) {
         </button>
         {xwOpen && <div className="xw-drop"><CrosswindDetail v={v} wind={wind} caption={tafWind ? 'TAF' : 'METAR'} /></div>}
       </div>
+      <RwyRec v={v} wind={wind} pick={recommendNow(v, wind, tafWind ? tafWind.at : Date.now(), tafWind ? tafWind.wx : null)}
+        caption={tafWind ? `TAF ${f.time(new Date(tafWind.at).toISOString(), v.tz)}` : m ? `METAR ${f.time(m.time, v.tz)}` : 'METAR —'} showTaf={!tafWind} />
 
       <div className="pill-tabs" role="tablist" aria-label={t('wx.title')}>
         <button role="tab" aria-selected={tab === 'metar'} className={tab === 'metar' ? 'on' : ''} onClick={() => setPref('wxTab', 'metar')}>{t('wx.tabMetar')}</button>

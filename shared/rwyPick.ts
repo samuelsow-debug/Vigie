@@ -1,0 +1,107 @@
+// Runway recommendation from the weather (1.40): which runway end suits the wind, the surface and the closures best.
+// Advisory only — it knows the wind components against your limits, the RSC / surface condition, runway length and
+// NOTAM closures; it does not know noise abatement, preferential runway programs, approach aids in service,
+// traffic flows or the operator's and ATC's own reasons.
+import { checkRunwayWind, runwayWind, type LimitSettings, type LimitStatus, type SurfaceCond, type WindCheck } from './wind';
+import type { Wind } from './types';
+
+export interface EndIn {
+  id: string;
+  hdgTrue: number | null;
+  lengthFt: number | null;
+  /** surface condition of the runway (from RSC, precipitation, or the user's choice) */
+  cond: SurfaceCond;
+  condFrom: 'rsc' | 'metar' | 'default' | 'manual';
+  /** RWYCC of the three thirds, e.g. "5/5/3" ('' when none) */
+  codes: string;
+  /** NOTAM number when the runway is closed at the time considered */
+  closedBy: string | null;
+  inUse: boolean;
+}
+
+export interface EndOption extends EndIn {
+  check: WindCheck;
+  /** lowest RWYCC (null when no codes) */
+  rwyccMin: number | null;
+  /** headwind / tailwind / crosswind used for the ranking (kt, gust included, rounded) */
+  head: number | null; tail: number | null; cross: number | null;
+}
+
+export type PickBasis = 'wind' | 'light' | 'variable' | 'missing';
+export interface RunwayPick {
+  /** the recommended end, or null when every end is closed or has no heading: the runway in use while it stays within
+   *  your limits on a surface no worse than the alternative, otherwise the end that suits the wind and surface best */
+  best: EndOption | null;
+  /** the end that suits the wind and surface best, whatever is in use */
+  windBest: EndOption | null;
+  /** usable ends parallel to the best one (within 10°) with the same verdict */
+  parallels: EndOption[];
+  /** every end, best first (closed ends last) */
+  options: EndOption[];
+  basis: PickBasis;
+  /** why the best end came first */
+  why: Array<'within' | 'onlyNear' | 'allOver' | 'intoWind' | 'leastCross' | 'surface' | 'inUse' | 'longest' | 'notContam' | 'inUseWithin'>;
+  /** the runways in use, when known, and whether the recommendation is one of them */
+  inUseOk: boolean | null;
+}
+
+const ST: Record<LimitStatus, number> = { ok: 0, near: 1, unknown: 2, over: 3 };
+const COND: Record<SurfaceCond, number> = { dry: 0, wet: 1, contam: 2 };
+/** Light wind: below this (steady, no gust above it) the runway in use and the surface decide, not the direction. */
+export const LIGHT_KT = 4;
+
+const angle = (a: number, b: number) => Math.abs((((a - b) % 360) + 540) % 360 - 180);
+
+export function pickRunway(ends: EndIn[], wind: Wind | null, lim: LimitSettings): RunwayPick {
+  const basis: PickBasis = !wind || wind.missing ? 'missing'
+    : wind.variable || wind.dir == null ? 'variable'
+    : wind.calm || (wind.speed < LIGHT_KT && (wind.gust ?? 0) < LIGHT_KT) ? 'light' : 'wind';
+  const options: EndOption[] = ends.map(e => {
+    const check = checkRunwayWind(runwayWind(wind, e.id, e.hdgTrue), lim, e.cond);
+    const d = (e.codes.match(/\d/g) ?? []).map(Number);
+    return {
+      ...e, check, rwyccMin: d.length ? Math.min(...d) : null,
+      head: check.head.steady == null ? null : Math.round(Math.max(check.head.steady, check.head.gust ?? 0)),
+      tail: check.tail.value, cross: check.cross.value,
+    };
+  });
+  const usable = (o: EndOption) => !o.closedBy && o.hdgTrue != null;
+  const key = (o: EndOption): number[] => {
+    const contam = o.cond === 'contam' ? 1 + (6 - (o.rwyccMin ?? 4)) / 10 : 0;
+    const base = [usable(o) ? 0 : 1, ST[o.check.status], contam];
+    const tie = [COND[o.cond], o.inUse ? 0 : 1, -(o.lengthFt ?? 0)];
+    if (basis !== 'wind') return [...base, ...tie];
+    return [...base, (o.tail ?? 0) > 0 ? 1 : 0, o.cross ?? 99, -(o.head ?? 0), ...tie];
+  };
+  const cmp = (a: EndOption, b: EndOption) => { const ka = key(a), kb = key(b); for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i]; return a.id.localeCompare(b.id); };
+  options.sort(cmp);
+  const windBest = options.find(usable) ?? null;
+  // keep the runway in use while it is within your limits (not in the caution band) and its surface is no worse
+  // than the alternative's (contaminated against clean): no change of configuration for a better-aligned runway alone
+  const cur = options.find(o => o.inUse && usable(o)) ?? null;
+  const stay = Boolean(cur && windBest && cur !== windBest && cur.check.status === 'ok' && (cur.cond !== 'contam' || windBest.cond === 'contam'));
+  const best = stay ? cur : windBest;
+  const why: RunwayPick['why'] = [];
+  let parallels: EndOption[] = [];
+  if (best && stay) {
+    why.push('inUseWithin');
+    parallels = options.filter(o => o !== best && usable(o) && o.inUse && o.check.status === 'ok' && (o.cond === 'contam') === (best.cond === 'contam'));
+  } else if (best) {
+    const others = options.filter(o => o !== best && usable(o));
+    why.push(best.check.status === 'ok' ? 'within' : best.check.status === 'near' ? 'onlyNear' : best.check.status === 'over' ? 'allOver' : 'within');
+    if (best.cond !== 'contam' && others.some(o => o.cond === 'contam' && ST[o.check.status] <= ST[best.check.status])) why.push('notContam');
+    if (basis === 'wind') {
+      if ((best.tail ?? 0) === 0 && (best.head ?? 0) > 0) why.push('intoWind');
+      if (others.some(o => (o.cross ?? 99) > (best.cross ?? 0) && o.check.status === best.check.status)) why.push('leastCross');
+    } else {
+      if (best.inUse && others.some(o => !o.inUse)) why.push('inUse');
+      else if (others.some(o => COND[o.cond] > COND[best.cond])) why.push('surface');
+      else if (others.some(o => (o.lengthFt ?? 0) < (best.lengthFt ?? 0))) why.push('longest');
+    }
+    parallels = others.filter(o => o.hdgTrue != null && best.hdgTrue != null && angle(o.hdgTrue, best.hdgTrue) <= 10
+      && o.check.status === best.check.status && (o.cond === 'contam') === (best.cond === 'contam'));
+  }
+  const inUseEnds = options.filter(o => o.inUse);
+  const inUseOk = inUseEnds.length ? Boolean(best && (best.inUse || parallels.some(p => p.inUse))) : null;
+  return { best, windBest, parallels, options, basis, why, inUseOk };
+}

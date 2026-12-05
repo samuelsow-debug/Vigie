@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.39.0 (2026-12-05)
+# Validation report — Vigie 1.40.0 (2026-12-05)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -88,7 +88,7 @@ Claude's answer from the deployed app (1.32), runtime logs: `[wxdisc] CYUL 200 c
 
 ## 2. Simulated tests (automated)
 
-### Unit and server tests — `npm test` → **332 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
+### Unit and server tests — `npm test` → **349 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
 | Area | Cases |
 |---|---|
 | METAR | real samples; SCT/FEW never a ceiling; multiple BKN; VV ceiling; fractions `1 1/2SM`, `M1/4SM`; calm; `VRB`; `dddVddd`; month-boundary day resolution; tokens that drive the category are flagged. |
@@ -127,6 +127,8 @@ Claude's answer from the deployed app (1.32), runtime logs: `[wxdisc] CYUL 200 c
 | EN/FR | every literal UI key exists; both languages filled; placeholders match; dynamic families (categories, attention codes, alert kinds, windows, periods, views, ATIS sources) complete. |
 
 ### Browser tests — demo fixtures, headless Chrome (1.0 interface)
+
+**1.40 Recommended runway.** `tests/rwyPick.test.ts` (invented airport: parallels 06L/24R 11,000 ft and 06R/24L 9,000 ft, crossing 15/33): into wind → the longer parallel, the other named; the crossing runway when it has the least crosswind among those within limits; gusts counted; a runway over a limit never preferred to one within; a contaminated runway gives way to a clean one within limits; closed runways left out and listed last; light wind (< 4 kt) → the runway in use, then surface, then length; **the runways in use are kept while within your limits** (not in the caution band) on a surface no worse than the alternative, with the best-aligned runway named beside them; caution band, contamination or a tailwind over the limit → change suggested; variable wind judged by the worst case; no wind → surface and runway in use; every runway over a limit → the least bad, said to be over. `tests/rwyRec.test.ts` (invented view): RSC on one end applies to both ends with its RWYCC; METAR rain → wet, a TAF time uses the TAF's weather; a closure NOTAM removes both ends only while active; ATIS runways matched with or without the leading zero; the user's surface choice applies everywhere. `e2e/runway_rec.py` → **12/12** (demo data): CYYZ 130°M 6 kt with rain, ATIS 05/06R → keeps 05 (also 06R), "no change needed for the wind", names 15L as best aligned, surface "wet (METAR precipitation, no RSC)", TAF line, all 10 ends ranked with status (33R over the tailwind limit), a REC chip on each card, CYUL dry 6/6/6 from its RSC, the TAF tab follows the TAF time, French, no overflow at 390 px. Regression: wx_stack 18/18, wx_disc 20/20, interact 86/86, screens 17/17, runway_surface 11/11, xw_calc 16/16, aar_periods 17/17.
 
 **1.39 AAR by period.** `tests/aarplan.test.ts` (invented airport and rates): with no rate of your own the FAA AAR; a single number still works as before; a period wins over the single rate, a later-starting period over an earlier one where they overlap, the end is exclusive; periods only → FAA AAR outside them; capacity counts each rate for the minutes it is in force (30 min at 38 + 30 min at 30 = 34; 15-minute bins inside an overlap); hourly and 15-minute periods, the FAA line kept apart; the analysis adds the capacities and queues at them; periods that ended more than 12 h ago leave the editor. `e2e/aar_periods.py` → **17/17** (demo data): *AAR by period* beside the arrival rate; a new period starts at the current hour (or where the last one ends) for 2 h at the rate in force; rate 10 for two hours → hour-by-hour AAR 10, 10 then the FAA values; capacity, wording and the dashed line follow; a first period ended at hh+1:30 with a single rate 40 → 10, 25, 20, 20, 40, 40; bar hover gives FAA AAR and your rate; kept after reload; the GDP model says it uses them after the program; remove, clear all and *Use FAA AAR* restore the FAA values; French labels. Regression: interact 86/86, gdp_model 32/32, gdp_precise 20/20, mail_drafts 17/17, capacity_check 23/23, screens 17/17. Desktop and phone screenshots checked by eye.
 
