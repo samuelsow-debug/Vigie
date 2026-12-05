@@ -3,7 +3,7 @@
 // reserved slots, "as of" the advisory's ADL time; an advisory can be pasted to set it up and compare. Impact uses
 // the GDP evaluator's table. A planning model — FSM remains the system of record.
 import { useEffect, useMemo, useState } from 'react';
-import { periods, type DemandAirport } from '../../shared/aadc';
+import { capacityBetween, hasOwnRate, ownRateAt, periods, type AarSpec, type DemandAirport } from '../../shared/aadc';
 import { impactOf, modelGdp, modelPeriods, parseScope, parseTiers, popupsFor, UDP_DEFAULTS, type GdpParams, type GdpResult, type GdpTiers } from '../../shared/gdp';
 import { parseAdvisory, sameAirport, tierFor } from '../../shared/advisory';
 import { modelTimes } from '../../shared/etaLog';
@@ -44,20 +44,20 @@ function popupDelayText(r: GdpResult, z: (ms: number) => string) {
 }
 
 /** Starting point: the first hour from now above the arrival rate, until demand drops back (at least 2 h), at the AAR. */
-function defaultForm(d: DemandAirport, now: number, override: number | null, tiers: GdpTiers | null, icao: string): GdpForm {
-  const hrs = periods(d, 60, override);
+function defaultForm(d: DemandAirport, now: number, spec: AarSpec, tiers: GdpTiers | null, icao: string): GdpForm {
+  const hrs = periods(d, 60, spec);
   const nowH = Math.floor(now / H) * H;
   const future = hrs.filter(p => Date.parse(p.start) >= nowH);
   const i0 = future.findIndex(p => p.over > 0);
   const startMs = i0 >= 0 ? Date.parse(future[i0].start) : nowH + H;
   let endMs = startMs + 2 * H;
   if (i0 >= 0) { let j = i0; while (j + 1 < future.length && future[j + 1].over > 0) j++; endMs = Math.max(endMs, Date.parse(future[j].start) + H); }
-  const aar = hrs.find(p => Date.parse(p.start) === startMs)?.cap ?? override ?? d.defaultAar ?? 30;
+  const aar = hrs.find(p => Date.parse(p.start) === startMs)?.cap ?? ownRateAt(spec, startMs) ?? d.defaultAar ?? 30;
   const tier = tiers?.[icao]?.[0] ?? null;
   return { start: new Date(startMs).toISOString(), end: new Date(endMs).toISOString(), rate: Math.round(aar), byHour: {}, tier: tier?.name ?? null, scopeText: tier?.scope ?? '', popups: 0 };
 }
 
-export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d: DemandAirport; tz: string; now: number; override: number | null; gran: 15 | 30 | 60 }) {
+export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: DemandAirport; tz: string; now: number; spec: AarSpec; gran: 15 | 30 | 60 }) {
   const t = useT();
   const f = useFmt();
   const prefs = usePersist(s => s.prefs);
@@ -65,7 +65,7 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
   const tiersResp = useTiers();
   const tiers = tiersResp?.tiers?.[icao] ?? [];
   const stored = prefs.gdpForm[icao];
-  const form: GdpForm = stored ?? defaultForm(d, now, override, tiersResp?.tiers ?? null, icao);
+  const form: GdpForm = stored ?? defaultForm(d, now, spec, tiersResp?.tiers ?? null, icao);
   const set = (p: Partial<GdpForm>) => patch({ gdpForm: { ...prefs.gdpForm, [icao]: { ...form, ...p } } });
   const [picked, setPicked] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
@@ -84,7 +84,8 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
   const progHours = programHours(start, end);
   const rateAt = (h: number) => form.byHour[new Date(h).toISOString()] ?? form.rate;
   const faaAt = (h: number) => d.rates.find(r => Date.parse(r.start) === h)?.aar ?? d.defaultAar ?? null;
-  const aarAt = (h: number) => override ?? faaAt(h);
+  // after the program: the user's rates (by period, to the minute, rounded per hour) else the FAA AAR
+  const aarAt = (h: number) => (hasOwnRate(spec) ? (c => (c == null ? null : Math.round(c)))(capacityBetween(d, spec, h, h + H)) : faaAt(h));
   const tierScope = tiers.find(x => x.name === form.tier)?.scope ?? null;
   const scopeText = form.tier && !stored ? tierScope ?? form.scopeText : form.scopeText;
   const edited = tierScope != null && scopeText.trim().replace(/\s+/g, ' ') !== tierScope.trim().replace(/\s+/g, ' ');
@@ -95,7 +96,7 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
   const targetMult = form.targetMult ?? UDP_DEFAULTS.targetMult, delayLimit = form.delayLimit ?? UDP_DEFAULTS.delayLimit;
   const params: GdpParams = { start, end, rates: progHours.map(rateAt), afterRate: aarAt, popups: level === 'custom' ? form.popups : 0, popupShare: pct != null ? pct / 100 : null, scope, now,
     orderEta: times.order, preEta: times.pre, asOf, targetMult, delayLimit };
-  const r: GdpResult | null = useMemo(() => (end > start && scopeText.trim() ? modelGdp(d, params) : null), [d, form, scopeText, override, prefs.popupPct, times, Math.floor(now / 60_000)]);
+  const r: GdpResult | null = useMemo(() => (end > start && scopeText.trim() ? modelGdp(d, params) : null), [d, form, scopeText, spec, prefs.popupPct, times, Math.floor(now / 60_000)]);
   const adv = form.adv ?? null;
   const applyAdv = () => {
     const a = parseAdvisory(advText, new Date(now));
@@ -246,7 +247,7 @@ export function GdpModel({ icao, d, tz, now, override, gran }: { icao: string; d
       {r && (
         <div className="d-body">
           <div className="d-chartbox">
-            <DemandChart list={list} series={series} frame={[start, end]} now={now} tz={tz} onPick={setPicked} picked={picked} override={form.rate}
+            <DemandChart list={list} series={series} frame={[start, end]} now={now} tz={tz} onPick={setPicked} picked={picked} own
               title={t('gdp.chartTitle', { a: icao, s: z(start), e: zEnd(end), z: zone })} rateLabel={t('gdp.rateShort')} rateLegend={t('gdp.rateLine')} frameLegend={t('gdp.windowLegend')} />
           </div>
           <section className="d-analysis gdp-res" aria-label={t('gdp.results')}>

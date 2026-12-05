@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.38.0 (2026-12-05)
+# Validation report — Vigie 1.39.0 (2026-12-05)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -88,7 +88,7 @@ Claude's answer from the deployed app (1.32), runtime logs: `[wxdisc] CYUL 200 c
 
 ## 2. Simulated tests (automated)
 
-### Unit and server tests — `npm test` → **324 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
+### Unit and server tests — `npm test` → **332 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
 | Area | Cases |
 |---|---|
 | METAR | real samples; SCT/FEW never a ceiling; multiple BKN; VV ceiling; fractions `1 1/2SM`, `M1/4SM`; calm; `VRB`; `dddVddd`; month-boundary day resolution; tokens that drive the category are flagged. |
@@ -127,6 +127,8 @@ Claude's answer from the deployed app (1.32), runtime logs: `[wxdisc] CYUL 200 c
 | EN/FR | every literal UI key exists; both languages filled; placeholders match; dynamic families (categories, attention codes, alert kinds, windows, periods, views, ATIS sources) complete. |
 
 ### Browser tests — demo fixtures, headless Chrome (1.0 interface)
+
+**1.39 AAR by period.** `tests/aarplan.test.ts` (invented airport and rates): with no rate of your own the FAA AAR; a single number still works as before; a period wins over the single rate, a later-starting period over an earlier one where they overlap, the end is exclusive; periods only → FAA AAR outside them; capacity counts each rate for the minutes it is in force (30 min at 38 + 30 min at 30 = 34; 15-minute bins inside an overlap); hourly and 15-minute periods, the FAA line kept apart; the analysis adds the capacities and queues at them; periods that ended more than 12 h ago leave the editor. `e2e/aar_periods.py` → **17/17** (demo data): *AAR by period* beside the arrival rate; a new period starts at the current hour (or where the last one ends) for 2 h at the rate in force; rate 10 for two hours → hour-by-hour AAR 10, 10 then the FAA values; capacity, wording and the dashed line follow; a first period ended at hh+1:30 with a single rate 40 → 10, 25, 20, 20, 40, 40; bar hover gives FAA AAR and your rate; kept after reload; the GDP model says it uses them after the program; remove, clear all and *Use FAA AAR* restore the FAA values; French labels. Regression: interact 86/86, gdp_model 32/32, gdp_precise 20/20, mail_drafts 17/17, capacity_check 23/23, screens 17/17. Desktop and phone screenshots checked by eye.
 
 **1.38 Runway surface.** The RSC NOTAM format (Canadian GRF, in force since 12 Aug 2021): `RSC <rwy> <RWYCC first/second/last third> <each third>. <remarks>. VALID …`; RWYCC 6 = dry, 5 = wet or a thin contaminant, 4 and below = contaminated. `tests/rsc.test.ts` (invented reports): each third decoded (percentage, depth, layered contaminants such as "slush on top of ice"), dry / wet / contaminated from the codes and from the words when there are no codes, a code 5 with only wet/dry words is wet and with a contaminant word is contaminated, worst contaminant first with its deepest depth, a report for "06/24" covers 06 and 24, leading zeros, several RSC in one NOTAM split apart, remarks and VALID kept apart from the description. `e2e/runway_surface.py` → **11/11**: the card's *Surface* line names the runways in use with what they are (demo CYUL: "06L, 06R Dry 6/6/6" — runways that read the same are shown once), hover gives each report's codes, thirds, remarks, validity and NOTAM; an airport with no RSC says so ("no RSC report (dry assumed)" or "probably wet (METAR SHRA) · no RSC"); invented reports give "06L Wet 5/5/5" (blue) and "06R Slush 1/8in / Dry snow 1/4in 3/5/3" (amber); the details panel lists every RSC, and wording the decoder does not know (an invented "GRAVEL WINDROWS") is kept as published there and on hover; French labels (Sèche, Mouillée, Neige fondante…). Regression after the change: interact 86/86, screens 17/17, rw_fit 18/18, xw_calc 16/16, notam_timeline 54/54. Dark, light and phone screenshots of the card checked by eye. Not yet checked against a live contaminated report (CFPS cannot be reached from my build tools): the real RSC seen so far (S0920/26) was a dry report, so decoding of real contaminant wording rests on the published format and the invented cases — wording it does not recognise is shown as published.
 

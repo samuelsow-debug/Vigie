@@ -6,6 +6,7 @@ import type { TimeMode } from '../shared/tz';
 import { DEFAULT_LIMITS, type LimitSettings, type SurfaceCond, type WindLimits } from '../shared/wind';
 import type { TimelineRange } from '../shared/notamTimeline';
 import type { EmerMail, GdpMail, Greeting, HubMail } from '../shared/mail';
+import type { AarPeriod, AarPlan } from '../shared/aadc';
 
 export const DEFAULT_AIRPORTS = ['CYUL', 'CYYZ', 'CYYC', 'CYVR', 'CYYT', 'CYQM', 'CYHZ', 'CYOW', 'CYWG', 'CYEG', 'CYLW'];
 export const HUBS = ['CYUL', 'CYYZ', 'CYYC', 'CYVR'];
@@ -104,6 +105,8 @@ export interface Prefs {
   demandColor: 'status' | 'afix' | 'center';
   /** user-entered arrival rate per airport (replaces the FAA AAR in the analysis) */
   aarOverride: Record<string, number>;
+  /** user-entered arrival rates by period per airport (1.39): each wins over aarOverride and the FAA AAR while in force */
+  aarPlan: Record<string, AarPeriod[]>;
   /** Demand section: demand view, GDP model, GDP evaluation or capacity check */
   demandMode: 'demand' | 'gdp' | 'eval' | 'check';
   /** capacity check: table row chosen per airport (unset: from the ATIS), hours shown, winter-storm rates */
@@ -167,6 +170,7 @@ export const defaultPrefs: Prefs = {
   demandGran: 60,
   demandColor: 'status',
   aarOverride: {},
+  aarPlan: {},
   demandMode: 'demand',
   capRow: {},
   capHours: 6,
@@ -326,6 +330,12 @@ export const usePersist = create<PersistedState & Actions>()(
 );
 
 export const usePrefs = () => usePersist(s => s.prefs);
+
+/** The user's arrival rates for one airport: the single rate and the periods. */
+export function aarSpecOf(prefs: Pick<Prefs, 'aarOverride' | 'aarPlan'>, icao: string | null): AarPlan {
+  if (!icao) return {};
+  return { base: prefs.aarOverride[icao] ?? null, periods: prefs.aarPlan?.[icao] ?? [] };
+}
 
 // ---------------------------------------------------------------- live data (not persisted)
 

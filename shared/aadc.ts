@@ -142,21 +142,75 @@ export interface DemandPeriod {
   raw: Record<string, number>;
 }
 
-/** Group 15-minute buckets into periods of the requested size, with capacity from hourly AAR (or an override). */
-export function periods(d: DemandAirport, minutes: 15 | 30 | 60, aarOverride?: number | null): DemandPeriod[] {
-  const faaAt = (ms: number) => {
-    const h = Math.floor(ms / 3600_000) * 3600_000;
-    return d.rates.find(r => Date.parse(r.start) === h)?.aar ?? d.defaultAar ?? null;
-  };
-  const aarAt = (ms: number) => (aarOverride != null && aarOverride > 0 ? aarOverride : faaAt(ms));
+// ---------------------------------------------------------------- the user's own arrival rates
+
+/** An arrival rate the user set for [from, to) — any minute (ISO times). */
+export interface AarPeriod { from: string; to: string; rate: number }
+/** The user's arrival rates for one airport: one rate for all hours and/or rates by period. A period wins over the
+ *  single rate; where periods overlap, the one that starts later takes over from its start. Elsewhere the FAA AAR. */
+export interface AarPlan { base?: number | null; periods?: AarPeriod[] }
+/** A single rate (earlier versions) or a plan. */
+export type AarSpec = number | null | undefined | AarPlan;
+
+const HOUR = 3600_000;
+function planOf(spec: AarSpec): { base: number | null; periods: Array<{ a: number; b: number; rate: number }> } {
+  if (spec == null) return { base: null, periods: [] };
+  if (typeof spec === 'number') return { base: spec > 0 ? spec : null, periods: [] };
+  const periods = (spec.periods ?? []).map(p => ({ a: Date.parse(p.from), b: Date.parse(p.to), rate: p.rate }))
+    .filter(p => Number.isFinite(p.a) && Number.isFinite(p.b) && p.b > p.a && p.rate > 0)
+    .sort((x, y) => x.a - y.a);
+  return { base: spec.base != null && spec.base > 0 ? spec.base : null, periods };
+}
+/** True when the user set any rate of their own. */
+export function hasOwnRate(spec: AarSpec): boolean { const p = planOf(spec); return p.base != null || p.periods.length > 0; }
+/** True when the user set rates by period. */
+export function hasRatePeriods(spec: AarSpec): boolean { return planOf(spec).periods.length > 0; }
+/** The user's own rate in force at `ms` (per hour), or null where they set none. */
+export function ownRateAt(spec: AarSpec, ms: number): number | null {
+  const p = planOf(spec);
+  let r: number | null = null;
+  for (const x of p.periods) if (ms >= x.a && ms < x.b) r = x.rate; // sorted by start: the later start wins
+  return r ?? p.base;
+}
+/** FAA AAR of the clock hour containing `ms`. */
+export function faaRateAt(d: DemandAirport, ms: number): number | null {
+  const h = Math.floor(ms / HOUR) * HOUR;
+  return d.rates.find(r => Date.parse(r.start) === h)?.aar ?? d.defaultAar ?? null;
+}
+/** Rate in force at `ms`: the user's, else the FAA AAR. */
+export function rateAt(d: DemandAirport, spec: AarSpec, ms: number): number | null { return ownRateAt(spec, ms) ?? faaRateAt(d, ms); }
+/** Arrivals the rates allow in [a, b): each rate counted for the minutes it is in force (null if a rate is unknown). */
+export function capacityBetween(d: DemandAirport, spec: AarSpec, a: number, b: number): number | null {
+  const p = planOf(spec);
+  const cuts = new Set<number>([a, b]);
+  for (let h = Math.floor(a / HOUR) * HOUR + HOUR; h < b; h += HOUR) cuts.add(h);
+  for (const x of p.periods) { if (x.a > a && x.a < b) cuts.add(x.a); if (x.b > a && x.b < b) cuts.add(x.b); }
+  const pts = [...cuts].sort((x, y) => x - y);
+  let sum = 0;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const r = rateAt(d, spec, pts[i]);
+    if (r == null) return null;
+    sum += (r * (pts[i + 1] - pts[i])) / HOUR;
+  }
+  return Math.round(sum * 1000) / 1000;
+}
+/** Periods still worth keeping: those that end within the last `keepH` hours or later. */
+export function liveRatePeriods(list: AarPeriod[] | undefined, now: number, keepH = 12): AarPeriod[] {
+  return (list ?? []).filter(p => Date.parse(p.to) > now - keepH * HOUR);
+}
+
+/** Group 15-minute buckets into periods of the requested size, with capacity from hourly AAR or the user's rates. */
+export function periods(d: DemandAirport, minutes: 15 | 30 | 60, spec?: AarSpec): DemandPeriod[] {
+  const faaAt = (ms: number) => faaRateAt(d, ms);
   const out = new Map<number, DemandPeriod>();
   for (const b of d.buckets) {
     const ms = Date.parse(b.start);
     const k = Math.floor(ms / (minutes * 60_000)) * minutes * 60_000;
     let p = out.get(k);
     if (!p) {
-      const aar = aarAt(k), faa = faaAt(k);
-      p = { start: new Date(k).toISOString(), minutes, status: emptyStatus(), fix: {}, center: {}, total: 0, cap: aar == null ? null : (aar * minutes) / 60, faaCap: faa == null ? null : (faa * minutes) / 60, over: 0, raw: {} };
+      const faa = faaAt(k);
+      const cap = hasOwnRate(spec) ? capacityBetween(d, spec, k, k + minutes * 60_000) : faa == null ? null : (faa * minutes) / 60;
+      p = { start: new Date(k).toISOString(), minutes, status: emptyStatus(), fix: {}, center: {}, total: 0, cap, faaCap: faa == null ? null : (faa * minutes) / 60, over: 0, raw: {} };
       out.set(k, p);
     }
     for (const s of DEMAND_STATUSES) p.status[s] += b.status[s];
@@ -185,8 +239,8 @@ export interface DemandAnalysis {
 }
 
 /** Demand vs capacity over [fromMs, toMs), hourly. */
-export function analyse(d: DemandAirport, fromMs: number, toMs: number, aarOverride?: number | null): DemandAnalysis {
-  const hrs = periods(d, 60, aarOverride).filter(p => Date.parse(p.start) >= Math.floor(fromMs / 3600_000) * 3600_000 && Date.parse(p.start) < toMs);
+export function analyse(d: DemandAirport, fromMs: number, toMs: number, spec?: AarSpec): DemandAnalysis {
+  const hrs = periods(d, 60, spec).filter(p => Date.parse(p.start) >= Math.floor(fromMs / 3600_000) * 3600_000 && Date.parse(p.start) < toMs);
   const demand = hrs.reduce((a, p) => a + p.total, 0);
   const capKnown = hrs.every(p => p.cap != null) && hrs.length > 0;
   const capacity = capKnown ? hrs.reduce((a, p) => a + (p.cap ?? 0), 0) : null;

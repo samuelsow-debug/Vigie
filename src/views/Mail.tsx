@@ -2,7 +2,7 @@
 // (English only). Built in the browser from the form; nothing is sent anywhere. Fill-ins come from the GDP
 // model (Demand & capacity) and from the live ATIS, AADC and METAR data, always to be checked before sending.
 import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'react';
-import type { DemandAirport } from '../../shared/aadc';
+import { ownRateAt, type DemandAirport } from '../../shared/aadc';
 import {
   ARFF_WORDS, CLOSINGS, CYYZ_MODES, DEFAULT_CC, DEFAULT_TO, emergencyMail, emptyEmerMail, emptyGdpMail, emptyHubSection,
   GDP_REASONS, gdpFromModel, gdpMail, GREETINGS, greetingFor, HUB_EXTRAS, HUB_ORDER, hubHtml, hubMail, LANDING_WORDS,
@@ -10,7 +10,7 @@ import {
 } from '../../shared/mail';
 import { useNow, type AirportView } from '../derive';
 import { useT } from '../i18n';
-import { useLive, usePersist, type HubDraft, type Prefs } from '../store';
+import { aarSpecOf, useLive, usePersist, type HubDraft, type Prefs } from '../store';
 import { Icon, Panel, Seg } from '../ui';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -202,6 +202,7 @@ function HubFields({ hub, set, session, setSession, date, setDate, views, bad }:
 }) {
   const t = useT();
   const aarOverride = usePersist(s => s.prefs.aarOverride);
+  const aarPlan = usePersist(s => s.prefs.aarPlan);
   const demand = useLive(s => s.feeds.demand.data) as { airports?: Record<string, { ok?: boolean; data?: DemandAirport }> } | null;
   const [filled, setFilled] = useState<number | null>(null);
   const list = [...HUB_ORDER, ...HUB_EXTRAS.filter(x => hub.extras.includes(x))];
@@ -222,7 +223,7 @@ function HubFields({ hub, set, session, setSession, date, setDate, views, bad }:
       }
       if (!x.aar) {
         const d = demand?.airports?.[a]?.data;
-        const r = aarOverride[a] ?? d?.rates.find(r => Date.parse(r.start) === hour)?.aar ?? d?.defaultAar ?? null;
+        const r = ownRateAt(aarSpecOf({ aarOverride, aarPlan }, a), Date.now()) ?? d?.rates.find(r => Date.parse(r.start) === hour)?.aar ?? d?.defaultAar ?? null;
         if (r) { x.aar = String(r); n++; }
       }
       if (!x.wx) {

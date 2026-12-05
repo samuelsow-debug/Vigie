@@ -1,18 +1,19 @@
 // Demand & capacity: FAA AADC arrival demand per hour (stacked by flight status) against the arrival rate,
 // with a time-frame selector and a factual analysis of that time frame. Times in the feed are UTC.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { analyse, DEMAND_STATUSES, periods, type DemandAirport, type DemandAnalysis, type DemandPeriod, type DemandStatus } from '../../shared/aadc';
+import { analyse, DEMAND_STATUSES, hasOwnRate, hasRatePeriods, periods, type AarSpec, type DemandAirport, type DemandAnalysis, type DemandPeriod, type DemandStatus } from '../../shared/aadc';
 import type { FlightCat, Taf } from '../../shared/types';
 import { refreshDemand } from '../api';
 import { getAirport } from '../airports';
 import type { AirportView } from '../derive';
 import { useNow } from '../derive';
 import { useT } from '../i18n';
-import { DEMAND_MAX, demandAirports, useLive, usePersist, type Lang } from '../store';
+import { aarSpecOf, DEMAND_MAX, demandAirports, useLive, usePersist, type Lang } from '../store';
 import { CatBadge, Disclosure, Fresh, Icon, Panel, Seg, useFmt } from '../ui';
 import { GdpModel } from './GdpModel';
 import { GdpEval } from './GdpEval';
 import { CapacityCheck } from './CapacityCheck';
+import { AarPeriods, AarPeriodsToggle, AarSingle, useOwnRateLabel } from './AarRates';
 
 interface DemandFeed {
   generatedAt: string;
@@ -76,8 +77,10 @@ export function seriesFor(colorBy: ColorBy, d: DemandAirport, all: DemandPeriod[
   return series;
 }
 
-export function DemandChart({ list, series, frame, now, tz, onPick, picked, override, title, rateLabel, rateLegend, frameLegend }: {
-  list: DemandPeriod[]; series: Series[]; frame: [number, number]; now: number; tz: string; onPick: (i: number | null) => void; picked: number | null; override: number | null; title: string;
+export function DemandChart({ list, series, frame, now, tz, onPick, picked, own, title, rateLabel, rateLegend, frameLegend }: {
+  list: DemandPeriod[]; series: Series[]; frame: [number, number]; now: number; tz: string; onPick: (i: number | null) => void; picked: number | null;
+  /** draw the period capacity (`cap`) as a dashed line: the user's rates, or the GDP program rate */
+  own: boolean; title: string;
   /** label for the dashed rate line (default: "your rate") */
   rateLabel?: string; rateLegend?: string; frameLegend?: string;
 }) {
@@ -118,8 +121,9 @@ export function DemandChart({ list, series, frame, now, tz, onPick, picked, over
     return d;
   };
   const aarPath = step2(p => p.faaCap);
-  const modelPath = override != null ? step2(p => p.cap) : '';
+  const modelPath = own ? step2(p => p.cap) : '';
   const lastFaa = [...list].reverse().find(p => p.faaCap != null)?.faaCap ?? null;
+  const lastCap = [...list].reverse().find(p => p.cap != null)?.cap ?? null;
   const fx0 = Math.max(ML, xAt(frame[0])), fx1 = Math.min(ML + iw, xAt(frame[1]));
   const hv = hover ?? picked;
   const hp = hv != null ? list[hv] : null;
@@ -175,7 +179,7 @@ export function DemandChart({ list, series, frame, now, tz, onPick, picked, over
         {modelPath && <path className="fsm-model-halo" d={modelPath} />}
         {modelPath && <path className="fsm-model" d={modelPath} />}
         {lastFaa != null && <text className="d-aar-l" x={ML + iw + 6} y={y(lastFaa) + 4}>AAR {Math.round(lastFaa * 10) / 10}</text>}
-        {override != null && <text className="d-aar-l model" x={ML + iw + 6} y={y((override * mins) / 60) + (Math.abs(override - (lastFaa ?? -99) * 60 / mins) < 3 ? 16 : 4)}>{yours}</text>}
+        {own && lastCap != null && <text className="d-aar-l model" x={ML + iw + 6} y={y(lastCap) + (Math.abs(lastCap - (lastFaa ?? -99)) * 60 / mins < 3 ? 16 : 4)}>{yours}</text>}
         {now >= t0 && now <= t0 + list.length * span && <line className="fsm-now" x1={xAt(now)} x2={xAt(now)} y1={MT} y2={MT + ih} />}
         <text className="fsm-head-k" x={ML - 6} y={MT - 14}>{t('dc.headKey')}</text>
         {hourHeads.map(({ p, i }) => {
@@ -200,14 +204,14 @@ export function DemandChart({ list, series, frame, now, tz, onPick, picked, over
         {list.map((p, i) => (
           <rect key={'hit' + p.start} className="d-hit" x={ML + i * slot} y={MT - 24} width={slot} height={ih + 24}
             onPointerEnter={() => setHover(i)} onPointerLeave={() => setHover(null)} onClick={() => onPick(picked === i ? null : i)}>
-            <title>{`${hourLbl(p.start)} — ${p.total} / ${p.cap ?? '—'}`}</title>
+            <title>{`${hourLbl(p.start)} — ${p.total} / ${p.cap != null ? Math.round(p.cap * 10) / 10 : '—'}`}</title>
           </rect>
         ))}
       </svg>
       {hp && (
         <div className="d-tip" style={{ left: Math.min(w - 220, Math.max(0, xOf(hv!) + 14)), top: 30 }} role="status">
           <b>{f.time(hp.start, tz)}–{f.time(new Date(Date.parse(hp.start) + hp.minutes * 60_000).toISOString(), tz)} {f.zone(hp.start, tz)}</b>
-          <span>{t('dc.demand')}: <b>{hp.total}</b>{hp.faaCap != null && <> · AAR {Math.round(hp.faaCap * 10) / 10}</>}{override != null && hp.cap != null && <> · {yours} {Math.round(hp.cap * 10) / 10}</>}{hp.over > 0 && <span className="over"> · +{Math.round(hp.over * 10) / 10}</span>}</span>
+          <span>{t('dc.demand')}: <b>{hp.total}</b>{hp.faaCap != null && <> · AAR {Math.round(hp.faaCap * 10) / 10}</>}{own && hp.cap != null && <> · {yours} {Math.round(hp.cap * 10) / 10}</>}{hp.over > 0 && <span className="over"> · +{Math.round(hp.over * 10) / 10}</span>}</span>
           {series.filter(s => s.get(hp)).map(s => <span key={s.key}><i className={`sw ${s.cls ?? ''}`} style={s.cls ? undefined : { background: s.color }} />{s.label} {s.get(hp)}</span>)}
           <span className="muted small">{t(picked === hv ? 'dc.tipPicked' : 'dc.tipClick')}</span>
         </div>
@@ -215,7 +219,7 @@ export function DemandChart({ list, series, frame, now, tz, onPick, picked, over
       <div className="d-legend" aria-label={t('dc.legend')}>
         {series.map(s => <span key={s.key}><i className={`sw ${s.cls ?? ''}`} style={s.cls ? undefined : { background: s.color }} />{s.label}</span>)}
         <span><i className="sw-line" />{t('dc.aarLine')}</span>
-        {override != null && <span><i className="sw-line dashed" />{rateLegend ?? t('dc.yourLine')}</span>}
+        {own && <span><i className="sw-line dashed" />{rateLegend ?? t('dc.yourLine')}</span>}
         <span><i className="sw-now" />{t('dc.nowLine')}</span>
         <span><i className="sw-frame" />{frameLegend ?? t('dc.frameLegend')}</span>
       </div>
@@ -225,7 +229,7 @@ export function DemandChart({ list, series, frame, now, tz, onPick, picked, over
 
 // ---------------------------------------------------------------- analysis
 
-function Analysis({ a, v, d, tz, lang, override }: { a: DemandAnalysis; v: AirportView | undefined; d: DemandAirport; tz: string; lang: Lang; override: number | null }) {
+function Analysis({ a, v, d, tz, lang, ownLabel }: { a: DemandAnalysis; v: AirportView | undefined; d: DemandAirport; tz: string; lang: Lang; ownLabel: string | null }) {
   const t = useT();
   const f = useFmt();
   const hh = (iso: string) => f.time(iso, tz);
@@ -236,7 +240,7 @@ function Analysis({ a, v, d, tz, lang, override }: { a: DemandAnalysis; v: Airpo
       <h3>{t('dc.analysisFor', { a: f.timeDay(a.from, tz, null), b: f.timeDay(a.to, tz, a.from), z: f.zone(a.from, tz) })}</h3>
       <div className="d-kpis">
         <div className="d-kpi"><span className="eyebrow">{t('dc.demand')}</span><b>{a.demand}</b><small>{t('dc.arrivalsIn', { h: a.hours })}</small></div>
-        <div className="d-kpi"><span className="eyebrow">{t('dc.capacity')}</span><b>{a.capacity != null ? Math.round(a.capacity) : '—'}</b><small>{override ? t('dc.yourRate', { n: override }) : t('dc.faaRate')}</small></div>
+        <div className="d-kpi"><span className="eyebrow">{t('dc.capacity')}</span><b>{a.capacity != null ? Math.round(a.capacity) : '—'}</b><small>{ownLabel ?? t('dc.faaRate')}</small></div>
         <div className={`d-kpi${a.utilisation != null && a.utilisation > 1 ? ' over' : ''}`}><span className="eyebrow">{t('dc.load')}</span><b>{a.utilisation != null ? pct(a.utilisation) : '—'}</b><small>{t('dc.ofCapacity')}</small></div>
         <div className={`d-kpi${a.overHours.length ? ' over' : ''}`}><span className="eyebrow">{t('dc.overHours')}</span><b>{a.overHours.length}</b><small>{a.excess ? t('dc.excess', { n: Math.round(a.excess) }) : t('dc.noExcess')}</small></div>
       </div>
@@ -271,11 +275,11 @@ function Analysis({ a, v, d, tz, lang, override }: { a: DemandAnalysis; v: Airpo
 
 // ---------------------------------------------------------------- overview mini charts
 
-function Mini({ icao, d, now, on, onClick, override }: { icao: string; d: DemandAirport; now: number; on: boolean; onClick: () => void; override: number | null }) {
+function Mini({ icao, d, now, on, onClick, spec }: { icao: string; d: DemandAirport; now: number; on: boolean; onClick: () => void; spec: AarSpec }) {
   const t = useT();
   const nowH = Math.floor(now / H) * H;
-  const list = periods(d, 60, override).filter(p => Date.parse(p.start) >= nowH).slice(0, 8);
-  const a = analyse(d, nowH, nowH + 6 * H, override);
+  const list = periods(d, 60, spec).filter(p => Date.parse(p.start) >= nowH).slice(0, 8);
+  const a = analyse(d, nowH, nowH + 6 * H, spec);
   const max = Math.max(4, ...list.map(p => Math.max(p.total, p.cap ?? 0)));
   const W = 150, Hh = 40, bw = W / 8 - 3;
   return (
@@ -376,12 +380,16 @@ export function DemandView({ views }: { views: AirportView[] }) {
   const entry = sel ? feed?.airports[sel] : null;
   const d = entry?.data ?? null;
   const tz = f.mode === 'utc' ? 'UTC' : getAirport(sel ?? '')?.tz ?? 'UTC';
-  const override = sel ? prefs.aarOverride[sel] ?? null : null;
-  const list = useMemo(() => (d ? periods(d, prefs.demandGran, override) : []), [d, prefs.demandGran, override]);
+  // the user's rates for this airport: one for all hours and/or by period (1.39)
+  const spec = useMemo(() => aarSpecOf(prefs, sel), [sel, prefs.aarOverride, prefs.aarPlan]);
+  const own = hasOwnRate(spec);
+  const ownLabel = useOwnRateLabel(sel, now);
+  const [aarOpen, setAarOpen] = useState(false);
+  const list = useMemo(() => (d ? periods(d, prefs.demandGran, spec) : []), [d, prefs.demandGran, spec]);
   const colorBy = prefs.demandColor;
-  const hourly = useMemo(() => (d ? periods(d, 60, override) : []), [d, override]);
+  const hourly = useMemo(() => (d ? periods(d, 60, spec) : []), [d, spec]);
   const frame = frameBounds(prefs.demandFrame, prefs.demandCustom, hourly, now);
-  const a = useMemo(() => (d ? analyse(d, frame[0], frame[1], override) : null), [d, frame[0], frame[1], override]);
+  const a = useMemo(() => (d ? analyse(d, frame[0], frame[1], spec) : null), [d, frame[0], frame[1], spec]);
   useEffect(() => setPicked(null), [sel, prefs.demandGran]);
   const pickedP = picked != null ? list[picked] : null;
   const flights = pickedP && d ? d.buckets.filter(b => Date.parse(b.start) >= Date.parse(pickedP.start) && Date.parse(b.start) < Date.parse(pickedP.start) + pickedP.minutes * 60_000).flatMap(b => b.flights).sort((x, y) => (x.etaIso ?? '').localeCompare(y.etaIso ?? '')) : [];
@@ -407,7 +415,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
         <>
           {editing && <DemandAirportsEditor shown={shown} coverage={feed.coverage} uncovered={notCovered} onDone={() => setEditing(false)} />}
           <div className="d-minis">
-            {covered.map(x => <Mini key={x} icao={x} d={feed.airports[x].data!} now={now} on={x === sel} override={prefs.aarOverride[x] ?? null} onClick={() => patch({ demandSel: x })} />)}
+            {covered.map(x => <Mini key={x} icao={x} d={feed.airports[x].data!} now={now} on={x === sel} spec={aarSpecOf(prefs, x)} onClick={() => patch({ demandSel: x })} />)}
           </div>
           {(notCovered.length > 0 || failed.length > 0 || pending.length > 0) && (
             <p className="small muted d-cover">
@@ -436,9 +444,9 @@ export function DemandView({ views }: { views: AirportView[] }) {
                 <>
                   <div className="d-controls">
                     <Seg label={t('dc.gran')} small value={prefs.demandGran} onChange={x => patch({ demandGran: x })} options={[{ v: 60, label: '60 min' }, { v: 30, label: '30 min' }, { v: 15, label: '15 min' }]} />
-                    {override != null && <span className="small muted">{t('gdp.afterYours', { n: override })}</span>}
+                    {own && <span className="small muted" data-gdp-after>{hasRatePeriods(spec) ? t('gdp.afterYoursP') : t('gdp.afterYours', { n: spec.base ?? '' })}</span>}
                   </div>
-                  <GdpModel icao={sel} d={d} tz={tz} now={now} override={override} gran={prefs.demandGran} />
+                  <GdpModel icao={sel} d={d} tz={tz} now={now} spec={spec} gran={prefs.demandGran} />
                 </>
               )}
               {prefs.demandMode === 'eval' && <GdpEval icao={sel} d={d} tz={tz} now={now} />}
@@ -460,13 +468,10 @@ export function DemandView({ views }: { views: AirportView[] }) {
                   </span>
                 )}
                 <Seg label={t('dc.gran')} small value={prefs.demandGran} onChange={x => patch({ demandGran: x })} options={[{ v: 60, label: '60 min' }, { v: 30, label: '30 min' }, { v: 15, label: '15 min' }]} />
-                <label className="d-aar-in">
-                  <span>{t('dc.rateLabel')}</span>
-                  <input type="number" min={1} max={120} inputMode="numeric" placeholder={`FAA ${d.defaultAar ?? ''}`} value={override ?? ''}
-                    onChange={e => { const n = Number(e.target.value); const next = { ...prefs.aarOverride }; if (e.target.value && n > 0) next[sel] = n; else delete next[sel]; patch({ aarOverride: next }); }} />
-                  {override != null && <button className="linkish small" onClick={() => { const next = { ...prefs.aarOverride }; delete next[sel]; patch({ aarOverride: next }); }}>{t('dc.useFaa')}</button>}
-                </label>
+                <AarSingle icao={sel} d={d} />
+                <AarPeriodsToggle icao={sel} open={aarOpen} onToggle={() => setAarOpen(o => !o)} now={now} />
               </div>
+              {aarOpen && <AarPeriods icao={sel} d={d} tz={tz} now={now} />}
               <div className="d-body">
                 <div className="d-chartbox">
                   <div className="fsm-tabs" role="tablist" aria-label={t('dc.colorBy')}>
@@ -474,7 +479,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
                       <button key={c} role="tab" aria-selected={colorBy === c} className={colorBy === c ? 'on' : ''} onClick={() => patch({ demandColor: c })}>{t(`dc.tab.${c}`)}</button>
                     ))}
                   </div>
-                  <DemandChart list={list} series={series} frame={frame} now={now} tz={tz} onPick={setPicked} picked={picked} override={override} title={chartTitle} />
+                  <DemandChart list={list} series={series} frame={frame} now={now} tz={tz} onPick={setPicked} picked={picked} own={own} title={chartTitle} />
                   {pickedP && (
                     <div className="d-flights">
                       <div className="raw-h">
@@ -498,7 +503,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
                     </div>
                   )}
                 </div>
-                <Analysis a={a} v={v} d={d} tz={tz} lang={prefs.lang} override={override} />
+                <Analysis a={a} v={v} d={d} tz={tz} lang={prefs.lang} ownLabel={ownLabel} />
               </div>
               <Disclosure summary={<>{t('dc.table')} ({frameRows.length})</>}>
                 <div className="scroll">
@@ -510,8 +515,8 @@ export function DemandView({ views }: { views: AirportView[] }) {
                           <td className="mono">{f.timeDay(p.start, tz, new Date(now).toISOString())}</td>
                           <td className="num"><b>{p.total}</b></td>
                           {DEMAND_STATUSES.map(s => <td key={s} className="num">{p.status[s] || ''}</td>)}
-                          <td className="num">{p.cap ?? '—'}</td>
-                          <td className={`num${p.over > 0 ? ' over' : ''}`}>{p.cap != null ? (p.total - p.cap > 0 ? `+${p.total - p.cap}` : p.total - p.cap) : '—'}</td>
+                          <td className="num">{p.cap != null ? Math.round(p.cap * 10) / 10 : '—'}</td>
+                          <td className={`num${p.over > 0 ? ' over' : ''}`}>{p.cap != null ? (() => { const x = Math.round((p.total - p.cap) * 10) / 10; return x > 0 ? `+${x}` : x; })() : '—'}</td>
                         </tr>
                       ))}
                     </tbody>
