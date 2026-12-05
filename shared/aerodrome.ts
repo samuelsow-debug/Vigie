@@ -198,8 +198,9 @@ export function closedItems(text: string, category: string): Array<{ kind: 'rwy'
     rest = rest.replace(m[0], ' ');
     add({ kind: 'twy', ref: m[1], side: [m[2][0], `${m[3] === 'RWY' || /^\d/.test(m[4]) ? 'RWY' : 'TWY'} ${m[4]}`], restricted });
   }
-  // TWY A, B AND TWY C CLSD (whole)
-  const list = new RegExp(`\\bTWY\\s+((?:${TWY_ID})(?:\\s*(?:,|AND)\\s*(?:TWY\\s+)?(?:${TWY_ID}))*)\\s+(?:CLSD|CLOSED)\\b`, 'g');
+  // TWY A, B AND TWY C CLSD (whole); a list left dangling by a phrase taken out above still counts
+  // ("TWY F1, TWY F BTN TWY T AND TWY FA CLSD" → F1 whole, F between T and FA)
+  const list = new RegExp(`\\bTWY\\s+((?:${TWY_ID})(?:\\s*(?:,|AND)\\s*(?:TWY\\s+)?(?:${TWY_ID}))*)(?:\\s*(?:,|\\bAND\\b))*\\s+(?:CLSD|CLOSED)\\b`, 'g');
   for (const m of rest.matchAll(list)) for (const r of m[1].split(/\s*(?:,|AND)\s*(?:TWY\s+)?/)) if (r && !/^(BTN|AND|FM|TO)$/.test(r)) add({ kind: 'twy', ref: r, restricted });
   return out;
 }
@@ -223,7 +224,11 @@ export function admClosures(d: AdmData | null, notams: Notam[], now: number, ahe
         continue;
       }
       const ws = d.ways.filter(w => (w.k === 'twy' || w.k === 'tl') && refsOf(w).includes(it.ref));
-      if (!ws.length) { out.push({ ...base, part: it.between || it.side ? 'segment' : 'whole', lines: [] }); continue; }
+      if (!ws.length) {
+        const where = it.between ? `BTN ${it.between[0]} AND ${it.between[1]}` : it.side ? `${it.side[0]} OF ${it.side[1]}` : undefined;
+        out.push({ ...base, part: where ? 'segment' : 'whole', ...(where ? { where } : {}), lines: [] });
+        continue;
+      }
       const feature = (f: string) => { const [k, r] = f.split(' '); return k === 'RWY' ? d.ways.filter(w => w.k === 'rwy' && rwyMatch(w, r)) : d.ways.filter(w => (w.k === 'twy' || w.k === 'tl') && refsOf(w).includes(r)); };
       if (it.between) {
         const g = graphOf(ws);

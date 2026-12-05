@@ -1154,7 +1154,7 @@ export const DICT: Record<string, Entry> = {
   'adm.retry': ['Retry', 'Réessayer'],
   'adm.noClosure': ['No runway or taxiway closure in force or within 24 h.', 'Aucune fermeture de piste ou de voie de circulation en vigueur ou dans les 24 h.'],
   'adm.src': ['Map: © OpenStreetMap contributors (ODbL), {d} — not an official chart; closures from the NOTAMs.', 'Plan : © contributeurs OpenStreetMap (ODbL), {d} — pas une carte officielle ; fermetures selon les NOTAM.'],
-  'adm.stale': ['source busy, copy kept in this browser', 'source occupée, copie gardée dans ce navigateur'],
+  'adm.stale': ['OpenStreetMap source busy — last copy shown', 'source OpenStreetMap occupée — dernière copie affichée'],
   'adm.zoomHint': ['Scroll to zoom, drag to move. Hover a closure for its NOTAM.', 'Molette pour zoomer, glisser pour déplacer. Survolez une fermeture pour son NOTAM.'],
   'adm.lg.now': ['closed now', 'fermé maintenant'],
   'adm.lg.later': ['closes within 24 h', 'ferme dans les 24 h'],

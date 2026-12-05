@@ -41,6 +41,11 @@ describe('airport diagram', () => {
     expect(closedItems('TWY A CLSD BTN RWY 06/24 AND TWY D', 'TWY')).toEqual([{ kind: 'twy', ref: 'A', between: ['RWY 06/24', 'TWY D'], restricted: false }]);
     expect(closedItems('TWY A W OF TWY B CLSD', 'TWY')).toEqual([{ kind: 'twy', ref: 'A', side: ['W', 'TWY B'], restricted: false }]);
     expect(closedItems('TWY B, C AND TWY D CLSD', 'TWY').map(x => x.ref)).toEqual(['B', 'C', 'D']);
+    // a whole taxiway listed before a part of another (form seen in a live NOTAM; letters invented)
+    expect(closedItems('TWY Q1, TWY Q BTN TWY R AND TWY QA CLSD.', 'TWY')).toEqual([
+      { kind: 'twy', ref: 'Q', between: ['TWY R', 'TWY QA'], restricted: false }, { kind: 'twy', ref: 'Q1', restricted: false }]);
+    expect(closedItems('TWY K BTN TWY L AND TWY M AND TWY N EAST OF TWY K CLSD', 'TWY')).toEqual([
+      { kind: 'twy', ref: 'K', between: ['TWY L', 'TWY M'], restricted: false }, { kind: 'twy', ref: 'N', side: ['E', 'TWY K'], restricted: false }]);
     expect(closedItems('TWY C CLSD TO ACFT WINGSPAN MORE THAN 118FT', 'TWY')[0].restricted).toBe(true);
     expect(closedItems('RWY 06/24 CLSD', 'RWY_CLOSURE')).toEqual([{ kind: 'rwy', ref: '06/24', restricted: false }]);
     expect(closedItems('TWY A NOT AUTH TO ACFT WITH WINGSPAN GREATER THAN 118FT', 'TWY')).toEqual([]);
@@ -75,11 +80,13 @@ describe('airport diagram', () => {
       notam('B1/26', 'TWY D CLSD', 'TWY', T0 + 3 * H, T0 + 5 * H),
       notam('B2/26', 'TWY C CLSD TO ACFT WINGSPAN MORE THAN 118FT', 'TWY', T0 - H, null),
       notam('B3/26', 'TWY Q CLSD', 'TWY', T0 - H, T0 + H),
+      notam('B6/26', 'TWY QX BTN TWY A AND TWY B CLSD', 'TWY', T0 - H, T0 + H),
       notam('B4/26', 'TWY A BTN TWY B AND TWY Z CLSD', 'TWY', T0 - H, T0 + H),
       notam('B5/26', 'TWY D CLSD', 'TWY', T0 + 30 * H, T0 + 32 * H),
     ], T0);
     expect(cs.map(c => [c.notam, c.state, c.part, c.lines.length > 0])).toEqual([
-      ['B1/26', 'later', 'whole', true], ['B2/26', 'restricted', 'whole', true], ['B3/26', 'now', 'whole', false], ['B4/26', 'now', 'unplaced', true]]);
+      ['B1/26', 'later', 'whole', true], ['B2/26', 'restricted', 'whole', true], ['B3/26', 'now', 'whole', false], ['B6/26', 'now', 'segment', false], ['B4/26', 'now', 'unplaced', true]]);
+    expect(cs.find(c => c.notam === 'B6/26')?.where).toBe('BTN TWY A AND TWY B'); // not on the map, still says which part
     expect(cs[0].start).toBe(new Date(T0 + 3 * H).toISOString());
   });
   it('without map data, closures are still listed', () => {

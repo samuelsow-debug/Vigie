@@ -6040,7 +6040,7 @@ function faaNavaidsToWire(systems, components) {
 }
 
 // server/http.ts
-var VERSION = "1.42.0";
+var VERSION = "1.43.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -6509,9 +6509,8 @@ async function faaNavdata(force = false) {
   }, { force, staleMaxMs: 14 * 24 * 36e5 });
 }
 var OVERPASS = [
-  ["https://maps.mail.ru/osm/tools/overpass/api/interpreter", 14e3],
-  ["https://overpass-api.de/api/interpreter", 8e3],
-  ["https://overpass.kumi.systems/api/interpreter", 5e3]
+  ["https://maps.mail.ru/osm/tools/overpass/api/interpreter", 15e3],
+  ["https://overpass-api.de/api/interpreter", 1e4]
 ];
 async function aerodromeDiagram(icao, lat, lon, r, force = false) {
   return cached(`adm:${icao}:${lat.toFixed(4)},${lon.toFixed(4)},${Math.round(r)}`, 7 * 24 * 36e5, async () => {

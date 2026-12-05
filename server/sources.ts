@@ -400,10 +400,9 @@ export async function faaNavdata(force = false) {
 
 /** Public Overpass instances, tried in turn (the main one is often at capacity). */
 export const OVERPASS = [
-  ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 14000],
-  ['https://overpass-api.de/api/interpreter', 8000],
-  ['https://overpass.kumi.systems/api/interpreter', 5000],
-] as const;
+  ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 15000],
+  ['https://overpass-api.de/api/interpreter', 10000],
+] as const; // 25 s in all, inside the 30 s function limit
 /** Runways, taxiways, aprons and terminals around an airport, compacted; kept a week (layouts rarely change). */
 export async function aerodromeDiagram(icao: string, lat: number, lon: number, r: number, force = false) {
   return cached(`adm:${icao}:${lat.toFixed(4)},${lon.toFixed(4)},${Math.round(r)}`, 7 * 24 * 3600_000, async (): Promise<AdmData> => {

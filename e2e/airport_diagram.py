@@ -27,17 +27,29 @@ WAYS = [
     {'k': 'term', 'ref': '', 'area': True, 'c': line((-1100, -1400), (-500, -1400), (-500, -1250), (-1100, -1250), (-1100, -1400))},
 ]
 ADM = {'icao': 'CYUL', 'fetchedAt': '2026-12-05T00:00:00Z', 'source': '© OpenStreetMap contributors (ODbL), via the Overpass API', 'ways': WAYS}
+# the build-time snapshot (public/adm/index.json, CYUL.json): fresh by default; 'old' = 40 days; the server can fail
+MODE = {'snap': 'fresh', 'api': 'ok'}
+def iso_days_ago(n): return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - n * 86400))
 
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
-    errs, calls = [], []
+    errs, calls, snaps = [], [], []
     def page_for(view='ops', lang='en', w=1440, extra=None):
         ctx = b.new_context(viewport={'width': w, 'height': 1000})
         pg = ctx.new_page(); pg.on('pageerror', lambda e: errs.append(str(e)))
         def route(r):
             calls.append(r.request.url)
-            r.fulfill(status=200, content_type='application/json', body=json.dumps(ADM if 'icao=CYUL' in r.request.url else {**ADM, 'icao': 'X', 'ways': [], 'error': 'no runway or taxiway mapped here'}))
+            ok = 'icao=CYUL' in r.request.url and MODE['api'] == 'ok'
+            r.fulfill(status=200, content_type='application/json', body=json.dumps({**ADM, 'fetchedAt': iso_days_ago(0)} if ok else {**ADM, 'icao': 'X', 'ways': [], 'error': 'busy'}))
+        def snap(r):
+            snaps.append(r.request.url)
+            if '/adm/index.json' in r.request.url:
+                r.fulfill(status=200, content_type='application/json', body=json.dumps({'CYUL': '2026-12-05'} if MODE['snap'] != 'none' else {})); return
+            if '/adm/CYUL.json' in r.request.url and MODE['snap'] != 'none':
+                r.fulfill(status=200, content_type='application/json', body=json.dumps({**ADM, 'fetchedAt': iso_days_ago(40 if MODE['snap'] == 'old' else 2)}))
+            else: r.fulfill(status=404, body='')
         pg.route('**/api/airspace?kind=aerodrome*', route)
+        pg.route('**/adm/*.json', snap)
         pg.route('**/api/wms-times**', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'layers': []})))
         prefs = {'demo': True, 'lang': lang, 'view': view, 'timeMode': 'utc', 'selected': 'CYUL', **(extra or {})}
         st = {'state': {'prefs': prefs}, 'version': 2}
@@ -50,7 +62,8 @@ with sync_playwright() as p:
     ctx, pg = page_for()
     btn = pg.locator('[data-adm-toggle="CYUL"]')
     check('Runway card: "Diagram" button', btn.count() == 1 and 'Diagram' in btn.inner_text(), btn.inner_text() if btn.count() else '')
-    btn.click(); time.sleep(1)
+    btn.click(); pg.wait_for_timeout(1500)  # lets the route handlers run (time.sleep would block them)
+    check('Monitored airport: the build-time snapshot is used, no server call', [u.rsplit('/', 1)[1] for u in snaps] == ['index.json', 'CYUL.json'] and not [c for c in calls if 'icao=CYUL' in c], f'{snaps} / {len(calls)} server')
     panel = pg.locator('[data-adm="CYUL"]')
     check('Diagram drawn: runways, taxiways, apron, terminal', panel.locator('.adm-rwy').count() == 2 and panel.locator('.adm-twy').count() == 4 and panel.locator('.adm-apron').count() == 1 and panel.locator('.adm-term').count() == 1)
     check('Runways in use (ATIS: 06L and 06R) in blue', panel.locator('.adm-rwy.inuse').count() == 2)
@@ -73,16 +86,24 @@ with sync_playwright() as p:
     check('Enlarged view zooms with the wheel', big.get_attribute('viewBox') != vb0, f'{vb0} → {big.get_attribute("viewBox")}')
     check('Enlarged view shows every taxiway label', sorted(pg.locator('.drawer .adm-tlab').evaluate_all('els => els.map(e => e.textContent)')) == ['A', 'B', 'C', 'D'])
     pg.keyboard.press('Escape'); time.sleep(.3)
-    n_calls = len(calls)
     ctx.close()
 
-    # kept in the browser: a second visit does not ask the server again (same browser storage)
-    ctx2 = b.new_context(viewport={'width': 1440, 'height': 1000}, storage_state=None)
-    ctx2.close()
+    # snapshot over 30 days old: the server is asked; if it is busy, the old copy is shown and says so
+    MODE.update(snap='old', api='ok'); calls.clear()
+    ctx, pg = page_for(); pg.click('[data-adm-toggle="CYUL"]'); pg.wait_for_timeout(1500)
+    src = pg.locator('[data-adm="CYUL"] .adm-src').inner_text()
+    check('Snapshot over 30 days old: refreshed from the server', len([c for c in calls if 'icao=CYUL' in c]) == 1 and iso_days_ago(0)[:10] in src and 'busy' not in src, src)
+    ctx.close()
+    MODE.update(snap='old', api='fail'); calls.clear()
+    ctx, pg = page_for(); pg.click('[data-adm-toggle="CYUL"]'); pg.wait_for_timeout(1500)
+    src = pg.locator('[data-adm="CYUL"] .adm-src').inner_text()
+    check('…server busy: the old copy is drawn, dated, and the source line says so', pg.locator('[data-adm="CYUL"] .adm-rwy').count() == 2 and iso_days_ago(40)[:10] in src and 'busy' in src, src)
+    ctx.close()
+    MODE.update(snap='fresh', api='ok')
 
     # map layer
     ctx, pg = page_for('map')
-    layer_box(pg, 'adm').check(); time.sleep(2)
+    layer_box(pg, 'adm').check(); pg.wait_for_timeout(2500)
     pn = pg.locator('[data-adm-panel]')
     check('Map: "Airport diagrams" layer with a legend; CYUL shown', pn.count() == 1 and 'CYUL' in pn.inner_text() and 'closed now' in pn.inner_text(), ' '.join(pn.inner_text().split()) if pn.count() else '')
     painted = pg.evaluate("""(() => { let n = 0; for (const c of document.querySelectorAll('.leaflet-overlay-pane canvas')) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 0 && d[i] > 200 && d[i + 1] < 60 && d[i + 2] < 60) n++; } return n; })()""")
@@ -97,7 +118,7 @@ with sync_playwright() as p:
 
     # French
     ctx, pg = page_for(lang='fr')
-    pg.click('[data-adm-toggle="CYUL"]'); time.sleep(1)
+    pg.click('[data-adm-toggle="CYUL"]'); pg.wait_for_timeout(1500)
     t = ' '.join(pg.locator('[data-adm="CYUL"]').inner_text().split())
     check('French: Plan de l’aéroport, TWY B entre TWY A et TWY C', 'PLAN DE L’AÉROPORT' in t.upper() and 'TWY B entre TWY A et TWY C' in t, t[:200])
     ctx.close()
