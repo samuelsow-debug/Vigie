@@ -87,8 +87,10 @@ export function ilsImpact(n: Notam, ends: string[]): IlsImpact | null {
   const dmeId = T.match(/\bDME\s+([A-Z]{3,4})\b/)?.[1];
   if (q === 'IT' || has(/\bCAT\s*(?:II|2)\b/)) return mk('cat23', has(/\bCAT\s*(?:II|2)\b[^.]*\b(?:III|3)\b/) ? 'CAT II/III' : 'CAT II');
   if (q === 'IU' || has(/\bCAT\s*(?:III|3)\b/)) return mk('cat3', 'CAT III');
-  if (!ilsOut && (q === 'ID' || (has(/\bDME\b/) && !has(/\bILS\s*\/\s*DME\b/)))) return mk('aid', `DME${dmeId ? ' ' + dmeId : ''}`);
-  if (!ilsOut && (['IM', 'IO', 'II', 'IX', 'IY'].includes(q) || has(/\b(?:OM|MM|IM|OUTER MARKER|MIDDLE MARKER|INNER MARKER)\b/))) return mk('aid', 'MKR');
+  // a DME or marker counts only when it is the ILS's own (Q-code ID…, or named with the ILS); a VOR/DME is not
+  const ilsCtx = ILS_WORD.test(T) || LOC_WORD.test(T);
+  if (!ilsOut && (q === 'ID' || (ilsCtx && has(/\bDME\b/) && !has(/\bILS\s*\/\s*DME\b/)))) return mk('aid', `DME${dmeId ? ' ' + dmeId : ''}`);
+  if (!ilsOut && (['IM', 'IO', 'II', 'IX', 'IY'].includes(q) || (ilsCtx && has(/\b(?:OM|MM|IM|OUTER MARKER|MIDDLE MARKER|INNER MARKER)\b/)))) return mk('aid', 'MKR');
   if (q === 'IG' || GP_WORD.test(T)) return LOC_WORD.test(T) ? mk('ils', 'ILS') : mk('gp', 'GP');
   if (['IC', 'IL', 'IS', 'IN'].includes(q) || ILS_WORD.test(T) || LOC_WORD.test(T)) return mk('ils', LOC_WORD.test(T) && !ILS_WORD.test(T) ? 'LOC' : 'ILS');
   for (const [re, item] of SUPPORT) if (re.test(T)) return mk('support', item);

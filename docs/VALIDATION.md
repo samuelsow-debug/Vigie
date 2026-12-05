@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.43.0 (2026-12-05)
+# Validation report — Vigie 1.44.0 (2026-12-05)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -75,6 +75,14 @@ Claude's answer from the deployed app (1.32), runtime logs: `[wxdisc] CYUL 200 c
 | OurAirports navaids.csv (2026-12-04) | 622 Canadian navaids; each of the 76 DAH navaids matches one of the same kind within 0.08 NM. Community data, labelled as not official. |
 | Canadian high-level waypoints | No free official source: the DAH covers the low-level airways and T-routes only; the high structure is on NAV CANADA's licensed charts and data. The layer says so. |
 
+### ILS and CAT II/III (1.44, 2026-12-05 ~2340Z, from a Vercel sandbox in iad1, no secrets)
+
+| What | Result |
+|---|---|
+| Wording sample: real CFPS NOTAMs of 48 Canadian aerodromes (ILS, CAT, RVR, lighting subjects) | Forms found: `ILS RWY 13 U/S`, `ILS RWY 05 AND RWY 23 U/S` (QICAS), `ILS CAT II AND III APCH RWY 26L NOT AUTH DUE TO MAINT WARNING` (QPIAU), `<city> DME <ident> 111.1MHZ/CH48X U/S` (QIDAS), `RVR 26 NOT AVBL`, `RVR 09 UNREL` (QFTAS), `ALS 33 FLASHING OUT OF SEQUENCE`, `LOW INTST APCH LGT RWY 07 AND 12 U/S`, `ALS 11 AND 29 U/S. APPLY PROC …` (QLA…), and many chart amendments (`… MINIMA TO READ …`). The tests use these forms with invented runways and identifiers. |
+| `scripts/ils-live-check.ts` on the same 48 aerodromes | 13 items read, all as written: CYVR CAT II/III 26L not authorized, ILS 13 U/S, ILS DME (by identifier); CYSJ ILS 05 and 23 U/S; CYBL ILS 12, CYBG ILS 29 U/S; RVR CYMM 26, CYZV 09; approach lights CYXU 33, CYQG 07/12, CYMX 11/29. Two CYUL VOR/DME notices were first read as ILS DME → fixed (a DME counts only with the ILS) and tested. No chart amendment read as an outage. |
+| Equipment from the sealed chart data (CAP, cycle 29 OCT – 24 DEC 2026) | CYUL: 4 ILS runway ends, one with a CAT II approach; CYYZ: 10 ILS runway ends, two with CAT II or III. The other monitored airports have no chart data yet (entered by the user, or CAP pages to add). |
+
 ### Airport diagrams (1.43, 2026-12-05 ~2000Z, from a Vercel sandbox in iad1, no secrets)
 
 | What | Result |
@@ -97,7 +105,7 @@ Claude's answer from the deployed app (1.32), runtime logs: `[wxdisc] CYUL 200 c
 
 ## 2. Simulated tests (automated)
 
-### Unit and server tests — `npm test` → **376 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
+### Unit and server tests — `npm test` → **382 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
 | Area | Cases |
 |---|---|
 | METAR | real samples; SCT/FEW never a ceiling; multiple BKN; VV ceiling; fractions `1 1/2SM`, `M1/4SM`; calm; `VRB`; `dddVddd`; month-boundary day resolution; tokens that drive the category are flagged. |
@@ -136,6 +144,8 @@ Claude's answer from the deployed app (1.32), runtime logs: `[wxdisc] CYUL 200 c
 | EN/FR | every literal UI key exists; both languages filled; placeholders match; dynamic families (categories, attention codes, alert kinds, windows, periods, views, ATIS sources) complete. |
 
 ### Browser tests — demo fixtures, headless Chrome (1.0 interface)
+
+**1.44 ILS and CAT II/III.** `tests/ils.test.ts` (runways and identifiers invented; NOTAM wording in the forms seen live): levels from chart titles (ILS, CAT II, CAT II or III); equipment and end of the chart cycle from the procedure data; runway ends named in the text, the airport's own only (not "2.22.4", not a frequency or channel); ILS U/S (one or two runways), CAT II/III not authorized, CAT III only, glide path, localizer unreliable, ILS DME by identifier, ILS DME by runway, RVR not available, low-intensity approach lights, ALS flashing out of sequence, TDZ lights; not outages: chart amendments and new minima, strobe lights that are not the airport's, a runway closure, a VOR/DME, a STAR restriction after a DME outage, FIR notices and cancellations; the parts of the active periods inside a day. `e2e/ils_cat23.py` → **24/24** (demo NOTAMs, invented chart titles routed): ILS button; CAT II/III and CAT II ends on the card from the charts; CYYZ badge and "ILS 23 U/S" on the card; no badge for RVR only; the four ILS ends with their equipment; today RVR "may limit CAT II/III"; no NOTAM elsewhere; seven day chips; tomorrow's chip counts the CAT II/III outage; tomorrow 24R "CAT II/III NOT AUTH 0200Z–0900Z — no CAT II/III", red; header names the day; any date; a tap opens the NOTAM; source line; no editor where charts exist; an airport without charts says so, the category entered appears in the table and on the card and survives a reload; French. Regression: interact 86/86, screens 17/17, notam_timeline 54/54 (two demo NOTAMs added: counts 13→15), airport_diagram 21/21, runway_surface 11/11, xw_calc 16/16, runway_rec 13/13, map_base 29/29, mail_drafts 17/17. Screenshot checked by eye (a long surface line ran under the action buttons → it now wraps).
 
 **1.43 Airport diagrams.** `tests/aerodrome.test.ts` (invented airport at 45°N: runway 06/24, taxiways A–D, an apron; invented NOTAM texts): Overpass query and search radius; compaction keeps shared junction nodes and drops points on straight lines; what a NOTAM closes — between two taxiways (before or after CLSD), between a runway and a taxiway, on one side (W OF / EAST OF), whole lists, *a whole taxiway listed before a part of another* (form seen live), restricted (CLSD TO / AVBL ONLY / EXC), not a closure (NOT AUTH); a stretch between two taxiways drawn on that stretch only; runway-to-taxiway; one side; whole; runways by either end; later today / restricted / not on the map (still says which part) / unplaced / nothing beyond 24 h; listed without map data; one label per taxiway. `e2e/airport_diagram.py` → **21/21**: Diagram button, build-time snapshot used with no server call, runways in use in blue, runway end designators, closures drawn and listed with times and NOTAM numbers, the B stretch 800 m long from A to C, state colours, closed taxiway named in its colour, source line, enlarged view zooms and names every taxiway, snapshot over 30 days refreshed from the server, server busy → old copy drawn, dated and noted, map layer with legend, closures painted, labels from zoom 12, hidden below zoom 11, French. Regression: interact 86/86, screens 17/17, map_base 29/29, map_nav 30/30, runway_surface 11/11, xw_calc 16/16, runway_rec 13/13, map_sectors 18/18. Screenshots checked by eye (dark theme: runway in use and closed-taxiway label colours fixed).
 

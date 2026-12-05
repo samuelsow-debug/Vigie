@@ -51,6 +51,9 @@ describe('ILS and CAT II/III', () => {
     expect(eff('ILS RWY 06L APCH: LOC/DME MINIMA TO READ: 980 (445) 1 RVR 50', 'PMCH')).toBeNull();
     expect(eff('MULTIPLE FLASHING STROBE LGT LOCATED APRX 3NM SE AD. SHOULD NOT BE MISTAKEN FOR AD APCH LGT.', 'LAXX')).toBeNull();
     expect(eff('RWY 06L CLSD', 'MRLC')).toBeNull();
+    // a VOR/DME is not the ILS's (forms seen live; identifiers invented)
+    expect(eff('EXAMPLE VOR/DME XYZ 116.3MHZ/CH110X U/S', 'NMAS')).toBeNull();
+    expect(eff('DUE XYZ DME U/S . STAR EXAMPLE FOUR ARR: NON GNSS EQUIPPED ACFT: NOT AUTH', 'PAAU')).toBeNull();
     expect(ilsImpacts([notam('ILS RWY 13 U/S', 'ICAS', T0, null, { relation: 'FIR' }), notam('ILS RWY 13 U/S', 'ICAS', T0, null, { kind: 'C' })], ENDS)).toEqual([]);
   });
   it('the parts of the active periods inside a day', () => {
