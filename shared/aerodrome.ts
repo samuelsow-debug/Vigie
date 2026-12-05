@@ -1,0 +1,270 @@
+// Airport diagrams (1.43): runways, taxiways, aprons and terminals from OpenStreetMap (ODbL), with the runway and
+// taxiway closures of the NOTAMs laid on them — whole runways or taxiways, or the part of a taxiway between two
+// others ("TWY A BTN TWY B AND TWY C CLSD"), or on one side of another ("TWY A W OF TWY B CLSD").
+import { isActiveAt } from './notam';
+import type { Notam } from './types';
+
+export type AdmKind = 'rwy' | 'twy' | 'tl' | 'apron' | 'term';
+/** One OSM way: coordinates flattened [lon, lat, lon, lat, …]; area = closed polygon (runway area, apron, terminal). */
+export interface AdmWay { k: AdmKind; ref: string; name?: string; area?: boolean; w?: number; c: number[] }
+export interface AdmData { icao: string; fetchedAt: string; source: string; ways: AdmWay[]; error?: string }
+export const ADM_SOURCE = '© OpenStreetMap contributors (ODbL), via the Overpass API';
+
+// ---------------------------------------------------------------- Overpass query and compaction (server)
+
+/** Ways of the aerodrome within r metres of the reference point. */
+export const overpassQuery = (lat: number, lon: number, r: number) =>
+  `[out:json][timeout:25];(way["aeroway"~"^(runway|taxiway|taxilane|apron|terminal)$"](around:${Math.round(r)},${lat.toFixed(5)},${lon.toFixed(5)}););out body geom;`;
+
+interface OsmWay { type: 'way'; id: number; nodes?: number[]; tags?: Record<string, string>; geometry?: Array<{ lat: number; lon: number }> }
+const KIND: Record<string, AdmKind> = { runway: 'rwy', taxiway: 'twy', taxilane: 'tl', apron: 'apron', terminal: 'term' };
+const M_LAT = 110_540;
+const mLon = (lat: number) => 111_320 * Math.cos((lat * Math.PI) / 180);
+
+/** Douglas–Peucker on a polyline, never dropping the points in `keep` (junctions with other ways). */
+function simplify(pts: Array<[number, number]>, keep: boolean[], tolM: number): Array<[number, number]> {
+  if (pts.length < 3) return pts;
+  const k = mLon(pts[0][1]);
+  const out = new Array(pts.length).fill(false);
+  out[0] = out[pts.length - 1] = true;
+  keep.forEach((x, i) => { if (x) out[i] = true; });
+  const stack: Array<[number, number]> = [];
+  // split at kept points, simplify each stretch
+  let a = 0;
+  for (let i = 1; i < pts.length; i++) if (out[i]) { stack.push([a, i]); a = i; }
+  while (stack.length) {
+    const [i0, i1] = stack.pop()!;
+    if (i1 - i0 < 2) continue;
+    const [x0, y0] = [pts[i0][0] * k, pts[i0][1] * M_LAT], [x1, y1] = [pts[i1][0] * k, pts[i1][1] * M_LAT];
+    let dMax = -1, iMax = -1;
+    for (let i = i0 + 1; i < i1; i++) {
+      const [x, y] = [pts[i][0] * k, pts[i][1] * M_LAT];
+      const dx = x1 - x0, dy = y1 - y0, L = dx * dx + dy * dy;
+      const tt = L ? Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / L)) : 0;
+      const d = Math.hypot(x - (x0 + tt * dx), y - (y0 + tt * dy));
+      if (d > dMax) { dMax = d; iMax = i; }
+    }
+    if (dMax > tolM) { out[iMax] = true; stack.push([i0, iMax], [iMax, i1]); }
+  }
+  return pts.filter((_, i) => out[i]);
+}
+
+/** Overpass JSON → compact diagram. Nodes shared by two ways are kept exactly, so junctions stay findable. */
+export function compactOverpass(j: unknown, icao: string, fetchedAt = new Date().toISOString()): AdmData {
+  const els = ((j as { elements?: OsmWay[] })?.elements ?? []).filter(e => e.type === 'way' && e.geometry?.length && e.tags?.aeroway && KIND[e.tags.aeroway]);
+  const uses = new Map<number, number>();
+  for (const e of els) for (const n of new Set(e.nodes ?? [])) uses.set(n, (uses.get(n) ?? 0) + 1);
+  const ways: AdmWay[] = [];
+  for (const e of els) {
+    const t = e.tags!;
+    const pts = e.geometry!.map(g => [g.lon, g.lat] as [number, number]);
+    const keep = (e.nodes ?? []).map(n => (uses.get(n) ?? 0) > 1);
+    const k = KIND[t.aeroway];
+    const area = k === 'apron' || k === 'term' || (k === 'rwy' && t.area === 'yes');
+    const s = simplify(pts, keep.length === pts.length ? keep : pts.map(() => false), k === 'apron' || k === 'term' ? 3 : 1.5);
+    const w = Number.parseFloat(t.width ?? '');
+    ways.push({
+      k, ref: (t.ref ?? '').trim(), ...(t.name ? { name: t.name } : {}), ...(area ? { area: true } : {}), ...(Number.isFinite(w) && w > 0 ? { w: Math.round(w) } : {}),
+      c: s.flatMap(([x, y]) => [Math.round(x * 1e6) / 1e6, Math.round(y * 1e6) / 1e6]),
+    });
+  }
+  return { icao, fetchedAt, source: ADM_SOURCE, ways };
+}
+
+// ---------------------------------------------------------------- refs
+
+/** "06L/24R" and "6L/24R" match; "A;B" is two taxiways. */
+export const normRwy = (s: string) => s.toUpperCase().replace(/\bRWY\s*/, '').split('/').map(x => x.trim().replace(/^0(?=\d)/, '')).sort().join('/');
+export const refsOf = (w: AdmWay) => w.ref.toUpperCase().split(/\s*[;,]\s*/).filter(Boolean);
+/** The way is (one end of) the runway named: "06L/24R" matches a way "06L/24R", "24R" or "6L". */
+const rwyMatch = (w: AdmWay, rwy: string) => { const want = normRwy(rwy).split('/'); return refsOf(w).some(r => normRwy(r).split('/').some(e => want.includes(e))); };
+
+// ---------------------------------------------------------------- NOTAM closures
+
+export type ClosureState = 'now' | 'later' | 'restricted';
+export interface AdmClosure {
+  notam: string; kind: 'rwy' | 'twy'; ref: string; state: ClosureState;
+  /** whole runway / taxiway, a part of it, or a part we could not place (shown as the whole, marked) */
+  part: 'whole' | 'segment' | 'unplaced';
+  /** e.g. "BTN TWY B AND TWY C", "W OF TWY B" */
+  where?: string;
+  start: string | null; end: string | null; text: string;
+  /** drawn stretches, flat coordinates; empty when the runway / taxiway is not in the map data */
+  lines: number[][];
+}
+
+type P = [number, number];
+const key = (p: P) => `${p[0].toFixed(6)},${p[1].toFixed(6)}`;
+const ptsOf = (w: AdmWay): P[] => { const o: P[] = []; for (let i = 0; i + 1 < w.c.length; i += 2) o.push([w.c[i], w.c[i + 1]]); return o; };
+const dist = (a: P, b: P) => Math.hypot((a[0] - b[0]) * mLon(a[1]), (a[1] - b[1]) * M_LAT);
+
+/** Graph of one taxiway (all its ways): nodes by coordinate, edges between consecutive points. */
+function graphOf(ways: AdmWay[]) {
+  const nodes = new Map<string, P>(), adj = new Map<string, Array<{ to: string; d: number }>>();
+  for (const w of ways) {
+    const p = ptsOf(w);
+    for (let i = 0; i < p.length; i++) {
+      nodes.set(key(p[i]), p[i]);
+      if (i) {
+        const a = key(p[i - 1]), b = key(p[i]), d = dist(p[i - 1], p[i]);
+        (adj.get(a) ?? adj.set(a, []).get(a)!).push({ to: b, d });
+        (adj.get(b) ?? adj.set(b, []).get(b)!).push({ to: a, d });
+      }
+    }
+  }
+  return { nodes, adj };
+}
+/** Points of the taxiway where it meets another feature: shared nodes, else the nearest point within 60 m. */
+function junctions(g: ReturnType<typeof graphOf>, other: AdmWay[]): string[] {
+  const otherKeys = new Set(other.flatMap(w => ptsOf(w).map(key)));
+  const shared = [...g.nodes.keys()].filter(k => otherKeys.has(k));
+  if (shared.length) return shared;
+  // runway drawn as an area, or crossing without a shared node: the taxiway points within 60 m of it
+  const near: Array<[string, number]> = [];
+  for (const [k, p] of g.nodes) {
+    let dm = Infinity;
+    for (const w of other) { const q = ptsOf(w); for (let i = 1; i < q.length; i++) dm = Math.min(dm, segDist(p, q[i - 1], q[i])); if (q.length === 1) dm = Math.min(dm, dist(p, q[0])); }
+    if (dm <= 60) near.push([k, dm]);
+  }
+  return near.sort((a, b) => a[1] - b[1]).map(([k]) => k);
+}
+/** Distance (m) from p to the segment a–b. */
+function segDist(p: P, a: P, b: P): number {
+  const k = mLon(p[1]);
+  const [px, py, ax, ay, bx, by] = [p[0] * k, p[1] * M_LAT, a[0] * k, a[1] * M_LAT, b[0] * k, b[1] * M_LAT];
+  const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+  const tt = L ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L)) : 0;
+  return Math.hypot(px - (ax + tt * dx), py - (ay + tt * dy));
+}
+/** Shortest path between any node of `from` and any of `to` (Dijkstra); returns the node keys in order. */
+function path(g: ReturnType<typeof graphOf>, from: string[], to: string[]): string[] | null {
+  const goal = new Set(to), dist0 = new Map<string, number>(), prev = new Map<string, string>(), done = new Set<string>();
+  for (const f of from) dist0.set(f, 0);
+  while (true) {
+    let u: string | null = null, du = Infinity;
+    for (const [k, d] of dist0) if (!done.has(k) && d < du) { du = d; u = k; }
+    if (u == null) return null;
+    if (goal.has(u)) { const out = [u]; while (prev.has(out[0])) out.unshift(prev.get(out[0])!); return out; }
+    done.add(u);
+    for (const e of g.adj.get(u) ?? []) { const nd = du + e.d; if (nd < (dist0.get(e.to) ?? Infinity)) { dist0.set(e.to, nd); prev.set(e.to, u); } }
+  }
+}
+/** Edges of the taxiway lying on one side of a junction (N/S/E/W), as polylines. */
+function side(g: ReturnType<typeof graphOf>, at: string[], dir: string): number[][] {
+  const j = at.map(k => g.nodes.get(k)!).filter(Boolean);
+  if (!j.length) return [];
+  const c: P = [j.reduce((s, p) => s + p[0], 0) / j.length, j.reduce((s, p) => s + p[1], 0) / j.length];
+  const d = dir[0];
+  const on = (p: P) => (d === 'N' ? p[1] > c[1] : d === 'S' ? p[1] < c[1] : d === 'E' ? p[0] > c[0] : p[0] < c[0]);
+  const out: number[][] = [], seen = new Set<string>();
+  for (const [a, es] of g.adj) for (const e of es) {
+    const id = a < e.to ? `${a}|${e.to}` : `${e.to}|${a}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const pa = g.nodes.get(a)!, pb = g.nodes.get(e.to)!;
+    if (on([(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2])) out.push([...pa, ...pb]);
+  }
+  return out;
+}
+
+const TWY_ID = '[A-Z]{1,2}\\d{0,2}';
+const REF = `(?:(TWY|RWY)\\s+)?(\\d{2}[LRC]?(?:\\/\\d{2}[LRC]?)?|${TWY_ID})`;
+const restrictedText = (T: string) => /\bCLSD\s+(?:TO|FOR)\b|\bAVBL\s+(?:ONLY|FOR)\b|\bEXC\b|\bNOT AVBL TO\b/.test(T);
+
+/** What a NOTAM closes: taxiways (whole, between two features, or on one side), runways. */
+export function closedItems(text: string, category: string): Array<{ kind: 'rwy' | 'twy'; ref: string; between?: [string, string]; side?: [string, string]; restricted: boolean }> {
+  const T = text.toUpperCase().replace(/\s+/g, ' ');
+  if (!/\bCLSD\b|\bCLOSED\b/.test(T)) return [];
+  const restricted = restrictedText(T);
+  const out: ReturnType<typeof closedItems> = [];
+  const seen = new Set<string>();
+  const add = (x: ReturnType<typeof closedItems>[number]) => { const k = JSON.stringify(x); if (!seen.has(k)) { seen.add(k); out.push(x); } };
+  if (category === 'RWY_CLOSURE' || category === 'RWY') {
+    for (const m of T.matchAll(/\bRWY\s+(\d{2}[LRC]?(?:\/\d{2}[LRC]?)?)\s+(?:CLSD|CLOSED)\b/g)) add({ kind: 'rwy', ref: m[1], restricted: restricted || category === 'RWY' });
+    return out;
+  }
+  if (category !== 'TWY' && !/\bTWY\b/.test(T)) return out;
+  // the phrases placing a part are taken out before looking for whole taxiways ("… AND TWY C CLSD")
+  let rest = T;
+  // TWY A BTN TWY B AND TWY C / TWY A FM TWY B TO RWY 06L — before or after CLSD
+  const btn = new RegExp(`\\bTWY\\s+(${TWY_ID})\\s+(?:CLSD\\s+)?(?:BTN|BETWEEN|FM|FROM)\\s+${REF}\\s+(?:AND|TO)\\s+${REF}`, 'g');
+  for (const m of T.matchAll(btn)) {
+    rest = rest.replace(m[0], ' ');
+    add({ kind: 'twy', ref: m[1], between: [`${m[2] === 'RWY' || /^\d/.test(m[3]) ? 'RWY' : 'TWY'} ${m[3]}`, `${m[4] === 'RWY' || /^\d/.test(m[5]) ? 'RWY' : 'TWY'} ${m[5]}`], restricted });
+  }
+  // TWY A W OF TWY B
+  const of = new RegExp(`\\bTWY\\s+(${TWY_ID})\\s+(?:CLSD\\s+)?(N|S|E|W|NORTH|SOUTH|EAST|WEST)\\s+OF\\s+${REF}`, 'g');
+  for (const m of T.matchAll(of)) {
+    rest = rest.replace(m[0], ' ');
+    add({ kind: 'twy', ref: m[1], side: [m[2][0], `${m[3] === 'RWY' || /^\d/.test(m[4]) ? 'RWY' : 'TWY'} ${m[4]}`], restricted });
+  }
+  // TWY A, B AND TWY C CLSD (whole)
+  const list = new RegExp(`\\bTWY\\s+((?:${TWY_ID})(?:\\s*(?:,|AND)\\s*(?:TWY\\s+)?(?:${TWY_ID}))*)\\s+(?:CLSD|CLOSED)\\b`, 'g');
+  for (const m of rest.matchAll(list)) for (const r of m[1].split(/\s*(?:,|AND)\s*(?:TWY\s+)?/)) if (r && !/^(BTN|AND|FM|TO)$/.test(r)) add({ kind: 'twy', ref: r, restricted });
+  return out;
+}
+
+/** The closures in force now or starting within `aheadH` hours, placed on the diagram. */
+export function admClosures(d: AdmData | null, notams: Notam[], now: number, aheadH = 24): AdmClosure[] {
+  const out: AdmClosure[] = [];
+  for (const n of notams) {
+    if (!['RWY_CLOSURE', 'RWY', 'TWY'].includes(n.category)) continue;
+    const active = isActiveAt(n, now);
+    const next = active ? null : n.intervals.map(i => Date.parse(i.start)).filter(s => s > now && s < now + aheadH * 3600_000).sort((a, b) => a - b)[0] ?? null;
+    if (!active && next == null) continue;
+    const cur = n.intervals.find(i => Date.parse(i.start) <= (next ?? now) && (!i.end || Date.parse(i.end) > (next ?? now)));
+    for (const it of closedItems(n.text, n.category)) {
+      const state: ClosureState = it.restricted ? 'restricted' : active ? 'now' : 'later';
+      const base = { notam: n.id, kind: it.kind, ref: it.ref, state, start: cur?.start ?? null, end: cur?.end ?? null, text: n.text };
+      if (!d) { out.push({ ...base, part: it.between || it.side ? 'segment' : 'whole', lines: [] }); continue; }
+      if (it.kind === 'rwy') {
+        const ws = d.ways.filter(w => w.k === 'rwy' && rwyMatch(w, it.ref));
+        out.push({ ...base, part: 'whole', lines: ws.map(w => w.c) });
+        continue;
+      }
+      const ws = d.ways.filter(w => (w.k === 'twy' || w.k === 'tl') && refsOf(w).includes(it.ref));
+      if (!ws.length) { out.push({ ...base, part: it.between || it.side ? 'segment' : 'whole', lines: [] }); continue; }
+      const feature = (f: string) => { const [k, r] = f.split(' '); return k === 'RWY' ? d.ways.filter(w => w.k === 'rwy' && rwyMatch(w, r)) : d.ways.filter(w => (w.k === 'twy' || w.k === 'tl') && refsOf(w).includes(r)); };
+      if (it.between) {
+        const g = graphOf(ws);
+        const a = junctions(g, feature(it.between[0])), b = junctions(g, feature(it.between[1]));
+        const p = a.length && b.length ? path(g, a, b) : null;
+        if (p && p.length > 1) out.push({ ...base, part: 'segment', where: `BTN ${it.between[0]} AND ${it.between[1]}`, lines: [p.flatMap(k => g.nodes.get(k)!)] });
+        else out.push({ ...base, part: 'unplaced', where: `BTN ${it.between[0]} AND ${it.between[1]}`, lines: ws.map(w => w.c) });
+      } else if (it.side) {
+        const g = graphOf(ws);
+        const at = junctions(g, feature(it.side[1]));
+        const lines = at.length ? side(g, at, it.side[0]) : [];
+        const where = `${it.side[0]} OF ${it.side[1]}`;
+        out.push(lines.length ? { ...base, part: 'segment', where, lines } : { ...base, part: 'unplaced', where, lines: ws.map(w => w.c) });
+      } else out.push({ ...base, part: 'whole', lines: ws.map(w => w.c) });
+    }
+  }
+  return out;
+}
+
+/** Label point of each taxiway ref (middle of its longest way) for the diagram. */
+export function twyLabels(d: AdmData): Array<{ ref: string; at: P }> {
+  const best = new Map<string, { len: number; at: P }>();
+  for (const w of d.ways) {
+    if (w.k !== 'twy' || !w.ref) continue;
+    const p = ptsOf(w);
+    let len = 0;
+    for (let i = 1; i < p.length; i++) len += dist(p[i - 1], p[i]);
+    const ref = refsOf(w)[0];
+    if (len > (best.get(ref)?.len ?? 0)) {
+      // the point halfway along
+      let acc = 0, at: P = p[0];
+      for (let i = 1; i < p.length; i++) { const s = dist(p[i - 1], p[i]); if (acc + s >= len / 2) { const f = (len / 2 - acc) / (s || 1); at = [p[i - 1][0] + f * (p[i][0] - p[i - 1][0]), p[i - 1][1] + f * (p[i][1] - p[i - 1][1])]; break; } acc += s; }
+      best.set(ref, { len, at });
+    }
+  }
+  return [...best].map(([ref, v]) => ({ ref, at: v.at }));
+}
+
+/** Search radius around the airport reference point that covers its runways (m). */
+export function admRadius(ap: { lat: number; lon: number; runways: Array<{ ends: Array<{ lat: number | null; lon: number | null }> }> }): number {
+  let r = 0;
+  for (const rw of ap.runways) for (const e of rw.ends) if (e.lat != null && e.lon != null) r = Math.max(r, dist([ap.lon, ap.lat], [e.lon, e.lat]));
+  return Math.min(8000, Math.max(1500, r + 1200));
+}

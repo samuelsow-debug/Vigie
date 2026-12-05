@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.42.0 (2026-12-05)
+# Validation report — Vigie 1.43.0 (2026-12-05)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -88,7 +88,7 @@ Claude's answer from the deployed app (1.32), runtime logs: `[wxdisc] CYUL 200 c
 
 ## 2. Simulated tests (automated)
 
-### Unit and server tests — `npm test` → **368 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
+### Unit and server tests — `npm test` → **376 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
 | Area | Cases |
 |---|---|
 | METAR | real samples; SCT/FEW never a ceiling; multiple BKN; VV ceiling; fractions `1 1/2SM`, `M1/4SM`; calm; `VRB`; `dddVddd`; month-boundary day resolution; tokens that drive the category are flagged. |

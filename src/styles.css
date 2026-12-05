@@ -1467,3 +1467,54 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .emer-occ dt { color: var(--muted); }
 .emer-occ dd { margin: 0; overflow-wrap: anywhere; }
 .mail-f textarea { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; background: var(--bg); color: var(--ink); resize: vertical; }
+
+/* 1.43 — airport diagram */
+.adm { display: grid; gap: 8px; }
+.adm-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.adm-svg { width: 100%; height: 320px; display: block; border: 1px solid var(--line); border-radius: 10px; background: var(--adm-bg, #f1f5f9); touch-action: none; }
+:root:not([data-theme='light']) .adm-svg { --adm-bg: #0b1220; }
+.adm-svg.zoomable { cursor: grab; }
+.adm-apron { fill: #cbd5e1; stroke: none; }
+.adm-term { fill: #94a3b8; stroke: none; }
+:root:not([data-theme='light']) .adm-apron { fill: #1e293b; }
+:root:not([data-theme='light']) .adm-term { fill: #334155; }
+.adm-twy { fill: none; stroke: #ca8a04; stroke-width: 1.6px; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
+.adm-tl { fill: none; stroke: #ca8a04; stroke-width: 1px; vector-effect: non-scaling-stroke; stroke-dasharray: 3 3; opacity: .6; }
+.adm-rwy { fill: none; stroke: #475569; stroke-linecap: butt; }
+.adm-rwy.area { fill: #475569; stroke: none; }
+:root:not([data-theme='light']) .adm-rwy { stroke: #94a3b8; }
+:root:not([data-theme='light']) .adm-rwy.area { fill: #94a3b8; }
+.adm-rwy.inuse, :root:not([data-theme='light']) .adm-rwy.inuse { stroke: #2563eb; }
+.adm-rwy.inuse.area, :root:not([data-theme='light']) .adm-rwy.inuse.area { fill: #2563eb; stroke: none; }
+:root:not([data-theme='light']) .adm-rwy.inuse { stroke: #3b82f6; }
+.adm-x { fill: none; stroke-width: 4px; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; }
+.adm-x.rwy { stroke-width: 8px; }
+.adm-x.now { stroke: #dc2626; }
+.adm-x.later { stroke: #f59e0b; stroke-dasharray: 8 5; }
+.adm-x.restricted { stroke: #f59e0b; stroke-dasharray: 2 4; }
+.adm-x.unplaced { opacity: .65; }
+.adm-tlab { fill: #92400e; font-family: var(--mono); font-weight: 700; text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: var(--adm-bg, #f1f5f9); stroke-width: 3px; vector-effect: non-scaling-stroke; pointer-events: none; }
+:root:not([data-theme='light']) .adm-tlab { fill: #fbbf24; }
+.adm-tlab.closed { fill: #b45309; }
+.adm-tlab.closed.now, :root:not([data-theme='light']) .adm-tlab.closed.now { fill: #dc2626; }
+:root:not([data-theme='light']) .adm-tlab.closed { fill: #f59e0b; }
+:root:not([data-theme='light']) .adm-tlab.closed.now { fill: #f87171; }
+.adm-rlab { fill: var(--ink); font-family: var(--mono); font-weight: 700; text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: var(--adm-bg, #f1f5f9); stroke-width: 3px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.adm-rlab.inuse { fill: #2563eb; }
+:root:not([data-theme='light']) .adm-rlab.inuse { fill: #60a5fa; }
+.adm-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted); }
+.adm-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.adm .sw, .adm-list .sw, .adm-legend .sw { border-radius: 0; border-left: 0; border-right: 0; border-bottom: 0; display: inline-block; width: 18px; height: 0; border-top: 4px solid; vertical-align: middle; margin-right: 6px; }
+.sw.now { border-color: #dc2626; } .sw.later { border-color: #f59e0b; border-top-style: dashed; } .sw.restricted { border-color: #f59e0b; border-top-style: dotted; } .sw.inuse { border-color: #2563eb; }
+.adm-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.adm-ntext { white-space: pre-wrap; }
+.adm-src { margin: 0; }
+.adm-badge { margin-left: 6px; min-width: 18px; padding: 0 5px; border-radius: 9px; background: #dc2626; color: #fff; font: 700 11px var(--mono); display: inline-block; text-align: center; }
+.adm-mp { display: grid; gap: 4px; padding: 2px 0 6px; }
+.adm-mp p { margin: 0; }
+.adm-mp .sw { display: inline-block; width: 18px; height: 0; border-top: 4px solid; vertical-align: middle; margin-right: 6px; }
+.adm-maplab { background: none; border: 0; }
+.adm-maplab span { position: absolute; transform: translate(-50%, -50%); font: 700 11px var(--mono); color: #92400e; text-shadow: 0 0 3px #fff, 0 0 3px #fff; white-space: nowrap; }
+.adm-maplab span.closed { color: #b45309; }
+.adm-maplab span.closed.now { color: #dc2626; }
+.adm-tip { max-width: 360px; white-space: normal; }

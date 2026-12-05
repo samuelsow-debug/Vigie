@@ -45,6 +45,8 @@ export interface AirportView {
   closuresNow: Notam[];
   /** every runway-closure NOTAM for the airport (to judge another time than now) */
   closures: Notam[];
+  /** runway and taxiway NOTAMs of the airport (closures and restrictions), for the airport diagram */
+  movement: Notam[];
   nextClosure: { n: Notam; start: string; end: string | null } | null;
   restrictions: number;
   attention: Attention[];
@@ -166,7 +168,7 @@ export function buildAirportView(icao: string, opts: {
   if (unknownRunways.length) attention.push({ code: 'DATA', level: 'crit', detail: unknownRunways.join(' ') });
   return {
     icao, ap, tz, wx, metar, metarAge, metarStale, taf, tafExpired, atis, atisReason: sel.reason, atisConsidered: sel.considered, atisAge, atisStale,
-    arr, dep, inUse, rvr, unknownRunways, rsc, winds, windsInUse: inUse.length > 0, worstXw, tail, closuresNow, closures, nextClosure, restrictions, attention, alerts,
+    arr, dep, inUse, rvr, unknownRunways, rsc, winds, windsInUse: inUse.length > 0, worstXw, tail, closuresNow, closures, movement: notams.filter(n => ['RWY_CLOSURE', 'RWY', 'TWY'].includes(n.category)), nextClosure, restrictions, attention, alerts,
     atisErrors: opts.atis?.stations[icao]?.errors ?? {}, atisNotes: opts.atis?.stations[icao]?.notes ?? {},
     limits: opts.limits, condOverride, assess, windStatus,
   };

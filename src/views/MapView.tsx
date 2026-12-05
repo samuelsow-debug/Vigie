@@ -10,6 +10,9 @@ import { useLive, usePersist } from '../store';
 import { refreshDemand } from '../api';
 import { BedpostsPanel, bedpostAirports, drawBedposts } from './MapBedposts';
 import { drawRunways } from './MapRunways';
+import { ADM_MIN_ZOOM, drawAdm } from './MapAdm';
+import { loadAdm } from '../adm';
+import type { AdmData } from '../../shared/aerodrome';
 import { drawProcedures } from './MapProcedures';
 import { NavLayer, NavPanel, navDate, navText, useNavData, type NavOpts } from './MapNav';
 import { SectorLayer, SectorPanel, useSectorData } from './MapSectors';
@@ -180,6 +183,7 @@ const LAYERS: Array<{ key: string; group: Grp; timed?: 'obs' | 'fcst'; src?: boo
   { key: 'fronts', group: 'wx', src: true },
   { key: 'airports', group: 'ops', src: true },
   { key: 'runways', group: 'ops' },
+  { key: 'adm', group: 'ops', src: true },
   { key: 'procs', group: 'ops', src: true },
   { key: 'bedposts', group: 'ops' },
   { key: 'traffic', group: 'live', src: true },
@@ -522,6 +526,33 @@ export function MapView({ views }: { views: AirportView[] }) {
     layers.current.__rw = g;
   }, [views, lp.on.runways, lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // airport diagrams (OpenStreetMap) of the monitored airports in view, from zoom 11, with the NOTAM closures
+  const admOn = Boolean(lp.on.adm);
+  const [admView, setAdmView] = useState<{ z: number; b: L.LatLngBounds | null }>({ z: 0, b: null });
+  const [admData, setAdmData] = useState<Record<string, AdmData>>({});
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !admOn) return;
+    const upd = () => setAdmView({ z: m.getZoom(), b: m.getBounds() });
+    upd();
+    m.on('moveend', upd);
+    return () => { m.off('moveend', upd); };
+  }, [admOn, mapReady]);
+  useEffect(() => {
+    if (!admOn || admView.z < ADM_MIN_ZOOM || !admView.b) return;
+    const b = admView.b.pad(0.5);
+    for (const v of views) if (v.ap && b.contains([v.ap.lat, v.ap.lon]) && !admData[v.icao]) { const ap = v.ap; loadAdm(ap).then(d => setAdmData(x => ({ ...x, [ap.icao]: d }))); }
+  }, [admOn, admView, views]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    if (layers.current.__adm) { m.removeLayer(layers.current.__adm); delete layers.current.__adm; }
+    if (!admOn || admView.z < ADM_MIN_ZOOM) return;
+    const g = drawAdm(views.filter(v => admData[v.icao]?.ways.length).map(v => ({ v, d: admData[v.icao] })), admView.z, Date.now(), t);
+    g.addTo(m);
+    layers.current.__adm = g;
+  }, [admOn, admView.z, admData, views, lang]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // SIDs, STARs and approaches from the NOC's chart readings, kept on the server behind the passcode
   const [procs, setProcs] = useState<ProcFeed>({ state: 'idle', airports: {} });
   useEffect(() => {
@@ -780,6 +811,15 @@ export function MapView({ views }: { views: AirportView[] }) {
     if (key === 'runways') return <p className="muted small bp-panel">{t('map.rw.note', { n: 10, m: 15 })}</p>;
     if (key === 'procs') return <ProcPanel procs={procs} views={views} prefs={lp.proc ?? {}} set={proc => setLayerPrefs({ proc })} t={t} />;
     if (key === 'traffic') return <TrafficPanel st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: flowSt, ap: tfAp, choices: apChoices, shown: tfList, demo }} />;
+    if (key === 'adm') {
+      const shown = views.filter(v => admData[v.icao]);
+      return (
+        <div className="small adm-mp" data-adm-panel>
+          {admView.z < ADM_MIN_ZOOM ? <p className="muted">{t('map.adm.zoom')}</p> : <p className="muted">{shown.length ? shown.map(v => `${v.icao}${admData[v.icao].ways.length ? '' : ` (${t('map.adm.none')})`}`).join(' · ') : t('map.adm.noneInView')}</p>}
+          <p className="adm-legend"><span><i className="sw now" />{t('adm.lg.now')}</span><span><i className="sw later" />{t('adm.lg.later')}</span><span><i className="sw restricted" />{t('adm.lg.restricted')}</span><span><i className="sw inuse" />{t('adm.lg.inuse')}</span></p>
+        </div>
+      );
+    }
     if (key === 'sectors') return <SectorPanel feed={sc} prefs={lp.sectors ?? {}} set={p => setLayerPrefs({ sectors: p })} t={t} onFocus={focusPolys} onReload={sc.reload} />;
     if (key === 'nav') return <NavPanel feed={nav.feed} merged={nav.merged} prefs={navOpts} set={p => setLayerPrefs({ nav: p })} zoom={zoom} t={t} onFind={findNav} onReload={nav.reload} />;
     if (key === 'bedposts') return <BedpostsPanel items={bpItems} userPos={lp.fixPos ?? {}} setUserPos={u => setLayerPrefs({ fixPos: u })} userLists={lp.bpLists ?? {}} setUserLists={u => setLayerPrefs({ bpLists: u })} t={t} />;

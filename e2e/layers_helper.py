@@ -3,7 +3,7 @@ import time
 
 GRP = {'radar': 'wx', 'radarSnow': 'wx', 'model': 'wx', 'pressure': 'wx', 'fronts': 'wx',
        'airports': 'ops', 'runways': 'ops', 'procs': 'ops', 'bedposts': 'ops',
-       'traffic': 'live', 'nat': 'live', 'artcc': 'charts', 'firFaa': 'charts', 'nav': 'charts', 'sectors': 'charts', 'ifrHigh': 'charts', 'ifrLow': 'charts'}
+       'traffic': 'live', 'nat': 'live', 'artcc': 'charts', 'firFaa': 'charts', 'nav': 'charts', 'sectors': 'charts', 'adm': 'ops', 'ifrHigh': 'charts', 'ifrLow': 'charts'}
 
 def open_group(page, grp):
     if page.locator('.layerpanel').count() == 0:

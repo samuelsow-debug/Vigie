@@ -3,6 +3,7 @@ import { parseAtis } from '../shared/atis';
 import { parseMetar } from '../shared/metar';
 import { extractRsc, parseNotam, resolveNotamSet } from '../shared/notam';
 import { parseTaf } from '../shared/taf';
+import { ADM_SOURCE } from '../shared/aerodrome';
 import { parseTiers } from '../shared/gdp';
 import { parseUtcLoose } from '../shared/time';
 import { GANDER_SOURCE_LONG, withGander } from '../shared/ganderFir';
@@ -23,7 +24,7 @@ import type { AtisBulletin, Metar, Notam, RscReport, SourceStatus, Taf } from '.
 import { cached, env, errorJson, handleAuth, json, mapLimit, parseIds, status, VERSION, wrap } from './http';
 import {
   ATIS_SOURCES, atisSourceConfigured, AtisSourceId, awcMetars, awcTafs, cfpsMetar, cfpsNotam, cfpsTaf, ECCC_CITY, ecccCity,
-  faaBoundaries, faaNavdata, NAT_FEED_URL, natTracks, fetchAtis, RawWx, wmsTimes, aadcAirport, aadcList,
+  faaBoundaries, faaNavdata, NAT_FEED_URL, natTracks, fetchAtis, RawWx, wmsTimes, aadcAirport, aadcList, aerodromeDiagram
 } from './sources';
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -220,6 +221,18 @@ export const handleAirspace = wrap(async (_req, url) => {
   if (url.searchParams.get('kind') === 'navdata') {
     const r = await faaNavdata(url.searchParams.get('fresh') === '1');
     return json({ kind: 'navdata', fetchedAt: new Date(r.fetchedAt).toISOString(), stale: r.stale, ...(r.error ? { error: r.error } : {}), source: FAA_NAV_SOURCE, ...r.value }, { sMaxAge: 43200, swr: 86400 });
+  }
+  // airport diagram (OpenStreetMap, ODbL): runways, taxiways, aprons, terminals around the airport
+  if (url.searchParams.get('kind') === 'aerodrome') {
+    const icao = (url.searchParams.get('icao') ?? '').toUpperCase();
+    const lat = Number(url.searchParams.get('lat')), lon = Number(url.searchParams.get('lon')), r = Number(url.searchParams.get('r') ?? 4000);
+    if (!/^[A-Z0-9]{3,4}$/.test(icao) || !(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180) || !(r >= 500 && r <= 8000)) return json({ error: 'icao, lat, lon and r (500–8000 m) are required' }, { status: 400 });
+    try {
+      const d = await aerodromeDiagram(icao, lat, lon, r);
+      return json({ ...d.value, stale: d.stale }, { sMaxAge: 7 * 86400, swr: 30 * 86400 });
+    } catch (e) {
+      return json({ icao, fetchedAt: new Date().toISOString(), source: ADM_SOURCE, ways: [], error: e instanceof Error ? e.message : String(e) });
+    }
   }
   const kind = url.searchParams.get('kind') === 'FIR' ? 'FIR' : 'ARTCC';
   const r = await faaBoundaries(kind);

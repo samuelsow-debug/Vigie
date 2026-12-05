@@ -3,6 +3,7 @@ import { XMLParser } from 'fast-xml-parser';
 import { parseAadc } from '../shared/aadc';
 import { parseNmsNat } from '../shared/tracks';
 import { faaNavaidsToWire, faaPointsToWire, type FaaNavdata } from '../shared/navdata';
+import { compactOverpass, overpassQuery, type AdmData } from '../shared/aerodrome';
 import { cached, env, fetchUpstream, fetchUpstreamBytes, mapLimit, UpstreamError } from './http';
 
 // ---------------------------------------------------------------- aviationweather.gov (NOAA AWC) Data API
@@ -393,6 +394,33 @@ export async function faaNavdata(force = false) {
     if (!points.length) throw new UpstreamError('FAA DesignatedPoints: no charted point returned');
     return { updated, points, navaids };
   }, { force, staleMaxMs: 14 * 24 * 3600_000 });
+}
+
+// ---------------------------------------------------------------- Airport diagrams (OpenStreetMap via Overpass)
+
+/** Public Overpass instances, tried in turn (the main one is often at capacity). */
+export const OVERPASS = [
+  ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 14000],
+  ['https://overpass-api.de/api/interpreter', 8000],
+  ['https://overpass.kumi.systems/api/interpreter', 5000],
+] as const;
+/** Runways, taxiways, aprons and terminals around an airport, compacted; kept a week (layouts rarely change). */
+export async function aerodromeDiagram(icao: string, lat: number, lon: number, r: number, force = false) {
+  return cached(`adm:${icao}:${lat.toFixed(4)},${lon.toFixed(4)},${Math.round(r)}`, 7 * 24 * 3600_000, async (): Promise<AdmData> => {
+    const q = encodeURIComponent(overpassQuery(lat, lon, r));
+    const errors: string[] = [];
+    for (const [base, timeoutMs] of OVERPASS) {
+      try {
+        const res = await fetchUpstream(`${base}?data=${q}`, { accept: 'application/json', timeoutMs });
+        let j: unknown;
+        try { j = JSON.parse(res.text); } catch { throw new UpstreamError('not JSON (instance busy)'); }
+        const d = compactOverpass(j, icao);
+        if (!d.ways.length) throw new UpstreamError('no runway or taxiway mapped here');
+        return d;
+      } catch (e) { errors.push(`${new URL(base).host}: ${e instanceof Error ? e.message : String(e)}`); }
+    }
+    throw new UpstreamError(errors.join('; '));
+  }, { force, staleMaxMs: 60 * 24 * 3600_000 });
 }
 
 // ---------------------------------------------------------------- Organised tracks (FAA NOTAM Management Service)

@@ -1,9 +1,11 @@
 // Runways in use: one card per monitored airport, driven by the selected arrival ATIS.
 // Large runway numbers first; crosswind and the evidence (bulletin, selection, diagnostics) one tap away.
+import { AdmPanel } from './AdmDiagram';
 import { useState } from 'react';
 import { condFor, type AirportView } from '../derive';
 import { rscCovers, summarizeRsc, type RscSummary } from '../../shared/rsc';
 import type { RscReport } from '../../shared/types';
+import { isActiveAt } from '../../shared/notam';
 import { rvrMetresAfter, rvrText, type Rvr } from '../../shared/rvr';
 import { reasonKey, useT } from '../i18n';
 import { detectConfigChanges } from '../api';
@@ -238,6 +240,8 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
   const ackAll = usePersist(s => s.ackAll);
   const xwOpen = Boolean(expanded[`xw:${v.icao}`]);
   const detOpen = Boolean(expanded[`rw:${v.icao}`]);
+  const admOpen = Boolean(expanded[`adm:${v.icao}`]);
+  const twyClosed = v.movement.filter(n => n.category === 'TWY' && /\bCLSD\b/.test(n.text.toUpperCase()) && isActiveAt(n, Date.now())).length;
   const cfg = v.alerts.find(a => a.kind === 'config');
   const dot = !v.atis ? 'none' : v.atisStale ? 'stale' : '';
   const obs = v.metar ? `METAR ${f.time(v.metar.time, v.tz)}` : undefined;
@@ -266,6 +270,9 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
         <SideInfo v={v} />
         <div className="rwc-actions">
           {cfg && <button className="btn btn-sm btn-ack" onClick={() => ackAll(v.icao)}>{t('ack')}</button>}
+          <button className={`btn btn-sm${admOpen ? '' : ' btn-quiet'}`} aria-expanded={admOpen} onClick={() => toggle(`adm:${v.icao}`)} data-adm-toggle={v.icao} title={t('adm.toggleHint')}>
+            {t('adm.btn')}{(v.closuresNow.length + twyClosed) > 0 && <span className="adm-badge" title={t('adm.badge', { r: v.closuresNow.length, w: twyClosed })}>{v.closuresNow.length + twyClosed}</span>}
+          </button>
           <button className={`btn btn-sm${detOpen ? '' : ' btn-quiet'}`} aria-expanded={detOpen} onClick={() => toggle(`rw:${v.icao}`)}>{t('rw.evidence')}</button>
         </div>
       </div>
@@ -289,6 +296,7 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
           {v.metarStale && v.metar && <p className="note warn">{t('xw.staleObs')}</p>}
         </div>
       )}
+      {admOpen && <div className="rwc-panel"><AdmPanel v={v} /></div>}
       {detOpen && <div className="rwc-panel"><Evidence v={v} /></div>}
     </article>
   );

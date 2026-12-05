@@ -1044,6 +1044,75 @@ function parseTaf(rawIn, ref = /* @__PURE__ */ new Date()) {
   };
 }
 
+// shared/aerodrome.ts
+var ADM_SOURCE = "\xA9 OpenStreetMap contributors (ODbL), via the Overpass API";
+var overpassQuery = (lat, lon, r) => `[out:json][timeout:25];(way["aeroway"~"^(runway|taxiway|taxilane|apron|terminal)$"](around:${Math.round(r)},${lat.toFixed(5)},${lon.toFixed(5)}););out body geom;`;
+var KIND = { runway: "rwy", taxiway: "twy", taxilane: "tl", apron: "apron", terminal: "term" };
+var M_LAT = 110540;
+var mLon = (lat) => 111320 * Math.cos(lat * Math.PI / 180);
+function simplify(pts, keep, tolM) {
+  if (pts.length < 3) return pts;
+  const k = mLon(pts[0][1]);
+  const out = new Array(pts.length).fill(false);
+  out[0] = out[pts.length - 1] = true;
+  keep.forEach((x, i) => {
+    if (x) out[i] = true;
+  });
+  const stack = [];
+  let a = 0;
+  for (let i = 1; i < pts.length; i++) if (out[i]) {
+    stack.push([a, i]);
+    a = i;
+  }
+  while (stack.length) {
+    const [i0, i1] = stack.pop();
+    if (i1 - i0 < 2) continue;
+    const [x0, y0] = [pts[i0][0] * k, pts[i0][1] * M_LAT], [x1, y1] = [pts[i1][0] * k, pts[i1][1] * M_LAT];
+    let dMax = -1, iMax = -1;
+    for (let i = i0 + 1; i < i1; i++) {
+      const [x, y] = [pts[i][0] * k, pts[i][1] * M_LAT];
+      const dx = x1 - x0, dy = y1 - y0, L = dx * dx + dy * dy;
+      const tt = L ? Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / L)) : 0;
+      const d = Math.hypot(x - (x0 + tt * dx), y - (y0 + tt * dy));
+      if (d > dMax) {
+        dMax = d;
+        iMax = i;
+      }
+    }
+    if (dMax > tolM) {
+      out[iMax] = true;
+      stack.push([i0, iMax], [iMax, i1]);
+    }
+  }
+  return pts.filter((_, i) => out[i]);
+}
+function compactOverpass(j, icao, fetchedAt = (/* @__PURE__ */ new Date()).toISOString()) {
+  const els = (j?.elements ?? []).filter((e) => e.type === "way" && e.geometry?.length && e.tags?.aeroway && KIND[e.tags.aeroway]);
+  const uses = /* @__PURE__ */ new Map();
+  for (const e of els) for (const n of new Set(e.nodes ?? [])) uses.set(n, (uses.get(n) ?? 0) + 1);
+  const ways = [];
+  for (const e of els) {
+    const t = e.tags;
+    const pts = e.geometry.map((g) => [g.lon, g.lat]);
+    const keep = (e.nodes ?? []).map((n) => (uses.get(n) ?? 0) > 1);
+    const k = KIND[t.aeroway];
+    const area = k === "apron" || k === "term" || k === "rwy" && t.area === "yes";
+    const s = simplify(pts, keep.length === pts.length ? keep : pts.map(() => false), k === "apron" || k === "term" ? 3 : 1.5);
+    const w = Number.parseFloat(t.width ?? "");
+    ways.push({
+      k,
+      ref: (t.ref ?? "").trim(),
+      ...t.name ? { name: t.name } : {},
+      ...area ? { area: true } : {},
+      ...Number.isFinite(w) && w > 0 ? { w: Math.round(w) } : {},
+      c: s.flatMap(([x, y]) => [Math.round(x * 1e6) / 1e6, Math.round(y * 1e6) / 1e6])
+    });
+  }
+  return { icao, fetchedAt, source: ADM_SOURCE, ways };
+}
+var TWY_ID = "[A-Z]{1,2}\\d{0,2}";
+var REF = `(?:(TWY|RWY)\\s+)?(\\d{2}[LRC]?(?:\\/\\d{2}[LRC]?)?|${TWY_ID})`;
+
 // shared/aadc.ts
 var emptyStatus = () => ({ arrived: 0, active: 0, edct: 0, pastDept: 0, departing: 0, irregular: 0 });
 var STATUS_MAP = {
@@ -6461,6 +6530,34 @@ async function faaNavdata(force = false) {
     return { updated, points, navaids };
   }, { force, staleMaxMs: 14 * 24 * 36e5 });
 }
+var OVERPASS = [
+  ["https://maps.mail.ru/osm/tools/overpass/api/interpreter", 14e3],
+  ["https://overpass-api.de/api/interpreter", 8e3],
+  ["https://overpass.kumi.systems/api/interpreter", 5e3]
+];
+async function aerodromeDiagram(icao, lat, lon, r, force = false) {
+  return cached(`adm:${icao}:${lat.toFixed(4)},${lon.toFixed(4)},${Math.round(r)}`, 7 * 24 * 36e5, async () => {
+    const q = encodeURIComponent(overpassQuery(lat, lon, r));
+    const errors = [];
+    for (const [base, timeoutMs] of OVERPASS) {
+      try {
+        const res = await fetchUpstream(`${base}?data=${q}`, { accept: "application/json", timeoutMs });
+        let j;
+        try {
+          j = JSON.parse(res.text);
+        } catch {
+          throw new UpstreamError("not JSON (instance busy)");
+        }
+        const d = compactOverpass(j, icao);
+        if (!d.ways.length) throw new UpstreamError("no runway or taxiway mapped here");
+        return d;
+      } catch (e) {
+        errors.push(`${new URL(base).host}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    throw new UpstreamError(errors.join("; "));
+  }, { force, staleMaxMs: 60 * 24 * 36e5 });
+}
 var NAT_FEED_URL = "https://nms.aim.faa.gov/datanat/nat.json";
 async function natTracks(force = false) {
   return cached("nms:nat", 5 * 6e4, async () => {
@@ -7178,6 +7275,17 @@ var handleAirspace = wrap(async (_req, url) => {
   if (url.searchParams.get("kind") === "navdata") {
     const r2 = await faaNavdata(url.searchParams.get("fresh") === "1");
     return json({ kind: "navdata", fetchedAt: new Date(r2.fetchedAt).toISOString(), stale: r2.stale, ...r2.error ? { error: r2.error } : {}, source: FAA_NAV_SOURCE, ...r2.value }, { sMaxAge: 43200, swr: 86400 });
+  }
+  if (url.searchParams.get("kind") === "aerodrome") {
+    const icao = (url.searchParams.get("icao") ?? "").toUpperCase();
+    const lat = Number(url.searchParams.get("lat")), lon = Number(url.searchParams.get("lon")), r2 = Number(url.searchParams.get("r") ?? 4e3);
+    if (!/^[A-Z0-9]{3,4}$/.test(icao) || !(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180) || !(r2 >= 500 && r2 <= 8e3)) return json({ error: "icao, lat, lon and r (500\u20138000 m) are required" }, { status: 400 });
+    try {
+      const d = await aerodromeDiagram(icao, lat, lon, r2);
+      return json({ ...d.value, stale: d.stale }, { sMaxAge: 7 * 86400, swr: 30 * 86400 });
+    } catch (e) {
+      return json({ icao, fetchedAt: (/* @__PURE__ */ new Date()).toISOString(), source: ADM_SOURCE, ways: [], error: e instanceof Error ? e.message : String(e) });
+    }
   }
   const kind = url.searchParams.get("kind") === "FIR" ? "FIR" : "ARTCC";
   const r = await faaBoundaries(kind);
