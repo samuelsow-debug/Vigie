@@ -1,8 +1,10 @@
 // Airport-diagram snapshots (public/adm/<ICAO>.json, 1.43): the monitored airports' runways, taxiways, aprons and
 // terminals from OpenStreetMap through the public Overpass service, with the same extent and compaction as the app
 // server, so the diagrams open at once even when Overpass is busy.
-//   npx tsx scripts/adm-snapshot.ts --build   during the Vercel build: best effort, about two minutes at most,
-//                                             an airport that cannot be fetched is simply left to the server
+//   npx tsx scripts/adm-snapshot.ts --build   during the Vercel build: best effort, two and a half minutes at most.
+//     Copies are kept in node_modules/.cache/vigie-adm, which Vercel's build cache carries from one deployment to
+//     the next: a copy under 7 days old is reused as is, an older one is refreshed, and kept if Overpass is busy;
+//     an airport never fetched yet is left to the app server until a later build gets it.
 //   npx tsx scripts/adm-snapshot.ts CYQB …    by hand, for given airports
 // Data © OpenStreetMap contributors, ODbL 1.0 — see public/adm/LICENSE.md. Never fails the build.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -18,6 +20,12 @@ const list = args.filter(a => !a.startsWith('--')).map(s => s.toUpperCase());
 const todo = list.length ? list : defaults;
 const db = JSON.parse(readFileSync('src/data/airports.json', 'utf8')) as { airports: Array<{ icao: string; lat: number; lon: number; runways: Array<{ ends: Array<{ lat: number | null; lon: number | null }> }> }> };
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+const CACHE = 'node_modules/.cache/vigie-adm';
+const REUSE_DAYS = 7;
+const cached = (icao: string): AdmData | null => {
+  try { const d = JSON.parse(readFileSync(`${CACHE}/${icao}.json`, 'utf8')) as AdmData; return d.ways?.length ? d : null; } catch { return null; }
+};
+const age = (d: AdmData) => (Date.now() - Date.parse(d.fetchedAt)) / 86400_000;
 
 async function fetchOne(icao: string, lane: number): Promise<AdmData> {
   const ap = db.airports.find(a => a.icao === icao);
@@ -45,16 +53,28 @@ async function fetchOne(icao: string, lane: number): Promise<AdmData> {
 
 const done: Record<string, string> = {};
 mkdirSync('public/adm', { recursive: true });
+mkdirSync(CACHE, { recursive: true });
+const keep = (icao: string, d: AdmData) => { writeFileSync(`public/adm/${icao}.json`, JSON.stringify(d)); done[icao] = d.fetchedAt.slice(0, 10); };
+// recent copies as they are; the others fetched, never fetched first, then the oldest
+const queue: string[] = [];
+for (const icao of todo) {
+  const c = cached(icao);
+  if (c && age(c) < REUSE_DAYS) { keep(icao, c); console.log(`adm-snapshot ${icao}: copy of ${c.fetchedAt.slice(0, 10)} reused`); } else queue.push(icao);
+}
+queue.sort((a, b) => (cached(a) ? Date.parse(cached(a)!.fetchedAt) : 0) - (cached(b) ? Date.parse(cached(b)!.fetchedAt) : 0));
 // two lanes, one per Overpass instance to start with (each instance allows a couple of queries at a time)
-const queue = [...todo];
 await Promise.all([0, 1].map(async lane => {
   for (let icao = queue.shift(); icao; icao = queue.shift()) {
     try {
       const d = await fetchOne(icao, lane);
-      writeFileSync(`public/adm/${icao}.json`, JSON.stringify(d));
-      done[icao] = d.fetchedAt.slice(0, 10);
+      writeFileSync(`${CACHE}/${icao}.json`, JSON.stringify(d));
+      keep(icao, d);
       console.log(`adm-snapshot ${icao}: ${d.ways.length} ways, ${JSON.stringify(d).length} bytes`);
-    } catch (e) { console.log(`adm-snapshot ${icao}: skipped (${e instanceof Error ? e.message : String(e)})`); }
+    } catch (e) {
+      const c = cached(icao);
+      if (c) keep(icao, c);
+      console.log(`adm-snapshot ${icao}: ${c ? `kept the copy of ${c.fetchedAt.slice(0, 10)}` : 'skipped'} (${e instanceof Error ? e.message : String(e)})`);
+    }
   }
 }));
 writeFileSync('public/adm/index.json', JSON.stringify(done));
