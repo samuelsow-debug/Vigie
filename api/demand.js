@@ -773,8 +773,18 @@ function resolveNotamSet(list, now = /* @__PURE__ */ new Date()) {
 function extractRsc(n) {
   if (n.category !== "RSC") return [];
   const out = [];
-  for (const m of n.text.matchAll(/RSC\s+(\d{2}[LRC]?)\s+(\d\/\d\/\d)\s+([^.]*)\.(?:\s*VALID\s+([^.]*)\.)?/g)) {
-    out.push({ rwy: m[1], codes: m[2], desc: m[3].trim(), validText: m[4]?.trim(), sourceId: n.id });
+  const blocks = n.text.replace(/\s+/g, " ").split(/(?=\bRSC\s+\d{2}[LRC]?(?:\/\d{2}[LRC]?)?\s)/);
+  for (const b of blocks) {
+    const m = /^RSC\s+(\d{2}[LRC]?(?:\/\d{2}[LRC]?)?)\s+(?:(\d\/\d\/\d)\s+)?(.*)$/.exec(b.trim());
+    if (!m) continue;
+    let body = m[3].replace(/\)\s*$/, "").trim();
+    const valid = /\bVALID\s+([^.]*)\.?/.exec(body);
+    if (valid) body = (body.slice(0, valid.index) + body.slice(valid.index + valid[0].length)).trim();
+    const dot = body.search(/\.(\s|$)/);
+    const desc = (dot < 0 ? body : body.slice(0, dot)).trim();
+    const remarks = dot < 0 ? "" : body.slice(dot + 1).trim().replace(/\.$/, "");
+    if (!desc) continue;
+    out.push({ rwy: m[1], codes: m[2] ?? "", desc, ...remarks ? { remarks } : {}, validText: valid?.[1]?.trim(), sourceId: n.id });
   }
   return out;
 }
@@ -5954,7 +5964,7 @@ function faaNavaidsToWire(systems, components) {
 }
 
 // server/http.ts
-var VERSION = "1.37.0";
+var VERSION = "1.38.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {

@@ -176,9 +176,12 @@ export interface Notam {
 }
 
 export interface RscReport {
+  /** one runway ("06L") or both ends of it ("03/21", reported as a whole without codes) */
   rwy: string;
-  codes: string; // 6/6/6
+  codes: string; // 6/6/6, empty when the runway is reported as a whole
   desc: string;
+  /** the sentences after the thirds: width, treatment, remaining width, remarks */
+  remarks?: string;
   validText?: string;
   sourceId: string;
 }

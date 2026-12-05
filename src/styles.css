@@ -1374,3 +1374,15 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .gdp-vs { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin: 8px 0; display: grid; gap: 6px; background: var(--panel-2); }
 .gdp-vs table { width: auto; min-width: 260px; }
 .gdp-ftab .tag { margin-left: 4px; font-size: 10px; padding: 0 4px; }
+
+/* ---------------------------------------------------------------- runway surface (1.38) */
+.surf-line { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 13px; }
+.surf { white-space: nowrap; }
+.surf b { font-family: var(--mono); }
+.surf-dry { color: var(--ink-2); }
+.surf-wet { color: #93c5fd; }
+.surf-contam { color: #fbbf24; font-weight: 600; }
+:root[data-theme='light'] .surf-wet { color: #1d4ed8; }
+:root[data-theme='light'] .surf-contam { color: #b45309; }
+.surf-guess { opacity: .8; font-style: italic; }
+.surf .tag { margin-left: 4px; }

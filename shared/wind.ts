@@ -1,6 +1,7 @@
 // Runway wind components. All directions must share one reference (TRUE here):
 // METAR/TAF winds are true; runway headings come from threshold geometry (true).
 // Switching the display to magnetic subtracts the same variation from both, so components are unchanged.
+import { decodeThirds, rscCovers, surfaceClass } from './rsc';
 import type { Wind } from './types';
 
 export interface Components {
@@ -193,14 +194,12 @@ export function condFromRwycc(codes: string): SurfaceCond | null {
  * Surface condition for a runway: the stricter of its RSC report (matched on either end of the runway)
  * and the present weather (any precipitation at the station suggests a wet runway). Without either, dry is assumed.
  */
-export function guessCondition(rsc: Array<{ rwy: string; codes: string }>, runwayEnds: string[], metarWx: string[]): CondGuess {
-  const norm = (r: string) => r.replace(/^0(\d)/, '$1');
-  const ends = runwayEnds.map(norm);
-  const report = rsc.find(r => ends.includes(norm(r.rwy)));
-  const byRsc = report ? condFromRwycc(report.codes) : null;
+export function guessCondition(rsc: Array<{ rwy: string; codes: string; desc?: string }>, runwayEnds: string[], metarWx: string[]): CondGuess {
+  const report = rsc.find(r => runwayEnds.some(e => rscCovers(r.rwy, e)));
+  const byRsc = report ? (report.desc != null ? surfaceClass(report.codes, decodeThirds(report.desc)) : condFromRwycc(report.codes)) : null;
   const precip = metarWx.filter(w => !/^VC/.test(w) && /(DZ|RA|SN|SG|PL|GR|GS|UP)/.test(w));
   const byWx: SurfaceCond | null = precip.length ? 'wet' : null;
-  if (byRsc && (!byWx || COND_RANK[byRsc] >= COND_RANK[byWx])) return { cond: byRsc, from: 'rsc', detail: `RSC ${report!.rwy} ${report!.codes}` };
-  if (byWx) return { cond: byWx, from: 'metar', detail: `METAR ${precip.join(' ')}${report ? ` · RSC ${report.rwy} ${report.codes}` : ''}` };
+  if (byRsc && (!byWx || COND_RANK[byRsc] >= COND_RANK[byWx])) return { cond: byRsc, from: 'rsc', detail: `RSC ${report!.rwy} ${report!.codes}`.trim() };
+  if (byWx) return { cond: byWx, from: 'metar', detail: `METAR ${precip.join(' ')}${report ? ` · RSC ${`${report.rwy} ${report.codes}`.trim()}` : ''}` };
   return { cond: 'dry', from: 'default', detail: '' };
 }

@@ -1,7 +1,9 @@
 // Runways in use: one card per monitored airport, driven by the selected arrival ATIS.
 // Large runway numbers first; crosswind and the evidence (bulletin, selection, diagnostics) one tap away.
 import { useState } from 'react';
-import type { AirportView } from '../derive';
+import { condFor, type AirportView } from '../derive';
+import { rscCovers, summarizeRsc, type RscSummary } from '../../shared/rsc';
+import type { RscReport } from '../../shared/types';
 import { rvrMetresAfter, rvrText, type Rvr } from '../../shared/rvr';
 import { reasonKey, useT } from '../i18n';
 import { detectConfigChanges } from '../api';
@@ -51,11 +53,68 @@ function RvrLine({ v }: { v: AirportView }) {
   );
 }
 
+type T = ReturnType<typeof useT>;
+
+/** "Wet", "Dry snow 1/8in / slush", "Dry snow on compacted snow" — worst surface first. */
+export function surfaceText(sum: RscSummary, t: T): string {
+  if (!sum.items.length) return '';
+  return sum.items.map(i => `${t(`rsc.c.${i.top}`)}${i.under ? ` ${t('rsc.on')} ${t(`rsc.c.${i.under}`).toLowerCase()}` : ''}${i.depth ? ` ${i.depth}` : ''}`).join(' / ');
+}
+/** Full report for a tooltip: codes, each third, remarks, validity, NOTAM. */
+function rscTitle(r: RscReport, sum: RscSummary, t: T): string {
+  const third = [t('rsc.t1'), t('rsc.t2'), t('rsc.t3')];
+  return [
+    `RSC ${r.rwy} ${r.codes}`.trim() + (sum.cls ? ` — ${t(`cc.surf.${sum.cls}`)}` : ''),
+    // a third with wording the decoder does not know is shown as published
+    ...sum.thirds.map((x, i) => `${sum.thirds.length === 3 ? third[i] : t('rsc.whole')}: ${x.layers.includes('other') ? x.raw : `${x.pct != null ? `${x.pct} % ` : ''}${x.depth ? `${x.depth} ` : ''}${x.layers.map(l => t(`rsc.c.${l}`).toLowerCase()).join(` ${t('rsc.on')} `)}`}`),
+    r.remarks ?? '', r.validText ? `VALID ${r.validText}` : '', `NOTAM ${r.sourceId}`,
+  ].filter(Boolean).join('\n');
+}
+
+/** Surface of the runways in use: the RSC report decoded (dry, wet or the contaminant), else what the METAR
+ *  suggests, else "no report". */
+function SurfaceLine({ v }: { v: AirportView }) {
+  const t = useT();
+  const rwys = v.inUse.length ? v.inUse : [...new Set(v.rsc.map(r => r.rwy))].slice(0, 2);
+  if (!rwys.length) return null;
+  const rows = rwys.map(rw => {
+    const rep = v.rsc.find(r => rscCovers(r.rwy, rw)) ?? null;
+    const sum = rep ? summarizeRsc(rep) : null;
+    const g = condFor(v, rw, v.condOverride);
+    return { rw, rep, sum, g };
+  });
+  const precip = (v.metar?.wx ?? []).filter(w => !/^VC/.test(w) && /(DZ|RA|SN|SG|PL|GR|GS|UP)/.test(w)).join(' ');
+  // runways that read the same are shown once ("06L, 06R Dry 6/6/6")
+  const groups: Array<{ rws: string[]; cls: string; label: string; codes: string; title: string; src: string; guess: boolean; wxNow: boolean }> = [];
+  for (const { rw, rep, sum, g } of rows) {
+    const cls = g.manual ? g.cond : sum?.cls ?? g.cond;
+    const label = g.manual ? t('rw.surf.manual', { c: t(`cc.surf.${g.cond}`) })
+      : sum ? surfaceText(sum, t) || t(`cc.surf.${sum.cls ?? 'dry'}`)
+      : g.from === 'metar' ? t('rw.surf.probWet', { w: precip }) : t('rw.surf.noReport');
+    const title = [rep && sum ? rscTitle(rep, sum, t) : '', !rep && v.atis?.rsc.length ? `ATIS: ${v.atis.rsc.join(' · ')}` : '', g.from === 'metar' && rep ? t('rw.surf.wxNow', { w: precip }) : ''].filter(Boolean).join('\n');
+    const codes = rep?.codes ?? '', src = g.manual ? 'manual' : rep ? 'rsc' : g.from, wxNow = Boolean(rep && g.from === 'metar');
+    const same = groups.find(x => x.label === label && x.codes === codes && x.cls === cls && x.src === src && x.wxNow === wxNow);
+    if (same) { same.rws.push(rw); if (title && !same.title.includes(title)) same.title += `\n\n${title}`; }
+    else groups.push({ rws: [rw], cls, label, codes, title, src, guess: !rep && !g.manual, wxNow });
+  }
+  return (
+    <span className="surf-line" data-surface>
+      <span className="muted">{t('rw.surface')}</span>
+      {groups.map(x => (
+        <span key={x.rws.join()} className={`surf surf-${x.cls}${x.guess ? ' surf-guess' : ''}`} title={x.title || undefined} data-surf={x.cls} data-surf-src={x.src}>
+          <b>{x.rws.join(', ')}</b> {x.label}{x.codes ? <span className="mono"> {x.codes}</span> : null}
+          {x.wxNow && <span className="tag tag-warn" title={t('rw.surf.wxNow', { w: precip })}>{precip}</span>}
+        </span>
+      ))}
+      {!rows.some(r => r.rep) && v.atis && v.atis.rsc.length > 0 && <span className="small muted" title={v.atis.rsc.join('\n')}>{t('rw.surf.atis')}</span>}
+    </span>
+  );
+}
+
 function SideInfo({ v }: { v: AirportView }) {
   const t = useT();
   const f = useFmt();
   const nowIso = new Date().toISOString();
-  const rsc = v.inUse.length ? v.rsc.filter(r => v.inUse.includes(r.rwy)) : v.rsc;
   // XW/TW are shown on the crosswind bar of the card itself
   const tags = v.attention.filter(a => !['IFR', 'LIFR', 'CAT23', 'RVR1', 'RVR2', 'CLSD', 'XW', 'TW'].includes(a.code));
   const open = (id: string) => useLive.getState().setUi({ drawer: { kind: 'notam', id } });
@@ -64,12 +123,7 @@ function SideInfo({ v }: { v: AirportView }) {
       {v.atis?.cat23.reported && <span><span className="cat23" title={`${v.atis.cat23.text ?? ''}\n${t('cat23.hint')}`}>CAT II/III</span></span>}
       {!v.atis?.cat23.reported && v.atis?.cat23.negative && <span className="small muted" title={v.atis.cat23.text ?? ''}>CAT II/III {t('cat23.negative')}</span>}
       {v.rvr.length > 0 && <RvrLine v={v} />}
-      {rsc.length > 0 && (
-        <span className="rsc-line" title={rsc.map(r => `${r.rwy} ${r.codes} ${r.desc}${r.validText ? ' · ' + r.validText : ''} (${r.sourceId})`).join('\n')}>
-          RSC {rsc.slice(0, 2).map(r => <span key={r.rwy}><b>{r.rwy}</b> {r.codes} </span>)}{rsc.length > 2 ? `+${rsc.length - 2}` : ''}
-        </span>
-      )}
-      {!rsc.length && v.atis && v.atis.rsc.length > 0 && <span className="rsc-line" title={v.atis.rsc.join('\n')}>RSC · ATIS</span>}
+      <SurfaceLine v={v} />
       {v.closuresNow.length > 0 && (() => {
         const n = v.closuresNow[0];
         const iv = n.intervals.find(i => Date.parse(i.start) <= Date.now() && (!i.end || Date.parse(i.end) > Date.now()));
@@ -136,7 +190,11 @@ function Evidence({ v }: { v: AirportView }) {
       <div>
         <h4 style={{ marginTop: 0 }}>{t('rw.col.rsc')}</h4>
         {v.rsc.length ? (
-          <ul className="considered">{v.rsc.map(r => <li key={r.rwy}><b className="mono">{r.rwy}</b> {r.codes} — {r.desc}{r.validText ? ` · ${r.validText}` : ''} <span className="muted">({r.sourceId})</span></li>)}</ul>
+          <ul className="considered" data-rsc-list>{v.rsc.map(r => { const sum = summarizeRsc(r); return (
+            <li key={r.rwy}>
+              <b className="mono">{r.rwy}</b> {r.codes && <span className="mono">{r.codes} </span>}— <span className={`surf surf-${sum.cls ?? 'dry'}`}>{surfaceText(sum, t) || r.desc}</span>
+              <div className="small muted">{r.desc}{r.remarks ? `. ${r.remarks}` : ''}{r.validText ? ` · VALID ${r.validText}` : ''} ({r.sourceId})</div>
+            </li>); })}</ul>
         ) : <p className="muted small">{t('rw.noRsc')}</p>}
         {v.atis && v.atis.rsc.length > 0 && <p className="small">ATIS: {v.atis.rsc.join(' · ')}</p>}
         <h4>{t('rw.paste')}</h4>

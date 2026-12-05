@@ -300,12 +300,23 @@ export function resolveNotamSet(list: Notam[], now: Date = new Date()): NotamSet
   return { active, expired, cancelled, replaced };
 }
 
-/** Runway surface condition reports embedded in RSC NOTAMs. */
+/** Runway surface condition reports embedded in RSC NOTAMs: one per "RSC <runway> [codes] <thirds>. [remarks.]
+ *  [VALID ….]" block (the runway may be reported as a whole, "RSC 03/21 60 PCT 1/4IN DRY SNOW."). */
 export function extractRsc(n: Notam): RscReport[] {
   if (n.category !== 'RSC') return [];
   const out: RscReport[] = [];
-  for (const m of n.text.matchAll(/RSC\s+(\d{2}[LRC]?)\s+(\d\/\d\/\d)\s+([^.]*)\.(?:\s*VALID\s+([^.]*)\.)?/g)) {
-    out.push({ rwy: m[1], codes: m[2], desc: m[3].trim(), validText: m[4]?.trim(), sourceId: n.id });
+  const blocks = n.text.replace(/\s+/g, ' ').split(/(?=\bRSC\s+\d{2}[LRC]?(?:\/\d{2}[LRC]?)?\s)/);
+  for (const b of blocks) {
+    const m = /^RSC\s+(\d{2}[LRC]?(?:\/\d{2}[LRC]?)?)\s+(?:(\d\/\d\/\d)\s+)?(.*)$/.exec(b.trim());
+    if (!m) continue;
+    let body = m[3].replace(/\)\s*$/, '').trim();
+    const valid = /\bVALID\s+([^.]*)\.?/.exec(body);
+    if (valid) body = (body.slice(0, valid.index) + body.slice(valid.index + valid[0].length)).trim();
+    const dot = body.search(/\.(\s|$)/);
+    const desc = (dot < 0 ? body : body.slice(0, dot)).trim();
+    const remarks = dot < 0 ? '' : body.slice(dot + 1).trim().replace(/\.$/, '');
+    if (!desc) continue;
+    out.push({ rwy: m[1], codes: m[2] ?? '', desc, ...(remarks ? { remarks } : {}), validText: valid?.[1]?.trim(), sourceId: n.id });
   }
   return out;
 }
