@@ -335,6 +335,21 @@ describe('Waypoints & navaids (FAA AIS mocked with invented records; sealed DAH)
   });
 });
 
+describe('ACC sectors (sealed, gzipped)', () => {
+  afterEach(() => { delete process.env.VIGIE_DATA_KEY; delete process.env.VIGIE_PASSCODE; });
+  it('not configured without the key, refuses a wrong key, behind the passcode, never cached', async () => {
+    const { handleTiers } = await import('../server/handlers');
+    expect((await get(handleTiers, '/api/tiers?what=sectors')).body).toEqual({ configured: false });
+    process.env.VIGIE_DATA_KEY = Buffer.alloc(32, 5).toString('base64');
+    const r = await get(handleTiers, '/api/tiers?what=sectors', { headers: { 'accept-encoding': 'gzip' } });
+    expect(r.body.configured).toBe(false);
+    expect(r.body.error).toMatch(/sector data could not be read/);
+    expect(r.headers.get('cache-control')).toBe('private, no-store');
+    process.env.VIGIE_PASSCODE = 'correct horse';
+    expect((await get(handleTiers, '/api/tiers?what=sectors')).status).toBe(401);
+  });
+});
+
 describe('Tracks endpoint (FAA NMS NAT feed, mocked network)', () => {
   it('returns parsed NAT sets with their validity and says PACOTS has no public feed', async () => {
     const { handleTracks } = await import('../server/handlers');

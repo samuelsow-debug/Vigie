@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.40.1 (2026-12-05)
+# Validation report — Vigie 1.41.0 (2026-12-05)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -88,7 +88,7 @@ Claude's answer from the deployed app (1.32), runtime logs: `[wxdisc] CYUL 200 c
 
 ## 2. Simulated tests (automated)
 
-### Unit and server tests — `npm test` → **350 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
+### Unit and server tests — `npm test` → **357 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
 | Area | Cases |
 |---|---|
 | METAR | real samples; SCT/FEW never a ceiling; multiple BKN; VV ceiling; fractions `1 1/2SM`, `M1/4SM`; calm; `VRB`; `dddVddd`; month-boundary day resolution; tokens that drive the category are flagged. |
@@ -127,6 +127,8 @@ Claude's answer from the deployed app (1.32), runtime logs: `[wxdisc] CYUL 200 c
 | EN/FR | every literal UI key exists; both languages filled; placeholders match; dynamic families (categories, attention codes, alert kinds, windows, periods, views, ATIS sources) complete. |
 
 ### Browser tests — demo fixtures, headless Chrome (1.0 interface)
+
+**1.41 ACC sectors (NAV CANADA Master Sector Description, 2D).** Source: the KMZ supplied by the NOC (volume of 29 OCT 2026; 27 MB of KML, 1,157 placemarks, 43,444 polygons). `scripts/sectors-kmz.py` keeps, per FIR (7 ACCs), the specialties' 2D outlines and each sector's altitude bands as 2D footprints with the sector frequencies and effective date, and drops the 3D layers, MVA, agreements and delegated airspace. Checks on the real file (results only; the data stays sealed): every 2D placemark accounted for (two sectors had two placemarks for one band, merged); one FIR's "2d" sectors are solids (floor, ceiling, walls) — their footprint is the floor face, and for all 79 of them the footprint spans exactly the extent of the solid's vertices (largest gap 4×10⁻⁶°, rounding); 412 of 413 bands lie inside their own specialty's outline, the other is a high sector drawn over a neighbouring specialty in the source itself; descriptions in three spellings (EFFECTIVE:, EFFECTIVE :, Effective date:) all read — 265 of 270 sectors have an effective date, 256 frequencies; three sectors give no altitude band and are shown as such. Sealed gzipped (226 KB), round trip identical; served gzipped (171 KB) behind the passcode, never cached. A cleaned 2D KMZ (216 KB) was also produced for use outside Vigie; loaded in Vigie's own file import it groups by FIR (7 FIRs, 467 features). `tests/sectors.test.ts` (invented data): level text (SFC, feet below 18,000, flight levels truncated so 28999 reads FL289, never FL290), band inclusion, exactly what is ticked is drawn, level filter, search by code, name, specialty or frequency, label point inside a U-shaped polygon, gzipped sealed format; `tests/server.test.ts`: not configured without the key, wrong key refused, behind the passcode, never cached. `e2e/map_sectors.py` → **18/18** (invented data routed): layer in Charts, panel per FIR, nothing drawn until ticked, FIR outline, specialty outline, all sectors of a FIR, band text, FL350 and 5,000 ft filters, hover (exact band, frequency, effective date), search by name and frequency, ticks kept after reload, clear, not-configured message, French. Regression: map_nav 30/30, map_base 29/29, map_kml 13/13 + 25/25, interact 86/86, screens 17/17.
 
 **1.40.1 Recommended runways, not one runway.** Reported: the recommendation named one runway at airports with parallels. Cause: it ranked single runway ends, parallels tied and were split by length only, shown as a small "also" (and only when in use while keeping the runways in use), and the card chip carried one runway. Now it recommends the **direction**: every usable parallel within 10° (within limits or in the caution band, not contaminated unless the best one is), shown equally; parallels closed, over a limit or contaminated are named as left out. `tests/rwyPick.test.ts` adds: only 06L in use → 06L and 06R; kept in use → the parallel not in use listed too; contaminated or closed parallel left out and named; a parallel in the caution band kept with its own status. `e2e/runway_rec.py` → **13/13**: CYYZ demo → 05, 06L, 06R; card chips CYYZ 05/06L/06R, CYUL 06L/06R, CYVR 26L/26R, CYYC 35L/35R. Regression: wx_stack 18/18, screens 17/17, interact 86/86.
 

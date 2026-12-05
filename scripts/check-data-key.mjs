@@ -3,8 +3,9 @@
 // "not configured"), so a wrong key shows in the build log instead.
 import { createDecipheriv } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 
-const FILES = [['procedures.sealed.json', d => Object.keys(d)], ['atfm.sealed.json', d => Object.keys(d.airports ?? {})], ['navdah.sealed.json', d => [`issue ${d.issue}`, `${d.fixes?.length ?? 0} fixes`, `${d.navaids?.length ?? 0} navaids`]]];
+const FILES = [['procedures.sealed.json', d => Object.keys(d)], ['atfm.sealed.json', d => Object.keys(d.airports ?? {})], ['sectors.sealed.json', d => (d.firs ?? []).map(f => f.id)], ['navdah.sealed.json', d => [`issue ${d.issue}`, `${d.fixes?.length ?? 0} fixes`, `${d.navaids?.length ?? 0} navaids`]]];
 const keyB64 = process.env.VIGIE_DATA_KEY;
 if (!keyB64) {
   console.log('[data-key] VIGIE_DATA_KEY not set: the procedures layer and the capacity check will say they are not configured');
@@ -16,7 +17,8 @@ if (!keyB64) {
       if (key.length !== 32) throw new Error('not 32 bytes (base64)');
       const d = createDecipheriv('aes-256-gcm', key, Buffer.from(s.iv, 'base64'));
       d.setAuthTag(Buffer.from(s.tag, 'base64'));
-      const data = JSON.parse(Buffer.concat([d.update(Buffer.from(s.data, 'base64')), d.final()]).toString('utf8'));
+      const raw = Buffer.concat([d.update(Buffer.from(s.data, 'base64')), d.final()]);
+      const data = JSON.parse((s.z === 'gzip' ? gunzipSync(raw) : raw).toString('utf8'));
       console.log(`[data-key] VIGIE_DATA_KEY opens data/${file}: ${keys(data).sort().join(', ')}`);
     } catch (e) {
       console.log(`[data-key] WARNING: VIGIE_DATA_KEY does not open data/${file} (${e instanceof Error ? e.message : e})`);

@@ -12,6 +12,7 @@ import { BedpostsPanel, bedpostAirports, drawBedposts } from './MapBedposts';
 import { drawRunways } from './MapRunways';
 import { drawProcedures } from './MapProcedures';
 import { NavLayer, NavPanel, navDate, navText, useNavData, type NavOpts } from './MapNav';
+import { SectorLayer, SectorPanel, useSectorData } from './MapSectors';
 import type { DemandAirport } from '../../shared/aadc';
 import { getAirport } from '../airports';
 import { Icon, Panel, useFmt } from '../ui';
@@ -185,6 +186,7 @@ const LAYERS: Array<{ key: string; group: Grp; timed?: 'obs' | 'fcst'; src?: boo
   { key: 'nat', group: 'live', src: true },
   { key: 'artcc', group: 'charts', src: true },
   { key: 'firFaa', group: 'charts', src: true },
+  { key: 'sectors', group: 'charts', src: true },
   { key: 'nav', group: 'charts', src: true },
   { key: 'ifrHigh', group: 'charts', src: true },
   { key: 'ifrLow', group: 'charts', src: true },
@@ -590,6 +592,28 @@ export function MapView({ views }: { views: AirportView[] }) {
     if (!navLayer.current) { navLayer.current = new NavLayer(nav.merged, navOpts, text); navLayer.current.addTo(m); }
     else navLayer.current.update(nav.merged, navOpts, text);
   }, [navOn, nav.merged, navOpts.strata, navOpts.points, navOpts.navaids, lang, mapReady, base, dark, nav.feed.faa.data, nav.feed.dah.data, nav.feed.oa]); // eslint-disable-line react-hooks/exhaustive-deps
+  // NAV CANADA ACC sectors (Master Sector Description, 2D, behind the passcode)
+  const scOn = Boolean(lp.on.sectors);
+  const sc = useSectorData(scOn);
+  const scLayer = useRef<SectorLayer | null>(null);
+  const scSel = lp.sectors?.sel, scLevel = lp.sectors?.level ?? null;
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    if (!scOn || !sc.data) { if (scLayer.current) { m.removeLayer(scLayer.current); scLayer.current = null; } return; }
+    if (!scLayer.current) { scLayer.current = new SectorLayer(t); scLayer.current.addTo(m); }
+    scLayer.current.update(sc.data, new Set(scSel ?? []), scLevel, t);
+  }, [scOn, sc.data, scSel, scLevel, lang, mapReady]); // eslint-disable-line react-hooks/exhaustive-deps
+  const focusPolys = (polys: Array<Array<Array<[number, number]>>>) => {
+    const m = map.current;
+    if (!m || !polys.length) return;
+    const b = L.latLngBounds(polys.flatMap(p => p[0].map(([x, y]) => [y, x] as [number, number])));
+    // keep clear of the layer panel on the right
+    const pw = (document.querySelector('.layerpanel') as HTMLElement | null)?.getBoundingClientRect().width ?? 0;
+    const view = m.getBounds(), sz = m.getSize();
+    const visible = L.latLngBounds(view.getSouthWest(), m.containerPointToLatLng([Math.max(0, sz.x - pw), 0]));
+    if (b.isValid() && !visible.contains(b)) m.flyToBounds(b, { paddingTopLeft: [30, 30], paddingBottomRight: [Math.min(pw + 30, sz.x / 2), 30], duration: 0.5, maxZoom: 8 });
+  };
   const findNav = (lat: number, lon: number) => {
     const m = map.current;
     if (!m) return;
@@ -756,6 +780,7 @@ export function MapView({ views }: { views: AirportView[] }) {
     if (key === 'runways') return <p className="muted small bp-panel">{t('map.rw.note', { n: 10, m: 15 })}</p>;
     if (key === 'procs') return <ProcPanel procs={procs} views={views} prefs={lp.proc ?? {}} set={proc => setLayerPrefs({ proc })} t={t} />;
     if (key === 'traffic') return <TrafficPanel st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: flowSt, ap: tfAp, choices: apChoices, shown: tfList, demo }} />;
+    if (key === 'sectors') return <SectorPanel feed={sc} prefs={lp.sectors ?? {}} set={p => setLayerPrefs({ sectors: p })} t={t} onFocus={focusPolys} onReload={sc.reload} />;
     if (key === 'nav') return <NavPanel feed={nav.feed} merged={nav.merged} prefs={navOpts} set={p => setLayerPrefs({ nav: p })} zoom={zoom} t={t} onFind={findNav} onReload={nav.reload} />;
     if (key === 'bedposts') return <BedpostsPanel items={bpItems} userPos={lp.fixPos ?? {}} setUserPos={u => setLayerPrefs({ fixPos: u })} userLists={lp.bpLists ?? {}} setUserLists={u => setLayerPrefs({ bpLists: u })} t={t} />;
     return null;

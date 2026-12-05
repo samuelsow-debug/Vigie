@@ -11,6 +11,8 @@ import { unseal, type Sealed } from './privateData';
 import sealedProcedures from '../data/procedures.sealed.json';
 import sealedAtfm from '../data/atfm.sealed.json';
 import sealedNavdah from '../data/navdah.sealed.json';
+import sealedSectors from '../data/sectors.sealed.json';
+import { gzipSync } from 'node:zlib';
 import { ASSESS_EFFORT, ASSESS_MODEL, assessPrompt, cacheKey, streamClaude, type AssessBody } from './assess';
 import { gatherWx, wxDiscPrompt, type WxDiscBody } from './wxdisc';
 import { periodError } from '../shared/wxdisc';
@@ -282,6 +284,7 @@ export const handleTiers = wrap(async (_req, url) => {
   if (url.searchParams.get('what') === 'procedures') return procedures();
   if (url.searchParams.get('what') === 'atfm') return atfm();
   if (url.searchParams.get('what') === 'navdah') return navdah();
+  if (url.searchParams.get('what') === 'sectors') return sectors(_req);
   const raw = env('VIGIE_GDP_TIERS');
   if (!raw) return json({ configured: false, tiers: {} });
   try { return json({ configured: true, tiers: parseTiers(JSON.parse(raw)) }); }
@@ -306,6 +309,25 @@ function navdah(): Response {
   if (!key) return json({ configured: false });
   try { return json({ configured: true, ...(unseal(sealedNavdah as Sealed, key) as object) }); }
   catch (e) { return json({ configured: false, error: `DAH data could not be read: ${e instanceof Error ? e.message : String(e)}` }); }
+}
+
+/** NAV CANADA Master Sector Description (2D): FIRs, specialties, sectors with altitude bands and frequencies. NAV CANADA
+ *  internal, stored sealed (gzipped) in data/sectors.sealed.json; served behind the passcode, never cached by the CDN,
+ *  gzipped for browsers that accept it (about 1 MB of JSON). */
+let sectorsCache: { key: string; body: Buffer; gz: Buffer } | null = null;
+function sectors(req: Request): Response {
+  const key = env('VIGIE_DATA_KEY');
+  if (!key) return json({ configured: false });
+  try {
+    if (!sectorsCache || sectorsCache.key !== key) {
+      const body = Buffer.from(JSON.stringify({ configured: true, ...(unseal(sealedSectors as Sealed, key) as object) }));
+      sectorsCache = { key, body, gz: gzipSync(body) };
+    }
+    const gz = /\bgzip\b/.test(req.headers.get('accept-encoding') ?? '');
+    return new Response(new Uint8Array(gz ? sectorsCache.gz : sectorsCache.body), {
+      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', vary: 'accept-encoding', ...(gz ? { 'content-encoding': 'gzip' } : {}) },
+    });
+  } catch (e) { return json({ configured: false, error: `sector data could not be read: ${e instanceof Error ? e.message : String(e)}` }); }
 }
 
 /** ATFM Policy Manual arrival-rate tables, crosswind criteria and TMI rules (NAV CANADA proprietary), stored sealed in

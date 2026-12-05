@@ -1419,3 +1419,33 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .rr-chip.st-near { border-color: var(--warn); } .rr-chip.st-over { border-color: var(--crit); }
 .rr-chip.off { color: var(--warn); border-color: var(--warn); }
 .rr-cfg { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+
+/* 1.41 — ACC sectors layer */
+.sc-panel { display: grid; gap: 6px; padding: 4px 0 6px; }
+.sc-src { margin: 0; }
+.sc-level { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; }
+.sc-level label { display: flex; gap: 6px; align-items: center; }
+.sc-fl { display: inline-flex; align-items: center; gap: 4px; font: 600 13px var(--mono); }
+.sc-fl input { width: 64px; border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; background: var(--bg); color: var(--ink); font: 600 13px var(--mono); }
+.sc-q { border: 1px solid var(--line); border-radius: 9px; padding: 6px 9px; background: var(--bg); color: var(--ink); font-size: 13px; }
+.sc-acts { display: flex; gap: 10px; align-items: center; min-height: 0; }
+.sc-acts:empty { display: none; }
+.sc-tree li li { padding-left: 14px; }
+.sc-bulk { display: flex; gap: 12px; padding: 0 0 2px 26px; }
+.sc-bulk .linkish, .sc-secs { color: var(--accent); }
+.sc-secs { flex: none; font-family: var(--mono); }
+.sc-sw { width: 10px; height: 10px; border-radius: 3px; flex: none; display: inline-block; }
+.sc-sec label { gap: 8px; }
+.sc-bands { overflow: hidden; text-overflow: ellipsis; }
+.sc-tree .lp-badge { margin-left: 4px; }
+.sc-label { background: none; border: 0; }
+.sc-label span { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; font: 700 11px var(--mono); text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff; }
+.sc-l-fir span { font-size: 14px; }
+.sc-l-spec span { font: 600 11.5px var(--font); }
+:root:not([data-theme='light']) .sc-label span { text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 2px #000; }
+.sc-tip { font-size: 12.5px; line-height: 1.4; }
+.sc-sec { align-items: flex-start; padding: 3px 0; }
+.sc-sec label { align-items: flex-start; white-space: normal; }
+.sc-sec input { margin-top: 2px; }
+.sc-sn { display: grid; min-width: 0; line-height: 1.3; }
+.sc-sn .sc-bands { white-space: normal; }
