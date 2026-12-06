@@ -2,16 +2,20 @@
 import { FR24_AIRPORT_LIMIT, FR24_CREDITS_LIGHT, filterTraffic, type Flow, type TrafficAc } from '../../shared/traffic';
 import { Seg } from '../ui';
 import type { TrafficState } from './MapTraffic';
-import type { FlowState } from './TrafficFlow';
+import { ALL_MONITORED, type RoleSide, type RolesState } from './TrafficFlow';
+import { ROLE_COL } from './MapTraffic';
 
 type T = (k: string, v?: Record<string, string | number>) => string;
-export interface TrafficPrefs { alt?: 'all' | 'high' | 'low'; ground?: boolean; every?: 15 | 30 | 60; flow?: Flow; ap?: string }
-export interface FlowProps { st: FlowState & { askFr24: () => void }; ap: string; choices: string[]; shown: TrafficAc[]; demo: boolean }
+export type TrailMin = 0 | 2 | 5 | 10;
+export interface TrafficPrefs { alt?: 'all' | 'high' | 'low'; ground?: boolean; every?: 15 | 30 | 60; flow?: Flow; ap?: string; trail?: TrailMin }
+export const DEFAULT_TRAIL: TrailMin = 5;
+export interface FlowProps { st: RolesState; ap: string; choices: string[]; shown: TrafficAc[]; demo: boolean; counts: { arr: number; dep: number }; coloured: boolean }
 
 export function TrafficPanel({ st, prefs, set, t, now, flow: fl }: { st: TrafficState; prefs: TrafficPrefs; set: (p: TrafficPrefs) => void; t: T; now: number; flow?: FlowProps }) {
   const alt = prefs.alt ?? 'all', ground = prefs.ground ?? false, every = prefs.every ?? 30;
   const flow = prefs.flow ?? 'all';
   const shown = filterTraffic(fl && flow !== 'all' ? fl.shown : st.ac, { alt, ground }).length;
+  const trail = prefs.trail ?? DEFAULT_TRAIL;
   const ago = st.fetchedAt ? Math.max(0, Math.round((now - st.fetchedAt) / 1000)) : null;
   const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16) + 'Z';
   return (
@@ -32,7 +36,18 @@ export function TrafficPanel({ st, prefs, set, t, now, flow: fl }: { st: Traffic
       <div className="tf-every"><span className="muted">{t('tf.every')}</span>
         <Seg label={t('tf.every')} value={every} onChange={v => set({ ...prefs, every: v })} options={[{ v: 15, label: '15 s' }, { v: 30, label: '30 s' }, { v: 60, label: '60 s' }]} />
       </div>
-      <p className="muted tf-key"><span><i className="ac-k ac-low" />{t('tf.k.low')}</span><span><i className="ac-k ac-mid" />{t('tf.k.mid')}</span><span><i className="ac-k ac-high" />{t('tf.k.high')}</span><span><i className="ac-k ac-em" />{t('tf.k.em')}</span></p>
+      <div className="tf-trail"><span className="muted">{t('tf.trail')}</span>
+        <Seg label={t('tf.trail')} value={trail} onChange={v => set({ ...prefs, trail: v })} options={([0, 2, 5, 10] as const).map(v => ({ v, label: v ? `${v} min` : t('tf.trail.off') }))} />
+      </div>
+      {trail > 0 && <p className="muted small" data-trail-note>{t('tf.trail.note', { n: trail, s: every })}</p>}
+      {fl?.coloured ? (
+        <p className="muted tf-key" data-role-key>
+          <span><i className="ac-k" style={{ background: ROLE_COL.arr }} />{t('tf.k.arr')} ↓</span><span><i className="ac-k" style={{ background: ROLE_COL.dep }} />{t('tf.k.dep')} ↑</span>
+          <span><i className="ac-k" style={{ background: ROLE_COL.oth }} />{t('tf.k.oth')}</span><span><i className="ac-k ac-em" />{t('tf.k.em')}</span>
+        </p>
+      ) : (
+        <p className="muted tf-key"><span><i className="ac-k ac-low" />{t('tf.k.low')}</span><span><i className="ac-k ac-mid" />{t('tf.k.mid')}</span><span><i className="ac-k ac-high" />{t('tf.k.high')}</span><span><i className="ac-k ac-em" />{t('tf.k.em')}</span></p>
+      )}
       <p className="muted">{t('tf.source')}</p>
       <p className="muted tf-fr24">{t('tf.fr24.hint')}</p>
     </div>
@@ -40,40 +55,57 @@ export function TrafficPanel({ st, prefs, set, t, now, flow: fl }: { st: Traffic
 }
 
 function FlowControls({ fl, flow, set, t, now }: { fl: FlowProps; flow: Flow; set: (p: Partial<TrafficPrefs>) => void; t: T; now: number }) {
-  const s = fl.st, ap = fl.ap;
-  const fr = s.fr24;
+  const { arr, dep } = fl.st, ap = fl.ap, all = ap === ALL_MONITORED;
   const max = FR24_AIRPORT_LIMIT * FR24_CREDITS_LIGHT;
   const age = (iso: string | null | undefined) => (iso ? Math.max(0, Math.round((now - Date.parse(iso)) / 60_000)) : null);
   const zulu = (iso: string | null | undefined) => (iso ? new Date(iso).toISOString().slice(11, 16).replace(':', '') + 'Z' : '');
-  const onMap = (ids: number) => t('tf.flow.onMap', { n: ids });
-  const needFr24 = flow === 'dep' || (flow === 'arr' && s.faa && s.faa.covered === false);
+  const onMap = (n: number) => t('tf.flow.onMap', { n });
+  const fr24Line = (fr: RoleSide['fr24'], dir: 'in' | 'out', n: number) => fr && !fr.loading && fr.fetchedAt ? (
+    <>{onMap(n)} · {t(dir === 'out' ? 'tf.flow.fr24Dep' : 'tf.flow.fr24Arr', { n: fr.ac.length, t: zulu(fr.fetchedAt), m: age(fr.fetchedAt) ?? 0 })}{fr.capped ? ` ${t('tf.flow.capped', { n: fr.limit })}` : ''} · {fr.cached ? t('tf.flow.free') : t('tf.flow.cost', { n: fr.credits })}</>
+  ) : null;
+  const notCov = arr.faa?.notCovered ?? [];
+  const showArr = flow !== 'dep', showDep = flow !== 'arr';
+  const fr24Btn = (dir: 'in' | 'out') => {
+    const fr = (dir === 'out' ? dep : arr).fr24;
+    return (
+      <button className="btn btn-sm tf-fr24-btn" data-flow-fr24={dir} disabled={Boolean(fr?.loading)} onClick={() => fl.st.askFr24(dir)}>
+        {fr?.loading ? t('tf.fr24.loading') : t(dir === 'out' ? 'tf.flow.btnDep' : 'tf.flow.btnArr', { ap, n: max })}
+      </button>
+    );
+  };
+  const errs = (fr: RoleSide['fr24']) => <>{fr?.error && <span className="src-warn"> {t('tf.fr24.err', { e: fr.error })}</span>}{fr && !fr.configured && <span className="muted"> {t('tf.fr24.noKey')}</span>}</>;
   return (
     <div className="tf-flow">
       <Seg label={t('tf.flow')} value={flow} onChange={v => set({ flow: v })}
-        options={[{ v: 'all', label: t('tf.flow.all') }, { v: 'arr', label: t('tf.flow.arr') }, { v: 'dep', label: t('tf.flow.dep') }]} />
-      {flow !== 'all' && <>
-        <label className="tf-ap"><span className="muted">{t('tf.flow.ap')}</span>
-          <select value={ap} onChange={e => set({ ap: e.target.value })} data-flow-ap>
-            {fl.choices.map(c => <option key={c} value={c}>{c}</option>)}
-          </select></label>
-        <p className="tf-flow-st" data-flow-st>
-          {fl.demo && t('tf.flow.demo')}
-          {!fl.demo && flow === 'arr' && s.source === 'faa' && <>{onMap(fl.shown.length)} · {t('tf.flow.faa', { n: s.set?.ids.size ?? 0, t: zulu(s.faa?.fetchedAt) })}</>}
-          {!fl.demo && flow === 'arr' && s.faa?.loading && !s.source && t('tf.flow.loading')}
-          {!fl.demo && flow === 'arr' && s.faa?.covered === false && <span className="src-warn"> {t('tf.flow.notFaa', { ap })}</span>}
-          {!fl.demo && flow === 'arr' && s.faa?.error && s.faa.covered !== false && <span className="src-warn"> {t('tf.flow.faaErr', { e: s.faa.error })}</span>}
-          {!fl.demo && s.source === 'fr24' && fr && <>{onMap(fl.shown.length)} · {t(flow === 'dep' ? 'tf.flow.fr24Dep' : 'tf.flow.fr24Arr', { n: fr.ac.length, t: zulu(fr.fetchedAt), m: age(fr.fetchedAt) ?? 0 })}{fr.capped ? ` ${t('tf.flow.capped', { n: fr.limit })}` : ''} · {fr.cached ? t('tf.flow.free') : t('tf.flow.cost', { n: fr.credits })}</>}
-          {!fl.demo && fr?.error && <span className="src-warn"> {t('tf.fr24.err', { e: fr.error })}</span>}
-          {!fl.demo && fr && !fr.configured && <span className="muted"> {t('tf.fr24.noKey')}</span>}
-        </p>
-        {!fl.demo && needFr24 && <>
-          <button className="btn btn-sm tf-fr24-btn" data-flow-fr24 disabled={Boolean(fr?.loading)} onClick={() => fl.st.askFr24()}>
-            {fr?.loading ? t('tf.fr24.loading') : t(flow === 'dep' ? 'tf.flow.btnDep' : 'tf.flow.btnArr', { ap, n: max })}
-          </button>
-          <p className="muted small">{t('tf.flow.btnNote', { per: FR24_CREDITS_LIGHT, max: FR24_AIRPORT_LIMIT })}</p>
-        </>}
-        <p className="muted small">{t(flow === 'arr' ? 'tf.flow.noteArr' : 'tf.flow.noteDep')}</p>
-      </>}
+        options={[{ v: 'all', label: t('tf.flow.all') }, { v: 'arr', label: t('tf.flow.arr') }, { v: 'dep', label: t('tf.flow.dep') }, { v: 'both', label: t('tf.flow.both') }]} />
+      <label className="tf-ap"><span className="muted">{t('tf.flow.ap')}</span>
+        <select value={ap} onChange={e => set({ ap: e.target.value })} data-flow-ap>
+          {fl.choices.map(c => <option key={c} value={c}>{c}</option>)}
+          <option value={ALL_MONITORED}>{t('tf.flow.allAp')}</option>
+        </select></label>
+      <div className="tf-flow-st" data-flow-st>
+        {fl.demo && <p>{t('tf.flow.demo')}</p>}
+        {!fl.demo && showArr && <p data-flow-arr><b className="tf-role arr"><i aria-hidden="true" />{t('tf.flow.arr')}</b>{' '}
+          {arr.source === 'faa' && <>{onMap(fl.counts.arr)} · {t('tf.flow.faa', { n: arr.set?.ids.size ?? 0, t: zulu(arr.faa?.fetchedAt) })}</>}
+          {arr.source === 'fr24' && fr24Line(arr.fr24, 'in', fl.counts.arr)}
+          {arr.faa?.loading && !arr.source && t('tf.flow.loading')}
+          {!all && arr.faa?.covered === false && <span className="src-warn"> {t('tf.flow.notFaa', { ap })}</span>}
+          {all && notCov.length > 0 && <span className="muted"> {t('tf.flow.notFaaSome', { list: notCov.join(', ') })}</span>}
+          {arr.faa?.error && arr.faa.covered !== false && <span className="src-warn"> {t('tf.flow.faaErr', { e: arr.faa.error })}</span>}
+          {errs(arr.fr24)}
+        </p>}
+        {!fl.demo && showDep && <p data-flow-dep><b className="tf-role dep"><i aria-hidden="true" />{t('tf.flow.dep')}</b>{' '}
+          {all ? (dep.source === 'fr24' ? <>{onMap(fl.counts.dep)} · {t('tf.flow.depKept', { list: [...new Set(dep.set?.airport?.values() ?? [])].sort().join(', ') })}</> : t('tf.flow.depOneAp'))
+            : dep.source === 'fr24' ? fr24Line(dep.fr24, 'out', fl.counts.dep) : t('tf.flow.depAsk')}
+          {errs(dep.fr24)}
+        </p>}
+      </div>
+      {!fl.demo && !all && <div className="tf-fr24-btns">
+        {showArr && arr.faa?.covered === false && fr24Btn('in')}
+        {showDep && fr24Btn('out')}
+        {(showDep || arr.faa?.covered === false) && <p className="muted small">{t('tf.flow.btnNote', { per: FR24_CREDITS_LIGHT, max: FR24_AIRPORT_LIMIT })}</p>}
+      </div>}
+      <p className="muted small">{t('tf.flow.confirmed')}</p>
     </div>
   );
 }

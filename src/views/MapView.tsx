@@ -28,9 +28,9 @@ import { FLTPLAN_URL, fr24Url, skyVectorUrl } from '../extLinks';
 import { ProcPanel, type ProcFeed } from './ProcPanel';
 import { drawTraffic, useTraffic } from './MapTraffic';
 import { openAircraftCard } from './Fr24Card';
-import { useFlow } from './TrafficFlow';
-import { flowFilter, type TrafficAc } from '../../shared/traffic';
-import { TrafficPanel } from './TrafficPanel';
+import { ALL_MONITORED, useRoles } from './TrafficFlow';
+import { TrailStore, roleAirport, roleOf, showFilter, type TrafficAc } from '../../shared/traffic';
+import { DEFAULT_TRAIL, TrafficPanel } from './TrafficPanel';
 import { drawTracks, parsePasted, trackKey, TracksPanel, useTrackText, visibleSets, type DirFilter, type TracksFeed } from './MapTracks';
 
 const GEOMET = 'https://geo.weather.gc.ca/geomet';
@@ -582,27 +582,42 @@ export function MapView({ views }: { views: AirportView[] }) {
   // live traffic (adsb.lol through the server, or invented demo aircraft)
   const tf = useTraffic(map, mapReady, Boolean(lp.on.traffic), demo, lp.traffic?.every ?? 30);
   const tfAlt = lp.traffic?.alt ?? 'all', tfGround = lp.traffic?.ground ?? false;
-  // arrivals / departures of one airport (FAA arrival list free; departures from Flightradar24 on request)
+  // arrivals / departures (1.46): one airport or all monitored; confirmed sources only (FAA arrival list free,
+  // Flightradar24 on request); coloured, filtered, with history trails built since the map opened
   const tfFlow = lp.traffic?.flow ?? 'all';
   const apChoices = views.map(v => v.icao);
-  const tfAp = lp.traffic?.ap && apChoices.includes(lp.traffic.ap) ? lp.traffic.ap : apChoices.includes('CYYZ') ? 'CYYZ' : apChoices[0] ?? 'CYYZ';
-  const flowSt = useFlow(Boolean(lp.on.traffic), tfFlow, tfAp, demo);
-  const tfList = useMemo(() => flowFilter(tf.ac, tfFlow, flowSt.set), [tf.ac, tfFlow, flowSt.set]);
+  const tfAp = lp.traffic?.ap === ALL_MONITORED ? ALL_MONITORED : lp.traffic?.ap && apChoices.includes(lp.traffic.ap) ? lp.traffic.ap : apChoices.includes('CYYZ') ? 'CYYZ' : apChoices[0] ?? 'CYYZ';
+  const roles = useRoles(Boolean(lp.on.traffic), tfAp, apChoices, demo);
+  const roleSets = useMemo(() => ({ arr: roles.arr.set, dep: roles.dep.set }), [roles.arr.set, roles.dep.set]);
+  const coloured = Boolean(roleSets.arr || roleSets.dep);
+  const tfList = useMemo(() => showFilter(tf.ac, tfFlow, roleSets), [tf.ac, tfFlow, roleSets]);
+  const roleCounts = useMemo(() => {
+    const c = { arr: 0, dep: 0 };
+    for (const x of tf.ac) { const r = roleOf(x, roleSets); if (r) c[r]++; }
+    return c;
+  }, [tf.ac, roleSets]);
+  const trails = useRef(new TrailStore());
+  const tfTrail = lp.traffic?.trail ?? DEFAULT_TRAIL;
+  useEffect(() => { if (!lp.on.traffic) trails.current.clear(); }, [lp.on.traffic]);
+  useEffect(() => { if (tf.fetchedAt && tf.ac.length) trails.current.add(tf.ac, tf.fetchedAt); }, [tf.fetchedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const m = map.current;
     if (!m) return;
     if (layers.current.__tf) { m.removeLayer(layers.current.__tf); delete layers.current.__tf; }
     if (!lp.on.traffic || !tfList.length) return;
-    const role = (x: TrafficAc) => {
-      if (tfFlow === 'all' || !flowSt.set) return null;
-      const id = x.c?.toUpperCase();
-      const o = id ? flowSt.set.origin.get(id) : undefined;
-      return tfFlow === 'arr' ? t(flowSt.source === 'faa' ? 'tf.flow.roleArrFaa' : 'tf.flow.roleArr', { ap: tfAp, o: o ?? '?' }) : t('tf.flow.roleDep', { ap: tfAp });
+    const roleFn = coloured ? (x: TrafficAc) => roleOf(x, roleSets) : null;
+    const note = (x: TrafficAc) => {
+      const r = roleOf(x, roleSets);
+      if (!r) return null;
+      if (r === 'dep') return t('tf.flow.roleDep', { ap: roleAirport(x, roleSets.dep) ?? tfAp });
+      const ap = roleAirport(x, roleSets.arr) ?? tfAp, o = x.c ? roleSets.arr?.origin.get(x.c.toUpperCase()) : undefined;
+      return roles.arr.source === 'faa' ? t('tf.flow.roleArrFaa', { ap, o: o ?? '?' }) : t('tf.flow.roleArr', { ap });
     };
-    const g = drawTraffic(tfList, { alt: tfAlt, ground: tfGround }, t, lang, x => { if (map.current) openAircraftCard(map.current, x, { demo, t, lang, note: role(x) }); });
+    const g = drawTraffic(tfList, { alt: tfAlt, ground: tfGround, role: roleFn, roleNote: note, trail: tfTrail ? { store: trails.current, windowMs: tfTrail * 60_000, now: tf.fetchedAt ?? Date.now() } : null }, t, lang,
+      x => { if (map.current) openAircraftCard(map.current, x, { demo, t, lang, note: note(x) }); });
     g.addTo(m);
     layers.current.__tf = g;
-  }, [tfList, lp.on.traffic, tfAlt, tfGround, lang, demo, flowSt.source]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tfList, lp.on.traffic, tfAlt, tfGround, lang, demo, roles.arr.source, coloured, tfTrail]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const m = map.current;
     if (!m || !lp.on.traffic) return;
@@ -812,7 +827,7 @@ export function MapView({ views }: { views: AirportView[] }) {
   const extra = (key: string) => {
     if (key === 'runways') return <p className="muted small bp-panel">{t('map.rw.note', { n: 10, m: 15 })}</p>;
     if (key === 'procs') return <ProcPanel procs={procs} views={views} prefs={lp.proc ?? {}} set={proc => setLayerPrefs({ proc })} t={t} />;
-    if (key === 'traffic') return <TrafficPanel st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: flowSt, ap: tfAp, choices: apChoices, shown: tfList, demo }} />;
+    if (key === 'traffic') return <TrafficPanel st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: roles, ap: tfAp, choices: apChoices, shown: tfList, demo, counts: roleCounts, coloured }} />;
     if (key === 'adm') {
       const shown = views.filter(v => admData[v.icao]);
       return (

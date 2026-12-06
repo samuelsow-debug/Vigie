@@ -174,10 +174,47 @@ export function fr24Query(callsign: string | null | undefined, reg: string | nul
 
 // ---------------------------------------------------------------- arrivals / departures of one airport
 
-export type Flow = 'all' | 'arr' | 'dep';
-/** The aircraft that belong to the chosen airport's arrivals or departures: by callsign and/or ICAO hex address. */
-export interface FlowSet { ids: Set<string>; hexes: Set<string>; origin: Map<string, string> }
-export const emptyFlowSet = (): FlowSet => ({ ids: new Set(), hexes: new Set(), origin: new Map() });
+/** What the traffic layer shows: everything, arrivals, departures, or both (1.46). */
+export type Flow = 'all' | 'arr' | 'dep' | 'both';
+export type Role = 'arr' | 'dep';
+/**
+ * The aircraft that belong to the arrivals or departures: by callsign and/or ICAO hex address, with the origin of an
+ * arrival (FAA list) and the airport each belongs to (several when all monitored airports are covered).
+ */
+export interface FlowSet { ids: Set<string>; hexes: Set<string>; origin: Map<string, string>; airport?: Map<string, string> }
+export const emptyFlowSet = (): FlowSet => ({ ids: new Set(), hexes: new Set(), origin: new Map(), airport: new Map() });
+/** Several sets as one (all monitored airports). */
+export function mergeFlowSets(sets: Array<{ ap: string; set: FlowSet }>): FlowSet {
+  const out = emptyFlowSet();
+  for (const { ap, set } of sets) {
+    for (const id of set.ids) { out.ids.add(id); out.airport!.set(id, set.airport?.get(id) ?? ap); }
+    for (const h of set.hexes) { out.hexes.add(h); out.airport!.set(h, set.airport?.get(h) ?? ap); }
+    for (const [k, v] of set.origin) out.origin.set(k, v);
+  }
+  return out;
+}
+const inSet = (x: TrafficAc, set: FlowSet | null) => set != null && ((x.c != null && set.ids.has(x.c.toUpperCase())) || set.hexes.has(x.h.toLowerCase()));
+/** The role of an aircraft from the confirmed sets (FAA arrival list, Flightradar24); null when unknown. */
+export function roleOf(x: TrafficAc, sets: { arr: FlowSet | null; dep: FlowSet | null }): Role | null {
+  return inSet(x, sets.arr) ? 'arr' : inSet(x, sets.dep) ? 'dep' : null;
+}
+/** The airport an aircraft arrives at / departs from, as its set says. */
+export function roleAirport(x: TrafficAc, set: FlowSet | null): string | null {
+  if (!set?.airport) return null;
+  return (x.c ? set.airport.get(x.c.toUpperCase()) : undefined) ?? set.airport.get(x.h.toLowerCase()) ?? null;
+}
+/**
+ * What to draw for a choice: everything, or only the arrivals / departures / both. Until a set is known nothing is
+ * kept for it, so "Arrivals" never shows every aircraft by mistake; an emergency always stays.
+ */
+export function showFilter(list: TrafficAc[], show: Flow, sets: { arr: FlowSet | null; dep: FlowSet | null }): TrafficAc[] {
+  if (show === 'all') return list;
+  return list.filter(x => {
+    if (emergencyOf(x)) return true;
+    const r = roleOf(x, sets);
+    return show === 'both' ? r != null : r === show;
+  });
+}
 
 /**
  * Keep only the aircraft of the arrivals or departures set (callsign or hex match). Until a set is known nothing is
@@ -185,7 +222,7 @@ export const emptyFlowSet = (): FlowSet => ({ ids: new Set(), hexes: new Set(), 
  */
 export function flowFilter(list: TrafficAc[], flow: Flow, set: FlowSet | null): TrafficAc[] {
   if (flow === 'all') return list;
-  return list.filter(x => Boolean(emergencyOf(x)) || (set != null && ((x.c != null && set.ids.has(x.c.toUpperCase())) || set.hexes.has(x.h.toLowerCase()))));
+  return list.filter(x => Boolean(emergencyOf(x)) || inSet(x, set));
 }
 
 /** FAA AADC arrival list of one airport → callsigns (upper case) with their origin. */
@@ -201,13 +238,13 @@ export function aadcArrivals(data: { buckets?: Array<{ flights?: Array<{ acid?: 
 }
 
 /** Invented arrivals / departures for the demonstration aircraft (CYYZ and CYUL only). */
-export function demoFlow(ap: string, flow: Exclude<Flow, 'all'>): FlowSet {
+export function demoFlow(ap: string, flow: Role): FlowSet {
   const roles: Record<string, { arr: string[]; dep: string[] }> = {
     CYYZ: { arr: ['DEMO101', 'DEMO103', 'DEMO105'], dep: ['DEMO102', 'DEMO104', 'DEMO301'] },
     CYUL: { arr: ['DEMO201', 'DEMO203'], dep: ['DEMO202', 'DEMO204', 'DEMO302'] },
   };
   const s = emptyFlowSet();
-  for (const c of roles[ap]?.[flow] ?? []) { s.ids.add(c); if (flow === 'arr') s.origin.set(c, 'DEMO'); }
+  for (const c of roles[ap]?.[flow] ?? []) { s.ids.add(c); s.airport!.set(c, ap); if (flow === 'arr') s.origin.set(c, 'DEMO'); }
   return s;
 }
 
@@ -235,3 +272,73 @@ export interface Fr24AirportResult {
 /** Credits for "live flight positions light": 6 per flight returned (FR24 credit table). */
 export const FR24_CREDITS_LIGHT = 6;
 export const FR24_AIRPORT_LIMIT = 50;
+
+// ---------------------------------------------------------------- history trails (1.46)
+
+export interface TrailPt { t: number; lat: number; lon: number }
+export const TRAIL_KEEP_MS = 10 * 60_000;
+/** a gap longer than this breaks the trail (the aircraft was out of view or the feed paused) */
+export const TRAIL_GAP_MS = 3 * 60_000;
+
+/**
+ * Positions seen since the map opened, per aircraft (ICAO hex), kept 10 minutes. Built in the browser from each
+ * refresh of the live feed: a trail starts when the map opens and is as detailed as the refresh interval.
+ */
+export class TrailStore {
+  private m = new Map<string, TrailPt[]>();
+  /** add a refresh: each aircraft's position at the time it was received (fetch time minus its age) */
+  add(list: TrafficAc[], fetchedAt: number): void {
+    for (const x of list) {
+      if (!Number.isFinite(x.lat) || !Number.isFinite(x.lon)) continue;
+      const t = fetchedAt - Math.max(0, x.age ?? 0) * 1000;
+      const k = x.h.toLowerCase(), a = this.m.get(k) ?? [];
+      const last = a[a.length - 1];
+      if (last && t <= last.t) continue; // same report again, or older
+      if (last && last.lat === x.lat && last.lon === x.lon) { last.t = t; continue; } // not moved: keep one point
+      a.push({ t, lat: x.lat, lon: x.lon });
+      this.m.set(k, a);
+    }
+    this.prune(fetchedAt);
+  }
+  prune(now: number): void {
+    for (const [k, a] of this.m) {
+      const keep = a.filter(p => now - p.t <= TRAIL_KEEP_MS);
+      if (keep.length) this.m.set(k, keep.slice(-120)); else this.m.delete(k);
+    }
+  }
+  get(hex: string): TrailPt[] { return this.m.get(hex.toLowerCase()) ?? []; }
+  get size(): number { return this.m.size; }
+  clear(): void { this.m.clear(); }
+}
+
+/**
+ * The trail to draw over the last `windowMs`, ending at the aircraft's current position, in pieces split where the
+ * feed lost the aircraft for more than 3 minutes.
+ */
+export function trailPieces(pts: TrailPt[], windowMs: number, now: number, current?: { lat: number; lon: number }): TrailPt[][] {
+  const inWin = pts.filter(p => now - p.t <= windowMs);
+  const out: TrailPt[][] = [];
+  let cur: TrailPt[] = [];
+  const flush = () => { if (cur.length >= 2) out.push(cur); cur = []; };
+  for (const p of inWin) {
+    if (cur.length && p.t - cur[cur.length - 1].t > TRAIL_GAP_MS) flush();
+    cur.push(p);
+  }
+  const last = cur[cur.length - 1];
+  if (current && last && (last.lat !== current.lat || last.lon !== current.lon)) cur.push({ t: now, lat: current.lat, lon: current.lon });
+  flush();
+  return out;
+}
+
+/** A trail piece cut by age into thirds of the window (oldest first), to fade it: [[points, 0|1|2], …]. */
+export function fadeThirds(piece: TrailPt[], windowMs: number, now: number): Array<{ ll: Array<[number, number]>; band: 0 | 1 | 2 }> {
+  const bandOf = (p: TrailPt): 0 | 1 | 2 => { const a = now - p.t; return a > (2 * windowMs) / 3 ? 0 : a > windowMs / 3 ? 1 : 2; };
+  const out: Array<{ ll: Array<[number, number]>; band: 0 | 1 | 2 }> = [];
+  for (let i = 1; i < piece.length; i++) {
+    const b = bandOf(piece[i]), seg: [number, number] = [piece[i].lat, piece[i].lon];
+    const prev = out[out.length - 1];
+    if (prev && prev.band === b) prev.ll.push(seg);
+    else out.push({ band: b, ll: [[piece[i - 1].lat, piece[i - 1].lon], seg] });
+  }
+  return out;
+}

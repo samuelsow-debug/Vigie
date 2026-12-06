@@ -4,7 +4,7 @@
 import L from 'leaflet';
 import { useEffect, useRef, useState } from 'react';
 import { distBrg } from '../../shared/procedures';
-import { altBand, altHundreds, demoTraffic, emergencyOf, esc, filterTraffic, trafficTooltip, type T, type TrafficAc, type TrafficResult } from '../../shared/traffic';
+import { altBand, altHundreds, demoTraffic, emergencyOf, esc, fadeThirds, filterTraffic, trafficTooltip, trailPieces, type Role, type T, type TrafficAc, type TrafficResult, type TrailStore } from '../../shared/traffic';
 
 export interface TrafficState {
   state: 'idle' | 'loading' | 'ok' | 'quota' | 'error';
@@ -87,19 +87,52 @@ export function useTraffic(map: React.MutableRefObject<L.Map | null>, mapReady: 
 
 // ---------------------------------------------------------------- drawing
 
+/** Role colours (1.46): amber arrivals, purple departures, grey others — checked apart for colour-blind readers and from the emergency red, and
+ * doubled by an arrow in the label (↓ arrival, ↑ departure). Plain trails (no role known) in the aircraft blue. */
+export const ROLE_COL = { arr: '#f59e0b', dep: '#a855f7', oth: '#94a3b8', plain: '#60a5fa' } as const;
+const FADE = [0.25, 0.5, 0.9] as const;
+
+export interface DrawOpts {
+  alt: 'all' | 'high' | 'low'; ground: boolean;
+  /** the role of each aircraft when arrivals / departures are known (colours them; others grey) */
+  role?: ((x: TrafficAc) => Role | null) | null;
+  /** a line for the tooltip: "Arriving CYYZ from KORD (FAA arrival list)" */
+  roleNote?: (x: TrafficAc) => string | null;
+  /** history trails: the positions seen since the map opened, over the last windowMs */
+  trail?: { store: TrailStore; windowMs: number; now: number } | null;
+}
+
 const PLANE = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 1.6c.7 0 1.2.9 1.2 2v5.2l8.3 4.6v2.1l-8.3-2.5v4.7l2.3 1.7v1.7L12 20.2l-3.5 1v-1.7l2.3-1.7V13l-8.3 2.5v-2.1l8.3-4.6V3.6c0-1.1.5-2 1.2-2z"/></svg>';
-export function drawTraffic(list: TrafficAc[], o: { alt: 'all' | 'high' | 'low'; ground: boolean }, t: T, lang: 'en' | 'fr', onPick?: (x: TrafficAc) => void): L.LayerGroup {
+export function drawTraffic(list: TrafficAc[], o: DrawOpts, t: T, lang: 'en' | 'fr', onPick?: (x: TrafficAc) => void): L.LayerGroup {
   const g = L.layerGroup();
-  for (const x of filterTraffic(list, o)) {
+  const shown = filterTraffic(list, o);
+  // trails first (under the aircraft), on one canvas
+  if (o.trail && o.trail.windowMs > 0) {
+    const r = L.canvas({ padding: 0.2 });
+    for (const x of shown) {
+      const role = o.role ? o.role(x) : null;
+      const col = o.role ? ROLE_COL[role ?? 'oth'] : ROLE_COL.plain;
+      for (const piece of trailPieces(o.trail.store.get(x.h), o.trail.windowMs, o.trail.now, x)) {
+        for (const f of fadeThirds(piece, o.trail.windowMs, o.trail.now)) {
+          L.polyline(f.ll, { renderer: r, color: col, weight: role ? 2.6 : 1.8, opacity: FADE[f.band] * (o.role && !role ? 0.7 : 1), interactive: false, className: `ac-trail${role ? ` ac-trail-${role}` : ''}` }).addTo(g);
+        }
+      }
+    }
+  }
+  for (const x of shown) {
     const band = altBand(x.a), em = emergencyOf(x);
-    const label = `${x.c ?? x.h.toUpperCase()} ${altHundreds(x.a)}`.trim();
+    const role = o.role ? o.role(x) : null;
+    const arrow = role === 'arr' ? ' ↓' : role === 'dep' ? ' ↑' : '';
+    const label = `${x.c ?? x.h.toUpperCase()} ${altHundreds(x.a)}${arrow}`.trim();
+    const roleCls = o.role && !em ? ` ac-${role ?? 'oth'}` : ''; // an emergency stays red
     const icon = L.divIcon({
-      className: `ac ac-${band}${em ? ' ac-em' : ''}${x.src === 'mlat' ? ' ac-mlat' : ''}`,
-      html: `<i data-ac="${esc(x.c ?? x.h)}" style="transform:rotate(${Math.round(x.trk ?? 0)}deg)">${PLANE}</i><span class="ac-l">${esc(label)}</span>`,
+      className: `ac ac-${band}${roleCls}${em ? ' ac-em' : ''}${x.src === 'mlat' ? ' ac-mlat' : ''}`,
+      html: `<i data-ac="${esc(x.c ?? x.h)}"${role ? ` data-role="${role}"` : ''} style="transform:rotate(${Math.round(x.trk ?? 0)}deg)">${PLANE}</i><span class="ac-l">${esc(label)}</span>`,
       iconSize: [20, 20], iconAnchor: [10, 10],
     });
-    L.marker([x.lat, x.lon], { icon, keyboard: false, zIndexOffset: em ? 1000 : band === 'gnd' ? -500 : 0 })
-      .bindTooltip(trafficTooltip(x, t, lang), { direction: 'top', offset: [0, -10], className: 'ac-tip' })
+    const note = o.roleNote?.(x);
+    L.marker([x.lat, x.lon], { icon, keyboard: false, zIndexOffset: em ? 1000 : role ? 500 : band === 'gnd' ? -500 : 0 })
+      .bindTooltip(trafficTooltip(x, t, lang) + (note ? `<br><b class="ac-role-t ac-role-${role}">${esc(note)}</b>` : ''), { direction: 'top', offset: [0, -10], className: 'ac-tip' })
       .on('click', () => onPick?.(x))
       .addTo(g);
   }

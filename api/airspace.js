@@ -6041,7 +6041,7 @@ function faaNavaidsToWire(systems, components) {
 }
 
 // server/http.ts
-var VERSION = "1.45.0";
+var VERSION = "1.46.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -6918,6 +6918,8 @@ function fr24Query(callsign, reg) {
 }
 var FR24_CREDITS_LIGHT = 6;
 var FR24_AIRPORT_LIMIT = 50;
+var TRAIL_KEEP_MS = 10 * 6e4;
+var TRAIL_GAP_MS = 3 * 6e4;
 
 // server/fr24.ts
 var FR24_BASE = "https://fr24api.flightradar24.com";

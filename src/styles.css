@@ -1560,3 +1560,18 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .pr-notams .pr-notam { margin-left: 0; }
 .al-proc-new, .al-proc-changed, .al-proc-replaced, .al-proc-removed { border-left-color: var(--accent); }
 .al-cycle-soon, .al-cycle-ended { border-left-color: var(--warn); }
+
+/* 1.46 traffic: arrivals / departures coloured, others grey, history trails */
+.ac-arr { --ac-fill: #f59e0b; }
+.ac-dep { --ac-fill: #a855f7; }
+.ac-oth { --ac-fill: #94a3b8; }
+.ac-oth svg { opacity: .8; }
+.ac-oth .ac-l { opacity: .75; }
+.ac-arr .ac-l, .ac-dep .ac-l { font-weight: 700; }
+.ac-role-t.ac-role-arr { color: #b45309; } .ac-role-t.ac-role-dep { color: #9333ea; }
+.tf-role { display: inline-flex; align-items: center; gap: 5px; }
+.tf-role i { width: 10px; height: 10px; border-radius: 2px; border: 1px solid rgba(127, 127, 127, .7); }
+.tf-role.arr i { background: #f59e0b; } .tf-role.dep i { background: #a855f7; }
+.tf-flow-st p { margin: 2px 0; }
+.tf-trail { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tf-fr24-btns { display: grid; gap: 4px; justify-items: start; }

@@ -326,3 +326,71 @@ describe('/api/tracks?what=fr24ap (Flightradar24 mocked)', () => {
     for (const q of ['ap=CYYZ&dir=up&b=1,0,0,1', 'ap=YYZ&dir=in&b=1,0,0,1', 'ap=CYYZ&dir=in&b=0,1,0,1', 'ap=CYYZ&dir=in&b=x']) expect((await get(`/api/tracks?what=fr24ap&${q}`)).status).toBe(400);
   });
 });
+
+// ---------------------------------------------------------------- roles (colours) and history trails (1.46)
+import { mergeFlowSets, roleAirport, roleOf, showFilter, TrailStore, trailPieces, fadeThirds, TRAIL_KEEP_MS } from '../shared/traffic';
+
+describe('arrival / departure roles from confirmed sets only', () => {
+  const arr = emptyFlowSet(); arr.ids.add('ARR1'); arr.hexes.add('bbb005');
+  const dep = emptyFlowSet(); dep.ids.add('DEP1'); dep.ids.add('ARR1');
+  const list = [ac({ h: 'aaa001', c: 'ARR1' }), ac({ h: 'aaa002', c: 'DEP1' }), ac({ h: 'aaa003', c: 'OTHER' }), ac({ h: 'aaa004', c: 'EMRG', sq: '7700' }), ac({ h: 'bbb005', c: null })];
+  it('an aircraft is an arrival or a departure only when a set says so (arrival first); otherwise unknown', () => {
+    expect(list.map(x => roleOf(x, { arr, dep }))).toEqual(['arr', 'dep', null, null, 'arr']);
+    expect(roleOf(list[1], { arr: null, dep: null })).toBeNull();
+    expect(roleOf(ac({ c: 'dep1' }), { arr: null, dep })).toBe('dep');
+  });
+  it('show all / arrivals / departures / both; an emergency always stays; nothing until a set is known', () => {
+    const hx = (show: 'all' | 'arr' | 'dep' | 'both', s: Parameters<typeof showFilter>[2] = { arr, dep }) => showFilter(list, show, s).map(x => x.h);
+    expect(hx('all')).toHaveLength(5);
+    expect(hx('arr')).toEqual(['aaa001', 'aaa004', 'bbb005']);
+    expect(hx('dep')).toEqual(['aaa002', 'aaa004']);
+    expect(hx('both')).toEqual(['aaa001', 'aaa002', 'aaa004', 'bbb005']);
+    expect(hx('both', { arr: null, dep: null })).toEqual(['aaa004']);
+  });
+  it('merges the sets of several airports and remembers each aircraft’s airport', () => {
+    const a = emptyFlowSet(); a.ids.add('X1'); a.origin.set('X1', 'KORD');
+    const b = emptyFlowSet(); b.ids.add('Y1'); b.hexes.add('ccc001');
+    const m = mergeFlowSets([{ ap: 'AAAA', set: a }, { ap: 'BBBB', set: b }]);
+    expect([...m.ids]).toEqual(['X1', 'Y1']);
+    expect(m.origin.get('X1')).toBe('KORD');
+    expect(roleAirport(ac({ c: 'X1' }), m)).toBe('AAAA');
+    expect(roleAirport(ac({ c: null, h: 'CCC001' }), m)).toBe('BBBB');
+    expect(roleAirport(ac({ c: 'Z9', h: 'ddd001' }), m)).toBeNull();
+    expect(roleAirport(ac({ c: 'X1' }), null)).toBeNull();
+  });
+});
+
+describe('history trails built from the live refreshes', () => {
+  const T0 = Date.UTC(2026, 0, 1, 12);
+  const at = (min: number) => T0 + min * 60_000;
+  it('records one point per refresh at the time it was received, skips repeats and keeps 10 minutes', () => {
+    const s = new TrailStore();
+    s.add([ac({ h: 'AAA001', lat: 44, lon: -79, age: 2 })], at(0));
+    s.add([ac({ h: 'aaa001', lat: 44, lon: -79, age: 2 })], at(0)); // same report again
+    s.add([ac({ h: 'aaa001', lat: 44.1, lon: -79, age: 0 })], at(1));
+    s.add([ac({ h: 'aaa001', lat: 44.1, lon: -79, age: 0 })], at(2)); // not moved: one point, time updated
+    expect(s.get('aaa001')).toEqual([{ t: at(0) - 2000, lat: 44, lon: -79 }, { t: at(2), lat: 44.1, lon: -79 }]);
+    s.add([ac({ h: 'bbb001', lat: 45, lon: -75 })], at(2) + TRAIL_KEEP_MS + 1);
+    expect(s.get('aaa001')).toEqual([]); // older than 10 minutes: gone
+    expect(s.size).toBe(1);
+    s.clear(); expect(s.size).toBe(0);
+  });
+  it('draws only the chosen window, ending at the current position, split where the feed lost the aircraft', () => {
+    const pts = [0, 1, 2, 3, 7, 8, 9].map(m => ({ t: at(m), lat: 44 + m / 100, lon: -79 }));
+    const two = trailPieces(pts, 2 * 60_000, at(9));
+    expect(two).toHaveLength(1);
+    expect(two[0].map(p => p.t)).toEqual([at(7), at(8), at(9)]);
+    const ten = trailPieces(pts, 10 * 60_000, at(9), { lat: 44.2, lon: -79 });
+    expect(ten.map(p => p.length)).toEqual([4, 4]); // 0-3, then 7-9 + current position
+    expect(ten[1][3]).toEqual({ t: at(9), lat: 44.2, lon: -79 });
+    expect(trailPieces([pts[0]], 10 * 60_000, at(0))).toEqual([]); // a single point is not a trail
+  });
+  it('fades by thirds of the window, oldest first', () => {
+    const piece = [0, 1, 2, 3, 4, 5].map(m => ({ t: at(m), lat: 44 + m / 100, lon: -79 }));
+    const f = fadeThirds(piece, 6 * 60_000, at(6));
+    expect(f.map(x => x.band)).toEqual([0, 1, 2]);
+    expect(f.map(x => x.ll.length)).toEqual([2, 3, 3]); // segments share their joining point
+    expect(f[0].ll[0]).toEqual([44, -79]);
+    expect(f[2].ll[f[2].ll.length - 1]).toEqual([44.05, -79]);
+  });
+});

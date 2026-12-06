@@ -20,15 +20,21 @@ FR24_ANS = {'configured': True, 'found': True, 'cached': False, 'credits': 8, 'f
 
 FR24_DEP = {'configured': True, 'ap': 'CYYZ', 'dir': 'out', 'ac': [{'h': 'aaaaa2', 'c': 'TEST02'}], 'fetchedAt': '2026-12-04T01:20:00Z', 'credits': 6, 'cached': False, 'capped': False, 'limit': 50, 'error': None}
 
+# a whole (invented) FAA AADC answer for CYYZ: the app's Demand/GDP code reads it too
+FAA_CYYZ = {'icao': 'CYYZ', 'updated': '040118', 'control': None, 'defaultAar': None, 'rates': [], 'totalFlights': 1, 'cancelled': 0, 'fixes': [],
+            'buckets': [{'start': '2026-12-04T01:45:00Z', 'status': {'arrived': 0, 'active': 1, 'edct': 0, 'pastDept': 0, 'departing': 0, 'irregular': 0}, 'raw': {'Flight Active': 1}, 'total': 1, 'fix': {}, 'center': {},
+                         'flights': [{'acid': 'TEST01', 'type': 'B38M', 'origin': 'KORD', 'airline': 'TST', 'center': 'ZOB', 'etd': 'A00/0030', 'eta': 'E/0150', 'etdIso': '2026-12-04T00:30:00Z', 'etaIso': '2026-12-04T01:50:00Z'}]}]}
+
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
     errs = []
 
-    def new_page(on, demo=True, lang='en', traffic=None, answer=None, zoom=8, hits=None, frozen=True, fr24=None):
+    def new_page(on, demo=True, lang='en', traffic=None, answer=None, zoom=8, hits=None, frozen=True, fr24=None, dem_hits=None, clock=None):
         ctx = b.new_context(viewport={'width': 1440, 'height': 1000})
         page = ctx.new_page()
         page.on('pageerror', lambda e: errs.append(str(e)))
-        if frozen: page.clock.set_fixed_time('2026-12-04T01:20:00Z')  # a frozen clock also stops Leaflet's pan animation
+        if clock: page.clock.install(time=clock)  # controlled clock: refreshes on demand (trails)
+        elif frozen: page.clock.set_fixed_time('2026-12-04T01:20:00Z')  # a frozen clock also stops Leaflet's pan animation
         page.route('**/api/wms-times**', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'layers': []})))
         def tf(route):
             if hits is not None: hits.append(route.request.url)
@@ -44,7 +50,9 @@ with sync_playwright() as p:
         page.route('**/api/tracks?what=fr24ap**', frap)
         def dem(route):
             ids = parse_qs(urlparse(route.request.url).query).get('ids', [''])[0]
-            body = {'airports': {ids: {'ok': True, 'covered': True, 'fetchedAt': '2026-12-04T01:19:00Z', 'data': {'updated': '040118', 'buckets': [{'flights': [{'acid': 'TEST01', 'origin': 'KORD'}]}]}}}} if ids == 'CYYZ' else {'airports': {ids: {'ok': False, 'covered': False, 'error': 'not covered by the FAA AADC'}}}
+            if dem_hits is not None: dem_hits.append(ids)
+            one = lambda a: {'ok': True, 'covered': True, 'fetchedAt': '2026-12-04T01:19:00Z', 'data': FAA_CYYZ} if a == 'CYYZ' else {'ok': False, 'covered': False, 'error': 'not covered by the FAA AADC'}
+            body = {'airports': {a: one(a) for a in ids.split(',')}}
             route.fulfill(status=200, content_type='application/json', body=json.dumps(body))
         page.route('**/api/demand?ids=**', dem)
         lp = {'base': 'aviation', 'on': on, 'opacity': {}, 'saved': [], 'kmlOn': {}, 'kmlGroup': 'fir', 'kmlFirOn': [], 'kmlFirNodes': {}, 'view': {'lat': 43.7, 'lon': -79.6, 'zoom': zoom}, **({'traffic': traffic} if traffic else {})}
@@ -67,8 +75,17 @@ with sync_playwright() as p:
     check('Panel says demo, counts shown/received, names the source and its limits',
           'Demo aircraft (invented' in page.locator('.tf-panel').inner_text() and '10 aircraft shown (12 received)' in page.locator('.tf-panel').inner_text() and 'Not ATC surveillance' in page.locator('.tf-panel').inner_text())
     check('Map credits adsb.lol (ODbL)', 'adsb.lol' in page.locator('.leaflet-control-attribution').inner_text() and 'ODbL' in page.locator('.leaflet-control-attribution').inner_text())
+    lbl = page.locator('.ac:has(i[data-ac="DEMO203"]) .ac-l').inner_text()
+    check('Label: callsign and altitude in hundreds (FL330 → 330)', lbl == 'DEMO203 330', lbl)
     lbl = page.locator('.ac:has(i[data-ac="DEMO104"]) .ac-l').inner_text()
-    check('Label: callsign and altitude in hundreds (FL350 → 350)', lbl == 'DEMO104 350', lbl)
+    check('A departure of the chosen airport (CYYZ, invented) gets ↑ in its label; an arrival ↓', lbl == 'DEMO104 350 ↑' and page.locator('.ac:has(i[data-ac="DEMO101"]) .ac-l').inner_text().endswith('↓'), lbl)
+    check('Colours: arrivals amber, departures purple, others grey (classes and data-role)',
+          page.locator('.ac.ac-arr i[data-role="arr"]').count() == 3 and page.locator('.ac.ac-dep i[data-role="dep"]').count() == 2 and page.locator('.ac.ac-oth').count() == 4 and page.locator('.ac.ac-em.ac-oth').count() == 0,
+          (page.locator('.ac.ac-arr').count(), page.locator('.ac.ac-dep').count(), page.locator('.ac.ac-oth').count()))
+    fills = page.evaluate("""['DEMO101','DEMO104','DEMO203','DEMO106'].map(c => getComputedStyle(document.querySelector(`i[data-ac="${c}"] path`)).fill)""")
+    check('Fill colours as drawn: amber #f59e0b, purple #a855f7, grey #94a3b8; the emergency stays red', fills == ['rgb(245, 158, 11)', 'rgb(168, 85, 247)', 'rgb(148, 163, 184)', 'rgb(220, 38, 38)'], fills)
+    key = page.locator('[data-role-key]').inner_text() if page.locator('[data-role-key]').count() else ''
+    check('Legend switches to Arrival ↓ / Departure ↑ / Other / emergency squawk', all(w in key for w in ['Arrival ↓', 'Departure ↑', 'Other / unknown', 'emergency squawk']), key)
     check('Altitude bands as classes (below 10,000 ft / to FL240 / FL250 and above)',
           page.locator('.ac.ac-low').count() >= 3 and page.locator('.ac.ac-mid').count() >= 3 and page.locator('.ac.ac-high').count() >= 3)
     em = page.locator('.ac.ac-em')
@@ -182,6 +199,66 @@ with sync_playwright() as p:
     ctx.close()
     ctx, page = new_page({'traffic': True}, demo=False, lang='fr', traffic={'flow': 'dep', 'ap': 'CYYZ'})
     check('French: Départs, Trouver les départs de CYYZ — Flightradar24 (jusqu’à 300 crédits)', 'Départs' in page.locator('.tf-flow').inner_text() and 'Trouver les départs de CYYZ — Flightradar24 (jusqu’à 300 crédits)' in page.locator('[data-flow-fr24]').inner_text())
+    ctx.close()
+
+    # ---------------------------------------------------------------- 1.46: arrivals + departures together, coloured; all monitored
+    fr, dh = [], []
+    ctx, page = new_page({'traffic': True}, demo=False, fr24=fr, dem_hits=dh, traffic={'flow': 'all', 'ap': 'CYYZ', 'ground': True})
+    role = lambda c: page.locator(f'.ac i[data-ac="{c}"]').get_attribute('data-role')
+    cls = lambda c: page.locator(f'.ac:has(i[data-ac="{c}"])').get_attribute('class')
+    check('All, live: the FAA arrival is amber with ↓; the others grey (departures not asked yet), nothing paid',
+          role('TEST01') == 'arr' and 'ac-arr' in cls('TEST01') and 'ac-oth' in cls('TEST02') and 'ac-oth' in cls('TEST03') and fr == [] and page.locator('.ac:has(i[data-ac="TEST01"]) .ac-l').inner_text().endswith('↓'), (cls('TEST01'), cls('TEST02')))
+    page.locator('.tf-flow button:has-text("Arr + Dep")').click(); page.wait_for_timeout(400)
+    st = page.locator('[data-flow-st]').inner_text()
+    check('Arr + Dep: both status lines (arrivals from the FAA list; departures on request) and only the arrival drawn so far',
+          page.locator('[data-flow-arr]').count() == 1 and page.locator('[data-flow-dep]').count() == 1 and 'FAA arrival list' in st and 'on request' in st and ids(page) == ['TEST01'], (st, ids(page)))
+    page.locator('[data-flow-fr24="out"]').click(); page.wait_for_timeout(800)
+    check('After the departures query: arrival amber ↓ and departure purple ↑ together; the unknown ground aircraft hidden',
+          ids(page) == ['TEST01', 'TEST02'] and role('TEST02') == 'dep' and 'ac-dep' in cls('TEST02') and page.locator('.ac:has(i[data-ac="TEST02"]) .ac-l').inner_text().endswith('↑') and len(fr) == 1, (ids(page), fr))
+    st = page.locator('[data-flow-st]').inner_text()
+    check('Counts per role on the map, and the credits spent', '1 on the map · FAA arrival list' in st and '1 departures' in st and '6 credits' in st, st)
+    n_dem = len(dh)
+    page.locator('[data-flow-ap]').select_option('*'); page.wait_for_timeout(900)
+    st = page.locator('[data-flow-st]').inner_text()
+    check('All monitored airports: arrivals merged from the FAA list Vigie already loads (no extra request), the airports not covered named',
+          len(dh) == n_dem and ',' in (dh[-1] if dh else '') and 'not on the FAA list' in st and 'CYQM' in st and '1 on the map' in st, (len(dh) - n_dem, st))
+    check('All monitored: departures one airport at a time — no Flightradar24 button, the departures already fetched kept (no new request)',
+          page.locator('[data-flow-fr24]').count() == 0 and 'already fetched for CYYZ' in st and 'one airport at a time' in st and 'TEST02' in ids(page) and len(fr) == 1, (st, ids(page), len(fr)))
+    page.reload(wait_until='networkidle'); page.wait_for_timeout(1500)
+    tp = lp(page).get('traffic', {})
+    check('Choices kept: Arr + Dep, all monitored', tp.get('flow') == 'both' and tp.get('ap') == '*', tp)
+    ctx.close()
+    ctx, page = new_page({'traffic': True}, demo=False, lang='fr', traffic={'flow': 'both', 'ap': '*'})
+    txt = page.locator('.tf-flow').inner_text()
+    check('French: Arr. + Dép., Tous les aéroports suivis, sources confirmées', 'Arr. + Dép.' in txt and 'Tous les aéroports suivis' in page.locator('[data-flow-ap]').inner_text() and 'Sources confirmées seulement' in txt, txt[:200])
+    ctx.close()
+
+    # ---------------------------------------------------------------- 1.46: history trails, built from the refreshes since the map opened
+    TRAIL_JS = """() => { const want = {arr: [245,158,11], dep: [168,85,247]}; const n = {arr: 0, dep: 0, canvases: 0};
+      for (const c of document.querySelectorAll('.leaflet-overlay-pane canvas')) { n.canvases++;
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        for (let i = 0; i < d.length; i += 4) { if (d[i+3] < 20) continue;
+          for (const k of ['arr','dep']) { const w = want[k]; if (Math.abs(d[i]-w[0]) < 14 && Math.abs(d[i+1]-w[1]) < 14 && Math.abs(d[i+2]-w[2]) < 14) n[k]++; } } }
+      return n; }"""
+    ctx, page = new_page({'traffic': True}, clock='2026-12-04T01:20:00Z', traffic={'every': 30})
+    t0 = page.evaluate(TRAIL_JS)
+    note = page.locator('[data-trail-note]').inner_text() if page.locator('[data-trail-note]').count() else ''
+    check('Trail 5 min by default, explained (since the map opened, one position per refresh)', 'Last 5 min' in note and 'since the map opened' in note and 'every 30 s' in note, note)
+    check('Just opened: no trail yet (one position only)', t0['arr'] == 0 and t0['dep'] == 0, t0)
+    for _ in range(3):
+        page.clock.fast_forward(31_000); page.wait_for_timeout(700)
+    t1 = page.evaluate(TRAIL_JS)
+    check('After three refreshes: amber arrival trails and purple departure trails drawn under the aircraft', t1['arr'] > 40 and t1['dep'] > 40, t1)
+    page.screenshot(path='/tmp/traffic-trails.png')
+    page.get_by_role('radiogroup', name='History trail').get_by_role('radio', name='Off').click(); page.wait_for_timeout(500)
+    t2 = page.evaluate(TRAIL_JS)
+    check('Trail Off: none drawn', t2['arr'] == 0 and t2['dep'] == 0 and page.locator('[data-trail-note]').count() == 0, t2)
+    page.get_by_role('radiogroup', name='History trail').get_by_role('radio', name='10 min').click(); page.wait_for_timeout(500)
+    t3 = page.evaluate(TRAIL_JS)
+    check('Back to 10 min: the positions already seen are drawn again at once (kept 10 min)', t3['arr'] > 40 and t3['dep'] > 40 and lp(page).get('traffic', {}).get('trail') == 10, (t3, lp(page).get('traffic')))
+    layer_box(page, 'traffic').uncheck(); page.wait_for_timeout(300); layer_box(page, 'traffic').check(); page.wait_for_timeout(900)
+    t4 = page.evaluate(TRAIL_JS)
+    check('Layer off then on: trails start again from nothing', t4['arr'] == 0 and t4['dep'] == 0, t4)
     ctx.close()
 
     ctx, page = new_page({'traffic': True}, demo=False, answer={**LIVE, 'ac': [], 'fetchedAt': None, 'retryAt': '2026-12-05T00:00:00Z'})
