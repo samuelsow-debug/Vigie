@@ -75,6 +75,10 @@ Claude's answer from the deployed app (1.32), runtime logs: `[wxdisc] CYUL 200 c
 | OurAirports navaids.csv (2026-12-04) | 622 Canadian navaids; each of the 76 DAH navaids matches one of the same kind within 0.08 NM. Community data, labelled as not official. |
 | Canadian high-level waypoints | No free official source: the DAH covers the low-level airways and T-routes only; the high structure is on NAV CANADA's licensed charts and data. The layer says so. |
 
+### SID / STAR NOTAMs (1.45, 2026-12-06 ~0150Z, Vercel sandbox, real CFPS NOTAMs of 48 aerodromes, no secrets)
+
+`scripts/proc-live-check.ts`: SID/STAR notices read at CYUL (STARs not authorized for non-GNSS aircraft after a DME outage), CYYZ (all SIDs: climb gradient added), CYVR (three SIDs amended: obstacle notes; runway 13/31 departure procedures not authorized), CYQB (two STARs: holding and speed amended), CYXE (five SIDs: MOCA deleted), CYQR (a STAR: altitude restriction deleted), CYYJ (departure procedures not authorized on one runway), CYQG (a STAR not authorized), CYGK (departure procedure not assessed). Approach notices (minima, profile views, transitions) were left out. Two forms first misread → fixed and tested: a STAR notice filed under the SID Q-code (now the names win over the Q-code), and "DEP PROC" without "SID" (now a departure procedure).
+
 ### Map runways on the diagram's geometry (1.44.1, 2026-12-06 ~0110Z, Vercel sandbox, production snapshots, no secrets)
 
 Reported: on the map, runway closures and runways in use did not line up with the airport (CYVR screenshot: the bundled runway line ran beside the red/amber closures painted on the OpenStreetMap runways).

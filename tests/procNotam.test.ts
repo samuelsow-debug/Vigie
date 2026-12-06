@@ -18,6 +18,11 @@ describe('SID and STAR NOTAMs', () => {
     expect(read('TESTA4 DEP SUSPENDED')).toMatchObject({ names: [{ kind: 'sid', name: 'TESTA FOUR' }], effect: 'restricted' });
     expect(read('OKAPI FOUR (RNAV) ARR AND TESTA NINE DEP AMENDED')?.sum).toBe('STAR OKAPI FOUR · SID TESTA NINE');
     expect(procNameKey('okapi  4')).toBe('OKAPI FOUR');
+    // forms seen live: STARs filed under the SID subject; departure procedures by runway
+    expect(read('DUE XYZ DME U/S . STAR OKAPI FOUR ARR: NON GNSS EQUIPPED ACFT: NOT AUTH', 'PDAU')?.sum).toBe('STAR OKAPI FOUR');
+    expect(read('RWY 13/31: ALL INSTR APCH PROC, DEP PROC AND DEP RTE: NOT AUTH', 'PIAU')).toMatchObject({ kinds: ['sid'], effect: 'restricted' });
+    expect(read('RWY 03/21 : ALL DEP PROC : NOT AUTH', 'PDAU')).toMatchObject({ kinds: ['sid'], effect: 'restricted' });
+    expect(read('AMEND PUBLICATIONS: . STAR (RNAV) OKAPI FIVE ARR: OKAPI: HOLD SPEED TO READ: MAX 265 KT', 'PICH')).toMatchObject({ names: [{ kind: 'star', name: 'OKAPI FIVE' }], effect: 'amended' });
   });
   it('not SID/STAR notices', () => {
     expect(read('AMEND PUBLICATION: ILS CAT II RWY 06L APCH: MINIMA TO READ: 200 (100) RVR 12', 'PMCH')).toBeNull();

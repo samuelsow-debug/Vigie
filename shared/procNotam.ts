@@ -32,8 +32,11 @@ export function procNotam(n: Notam): ProcNotam | null {
   for (const m of T.matchAll(new RegExp(`\\b([A-Z]{3,})\\s+(${NUM_RE})\\s+(?:\\(?RNAV\\)?\\s+)?(DEP|ARR)\\b`, 'g'))) add(m[3] === 'DEP' ? 'sid' : 'star', `${m[1]} ${m[2]}`);
   for (const m of T.matchAll(/\b([A-Z]{3,})(\d)\s+(?:\(?RNAV\)?\s+)?(DEP|ARR)\b/g)) add(m[3] === 'DEP' ? 'sid' : 'star', `${m[1]}${m[2]}`);
   const kinds = new Set<ProcKind>(names.map(x => x.kind));
-  if (q === 'PD' || WORDS(/\bSIDS?\b/, T)) kinds.add('sid');
-  if (q === 'PA' || WORDS(/\bSTARS?\b/, T)) kinds.add('star');
+  if (WORDS(/\bSIDS?\b|\bDEP(?:ARTURE)?\s+PROC(?:EDURES?)?\b|\bSTANDARD INSTRUMENT DEPARTURES?\b/, T)) kinds.add('sid');
+  if (WORDS(/\bSTARS?\b|\bSTANDARD (?:TERMINAL|INSTRUMENT) ARRIVALS?\b/, T)) kinds.add('star');
+  // the Q-code only when the text names none (a STAR notice can be filed under the SID subject)
+  if (!names.length && q === 'PD') kinds.add('sid');
+  if (!names.length && q === 'PA') kinds.add('star');
   if (!kinds.size) return null;
   const effect = RESTRICT.test(T) ? 'restricted' : AMEND.test(T) || (n.qcode ?? '').slice(2, 4) === 'CH' ? 'amended' : 'other';
   return { notam: n, kinds: (['sid', 'star'] as const).filter(k => kinds.has(k)), names, effect };
