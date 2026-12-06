@@ -366,7 +366,7 @@ export function _resetAssess(): void { assessLog.length = 0; assessCache.clear()
 async function assess(req: Request): Promise<Response> {
   if (req.method !== 'POST') return errorJson('POST the capacity check', 405);
   const key = env('ANTHROPIC_API_KEY');
-  if (!key) return json({ configured: false, error: 'Claude is not set up: ANTHROPIC_API_KEY is not configured on the server.' }, { status: 501 });
+  if (!key) return json({ configured: false, error: 'The AI text is not set up: ANTHROPIC_API_KEY is not configured on the server.' }, { status: 501 });
   let data: AtfmData | null;
   try { data = atfmData(); } catch (e) { return json({ configured: false, error: `ATFM data could not be read: ${e instanceof Error ? e.message : String(e)}` }, { status: 501 }); }
   if (!data) return json({ configured: false, error: 'The ATFM data is not set up: VIGIE_DATA_KEY is not configured on the server.' }, { status: 501 });
@@ -409,7 +409,7 @@ export function _resetWxDisc(): void { wxdLog.length = 0; wxdCache.clear(); }
 async function wxDiscussion(req: Request): Promise<Response> {
   if (req.method !== 'POST') return errorJson('POST the airport and period', 405);
   const key = env('ANTHROPIC_API_KEY');
-  if (!key) return json({ configured: false, error: 'Claude is not set up: ANTHROPIC_API_KEY is not configured on the server.' }, { status: 501 });
+  if (!key) return json({ configured: false, error: 'The AI text is not set up: ANTHROPIC_API_KEY is not configured on the server.' }, { status: 501 });
   const raw = await req.text();
   if (raw.length > 50_000) return errorJson('request too large', 413);
   let body: WxDiscBody = {};

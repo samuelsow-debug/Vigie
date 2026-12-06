@@ -131,7 +131,7 @@ export async function streamClaude(o: { key: string; model: string; effort: stri
         }
         if (buf.trim().startsWith('data:')) handle(buf.trim().slice(5).trim());
       } catch (e) { error = e instanceof Error ? (e.name === 'TimeoutError' ? 'timed out' : e.message) : String(e); }
-      const note = error ? `\n\n[${error}]` : stop === 'refusal' ? '\n\n[Claude declined to answer this request.]' : stop === 'max_tokens' ? '\n\n[The answer was cut off at the length limit.]' : !text ? '\n\n[Claude returned no text.]' : '';
+      const note = error ? `\n\n[${error}]` : stop === 'refusal' ? '\n\n[The AI model declined to answer this request.]' : stop === 'max_tokens' ? '\n\n[The answer was cut off at the length limit.]' : !text ? '\n\n[The AI model returned no text.]' : '';
       if (note) controller.enqueue(enc.encode(note));
       controller.close();
       resolve({ text, stop, error });

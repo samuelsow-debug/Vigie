@@ -1493,7 +1493,7 @@ async function streamClaude(o) {
       }
       const note = error ? `
 
-[${error}]` : stop === "refusal" ? "\n\n[Claude declined to answer this request.]" : stop === "max_tokens" ? "\n\n[The answer was cut off at the length limit.]" : !text ? "\n\n[Claude returned no text.]" : "";
+[${error}]` : stop === "refusal" ? "\n\n[The AI model declined to answer this request.]" : stop === "max_tokens" ? "\n\n[The answer was cut off at the length limit.]" : !text ? "\n\n[The AI model returned no text.]" : "";
       if (note) controller.enqueue(enc.encode(note));
       controller.close();
       resolve({ text, stop, error });
@@ -6041,7 +6041,7 @@ function faaNavaidsToWire(systems, components) {
 }
 
 // server/http.ts
-var VERSION = "1.46.1";
+var VERSION = "1.46.2";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -7504,7 +7504,7 @@ var assessCache = /* @__PURE__ */ new Map();
 async function assess(req) {
   if (req.method !== "POST") return errorJson("POST the capacity check", 405);
   const key = env("ANTHROPIC_API_KEY");
-  if (!key) return json({ configured: false, error: "Claude is not set up: ANTHROPIC_API_KEY is not configured on the server." }, { status: 501 });
+  if (!key) return json({ configured: false, error: "The AI text is not set up: ANTHROPIC_API_KEY is not configured on the server." }, { status: 501 });
   let data;
   try {
     data = atfmData();
@@ -7559,7 +7559,7 @@ var wxdCache = /* @__PURE__ */ new Map();
 async function wxDiscussion(req) {
   if (req.method !== "POST") return errorJson("POST the airport and period", 405);
   const key = env("ANTHROPIC_API_KEY");
-  if (!key) return json({ configured: false, error: "Claude is not set up: ANTHROPIC_API_KEY is not configured on the server." }, { status: 501 });
+  if (!key) return json({ configured: false, error: "The AI text is not set up: ANTHROPIC_API_KEY is not configured on the server." }, { status: 501 });
   const raw = await req.text();
   if (raw.length > 5e4) return errorJson("request too large", 413);
   let body = {};

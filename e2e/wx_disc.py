@@ -1,4 +1,4 @@
-"""Airport weather → Discussion — Claude: period presets and typed times, another airport, the streamed answer and its
+"""Airport weather → Discussion: period presets and typed times, another airport, the streamed answer and its
 sources. /api/ocr?what=wxdisc is mocked (no Claude call). Usage: python3 e2e/wx_disc.py [base_url]"""
 import json, re, sys, time, urllib.parse
 from datetime import datetime, timezone
@@ -26,7 +26,7 @@ with sync_playwright() as p:
         def handle(route):
             sent.append(json.loads(route.request.post_data or '{}'))
             if status != 200:
-                route.fulfill(status=status, content_type='application/json', body=json.dumps({'configured': False, 'error': 'Claude is not set up: ANTHROPIC_API_KEY is not configured on the server.'}))
+                route.fulfill(status=status, content_type='application/json', body=json.dumps({'configured': False, 'error': 'The AI text is not set up: ANTHROPIC_API_KEY is not configured on the server.'}))
             else:
                 route.fulfill(status=200, content_type='text/plain; charset=utf-8', body=TEXT, headers={'x-vigie-model': 'claude-opus-5-5', 'x-vigie-at': '2026-12-04T17:14:30Z', 'x-vigie-cached': '0', 'x-vigie-sources': urllib.parse.quote(json.dumps(SOURCES), safe='')})
         page.route('**/api/ocr?what=wxdisc', handle)
@@ -37,7 +37,7 @@ with sync_playwright() as p:
 
     ctx, page, sent = new_page()
     wd = page.locator('[data-wd]')
-    check('A third tab "Discussion — Claude" in the airport weather detail', page.get_by_role('tab', name='Discussion — Claude').get_attribute('aria-selected') == 'true' and wd.count() == 1)
+    check('A third tab "Discussion" in the airport weather detail', page.get_by_role('tab', name='Discussion', exact=True).get_attribute('aria-selected') == 'true' and wd.count() == 1)
     check('Selected airport by default (CYYZ)', page.locator('[data-wd-icao]').inner_text() == 'CYYZ')
     fr, to = page.locator('[data-tf=wd-from] input'), page.locator('[data-tf=wd-to] input')
     check('Default period: next 12 h from the current hour, typed fields filled (1700–0500)', page.get_by_role('radio', name='Next 12 h').get_attribute('aria-checked') == 'true' and fr.input_value() == '1700' and to.input_value() == '0500', (fr.input_value(), to.input_value()))
@@ -49,7 +49,7 @@ with sync_playwright() as p:
     txt = page.locator('.wd .cc-brief-text').inner_text()
     check('The discussion is shown with its sections and bullets', page.locator('.wd .cc-brief-text h4').count() == 4 and page.locator('.wd .cc-brief-text li').count() == 2 and 'warm front' in txt)
     foot = page.locator('[data-wd-foot]').inner_text()
-    check('Footer: written by Claude with the model and time, and the sources (unavailable ones marked)', 'claude-opus-5-5' in foot and 'GFA GFACN33 1800Z, 0000Z' in foot and 'ECCC ✗' in foot, foot)
+    check('Footer: AI-written with the time, no model or Claude name, and the sources (unavailable ones marked)', 'AI-written at' in foot and 'claude' not in foot.lower() and 'GFA GFACN33 1800Z, 0000Z' in foot and 'ECCC ✗' in foot, foot)
     check('Title names the airport and the period', 'terminal weather discussion cyyz — 1700z–0459z' in wd.locator('h4').first.inner_text().lower(), wd.locator('h4').first.inner_text())
     page.get_by_role('radio', name='Next 6 h').click(); time.sleep(.3)
     check('Another period: the discussion for it is not written yet (button back to "Write")', page.locator('.wd .cc-brief-text').count() == 0 and 'Write the discussion' in page.locator('[data-wd-go]').inner_text() and to.input_value() == '2300')
@@ -71,7 +71,7 @@ with sync_playwright() as p:
     ctx.close()
 
     ctx, page, sent = new_page(lang='fr', status=501)
-    check('French labels', page.get_by_role('tab', name='Discussion — Claude').count() == 1 and 'Rédiger la discussion' in page.locator('[data-wd-go]').inner_text() and page.get_by_role('radio', name='12 prochaines h').count() == 1)
+    check('French labels', page.get_by_role('tab', name='Discussion', exact=True).count() == 1 and 'Rédiger la discussion' in page.locator('[data-wd-go]').inner_text() and page.get_by_role('radio', name='12 prochaines h').count() == 1)
     page.locator('[data-wd-go]').click(); time.sleep(.8)
     check('Claude not set up: said plainly', 'ANTHROPIC_API_KEY' in page.locator('[data-wd] [role=alert]').inner_text())
     ctx.close()
