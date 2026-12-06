@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.46.0 (2026-12-06)
+# Validation report — Vigie 1.46.1 (2026-12-06)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -75,6 +75,14 @@ Claude's answer from the deployed app (1.32), runtime logs: `[wxdisc] CYUL 200 c
 | OurAirports navaids.csv (2026-12-04) | 622 Canadian navaids; each of the 76 DAH navaids matches one of the same kind within 0.08 NM. Community data, labelled as not official. |
 | Canadian high-level waypoints | No free official source: the DAH covers the low-level airways and T-routes only; the high structure is on NAV CANADA's licensed charts and data. The layer says so. |
 
+### Past trails at opening (1.46.1, 2026-12-06 ~0225Z, Vercel sandbox, anonymous adsb.lol, no secrets)
+
+| What | Result |
+|---|---|
+| adsb.lol OpenAPI (`api.adsb.lol/api/openapi.json`) | Documents `/1/trace/recent/{icao_hex}` (the current part of one aircraft's trace, readsb format, 404 if none, metered) and `/1/trace/full/{icao_hex}`; no bulk history endpoint. Format and flags from readsb's README-json (flags & 2 = start of a new leg). |
+| One trace by hand | JZA697 arriving CYYZ: HTTP 200, 92 points over 7 min, last 9 s old; `x-ratelimit-remaining` dropped by 1 (1 request each). |
+| `scripts/trace-live-check.ts` (the server code) | 3 aircraft near CYYZ (ACA7052, FLE665, JZA242): 3 trails, 48/39/40 points after thinning, from 595/447/444 s ago to 5–10 s ago; each a single 5-minute piece. Same aircraft again: 0 upstream requests (shared copy). |
+
 ### SID / STAR NOTAMs (1.45, 2026-12-06 ~0150Z, Vercel sandbox, real CFPS NOTAMs of 48 aerodromes, no secrets)
 
 `scripts/proc-live-check.ts`: SID/STAR notices read at CYUL (STARs not authorized for non-GNSS aircraft after a DME outage), CYYZ (all SIDs: climb gradient added), CYVR (three SIDs amended: obstacle notes; runway 13/31 departure procedures not authorized), CYQB (two STARs: holding and speed amended), CYXE (five SIDs: MOCA deleted), CYQR (a STAR: altitude restriction deleted), CYYJ (departure procedures not authorized on one runway), CYQG (a STAR not authorized), CYGK (departure procedure not assessed). Approach notices (minima, profile views, transitions) were left out. Two forms first misread → fixed and tested: a STAR notice filed under the SID Q-code (now the names win over the Q-code), and "DEP PROC" without "SID" (now a departure procedure).
@@ -119,7 +127,7 @@ Reported: on the map, runway closures and runways in use did not line up with th
 
 ## 2. Simulated tests (automated)
 
-### Unit and server tests — `npm test` → **391 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
+### Unit and server tests — `npm test` → **401 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
 | Area | Cases |
 |---|---|
 | METAR | real samples; SCT/FEW never a ceiling; multiple BKN; VV ceiling; fractions `1 1/2SM`, `M1/4SM`; calm; `VRB`; `dddVddd`; month-boundary day resolution; tokens that drive the category are flagged. |
@@ -158,6 +166,8 @@ Reported: on the map, runway closures and runways in use did not line up with th
 | EN/FR | every literal UI key exists; both languages filled; placeholders match; dynamic families (categories, attention codes, alert kinds, windows, periods, views, ATIS sources) complete. |
 
 ### Browser tests — demo fixtures, headless Chrome (1.0 interface)
+
+**1.46.1 Trails already there at opening.** `tests/traffic.test.ts` (invented trace in the readsb layout): current leg only (after the new-leg flag), last 10 minutes, thinned to 8 s, times in ms, junk entries skipped; a past trail merged under the positions seen since opening; candidates = coloured airborne aircraft (emergency, arrivals, departures, nearest first), not asked twice, ICAO addresses only, capped; demonstration past from the demo circles. Server (`/api/tracks?what=trace`, adsb.lol mocked): the documented endpoint once per aircraft with the server key, 404 = no trace, private answer, key never in it; each trace shared 2 minutes; bad or more than 25 addresses refused; 429 stops and waits; 60 upstream requests a minute then *skipped*; an upstream error in words. `e2e/map_traffic.py` → **72/72**: demo trails present at opening, nothing asked; live: one request at opening for the FAA arrival only (not the grey or ground aircraft), its amber trail drawn at once, panel line with the requests; departures found → only the new one asked, purple trail; another airport → a new opening; trail *Off* asks nothing; quota message; French. Regression: interact 86/86, screens 17/17, map_base 29/29.
 
 **1.46 Live traffic: arrivals / departures in colour, history trails.** `tests/traffic.test.ts` (invented aircraft): role only from a set (callsign or hex; arrival first when in both), unknown otherwise; *All / Arrivals / Departures / Arr + Dep* with an emergency always kept and nothing shown before a set is known; sets of several airports merged with each aircraft's airport; trails: one point per refresh at fetch time minus the position's age, a repeated report skipped, an unmoved aircraft kept as one point, 10 minutes kept; the chosen window only, ending at the current position, split after a gap over 3 minutes, a single point not drawn; fading by thirds of the window. `e2e/map_traffic.py` → **63/63** (live feed, FAA list and Flightradar24 mocked in the browser, invented data): demo labels with ↓/↑, classes and computed fills (amber `#f59e0b`, purple `#a855f7`, grey `#94a3b8`, emergency still red), legend; live *All*: the FAA arrival amber, the others grey, nothing paid; *Arr + Dep*: both status lines, the departures query, both colours together, counts and credits; *All monitored*: arrivals merged from the list the app already loads (**no extra request**), airports not covered named, no Flightradar24 button, departures already fetched kept and named; choices kept after reload; French; trails with a controlled clock: none at opening, amber and purple trail pixels on the map canvas after three refreshes, none with *Off*, drawn again at once with *10 min*, cleared when the layer is turned off and on. Palette checked with the colour validator (amber vs emergency red ΔE 24 normal / 19 deutan; orange `#f97316` was only 14.9 from the red and was dropped). Regression: interact 86/86, screens 17/17, map_base 29/29, map_nav 30/30, map_tracks 27/27, map_kml 25/25, airport_diagram 25/25, ils_cat23 24/24, proc_monitor 12/12. **Not checked live**: the adsb.lol key and the Flightradar24 token stay in production, so roles and trails were not seen on the real feed from here; they use only what the layer already receives (no new upstream call), and the FAA arrival list is the one already verified live (section 1).
 
