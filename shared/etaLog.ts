@@ -1,7 +1,8 @@
 // ETA log: what Vigie saw of each arrival in successive FAA AADC readings. AADC marks controlled flights with a
 // C-prefixed ETA (the CTA) but publishes neither the program delay nor the ETA before control (checked live
 // 2026-11-30 on airports with GDPs; working back from ETD + ETE gave negative "delays"). So Vigie keeps the last
-// ETA it saw before a flight became controlled, and measures delay = CTA − that ETA.
+// ETA it saw before a flight became controlled, and measures delay = CTA − that ETA. The C prefix disappears when
+// the flight takes off (1.47.1): control and the CTA are kept through the flight.
 import type { DemandAirport } from './aadc';
 import type { EvalFlight } from './gdpEval';
 
@@ -18,6 +19,9 @@ export interface EtaRec {
   arrived: number | null;
   /** other spellings of the call sign this flight was listed under (KAL71 for KAL071) */
   aka?: string[];
+  /** seen on the ground (before departure) at least once; false = first seen airborne or landed, so Vigie cannot
+   *  tell whether it was controlled (1.47.1). Unset on records kept from earlier versions. */
+  gnd?: boolean;
 }
 export type EtaLog = Record<string, EtaRec>;
 
@@ -45,6 +49,7 @@ function mergeRec(keep: EtaRec, old: EtaRec): EtaRec {
   const limit = m.ctlAt ?? Infinity; // the last ETA seen before control, whichever spelling it was seen under
   if (old.preEta != null && old.preAt != null && old.preAt < limit && (m.preEta == null || m.preAt == null || m.preAt >= limit || old.preAt > m.preAt)) { m.preEta = old.preEta; m.preAt = old.preAt; }
   if (m.etdMs == null) m.etdMs = old.etdMs;
+  if (old.gnd) m.gnd = true;
   if (!m.center) m.center = old.center;
   return m;
 }
@@ -86,18 +91,25 @@ export function updateEtaLog(prev: EtaLog, d: DemandAirport, seenAt: number): Et
     // same call sign and origin on another day = a new flight
     const ref = r ? r.cta ?? r.preEta ?? r.arrived : null;
     if (r && ref != null && Math.abs(eta - ref) > 12 * 3600_000) r = null;
-    if (!r) r = { acid: f.acid, origin: f.origin, center: f.center, type: f.type, airline: f.airline, firstSeen: seenAt, lastSeen: seenAt, preEta: null, preAt: null, cta: null, ctlAt: null, etdRaw: f.etd, etaRaw: f.eta, etdMs: null, arrived: null };
+    if (!r) r = { acid: f.acid, origin: f.origin, center: f.center, type: f.type, airline: f.airline, firstSeen: seenAt, lastSeen: seenAt, preEta: null, preAt: null, cta: null, ctlAt: null, etdRaw: f.etd, etaRaw: f.eta, etdMs: null, arrived: null, gnd: false };
     r.lastSeen = seenAt; r.center = f.center || r.center; r.etdRaw = f.etd; r.etaRaw = f.eta;
     r.etdMs = f.etdIso ? Date.parse(f.etdIso) : r.etdMs;
-    const p = f.eta.charAt(0);
+    const p = f.eta.charAt(0), dp = f.etd.charAt(0);
+    // departed: an actual or estimated airborne time (prefixes checked against the FAA status counts, see gdp.ts)
+    const air = dp === 'A' || dp === 'E';
+    if (!air && p !== 'A') r.gnd = true;
     if (p === 'C') {
       if (r.ctlAt == null) r.ctlAt = seenAt;
       r.cta = eta; // follows revisions
     } else if (p === 'A') {
       r.arrived = eta;
     } else if (r.ctlAt != null) {
-      // control removed (program cancelled or flight released): back to an ordinary ETA
-      r.ctlAt = null; r.cta = null; r.preEta = eta; r.preAt = seenAt;
+      // The AADC drops the C prefix when a controlled flight takes off: its ETA becomes an ordinary airborne
+      // estimate (verified live 2026-12-06 at CYYZ: ACA1038 from DEN, etd T06/2053 eta C06/2345 at 2045Z, then
+      // etd A06/2050 eta E06/2334 at 2107Z; and against an FSM list at CYVR, where flights Vigie had forgotten
+      // carried program delays). The flight is still controlled and keeps its CTA. Only a flight still on the
+      // ground that loses the prefix has had its control removed (program cancelled or purged, flight released).
+      if (!air) { r.ctlAt = null; r.cta = null; r.preEta = eta; r.preAt = seenAt; }
     } else {
       r.preEta = eta; r.preAt = seenAt;
     }
@@ -114,17 +126,20 @@ export function measuredDelay(r: EtaRec): number | null {
   return Math.max(0, Math.round((r.cta - r.preEta) / 60_000));
 }
 
-/** The log as evaluation rows: controlled flights carry the measured delay (or none, flagged); flights never
- *  controlled are exempt from the program (no delay). */
+/** The log as evaluation rows: controlled flights carry the measured delay (or none, flagged); flights seen on the
+ *  ground and never controlled are exempt from the program (no delay); flights first seen after departure are
+ *  flagged `unseen` — Vigie cannot tell whether they were controlled. */
 export function flightsFromLog(log: EtaLog): EvalFlight[] {
   return Object.entries(dedupeLog(log)).map(([k, r]) => {
     const controlled = r.ctlAt != null;
+    const unseen = !controlled && r.gnd === false;
     const delay = controlled ? measuredDelay(r) : null;
     return {
       id: `log:${k}`, acid: r.acid, origin: r.origin.toUpperCase(), center: r.center.toUpperCase(), type: r.type,
       cta: r.cta, eta: r.arrived ?? r.preEta, ctd: null, etd: r.etdMs,
       delay, source: 'measured' as const, controlled,
-      exempt: !controlled, cancelled: false, ctlType: controlled ? 'GDP' : '',
+      exempt: !controlled && !unseen, cancelled: false, ctlType: controlled ? 'GDP' : '',
+      ...(unseen ? { unseen: true } : {}),
       arrived: r.arrived != null, unmeasured: controlled && delay == null,
       ...(r.aka?.length ? { aka: r.aka } : {}),
     };

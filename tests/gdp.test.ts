@@ -254,6 +254,22 @@ describe('after the program and pop-up calibration (1.47)', () => {
     expect(withLog.ctaNoPre).toBe(0);
     expect(withLog.warnings.map(w => w.code)).not.toContain('ctaNoPre');
   });
+  it('as of an earlier time: a flight that left since is modelled from its ETA before control when Vigie has it', () => {
+    // left at 1100 with its EDCT (after the as-of time 1030); its airborne ETA 1245 includes the delay it took
+    const fl = [{ acid: 'D1', etd: 'A30/1100', eta: 'E30/1245', c: 'CZY' }, { acid: 'C1', etd: 'P30/1130', eta: 'C30/1250', c: 'CZY' }];
+    const d = aadc({ '1245': fl }, 'Actual');
+    const p = base({ now: T('1130'), asOf: T('1030') });
+    const bare = modelGdp(d, p);
+    expect(bare.flights.find(f => f.acid === 'D1')).toMatchObject({ eta: T('1245'), state: 'ground', controlled: true, rebuilt: true });
+    expect(bare.ctaNoPre).toBe(2); // D1 (left with its EDCT) and C1 (CTA): neither has an ETA from before control
+    const withLog = modelGdp(d, { ...p, preEta: { [etaKey('D1', 'CYYZ')]: T('1215'), [etaKey('C1', 'CYYZ')]: T('1220') } });
+    expect(withLog.flights.find(f => f.acid === 'D1')).toMatchObject({ eta: T('1215'), controlled: true });
+    expect(withLog.ctaNoPre).toBe(0);
+    // no program in effect (a proposed program modelled as of its ADL time): flights that left since carry no delay
+    const none = modelGdp(aadc({ '1245': [fl[0]] }), p);
+    expect(none.ctaNoPre).toBe(0);
+    expect(none.warnings.map(w => w.code)).not.toContain('ctaNoPre');
+  });
   it('finds the pop-up share whose average delay matches FSM’s (smallest on a tie)', () => {
     const p = base({ afterRate: () => 4 });
     const at = (pct: number) => modelGdp(many, { ...p, popupShare: pct / 100 }).avgDelay!;

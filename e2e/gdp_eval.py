@@ -168,6 +168,26 @@ with sync_playwright() as p:
     check('"Period back to" puts the period\'s hours back to the program rate', page.locator('[data-ge-aar] label.changed').count() == 0 and ' · AAR 34' in page.locator('.gde-report').input_value().split(chr(10))[0])
     ctx.close()
 
+    # an FSM "Arrivals" list: type-prefixed times (A01/1709), an ETA column, no CTA (invented flights)
+    dd = prev.strftime('%d')
+    ARR = '\n'.join([
+        'ACID\tTYPE\tETD\tETA\tDCENTR\tORIG\tDEST\tProgramDelay',
+        f'TST11\tB738\tA{dd}/{hh(-64)}\tA{dd}/{hh(9)}\tCZU\tCYOW\tCYYZ\t28',
+        f'TST12\tA320\tA{dd}/{hh(-200)}\tA{dd}/{hh(1)}\tZLA\tKLAX\tCYYZ\t0',
+        f'TST13\tDH8D\tA{dd}/{hh(-57)}\tA{dd}/{hh(12)}\tCZY\tCYTZ\tCYYZ\t18',
+    ])
+    ctx, page = new_page()
+    page.get_by_role('radio', name='FSM table (official)').click(); time.sleep(.3)
+    page.locator('.gde-paste').fill(ARR); time.sleep(.4)
+    page.get_by_role('radio', name=re.compile(r'Previous hour')).click(); time.sleep(.4)
+    page.locator('.gdp-form select').nth(2).select_option('Test tier 2'); time.sleep(.4)
+    sels = page.locator('.gde-map thead select')
+    rct = page.locator('[data-ge-recap]').inner_text() if page.locator('[data-ge-recap]').count() else ''
+    check('FSM arrivals list (A-prefixed times, no CTA): columns recognised and the period taken by ETA',
+          [sels.nth(i).input_value() for i in range(sels.count())] == ['acid', 'type', 'etd', 'eta', 'center', 'origin', 'ignore', 'delay'] and 'selected by ETA' in page.locator('.gde').inner_text(), page.locator('.gde').inner_text()[:0] or [sels.nth(i).input_value() for i in range(sels.count())])
+    check('…its flights are evaluated: 3 arrivals, total 46 min, maximum 28 min (TST11)', page.locator('.gde-tab tbody tr').count() == 3 and '46 min' in rct and '28 min' in rct and 'TST11' in rct, rct.replace('\n', ' | '))
+    ctx.close()
+
     check('No page errors', not errs, errs)
     b.close()
 

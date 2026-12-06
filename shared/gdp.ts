@@ -125,8 +125,8 @@ export interface GdpResult {
   totalDelay: number; avgDelay: number | null; maxDelay: number;
   /** the flight with the largest delay */
   maxAcid: string | null;
-  /** controlled flights modelled from a CTA (a program already in effect) with no ETA logged before control:
-   *  their time already includes the program's delay, so the model understates theirs */
+  /** controlled flights modelled from a time that already includes an existing program's delay (a CTA, or the ETA
+   *  of a flight that left after the "as of" time) with no ETA logged before control: the model understates theirs */
   ctaNoPre: number;
   /** controlled flights whose slot falls after the program end, and when the last one lands */
   spill: number; lastSlot: number | null;
@@ -203,11 +203,15 @@ export function modelGdp(d: DemandAirport, p: GdpParams): GdpResult {
     const key = etaKey(f.acid, f.origin);
     // a program in effect: AADC shows the CTA; model with the ETA logged before control when Vigie has it
     const cta = etaP === 'C' ? shown : null;
-    const eta = cta != null ? p.preEta?.[key] ?? shown : shown;
-    const ete = etd == null ? null : Math.max(0, (cta ?? eta) - etd);
-    // state at T: landed / departed by then (actual and estimated airborne times), else on the ground
-    const landedAt = etaP === 'A' ? eta : null;
+    const pre = p.preEta?.[key];
     const leftAt = etdP === 'A' || etdP === 'E' ? etd : null;
+    // A flight that left after the "as of" time under an existing program no longer shows a CTA (AADC drops the C
+    // prefix at take-off) but its ETA includes the delay it took: model it too from the ETA logged before control.
+    const leftSince = p.asOf != null && leftAt != null && leftAt > T;
+    const eta = cta != null || leftSince ? pre ?? shown : shown;
+    const ete = etd == null ? null : Math.max(0, shown - etd);
+    // state at T: landed / departed by then (actual and estimated airborne times), else on the ground
+    const landedAt = etaP === 'A' ? shown : null;
     // (without an "as of" time, the state is AADC's own as published)
     const state: FlightState = p.asOf == null ? flightState(f)
       : landedAt != null && landedAt <= T ? 'arrived'
@@ -340,7 +344,10 @@ export function modelGdp(d: DemandAirport, p: GdpParams): GdpResult {
   const unseen = [...p.scope.centers].filter(c => !seen.has(c) && !p.scope.all);
   if (unseen.length && !p.scope.all) warnings.push({ code: 'noTraffic', x: unseen.join(' ') });
   if (!p.popups && !p.popupShare) warnings.push({ code: 'noPopups' });
-  const ctaNoPre = ctl.filter(f => f.cta != null && p.preEta?.[etaKey(f.acid, f.origin)] == null).length;
+  // times that already include an existing program's delay, with no ETA from before control: a CTA, or — when a
+  // program is in effect — the ETA of a flight that left after the "as of" time (it flew with its EDCT)
+  const inEffect = all.some(f => f.cta != null) || (d.control != null && !/no gdp|none/i.test(d.control));
+  const ctaNoPre = ctl.filter(f => (f.cta != null || (inEffect && f.rebuilt && f.state === 'ground')) && p.preEta?.[etaKey(f.acid, f.origin)] == null).length;
   if (ctaNoPre) warnings.push({ code: 'ctaNoPre', n: ctaNoPre, x: String(ctl.length) });
   if (unplaced) warnings.push({ code: 'unplaced', n: unplaced });
   const dataStart = d.buckets.length ? Date.parse(d.buckets[0].start) : p.start;

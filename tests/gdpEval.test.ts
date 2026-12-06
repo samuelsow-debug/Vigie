@@ -132,12 +132,59 @@ describe('ETA log (delays measured by Vigie from AADC)', () => {
     let log = updateEtaLog({}, reading('E30/1900'), T('17:00'));
     log = updateEtaLog(log, reading('C30/1930'), T('17:30'));
     log = updateEtaLog(log, reading('C30/1940', 'P30/1700', 'ACA202'), T('17:30'));
-    log = updateEtaLog(log, reading('E30/1915', 'A30/1800', 'JZA303', 'CZU'), T('17:30'));
+    log = updateEtaLog(log, reading('E30/1915', 'P30/1800', 'JZA303', 'CZU'), T('17:30'));
+    log = updateEtaLog(log, reading('E30/1920', 'A30/1800', 'TST404', 'CZU'), T('18:10')); // first seen airborne
     const r = evaluate(flightsFromLog(log), { scope: parseScope('CZY CZU'), from: T('19:00'), to: T('20:00'), by: 'cta', emptyAsZero: false, overrides: {}, hasCenter: true });
     expect(r.counted).toBe(1);
     expect(r.total).toBe(30);
     expect(r.missingDelay).toBe(1); // ACA202: controlled, not seen before
-    expect(r.exempt).toBe(1);       // JZA303: never controlled
+    expect(r.exempt).toBe(1);       // JZA303: seen on the ground, never controlled
+    expect(r.unseen).toBe(1);       // TST404: control unknown
+  });
+  it('a controlled flight stays controlled after take-off (the FAA list drops the C prefix when airborne)', () => {
+    let log = updateEtaLog({}, reading('E30/1900'), T('17:00'));
+    log = updateEtaLog(log, reading('C30/1930'), T('17:30'));               // controlled, on the ground
+    log = updateEtaLog(log, reading('E30/1928', 'A30/1818'), T('18:20'));   // airborne: an ordinary ETA again
+    const r = log['ACA101|CYYZ'];
+    expect(r.ctlAt).toBe(T('17:30'));
+    expect(r.cta).toBe(T('19:30'));
+    expect(r.preEta).toBe(T('19:00')); // the ETA before control is not overwritten by the airborne ETA
+    expect(measuredDelay(r)).toBe(30);
+    log = updateEtaLog(log, reading('A30/1929', 'A30/1818'), T('19:35'));   // landed
+    expect(flightsFromLog(log)[0]).toMatchObject({ controlled: true, delay: 30, arrived: true, exempt: false, cta: T('19:30') });
+    // an estimated airborne time (E-prefixed ETD) counts as departed too
+    let l2 = updateEtaLog({}, reading('E30/1900'), T('17:00'));
+    l2 = updateEtaLog(l2, reading('C30/1930'), T('17:30'));
+    l2 = updateEtaLog(l2, reading('E30/1931', 'E30/1820'), T('18:25'));
+    expect(measuredDelay(l2['ACA101|CYYZ'])).toBe(30);
+  });
+  it('a flight first seen after departure is flagged, not called exempt', () => {
+    const air = updateEtaLog({}, reading('E30/1915', 'A30/1800', 'TST303'), T('18:10'));
+    expect(flightsFromLog(air)[0]).toMatchObject({ controlled: false, exempt: false, unseen: true });
+    let gnd = updateEtaLog({}, reading('E30/1915', 'P30/1800', 'TST304'), T('17:10'));
+    gnd = updateEtaLog(gnd, reading('E30/1916', 'A30/1802', 'TST304'), T('18:10'));
+    expect(flightsFromLog(gnd)[0]).toMatchObject({ controlled: false, exempt: true });
+    expect(flightsFromLog(gnd)[0].unseen).toBeUndefined();
+    // a record kept from an earlier version (no flag) keeps its earlier reading
+    const old: EtaLog = { 'TST303|CYYZ': { ...air['TST303|CYYZ'] } };
+    delete old['TST303|CYYZ'].gnd;
+    expect(flightsFromLog(old)[0]).toMatchObject({ exempt: true });
+  });
+  it('reads an FSM arrivals list: type-prefixed times (A30/1909), no CTA column', () => {
+    // invented flights in the layout of an FSM "Arrivals" list
+    const txt = ['ACID\tTYPE\tETD\tETA\tDCENTR\tORIG\tDEST\tProgramDelay',
+      'TST11\tB738\tA30/1756\tA30/1909\tCZU\tCYOW\tCYUL\t28', 'TST12\tA320\tA30/1537\tA30/1901\tZLA\tKLAX\tCYUL\t0', 'TST13\tDH8D\tA30/1803\tA30/1912\tCZY\tCYTZ\tCYUL\t18'].join('\n');
+    const t = parseTable(txt, true);
+    const cols = detectColumns(t.headers);
+    expect(cols).toEqual(['acid', 'type', 'etd', 'eta', 'center', 'origin', 'ignore', 'delay']);
+    const fl = flightsFromTable(t, cols, T('19:00'));
+    expect(fl[0].eta).toBe(T('19:09'));
+    expect(fl[0].etd).toBe(T('17:56'));
+    const r = evaluate(fl, { scope: parseScope('CZY CZU'), from: T('19:00'), to: T('19:15'), by: 'eta', emptyAsZero: false, overrides: {}, hasCenter: true });
+    expect(r).toMatchObject({ inPeriod: 3, inScope: 2, counted: 2, total: 46, max: 28, maxAcid: 'TST11', outOfScope: 1 });
+    expect(parseCellTime('C30/1945', T('19:00'))).toBe(T('19:45'));
+    expect(parseCellTime('E01/0005', T('23:00'))).toBe(Date.parse('2026-12-01T00:05:00Z'));
+    expect(parseCellTime('ABC', T('19:00'))).toBeNull();
   });
   it('one flight under two spellings of its call sign (leading zero) is one record; its history is kept', () => {
     expect(acidNorm('KAL071')).toBe('KAL71');

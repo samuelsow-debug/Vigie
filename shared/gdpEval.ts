@@ -57,7 +57,8 @@ export function detectColumns(headers: string[]): ColKey[] {
 
 /** "1530", "1530Z", "15:30", "30/1530", "301530", "30 1530", ISO → ms, choosing the day nearest the reference. */
 export function parseCellTime(s: string, ref: number): number | null {
-  const t = s.trim().toUpperCase().replace(/Z$/, '');
+  // FSM lists prefix times with their type: A06/2009 (actual), E…, C…, P…, L…, S…, T… — the letter is dropped
+  const t = s.trim().toUpperCase().replace(/Z$/, '').replace(/^[A-Z](?=\d{1,2}[\/ ]?\d)/, '');
   if (!t || t === '?' || t === '-') return null;
   if (/^\d{4}-\d{2}-\d{2}T/.test(t)) { const ms = Date.parse(t.endsWith('Z') ? t : `${t}Z`); return Number.isFinite(ms) ? ms : null; }
   let m = /^(\d{1,2})[\/ ](\d{2}):?(\d{2})$/.exec(t) ?? /^(\d{2})(\d{2})(\d{2})$/.exec(t);
@@ -102,6 +103,8 @@ export interface EvalFlight {
   exempt: boolean; cancelled: boolean; ctlType: string;
   /** AADC only: arrived, or seen controlled but not before control (delay not measurable) */
   arrived?: boolean; unmeasured?: boolean;
+  /** AADC only: first seen after departure — whether it was controlled is unknown */
+  unseen?: boolean;
   /** AADC only: other spellings of the call sign the flight was listed under (merged) */
   aka?: string[];
 }
@@ -143,6 +146,8 @@ export interface EvalResult {
   total: number; avg: number | null; impact: ImpactLevel | null;
   /** largest program delay among the counted flights, and whose it is */
   max: number | null; maxAcid: string | null;
+  /** in-scope flights first seen after departure (control unknown; not counted) */
+  unseen: number;
 }
 
 export const timeOf = (f: EvalFlight, by: PeriodBy) => (by === 'cta' ? f.cta ?? (f.controlled ? null : f.eta) : by === 'eta' ? f.eta : by === 'ctd' ? f.ctd : by === 'etd' ? f.etd : f.cta ?? f.eta);
@@ -172,7 +177,8 @@ export function evaluate(flights: EvalFlight[], p: EvalParams, impactTable?: Imp
   return {
     rows,
     inPeriod: rows.length, inScope: rows.filter(r => r.inScope).length, counted: counted.length,
-    missingDelay: rows.filter(r => r.inScope && !r.cancelled && !r.exempt && r.delay == null).length,
+    missingDelay: rows.filter(r => r.inScope && !r.cancelled && !r.exempt && !r.unseen && r.delay == null).length,
+    unseen: rows.filter(r => r.inScope && !r.cancelled && r.unseen && r.delay == null).length,
     outOfScope: rows.filter(r => !r.inScope).length, emptyCenter: rows.filter(r => r.emptyCenter).length, noTime,
     cancelled: rows.filter(r => r.cancelled).length, exempt: rows.filter(r => r.exempt).length,
     total, avg, impact: impactOf(avg, impactTable),
@@ -243,6 +249,7 @@ export function reportText(o: {
     `Recap: ${r.inPeriod} arrivals in the period · ${r.inScope} in scope · ${r.counted} flights counted · total program delay ${r.total} min · average ${r.avg != null ? Math.round(r.avg) : '—'} min · maximum ${r.max != null ? `${r.max} min (${r.maxAcid})` : '—'} · impact ${r.impact ? o.levelName(r.impact.name) : '—'}`,
   ];
   if (r.missingDelay) lines.push(`${r.missingDelay} in-scope flights without a program delay (not counted)`);
+  if (r.unseen) lines.push(`${r.unseen} in-scope flights first seen after departure (control unknown, not counted)`);
   if (r.outOfScope) lines.push(`${r.outOfScope} flights in the period outside the scope`);
   if (r.rows.some(x => x.manual)) lines.push(`Manual changes: ${r.rows.filter(x => x.manual).map(x => `${x.acid} ${x.inScope ? 'added' : 'removed'}`).join(', ')}`);
   return lines.join('\n');

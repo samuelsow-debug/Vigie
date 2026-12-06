@@ -127,8 +127,8 @@ with sync_playwright() as p:
     page.get_by_role('tab', name='GDP model').click(); time.sleep(.6)
     check('An existing GDP is flagged (delays would stack)', 'already in effect' in page.locator('.gdp-res').inner_text())
     rt = page.locator('.gdp-res').inner_text()
-    check('…and how many controlled flights are modelled from a CTA with no earlier ETA is said plainly (understated, not comparable with FSM)',
-          re.search(r'\d+ of the \d+ controlled flights are modelled from a CTA', rt) is not None and 'understated' in rt, rt[:300])
+    check('…and how many controlled flights are modelled from a time that already includes its delay is said plainly (understated, not comparable with FSM)',
+          re.search(r'\d+ of the \d+ controlled flights are modelled from a time that already includes', rt) is not None and 'understated' in rt, rt[:300])
     ctx.close()
 
     # no tiers on the server, French

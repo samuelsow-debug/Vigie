@@ -119,7 +119,8 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   const fsm = form.source === 'fsm';
   const flights: EvalFlight[] = fsm ? fsmFlights : logFlights;
   const hasCenter = fsm ? cols.includes('center') : true;
-  const by: PeriodBy = fsm && !cols.includes(form.by as ColKey) && form.by !== 'all' ? (cols.includes('cta') ? 'cta' : 'all') : form.by;
+  // an FSM list without the chosen time column: CTA, else ETA (an arrivals list has the actual arrival time), else all rows
+  const by: PeriodBy = fsm && !cols.includes(form.by as ColKey) && form.by !== 'all' ? (cols.includes('cta') ? 'cta' : cols.includes('eta') ? 'eta' : 'all') : form.by;
 
   // ---------------------------------------------------------------- period
   const nowH = Math.floor(now / H) * H;
@@ -317,6 +318,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
           {r.emptyCenter > 0 && <li className="warn">{t('ge.emptyCenter', { n: r.emptyCenter })}</li>}
           {!hasCenter && <li className="warn">{t('ge.noCenter')}</li>}
           {r.cancelled > 0 && <li>{t('ge.cancelled', { n: r.cancelled })}</li>}
+          {r.unseen > 0 && <li className="warn" data-ge-unseen>{t('ge.unseen', { n: r.unseen })}</li>}
           {r.exempt > 0 && <li>{t('ge.exempt', { n: r.exempt })}</li>}
           {r.noTime > 0 && by !== 'all' && <li className="muted">{t('ge.noTime', { n: r.noTime, by: by.toUpperCase() })}</li>}
           {!fsm && <li className="muted">{t('ge.aadcNote')}</li>}
@@ -337,11 +339,11 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
               {(sortBy === 'delay' ? [...r.rows].sort((a, b) => Number(b.counted) - Number(a.counted) || (b.delay ?? -1) - (a.delay ?? -1) || (a.at ?? 0) - (b.at ?? 0)) : r.rows).map(x => (
                 <tr key={x.id} className={`${x.inScope ? 'in' : ''}${x.manual ? ' manual' : ''}${x.cancelled ? ' cnx' : ''}`}>
                   <td className="mono">{z(x.at)}</td>
-                  <td className="mono"><b>{x.acid}</b>{x.aka?.length ? <small className="muted" data-aka> {t('ge.aka', { list: x.aka.join(', ') })}</small> : null}{x.cancelled && <span className="tag">CNX</span>}{x.exempt && <span className="tag">{t('ge.exemptTag')}</span>}</td>
+                  <td className="mono"><b>{x.acid}</b>{x.aka?.length ? <small className="muted" data-aka> {t('ge.aka', { list: x.aka.join(', ') })}</small> : null}{x.cancelled && <span className="tag">CNX</span>}{x.exempt && <span className="tag">{t('ge.exemptTag')}</span>}{x.unseen && <span className="tag tag-warn" data-unseen>{t('ge.unseenTag')}</span>}</td>
                   <td className="mono">{x.origin}</td>
                   <td className={`mono${x.emptyCenter ? ' bad' : ''}`}>{x.center || '—'}</td>
                   <td className="mono small">{tierOf(x) ?? '—'}</td>
-                  <td className={`num${x.inScope && x.delay == null && !x.exempt ? ' bad' : ''}`}>{x.delay ?? (x.unmeasured ? t('ge.notMeasured') : '—')}</td>
+                  <td className={`num${x.inScope && x.delay == null && !x.exempt && !x.unseen ? ' bad' : ''}`}>{x.delay ?? (x.unmeasured ? t('ge.notMeasured') : '—')}</td>
                   <td><label className="gde-in"><input type="checkbox" checked={x.inScope} onChange={e => { const ov = { ...form.overrides }; if (e.target.checked === x.auto) delete ov[x.id]; else ov[x.id] = e.target.checked; set({ overrides: ov }); }} aria-label={t('ge.inScopeFor', { a: x.acid })} />{x.manual && <span className="tag tag-warn">{t('ge.manual')}</span>}</label></td>
                 </tr>
               ))}
