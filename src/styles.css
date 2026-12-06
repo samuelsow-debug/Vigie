@@ -1596,3 +1596,27 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .gde-sort { margin: 6px 0; }
 .gde-adv { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
 @media (max-width: 900px) and (min-width: 701px) { .gde-recap { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* 1.48 GDP evaluation: captured flights, editable program delay, where each figure comes from */
+.gde-kpis .d-kpi.in { background: color-mix(in srgb, #f2c200 16%, transparent); }
+.gde-dc { white-space: nowrap; }
+.gde-dly { width: 68px; text-align: right; padding: 4px 6px; font: inherit; font-weight: 700; font-variant-numeric: tabular-nums; border: 1px solid var(--line); border-radius: 6px; background: var(--bg, transparent); color: inherit; }
+.gde-dly.typed { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.gde-dly.none { border-style: dashed; border-color: var(--warn); }
+.gde-fig { display: block; font-size: 11px; font-weight: 500; color: var(--muted); margin-top: 2px; }
+.gde-fig.f-none { color: var(--warn); font-weight: 700; }
+.gde-fig.f-typed { color: var(--accent); }
+.gde-tab td { vertical-align: top; }
+
+.gde-recap dd small { display: block; margin-top: 2px; }
+/* phones: the tier column gives way so the program delay and the Captured box stay on screen */
+@media (max-width: 640px) {
+  .gde-tab .gde-tier { display: none; }
+  .gde-tab { font-size: 12.5px; }
+  .gde-tab th { font-size: 10px; letter-spacing: .03em; }
+  .gde-tab th, .gde-tab td { padding-left: 4px; padding-right: 4px; }
+  .gde-tab [data-aka] { display: block; }
+  .gde-tab .gde-dc { white-space: normal; }
+  .gde-tab .gde-dly { width: 50px; padding: 4px; }
+  .gde-tab .gde-fig { font-size: 10px; }
+}

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { parseAadc } from '../shared/aadc';
 import { acidNorm, dedupeLog, flightsFromLog, measuredDelay, modelTimes, updateEtaLog, type EtaLog } from '../shared/etaLog';
 import { parseScope } from '../shared/gdp';
-import { aarCapacity, aarText, detectColumns, evaluate, flightsFromTable, hourlyLog, parseCellTime, parseDelay, parseTable, periodRates, reportText, smallestTier, toCsv, type EvalParams } from '../shared/gdpEval';
+import { aarCapacity, aarText, detectColumns, evaluate, flightKey, flightsFromTable, hourlyLog, mergeFsm, parseCellTime, parseDelay, parseTable, periodRates, reportText, smallestTier, timeOf, toCsv, type EvalParams } from '../shared/gdpEval';
 
 const T = (iso: string) => Date.parse(`2026-11-30T${iso}:00Z`);
 const REF = T('19:00');
@@ -52,45 +52,72 @@ describe('evaluation', () => {
   const flights = flightsFromTable(t, detectColumns(t.headers), REF);
   const base: EvalParams = { scope: parseScope('CZY CZU CZM ZBW ZNY'), from: T('19:00'), to: T('20:00'), by: 'cta', emptyAsZero: false, overrides: {}, hasCenter: true };
 
-  it('counts in-scope flights of the period and classifies the rounded average', () => {
+  it('counts the arrivals, the captured flights, the total delay, and divides: total ÷ captured', () => {
     const r = evaluate(flights, base);
-    expect(r.inPeriod).toBe(6);
-    expect(r.counted).toBe(2); // ACA101 30 + ACA102 45
-    expect(r.total).toBe(75);
-    expect(r.avg).toBe(37.5);
+    expect(r.arrivals).toBe(5);          // 6 rows in the hour, the cancelled one left out
+    expect(r.captured).toBe(3);          // ACA101, ACA102, JZA300 — within the scope
+    expect(r.total).toBe(75);            // 30 + 45 (+ nothing known for JZA300)
+    expect(r.avg).toBe(25);              // 75 ÷ 3 captured flights
+    expect(r.noFigure).toBe(1);          // JZA300: the result is a minimum
     expect(r.impact!.name).toBe('Moderate');
-    expect(r.missingDelay).toBe(1);
+    expect(r.outOfScope).toBe(2);        // DAL200 (other centre), WJA400 (empty centre)
     expect(r.emptyCenter).toBe(1);
     expect(r.cancelled).toBe(1);
+    expect(r.bySource).toMatchObject({ fsm: 2, typed: 0 });
+    expect([r.max, r.maxAcid]).toEqual([45, 'ACA102']);
     expect(r.rows.map(x => x.acid)).toEqual(['ACA101', 'ACA102', 'DAL200', 'JZA300', 'WJA400', 'ACA500']);
+    expect(r.rows.filter(x => x.captured).map(x => x.acid)).toEqual(['ACA101', 'ACA102', 'JZA300']);
   });
-  it('counts an empty delay as 0 when asked, and honours manual include/exclude', () => {
+  it('a flight with no figure counts as a known 0 when asked; rows can be captured or left out by hand', () => {
     const r = evaluate(flights, { ...base, emptyAsZero: true, overrides: { fsm2: true, fsm0: false } });
-    // DAL200 added (60), ACA101 removed, JZA300 counted at 0 → 45 + 60 + 0
-    expect(r.counted).toBe(3);
+    // DAL200 added (60), ACA101 removed, JZA300 at 0 → (45 + 60 + 0) ÷ 3
+    expect(r.captured).toBe(3);
     expect(r.total).toBe(105);
+    expect(r.avg).toBe(35);
+    expect(r.noFigure).toBe(0);
+    expect(r.rows.find(x => x.acid === 'JZA300')).toMatchObject({ delayEff: 0, fig: 'zero' });
     expect(r.rows.filter(x => x.manual).map(x => x.acid)).toEqual(['ACA101', 'DAL200']);
+  });
+  it('a delay typed by hand fills in or replaces a figure', () => {
+    const r = evaluate(flights, { ...base, delays: { [flightKey({ acid: 'JZA300', origin: 'CYHZ' })]: 12, [flightKey({ acid: 'ACA0101', origin: 'cyyz' })]: 40 } });
+    expect(r.rows.find(x => x.acid === 'JZA300')).toMatchObject({ delayEff: 12, fig: 'typed' });
+    expect(r.rows.find(x => x.acid === 'ACA101')).toMatchObject({ delayEff: 40, fig: 'typed', delay: 30 }); // leading zeros ignored
+    expect([r.total, r.captured, r.noFigure]).toEqual([97, 3, 0]);
+    expect(r.avg).toBeCloseTo(97 / 3, 6);
   });
   it('without a centre column, matches the origin and says so', () => {
     const t2 = parseTable(TABLE.split('\n').map(l => l.split('\t').filter((_, i) => i !== 2).join('\t')).join('\n'));
     const f2 = flightsFromTable(t2, detectColumns(t2.headers), REF);
     const r = evaluate(f2, { ...base, hasCenter: false, scope: parseScope('CYYZ CYOW') });
-    expect(r.counted).toBe(2);
+    expect(r.captured).toBe(2);
   });
-  it('gives the smallest tier, an hourly log with trend, a report and CSV', () => {
+  it('gives the smallest tier, an hourly log with trend, a report with the maths, and CSV', () => {
     const tiers = [{ name: 'Tier 1', scope: 'CZY CZU' }, { name: 'Tier 2', scope: 'CZY CZU CZM ZTL' }];
     expect(smallestTier({ center: 'CZU', origin: 'CYOW' }, tiers)).toBe('Tier 1');
     expect(smallestTier({ center: 'ZTL', origin: 'KATL' }, tiers)).toBe('Tier 2');
     expect(smallestTier({ center: 'ZLA', origin: 'KLAX' }, tiers)).toBeNull();
     const log = hourlyLog(flights, base, T('19:00'), T('21:00'));
-    expect(log.map(h => [h.counted, h.avg, h.trend])).toEqual([[2, 37.5, null], [1, 90, 'up']]);
-    const r = evaluate(flights, base);
-    const txt = reportText({ icao: 'CYUL', tier: 'Example', scopeText: 'CZY CZU CZM ZBW ZNY', start: T('19:00'), end: T('23:00'), from: T('19:00'), to: T('20:00'), by: 'cta', source: 'FSM table', r, fmt: ms => new Date(ms).toISOString().slice(11, 16).replace(':', '') + 'Z', levelName: n => n });
+    expect(log.map(h => [h.arrivals, h.captured, h.noFigure, h.avg, h.trend])).toEqual([[5, 3, 1, 25, null], [1, 1, 0, 90, 'up']]);
+    const r = evaluate(flights, { ...base, emptyAsZero: true });
+    const txt = reportText({ icao: 'CYUL', tier: 'Example', scopeText: 'CZY CZU CZM ZBW ZNY', start: T('19:00'), end: T('23:00'), from: T('19:00'), to: T('20:00'), by: 'cta', source: 'FSM list only', r, fmt: ms => new Date(ms).toISOString().slice(11, 16).replace(':', '') + 'Z', levelName: n => n });
     expect(txt.split('\n')[0]).toBe('CYUL GDP evaluation — 1900Z–1959Z (by CTA)');
-    expect(txt).toContain(`Recap: ${r.inPeriod} arrivals in the period · ${r.inScope} in scope · 2 flights counted · total program delay 75 min · average 38 min · maximum ${r.max} min (${r.maxAcid}) · impact Moderate`);
-    expect(r.max).toBe(Math.max(...r.rows.filter(x => x.counted).map(x => x.delay ?? 0)));
+    expect(txt).toContain('Arrivals in the period: 5 · captured (in scope): 3');
+    expect(txt).toContain('Total program delay: 75 min ÷ 3 captured flights = average 25.0 min · maximum 45 min (ACA102)');
+    expect(txt).toContain('Impact: Moderate');
+    const open = reportText({ icao: 'CYUL', tier: 'Example', scopeText: 'x', start: T('19:00'), end: T('23:00'), from: T('19:00'), to: T('20:00'), by: 'arr', source: 's', r: evaluate(flights, base), fmt: ms => String(ms), levelName: n => n });
+    expect(open).toContain('(by arrival time)');
+    expect(open).toContain('Total program delay: at least 75 min ÷ 3 captured flights = average at least 25.0 min');
+    expect(open).toContain('1 captured flights have no delay figure (counted as 0)');
     const csv = toCsv(r, () => 'Tier 1', ms => (ms == null ? '' : new Date(ms).toISOString()));
     expect(csv.split('\n')).toHaveLength(7);
+    expect(csv.split('\n')[0]).toContain('Program delay (min),Delay source,Captured');
+  });
+  it('takes the period by arrival: the actual arrival once landed, else the CTA, else the ETA', () => {
+    const f = (o: Partial<Parameters<typeof timeOf>[0]>) => ({ id: 'x', acid: 'TST1', origin: 'CYOW', center: 'CZU', type: '', cta: null, eta: null, ctd: null, etd: null, delay: null, source: 'measured' as const, controlled: false, exempt: false, cancelled: false, ctlType: '', ...o });
+    expect(timeOf(f({ cta: T('19:58'), eta: T('20:03'), arrived: true, controlled: true }), 'arr')).toBe(T('20:03'));
+    expect(timeOf(f({ cta: T('19:58'), eta: T('19:20'), controlled: true }), 'arr')).toBe(T('19:58')); // not landed: its slot
+    expect(timeOf(f({ eta: T('19:40') }), 'arr')).toBe(T('19:40'));
+    expect(timeOf(f({ cta: T('19:58'), eta: T('20:03'), arrived: true, controlled: true }), 'cta')).toBe(T('19:58'));
   });
 });
 
@@ -135,11 +162,36 @@ describe('ETA log (delays measured by Vigie from AADC)', () => {
     log = updateEtaLog(log, reading('E30/1915', 'P30/1800', 'JZA303', 'CZU'), T('17:30'));
     log = updateEtaLog(log, reading('E30/1920', 'A30/1800', 'TST404', 'CZU'), T('18:10')); // first seen airborne
     const r = evaluate(flightsFromLog(log), { scope: parseScope('CZY CZU'), from: T('19:00'), to: T('20:00'), by: 'cta', emptyAsZero: false, overrides: {}, hasCenter: true });
-    expect(r.counted).toBe(1);
-    expect(r.total).toBe(30);
-    expect(r.missingDelay).toBe(1); // ACA202: controlled, not seen before
-    expect(r.exempt).toBe(1);       // JZA303: seen on the ground, never controlled
-    expect(r.unseen).toBe(1);       // TST404: control unknown
+    expect(r.arrivals).toBe(4);
+    expect(r.captured).toBe(4);
+    expect(r.total).toBe(30);       // ACA101 measured 30; JZA303 a known 0
+    expect(r.avg).toBe(7.5);        // 30 ÷ 4 — a minimum:
+    expect(r.noFigure).toBe(2);
+    expect(r.unmeasured).toBe(1);   // ACA202: controlled, not seen before
+    expect(r.unseen).toBe(1);       // TST404: first seen airborne, control unknown
+    expect(r.bySource).toMatchObject({ measured: 1, notctl: 1 }); // JZA303: watched on the ground, never controlled
+  });
+  it('arrivals from the log take the program delays of an FSM list, matched by call sign', () => {
+    let log = updateEtaLog({}, reading('E30/1920', 'A30/1800', 'TST71', 'CZU'), T('18:10'));   // first seen airborne: no figure
+    log = updateEtaLog(log, reading('E30/1930', 'A30/1810', 'TST72', 'CZU'), T('18:10'));
+    log = updateEtaLog(log, reading('E30/1940', 'A30/1700', 'TST73', 'ZLA'), T('18:10'));       // outside the scope
+    const fl = flightsFromLog(log);
+    // invented FSM list: TST071 is TST71; TST99 is not in Vigie's log
+    const tb = parseTable('ACID\tETA\tDCENTR\tORIG\tProgramDelay\nTST071\tA30/1921\tCZU\tCYYZ\t28\nTST72\tA30/1931\tCZU\tCYYZ\t0\nTST99\tA30/1950\tCZY\tCYTZ\t14');
+    const fsm = flightsFromTable(tb, detectColumns(tb.headers), T('19:00'));
+    const m = mergeFsm(fl, fsm);
+    expect([m.matched, m.added, m.flights.length]).toEqual([2, 1, 4]);
+    const p: EvalParams = { scope: parseScope('CZY CZU'), from: T('19:00'), to: T('20:00'), by: 'arr', emptyAsZero: false, overrides: {}, hasCenter: true };
+    const before = evaluate(fl, p);
+    expect([before.arrivals, before.captured, before.total, before.noFigure]).toEqual([3, 2, 0, 2]);
+    const r = evaluate(m.flights, p);
+    expect([r.arrivals, r.captured, r.total, r.noFigure]).toEqual([4, 3, 42, 0]);
+    expect(r.avg).toBe(14);
+    expect(r.bySource.fsm).toBe(3);
+    expect(r.rows.find(x => x.acid === 'TST71')).toMatchObject({ delayEff: 28, fig: 'fsm' }); // the log's row, the FSM figure
+    // the same call sign from another airport is not matched
+    const other = flightsFromTable(parseTable('ACID\tETA\tDCENTR\tORIG\tProgramDelay\nTST71\tA30/1921\tZNY\tKJFK\t50'), ['acid', 'eta', 'center', 'origin', 'delay'], T('19:00'));
+    expect(mergeFsm(fl, other)).toMatchObject({ matched: 0, added: 1 });
   });
   it('a controlled flight stays controlled after take-off (the FAA list drops the C prefix when airborne)', () => {
     let log = updateEtaLog({}, reading('E30/1900'), T('17:00'));
@@ -161,14 +213,21 @@ describe('ETA log (delays measured by Vigie from AADC)', () => {
   it('a flight first seen after departure is flagged, not called exempt', () => {
     const air = updateEtaLog({}, reading('E30/1915', 'A30/1800', 'TST303'), T('18:10'));
     expect(flightsFromLog(air)[0]).toMatchObject({ controlled: false, exempt: false, unseen: true });
+    expect(flightsFromLog(air)[0].delay).toBeNull();
+    // watched on the ground up to its departure and never controlled: no program delay, a known 0
     let gnd = updateEtaLog({}, reading('E30/1915', 'P30/1800', 'TST304'), T('17:10'));
-    gnd = updateEtaLog(gnd, reading('E30/1916', 'A30/1802', 'TST304'), T('18:10'));
-    expect(flightsFromLog(gnd)[0]).toMatchObject({ controlled: false, exempt: true });
+    gnd = updateEtaLog(gnd, reading('E30/1915', 'P30/1800', 'TST304'), T('17:58'));
+    gnd = updateEtaLog(gnd, reading('E30/1916', 'A30/1802', 'TST304'), T('18:05'));
+    expect(flightsFromLog(gnd)[0]).toMatchObject({ controlled: false, exempt: true, delay: 0 });
     expect(flightsFromLog(gnd)[0].unseen).toBeUndefined();
-    // a record kept from an earlier version (no flag) keeps its earlier reading
-    const old: EtaLog = { 'TST303|CYYZ': { ...air['TST303|CYYZ'] } };
-    delete old['TST303|CYYZ'].gnd;
-    expect(flightsFromLog(old)[0]).toMatchObject({ exempt: true });
+    // seen on the ground, then not watched for an hour before it was seen airborne: it may have been controlled
+    let gap = updateEtaLog({}, reading('E30/1915', 'P30/1800', 'TST305'), T('17:00'));
+    gap = updateEtaLog(gap, reading('E30/1930', 'A30/1815', 'TST305'), T('18:20'));
+    expect(flightsFromLog(gap)[0]).toMatchObject({ exempt: false, unseen: true, delay: null });
+    // a record kept from before 1.48 (no sighting times): unknown too — earlier versions forgot control at take-off
+    const old: EtaLog = { 'TST304|CYYZ': { ...gnd['TST304|CYYZ'] } };
+    delete old['TST304|CYYZ'].gndAt; delete old['TST304|CYYZ'].offAt;
+    expect(flightsFromLog(old)[0]).toMatchObject({ exempt: false, unseen: true });
   });
   it('reads an FSM arrivals list: type-prefixed times (A30/1909), no CTA column', () => {
     // invented flights in the layout of an FSM "Arrivals" list
@@ -181,7 +240,9 @@ describe('ETA log (delays measured by Vigie from AADC)', () => {
     expect(fl[0].eta).toBe(T('19:09'));
     expect(fl[0].etd).toBe(T('17:56'));
     const r = evaluate(fl, { scope: parseScope('CZY CZU'), from: T('19:00'), to: T('19:15'), by: 'eta', emptyAsZero: false, overrides: {}, hasCenter: true });
-    expect(r).toMatchObject({ inPeriod: 3, inScope: 2, counted: 2, total: 46, max: 28, maxAcid: 'TST11', outOfScope: 1 });
+    expect(r).toMatchObject({ arrivals: 3, captured: 2, total: 46, avg: 23, noFigure: 0, max: 28, maxAcid: 'TST11', outOfScope: 1 });
+    expect(fl.every(x => x.arrived)).toBe(true); // A-prefixed ETAs are actual arrivals
+    expect(evaluate(fl, { scope: parseScope('CZY CZU'), from: T('19:00'), to: T('19:15'), by: 'arr', emptyAsZero: false, overrides: {}, hasCenter: true }).captured).toBe(2);
     expect(parseCellTime('C30/1945', T('19:00'))).toBe(T('19:45'));
     expect(parseCellTime('E01/0005', T('23:00'))).toBe(Date.parse('2026-12-01T00:05:00Z'));
     expect(parseCellTime('ABC', T('19:00'))).toBeNull();

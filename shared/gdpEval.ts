@@ -1,7 +1,14 @@
-// GDP evaluation (the former GDP evaluator, inside Vigie): which flights of the evaluated period are in the
-// program's scope, their total and average program delay, and the impact level. Flights come either from an FSM
-// flight table (pasted or read from a photo — program delay as FSM computed it) or from Vigie's own AADC ETA log
-// (delay measured by Vigie as CTA − ETA before control).
+// GDP evaluation (the former GDP evaluator, inside Vigie). For a chosen period it answers four questions, the way the
+// NOC does it by hand (1.48):
+//   1. how many flights arrived in the period;
+//   2. which of them the program captured — those within its scope (highlighted; a row can be ticked by hand);
+//   3. the total program delay of the captured flights, in minutes;
+//   4. the average = that total ÷ the number of captured flights, and the impact level it gives.
+// Arrivals come from Vigie's own log of the FAA AADC list, or from an FSM list. The FAA does not publish program
+// delays, so each captured flight's delay is, in this order: typed by the user · read from the FSM list (matched by
+// call sign) · measured by Vigie (CTA − ETA before control) · 0 when Vigie watched the flight up to its departure and
+// never saw it controlled · otherwise unknown ("no figure": counted as 0 and reported, so the result is a minimum).
+import { acidNorm } from './etaLog';
 import { inScope, impactOf, parseScope, type GdpTier, type ImpactLevel, type Scope } from './gdp';
 
 export type ColKey = 'acid' | 'origin' | 'center' | 'ctd' | 'etd' | 'cta' | 'eta' | 'delay' | 'type' | 'ctl' | 'exempt' | 'cnx' | 'ignore';
@@ -114,43 +121,107 @@ export function flightsFromTable(t: Table, cols: ColKey[], ref: number): EvalFli
   return t.rows.map((row, i) => {
     const ctl = at(row, 'ctl'), ex = at(row, 'exempt'), cnx = at(row, 'cnx');
     const cta = parseCellTime(at(row, 'cta'), ref), ctd = parseCellTime(at(row, 'ctd'), ref);
+    const exempt = /^(Y|YES|E|EXEMPT|TRUE|1)$/i.test(ex.trim());
     return {
       id: `fsm${i}`,
       acid: at(row, 'acid'), origin: at(row, 'origin').toUpperCase(), center: at(row, 'center').toUpperCase(), type: at(row, 'type'),
       cta, eta: parseCellTime(at(row, 'eta'), ref), ctd, etd: parseCellTime(at(row, 'etd'), ref),
-      delay: parseDelay(at(row, 'delay')), source: 'fsm' as const,
+      // an exempt flight has no program delay
+      delay: parseDelay(at(row, 'delay')) ?? (exempt ? 0 : null), source: 'fsm' as const,
       controlled: cta != null || ctd != null || Boolean(ctl.trim()),
-      exempt: /^(Y|YES|E|EXEMPT|TRUE|1)$/i.test(ex.trim()),
+      // an A-prefixed ETA is the actual arrival time
+      arrived: /^A\d/.test(at(row, 'eta').trim().toUpperCase()),
+      exempt,
       cancelled: Boolean(cnx.trim()) && !/^(N|NO|-|0|FALSE)$/i.test(cnx.trim()),
       ctlType: ctl.trim(),
     };
   });
 }
 
+// ---------------------------------------------------------------- arrivals + FSM delays
+
+/** One flight across lists: call sign without the leading zeros of its number, and origin. */
+export const flightKey = (f: Pick<EvalFlight, 'acid' | 'origin'>) => `${acidNorm(f.acid.trim())}|${f.origin.trim().toUpperCase()}`;
+const sameApt = (a: string, b: string) => !a || !b || a === b || `K${a}` === b || a === `K${b}`;
+/** When the flight arrives or arrived: actual arrival once landed, else its CTA, else its ETA. */
+const arrivalOf = (f: EvalFlight) => (f.arrived ? f.eta ?? f.cta : f.cta ?? f.eta);
+
+/**
+ * The arrivals of Vigie's log with the program delays of an FSM list: rows are matched by call sign (leading zeros
+ * ignored) and origin, the nearest in time when a call sign flies twice; a matched flight takes the FSM delay (and
+ * its DCENTR when the log has none). FSM rows with no match in the log are added as they are.
+ */
+export function mergeFsm(log: EvalFlight[], fsm: EvalFlight[]): { flights: EvalFlight[]; matched: number; added: number } {
+  const byAcid = new Map<string, EvalFlight[]>();
+  for (const f of log) { const k = acidNorm(f.acid.trim()); byAcid.set(k, [...(byAcid.get(k) ?? []), f]); }
+  const out = new Map<string, EvalFlight>(log.map(f => [f.id, f]));
+  const extra: EvalFlight[] = [];
+  let matched = 0;
+  for (const x of fsm) {
+    if (!x.acid.trim()) continue;
+    const tx = arrivalOf(x);
+    let best: EvalFlight | null = null, gap = Infinity;
+    for (const f of byAcid.get(acidNorm(x.acid.trim())) ?? []) {
+      if (!sameApt(f.origin, x.origin)) continue;
+      const tf = arrivalOf(f);
+      const d = tx != null && tf != null ? Math.abs(tx - tf) : 0;
+      if (d < gap) { best = f; gap = d; }
+    }
+    if (!best || gap > 6 * 3600_000) { extra.push(x); continue; }
+    matched++;
+    const cur = out.get(best.id)!;
+    out.set(best.id, {
+      ...cur, center: cur.center || x.center, cancelled: cur.cancelled || x.cancelled,
+      ...(x.delay != null ? { delay: x.delay, source: 'fsm' as const, unmeasured: false, unseen: false, exempt: x.exempt } : {}),
+    });
+  }
+  return { flights: [...out.values(), ...extra], matched, added: extra.length };
+}
+
 // ---------------------------------------------------------------- scope, period, results
 
-export type PeriodBy = 'cta' | 'eta' | 'ctd' | 'etd' | 'all';
+/** Which time puts a flight in the period: 'arr' = when it arrives (actual once landed, else CTA, else ETA). */
+export type PeriodBy = 'arr' | 'cta' | 'eta' | 'ctd' | 'etd' | 'all';
 export interface EvalParams {
   scope: Scope; from: number; to: number; by: PeriodBy;
-  /** count an in-scope flight with no program delay as 0 min */
+  /** a captured flight with no delay figure had no program delay: count it as a known 0 */
   emptyAsZero: boolean;
   /** manual include (true) / exclude (false) by flight id */
   overrides: Record<string, boolean>;
   /** when the table has no departure-centre column, match facility codes against the origin (with a warning) */
   hasCenter: boolean;
+  /** program delays typed by the user, by flightKey — they replace any other figure */
+  delays?: Record<string, number>;
 }
-export interface EvalRow extends EvalFlight { at: number | null; auto: boolean; inScope: boolean; manual: boolean; counted: boolean; emptyCenter: boolean }
+/** Where a row's delay figure comes from; null = no figure. */
+export type Figure = 'typed' | 'fsm' | 'measured' | 'notctl' | 'zero' | null;
+export interface EvalRow extends EvalFlight {
+  at: number | null; auto: boolean; inScope: boolean; manual: boolean; emptyCenter: boolean;
+  /** within the scope and not cancelled: part of the average */
+  captured: boolean;
+  key: string;
+  /** the delay used (typed, else the flight's own, else 0 when asked) and where it comes from */
+  delayEff: number | null; fig: Figure;
+}
 export interface EvalResult {
   rows: EvalRow[];
-  inPeriod: number; inScope: number; counted: number; missingDelay: number; outOfScope: number; emptyCenter: number; noTime: number; cancelled: number; exempt: number;
+  /** flights arriving in the period (cancelled ones left out) */
+  arrivals: number;
+  /** of them, the flights within the scope: the divisor of the average */
+  captured: number;
+  outOfScope: number; cancelled: number; emptyCenter: number; noTime: number;
+  /** total program delay of the captured flights (min) and average = total ÷ captured */
   total: number; avg: number | null; impact: ImpactLevel | null;
-  /** largest program delay among the counted flights, and whose it is */
+  /** captured flights with no delay figure (counted as 0: total and average are then minimums), of which those
+   *  seen controlled but not measurable, and those whose control is unknown */
+  noFigure: number; unmeasured: number; unseen: number;
+  /** captured flights by where their figure comes from */
+  bySource: { typed: number; fsm: number; measured: number; notctl: number; zero: number };
+  /** largest program delay among the captured flights, and whose it is */
   max: number | null; maxAcid: string | null;
-  /** in-scope flights first seen after departure (control unknown; not counted) */
-  unseen: number;
 }
 
-export const timeOf = (f: EvalFlight, by: PeriodBy) => (by === 'cta' ? f.cta ?? (f.controlled ? null : f.eta) : by === 'eta' ? f.eta : by === 'ctd' ? f.ctd : by === 'etd' ? f.etd : f.cta ?? f.eta);
+export const timeOf = (f: EvalFlight, by: PeriodBy) => (by === 'arr' ? arrivalOf(f) : by === 'cta' ? f.cta ?? (f.controlled ? null : f.eta) : by === 'eta' ? f.eta : by === 'ctd' ? f.ctd : by === 'etd' ? f.etd : f.cta ?? f.eta);
 
 export function evaluate(flights: EvalFlight[], p: EvalParams, impactTable?: ImpactLevel[]): EvalResult {
   const rows: EvalRow[] = [];
@@ -166,23 +237,27 @@ export function evaluate(flights: EvalFlight[], p: EvalParams, impactTable?: Imp
     const ov = p.overrides[f.id];
     const manual = ov != null && ov !== auto;
     const scoped = manual ? ov! : auto;
-    const counted = scoped && !f.cancelled && (f.delay != null || p.emptyAsZero);
-    rows.push({ ...f, at, auto, inScope: scoped, manual, counted, emptyCenter });
+    const key = flightKey(f);
+    const typed = p.delays?.[key];
+    const fig: Figure = typed != null ? 'typed' : f.delay != null ? (f.source === 'fsm' ? 'fsm' : f.controlled ? 'measured' : 'notctl') : p.emptyAsZero ? 'zero' : null;
+    rows.push({ ...f, at, auto, inScope: scoped, manual, emptyCenter, captured: scoped && !f.cancelled, key, delayEff: typed ?? f.delay ?? (p.emptyAsZero ? 0 : null), fig });
   }
   rows.sort((a, b) => (a.at ?? 0) - (b.at ?? 0) || a.acid.localeCompare(b.acid));
-  const counted = rows.filter(r => r.counted);
-  const total = counted.reduce((s, r) => s + (r.delay ?? 0), 0);
-  const avg = counted.length ? total / counted.length : null;
-  const top = counted.reduce<EvalRow | null>((m, r) => (r.delay != null && (!m || r.delay > (m.delay ?? -1)) ? r : m), null);
+  const cap = rows.filter(r => r.captured);
+  const total = cap.reduce((s, r) => s + (r.delayEff ?? 0), 0);
+  const avg = cap.length ? total / cap.length : null;
+  const top = cap.reduce<EvalRow | null>((m, r) => (r.delayEff != null && (!m || r.delayEff > (m.delayEff ?? -1)) ? r : m), null);
+  const none = cap.filter(r => r.delayEff == null);
+  const n = (k: Figure) => cap.filter(r => r.fig === k).length;
   return {
     rows,
-    inPeriod: rows.length, inScope: rows.filter(r => r.inScope).length, counted: counted.length,
-    missingDelay: rows.filter(r => r.inScope && !r.cancelled && !r.exempt && !r.unseen && r.delay == null).length,
-    unseen: rows.filter(r => r.inScope && !r.cancelled && r.unseen && r.delay == null).length,
-    outOfScope: rows.filter(r => !r.inScope).length, emptyCenter: rows.filter(r => r.emptyCenter).length, noTime,
-    cancelled: rows.filter(r => r.cancelled).length, exempt: rows.filter(r => r.exempt).length,
+    arrivals: rows.filter(r => !r.cancelled).length, captured: cap.length,
+    outOfScope: rows.filter(r => !r.inScope && !r.cancelled).length, cancelled: rows.filter(r => r.cancelled).length,
+    emptyCenter: rows.filter(r => r.emptyCenter).length, noTime,
     total, avg, impact: impactOf(avg, impactTable),
-    max: top?.delay ?? null, maxAcid: top?.acid ?? null,
+    noFigure: none.length, unmeasured: none.filter(r => r.unmeasured).length, unseen: none.filter(r => r.unseen).length,
+    bySource: { typed: n('typed'), fsm: n('fsm'), measured: n('measured'), notctl: n('notctl'), zero: n('zero') },
+    max: top?.delayEff ?? null, maxAcid: top?.acid ?? null,
   };
 }
 
@@ -192,7 +267,7 @@ export function smallestTier(f: Pick<EvalFlight, 'center' | 'origin'>, tiers: Gd
   return null;
 }
 
-export interface HourLog { start: number; inScope: number; counted: number; total: number; avg: number | null; impact: ImpactLevel | null; trend: 'up' | 'down' | 'flat' | null }
+export interface HourLog { start: number; arrivals: number; captured: number; noFigure: number; total: number; avg: number | null; impact: ImpactLevel | null; trend: 'up' | 'down' | 'flat' | null }
 /** Hour-by-hour evaluation from the program start to `until` (the program log). */
 export function hourlyLog(flights: EvalFlight[], p: Omit<EvalParams, 'from' | 'to'>, start: number, until: number, impactTable?: ImpactLevel[]): HourLog[] {
   const H = 3600_000;
@@ -201,7 +276,7 @@ export function hourlyLog(flights: EvalFlight[], p: Omit<EvalParams, 'from' | 't
     const r = evaluate(flights, { ...p, from: Math.max(h, start), to: Math.min(h + H, until) }, impactTable);
     const prev = out[out.length - 1];
     const trend = prev?.avg != null && r.avg != null ? (r.avg > prev.avg + 2 ? 'up' : r.avg < prev.avg - 2 ? 'down' : 'flat') : null;
-    out.push({ start: h, inScope: r.inScope, counted: r.counted, total: r.total, avg: r.avg, impact: r.impact, trend });
+    out.push({ start: h, arrivals: r.arrivals, captured: r.captured, noFigure: r.noFigure, total: r.total, avg: r.avg, impact: r.impact, trend });
   }
   return out;
 }
@@ -234,7 +309,7 @@ export function aarText(runs: RateRun[], fmt: (ms: number) => string): string {
 /** Arrivals the AAR allows over the runs (rate × time, rounded). */
 export const aarCapacity = (runs: RateRun[]) => Math.round(runs.reduce((s, x) => s + (x.rate * (x.to - x.from)) / 3600_000, 0));
 
-/** Plain-text report (editable before copying). */
+/** Plain-text report (editable before copying): the count, the sum and the division, as done by hand. */
 export function reportText(o: {
   icao: string; tier: string; scopeText: string; start: number; end: number; from: number; to: number; by: PeriodBy; source: string;
   r: EvalResult; fmt: (ms: number) => string; levelName: (n: string) => string;
@@ -242,22 +317,28 @@ export function reportText(o: {
   aar?: string;
 }): string {
   const { r } = o;
+  const min = r.noFigure > 0 ? 'at least ' : '';
+  const byText = o.by === 'arr' ? 'arrival time' : o.by === 'all' ? 'all rows' : o.by.toUpperCase();
   const lines = [
-    `${o.icao} GDP evaluation — ${o.fmt(o.from)}–${o.fmt(o.to - 60_000)} (by ${o.by.toUpperCase()})${o.aar ? ` · ${o.aar}` : ''}`,
+    `${o.icao} GDP evaluation — ${o.fmt(o.from)}–${o.fmt(o.to - 60_000)} (by ${byText})${o.aar ? ` · ${o.aar}` : ''}`,
     `Program ${o.fmt(o.start)}–${o.fmt(o.end - 60_000)} · scope ${o.tier} (${o.scopeText.trim()})`,
     `Source: ${o.source}`,
-    `Recap: ${r.inPeriod} arrivals in the period · ${r.inScope} in scope · ${r.counted} flights counted · total program delay ${r.total} min · average ${r.avg != null ? Math.round(r.avg) : '—'} min · maximum ${r.max != null ? `${r.max} min (${r.maxAcid})` : '—'} · impact ${r.impact ? o.levelName(r.impact.name) : '—'}`,
+    `Arrivals in the period: ${r.arrivals} · captured (in scope): ${r.captured}`,
+    r.avg != null
+      ? `Total program delay: ${min}${r.total} min ÷ ${r.captured} captured flights = average ${min}${r.avg.toFixed(1)} min · maximum ${r.max != null ? `${r.max} min (${r.maxAcid})` : '—'}`
+      : 'No captured flight in the period.',
+    `Impact: ${r.impact ? `${min}${o.levelName(r.impact.name)}` : '—'}`,
   ];
-  if (r.missingDelay) lines.push(`${r.missingDelay} in-scope flights without a program delay (not counted)`);
-  if (r.unseen) lines.push(`${r.unseen} in-scope flights first seen after departure (control unknown, not counted)`);
-  if (r.outOfScope) lines.push(`${r.outOfScope} flights in the period outside the scope`);
+  if (r.noFigure) lines.push(`${r.noFigure} captured flights have no delay figure (counted as 0): the total, the average and the impact are minimums`);
   if (r.rows.some(x => x.manual)) lines.push(`Manual changes: ${r.rows.filter(x => x.manual).map(x => `${x.acid} ${x.inScope ? 'added' : 'removed'}`).join(', ')}`);
+  if (r.bySource.typed) lines.push(`Delays typed by hand: ${r.rows.filter(x => x.captured && x.fig === 'typed').map(x => `${x.acid} ${x.delayEff}`).join(', ')}`);
   return lines.join('\n');
 }
 
+const FIG_TEXT: Record<string, string> = { typed: 'typed', fsm: 'FSM list', measured: 'measured by Vigie', notctl: 'not controlled', zero: 'counted as 0' };
 export function toCsv(r: EvalResult, tierOf: (f: EvalFlight) => string | null, fmt: (ms: number | null) => string): string {
   const esc = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-  const head = ['Arrival', 'ACID', 'Origin', 'DCENTR', 'Smallest tier', 'Program delay (min)', 'Delay source', 'In scope', 'Counted', 'Manual'];
-  const body = r.rows.map(x => [fmt(x.at), x.acid, x.origin, x.center, tierOf(x) ?? '', x.delay == null ? '' : String(x.delay), x.source, x.inScope ? 'yes' : 'no', x.counted ? 'yes' : 'no', x.manual ? 'yes' : ''].map(esc).join(','));
+  const head = ['Arrival', 'ACID', 'Origin', 'DCENTR', 'Smallest tier', 'Program delay (min)', 'Delay source', 'Captured', 'Manual'];
+  const body = r.rows.map(x => [fmt(x.at), x.acid, x.origin, x.center, tierOf(x) ?? '', x.delayEff == null ? '' : String(x.delayEff), x.fig ? FIG_TEXT[x.fig] : 'no figure', x.cancelled ? 'cancelled' : x.captured ? 'yes' : 'no', x.manual ? 'yes' : ''].map(esc).join(','));
   return [head.join(','), ...body].join('\n');
 }

@@ -253,6 +253,6 @@ export function demoEtaLog(d: DemandAirport, now = Date.now()): EtaLog {
     }) })),
   };
   const log = updateEtaLog(updateEtaLog({}, before, now - 40 * 60_000), d, now);
-  for (const r of Object.values(log)) r.gnd = true; // as if Vigie had been open since before each demo flight left
+  for (const r of Object.values(log)) r.gndAt = r.offAt ?? r.lastSeen; // as if Vigie had watched each demo flight up to its departure
   return log;
 }

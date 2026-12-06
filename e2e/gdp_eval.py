@@ -40,79 +40,111 @@ with sync_playwright() as p:
         page.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ localStorage.setItem('vigie.v1', {json.dumps(json.dumps(st))}); sessionStorage.setItem('seeded', '1'); }}")
         page.goto(BASE + '/', wait_until='networkidle'); time.sleep(1.2)
         return ctx, page
-    counted = lambda page: int(page.locator('.gde-res .d-kpi').first.locator('b').inner_text())
+    kpi = lambda page, k: page.locator(f'[data-ge-kpi="{k}"] b').inner_text().strip()
+    captured = lambda page: int(kpi(page, 'cap'))
+    LEVELS = ('Nil', 'Low', 'Moderate', 'High')
+    def maths(page):
+        m = re.search(r'(\d+) min of program delay ÷ (\d+) captured flights = ([\d.]+) min on average', page.locator('[data-ge-maths]').inner_text())
+        return (int(m.group(1)), int(m.group(2)), float(m.group(3))) if m else None
 
     ctx, page = new_page(ocr=(200, {'configured': True, 'text': OCR_TEXT, 'complete': True, 'parts': 1}))
     check('"GDP evaluation" tab, with steps 1–4', page.get_by_role('tab', name='GDP evaluation').get_attribute('aria-selected') == 'true' and page.locator('.gde-step h3 .gde-n').count() == 4)
-    check('Default source: delays measured by Vigie (AADC), demo flagged', page.get_by_role('radio', name='Measured by Vigie (AADC)').get_attribute('aria-checked') == 'true' and 'invented' in page.locator('.gde').inner_text())
-    check('Previous hour offered with its times', page.get_by_role('radio', name=re.compile(r'Previous hour \(\d{4}Z–\d{4}Z\)')).count() == 1)
+    check('Arrivals from the FAA arrival list by default (demo flagged); the page says where program delays come from',
+          page.get_by_role('radio', name='FAA arrival list (Vigie)').get_attribute('aria-checked') == 'true' and 'invented' in page.locator('.gde').inner_text()
+          and 'The FAA does not publish program delays' in page.locator('[data-ge-how]').inner_text())
+    check('Previous hour offered with its times; the period is taken by arrival time', page.get_by_role('radio', name=re.compile(r'Previous hour \(\d{4}Z–\d{4}Z\)')).count() == 1 and page.get_by_role('radio', name='Arrival time').get_attribute('aria-checked') == 'true')
     page.get_by_role('radio', name='Since GDP start').click(); time.sleep(.5)
-    c0 = counted(page)
-    check('Since GDP start: measured delays counted, impact shown', c0 > 0 and page.locator('.gde-banner b').inner_text().strip() in ('Nil', 'Low', 'Moderate', 'High'), (c0, page.locator('.gde-banner').inner_text()))
-    check('Every aircraft of the period listed; in-scope rows shaded', page.locator('.gde-tab tbody tr.in').count() >= c0 and page.locator('.gde-tab tbody tr').count() >= page.locator('.gde-tab tbody tr.in').count())
+    c0 = captured(page)
+    rows = page.locator('.gde-tab tbody tr')
+    mt = maths(page)
+    check('Since GDP start: arrivals counted, captured flights counted, impact shown', c0 > 0 and int(kpi(page, 'arr')) == rows.count() and page.locator('.gde-banner b').inner_text().strip() in LEVELS, (kpi(page, 'arr'), rows.count(), c0, page.locator('.gde-banner').inner_text()))
+    check('The maths is written out: total ÷ captured flights = average (and it is right)', mt is not None and mt[1] == c0 and str(mt[0]) == kpi(page, 'total') and abs(mt[0] / mt[1] - mt[2]) < 0.06, (mt, page.locator('[data-ge-maths]').inner_text()))
+    check('Every arrival of the period listed; the captured ones highlighted', page.locator('.gde-tab tbody tr.in').count() == c0 and rows.count() >= c0)
+    dvals = lambda: [int(v) for v in page.locator('.gde-tab tbody tr.in input[data-dly]').evaluate_all('els => els.map(e => e.value)') if v != '']
+    check('Each captured flight shows its program delay in minutes and where the figure comes from; they add up to the total',
+          len(dvals()) == c0 and sum(dvals()) == mt[0] and page.locator('.gde-tab tbody tr.in [data-fig]').count() == c0
+          and set(page.locator('.gde-tab tbody tr.in [data-fig]').evaluate_all('els => els.map(e => e.dataset.fig)')) <= {'measured', 'notctl'}, (sum(dvals()), mt))
     row = page.locator('.gde-tab tbody tr.in').first
     row.locator('input[type=checkbox]').uncheck(); time.sleep(.3)
-    check('Unticking a flight removes it and marks it manual', counted(page) == c0 - 1 and page.locator('.gde-tab .tag', has_text='manual').count() == 1)
+    check('Unticking a flight leaves it out of the captured flights and marks it manual', captured(page) == c0 - 1 and page.locator('.gde-tab .tag', has_text='manual').count() == 1)
     page.locator('.gde-tab tbody tr.manual input[type=checkbox]').check(); time.sleep(.3)
-    check('Ticking it back clears the manual mark', counted(page) == c0 and page.locator('.gde-tab .tag', has_text='manual').count() == 0)
+    check('Ticking it back clears the manual mark', captured(page) == c0 and page.locator('.gde-tab .tag', has_text='manual').count() == 0)
     aka = page.locator('.gde-tab [data-aka]')
     accs = [re.sub(r'^([A-Z]{3})0+(?=\d)', r'\1', r.split()[0]) for r in page.locator('.gde-tab tbody tr td.mono b').all_inner_texts()]
     check('A flight listed under two spellings of its call sign (leading zero) is one row, the other spelling noted',
           aka.count() == 1 and 'also listed as' in aka.inner_text() and len(accs) == len(set(accs)), (aka.count(), aka.all_inner_texts()))
     rc = page.locator('[data-ge-recap]')
     rct = rc.inner_text() if rc.count() else ''
-    kp = page.locator('.gde-res .d-kpi')
-    check('Recap under the list: arrivals in the period, in scope (highlighted), total delay, average, maximum, impact — same figures as above',
-          rc.count() == 1 and all(w in rct for w in ['ARRIVALS IN THE PERIOD', 'IN SCOPE (HIGHLIGHTED)', 'TOTAL DELAY', 'AVERAGE DELAY', 'MAXIMUM DELAY', 'IMPACT'])
-          and str(page.locator('.gde-tab tbody tr').count()) in rct and page.locator('.gde-banner b').inner_text().strip() in rct
-          and kp.nth(1).locator('b').inner_text() + ' min' in rct, rct.replace('\n', ' | '))
-    delays = lambda: [int(x) for x in page.locator('.gde-tab tbody tr.in td.num').all_inner_texts() if x.strip().isdigit()]
+    check('Recap under the list: arrivals in the period, captured (in scope), total delay, average with the division, maximum, impact — same figures as above',
+          rc.count() == 1 and all(w in rct for w in ['ARRIVALS IN THE PERIOD', 'CAPTURED (IN SCOPE)', 'TOTAL PROGRAM DELAY', 'AVERAGE DELAY', 'MAXIMUM DELAY', 'IMPACT'])
+          and re.search(r'ARRIVALS IN THE PERIOD\s+' + str(rows.count()) + r'\b', rct) is not None and re.search(r'CAPTURED \(IN SCOPE\)\s+' + str(c0) + r'\b', rct) is not None
+          and page.locator('.gde-banner b').inner_text().strip() in rct and f'{mt[0]} min' in rct and f'{mt[0]} ÷ {mt[1]}' in rct, rct.replace('\n', ' | '))
     page.get_by_role('radiogroup', name='Order').get_by_role('radio', name='Largest delay first').click(); time.sleep(.3)
-    dl = delays()
+    dl = dvals()
     mxm = re.search(r'MAXIMUM DELAY\s+(\d+) min', page.locator('[data-ge-recap]').inner_text())
-    check('"Largest delay first": counted flights lead, largest first, and the recap maximum is the first row',
+    check('"Largest delay first": captured flights lead, largest first, and the recap maximum is the first row',
           len(dl) >= 1 and dl == sorted(dl, reverse=True) and 'in' in (page.locator('.gde-tab tbody tr').first.get_attribute('class') or '') and mxm is not None and int(mxm.group(1)) == dl[0], (dl[:5], mxm.group(0) if mxm else None))
     page.get_by_role('radiogroup', name='Order').get_by_role('radio', name='By time').click(); time.sleep(.2)
+    # a delay typed by hand replaces the figure; clearing the box goes back
+    first = page.locator('.gde-tab tbody tr.in').first
+    acid = first.locator('td.mono b').inner_text()
+    box = first.locator('input[data-dly]')
+    old = int(box.input_value())
+    box.fill(str(old + 40)); box.press('Enter'); time.sleep(.4)
+    mt2 = maths(page)
+    rep = page.locator('.gde-report').input_value()
+    check('Typing a delay for a flight replaces its figure: marked "typed", total and average redone, noted in the report',
+          mt2 is not None and mt2[0] == mt[0] + 40 and mt2[1] == mt[1] and page.locator('.gde-tab tbody tr.in').first.locator('[data-fig]').get_attribute('data-fig') == 'typed'
+          and f'Delays typed by hand: {acid} {old + 40}' in rep, (mt, mt2, rep[-120:]))
+    box = page.locator(f'.gde-tab input[data-dly="{acid}"]')
+    box.fill(''); box.press('Enter'); time.sleep(.4)
+    check('Clearing the box goes back to the original figure', maths(page) == mt and box.input_value() == str(old) and 'Delays typed by hand' not in page.locator('.gde-report').input_value(), (maths(page), box.input_value()))
     check('Hourly program log present', page.locator('.gde details').first.locator('tbody tr').count() >= 1)
 
     # FSM table
-    page.get_by_role('radio', name='FSM table (official)').click(); time.sleep(.3)
+    page.get_by_role('radio', name='FSM list only').click(); time.sleep(.3)
     page.locator('.gde-paste').fill(FSM); time.sleep(.4)
     sels = page.locator('.gde-map thead select')
     check('Columns recognised (DCENTR, CTA, program delay)', [sels.nth(i).input_value() for i in range(sels.count())] == ['acid', 'origin', 'center', 'cta', 'delay', 'ctl'])
     page.get_by_role('radio', name=re.compile(r'Previous hour')).click(); time.sleep(.4)
     page.locator('.gdp-form select').nth(2).select_option('Test tier 1'); time.sleep(.3)
     t = page.locator('.gde-res').inner_text()
-    check('Previous hour by CTA: 2 counted (CZU 30 + ZNY 60; CZE out of scope), total 90', counted(page) == 2 and '90' in page.locator('.gde-res .d-kpi').nth(1).inner_text(), t[:200])
-    check('Missing delay reported for an in-scope flight', '1 in-scope flights have no program delay' in t)
-    page.get_by_label('Count in-scope flights without a program delay as 0 min (e.g. exempt flights)').check(); time.sleep(.3)
-    check('"Count as 0" adds it', counted(page) == 3)
-    page.get_by_label('Count in-scope flights without a program delay as 0 min (e.g. exempt flights)').uncheck(); time.sleep(.2)
+    nf = page.locator('[data-ge-nofig]').inner_text() if page.locator('[data-ge-nofig]').count() else ''
+    mm = page.locator('[data-ge-maths]').inner_text()
+    check('FSM list, previous hour: 4 arrivals, 3 captured (CZU 30, ZNY 60, CZU without a figure; CZE outside the scope)', kpi(page, 'arr') == '4' and captured(page) == 3, t[:200])
+    check('A captured flight without a figure counts as 0 and the result is shown as a minimum (≥), with what to do',
+          kpi(page, 'total') == '≥ 90' and 'at least 90 min ÷ 3 captured flights = at least 30.0 min' in mm and page.locator('.gde-banner b').inner_text().startswith('≥ ')
+          and '1 captured flights have no program delay figure' in nf and 'no figure' in page.locator('.gde-tab tbody tr', has_text='JZA300').inner_text(), (kpi(page, 'total'), mm, nf))
+    page.get_by_label('Captured flights without a delay figure had no program delay (count them as a known 0)').check(); time.sleep(.3)
+    check('"Had no program delay" makes it a known 0: 90 ÷ 3 = 30.0, no longer a minimum', maths(page) == (90, 3, 30.0) and kpi(page, 'total') == '90' and page.locator('[data-ge-nofig]').count() == 0, page.locator('[data-ge-maths]').inner_text())
+    page.get_by_label('Captured flights without a delay figure had no program delay (count them as a known 0)').uncheck(); time.sleep(.2)
     check('Smallest tier shown per flight', 'Test tier 1' in page.locator('.gde-tab tbody tr', has_text='DAL200').inner_text() and 'Test tier 2' in page.locator('.gde-tab tbody tr', has_text='ACA102').inner_text())
     # photo (mocked server reading)
     page.locator('.gde-fsm input[type=file]').first.set_input_files(files=[{'name': 'fsm.png', 'mimeType': 'image/png', 'buffer': PNG}])
     page.locator('.gde-fsm .note', has_text='Rows read').wait_for(timeout=10000)
     check('A photo is read on the server and its rows appended', 'POE500' in page.locator('.gde-paste').input_value() and page.locator('.gde-paste').input_value().count('ACID') == 1 and 'Rows read: 1' in page.locator('.gde-fsm').inner_text())
-    check('The photo row joins the evaluation', counted(page) == 3)
+    check('The photo row joins the evaluation (4 captured, total ≥ 110)', captured(page) == 4 and kpi(page, 'total') == '≥ 110', (captured(page), kpi(page, 'total')))
     sels.nth(2).select_option('ignore'); time.sleep(.3)
     check('Without DCENTR: warned', 'No DCENTR column' in page.locator('.gde').inner_text())
     sels.nth(2).select_option('center'); time.sleep(.3)
     rep = page.locator('.gde-report').input_value()
-    check('Report ready to copy', rep.startswith('CYYZ GDP evaluation — ') and 'Source: FSM table (official)' in rep and 'flights counted' in rep and 'arrivals in the period' in rep and ' in scope · ' in rep and ' · maximum ' in rep, rep[:300])
+    check('Report ready to copy: arrivals, captured, the division, the impact', rep.startswith('CYYZ GDP evaluation — ') and 'Source: FSM list only' in rep and 'Arrivals in the period: 5 · captured (in scope): 4' in rep
+          and 'Total program delay: at least 110 min ÷ 4 captured flights = average at least 27.5 min' in rep and ' · maximum 60 min (DAL200)' in rep and 'Impact: at least Moderate' in rep, rep[:400])
     with page.expect_download() as dl:
         page.get_by_role('button', name='Download CSV').click()
     check('CSV download', dl.value.suggested_filename.startswith('CYYZ-gdp-evaluation-'))
     page.reload(wait_until='networkidle'); time.sleep(1)
-    check('Pasted table and choices kept after reload', 'ACA101' in page.locator('.gde-paste').input_value() and counted(page) == 3)
+    check('Pasted table and choices kept after reload', 'ACA101' in page.locator('.gde-paste').input_value() and captured(page) == 4)
     page.screenshot(path='docs/screenshots/demand-gdp-evaluation.png')
     ctx.close()
 
     ctx, page = new_page(lang='fr', ocr=(501, {'configured': False, 'error': 'x'}))
-    page.get_by_role('radio', name='Tableau FSM (officiel)').click(); time.sleep(.3)
+    page.get_by_role('radio', name='Liste FSM seulement').click(); time.sleep(.3)
     page.locator('.gde-fsm input[type=file]').first.set_input_files(files=[{'name': 'fsm.png', 'mimeType': 'image/png', 'buffer': PNG}])
     page.locator('.gde-fsm .note').wait_for(timeout=10000)
     check('Photo reading not configured: said plainly (French)', 'ANTHROPIC_API_KEY' in page.locator('.gde-fsm').inner_text() and 'Collez plutôt' in page.locator('.gde-fsm').inner_text())
-    check('French labels', page.get_by_role('tab', name='Évaluation de GDP').count() == 1 and 'Période évaluée' in page.locator('.gde').inner_text())
+    ftxt = page.locator('.gde').inner_text()
+    check('French labels', page.get_by_role('tab', name='Évaluation de GDP').count() == 1 and 'Période évaluée' in ftxt and 'Arrivées et retards du programme' in ftxt and 'Liste FSM seulement' in ftxt and 'La FAA ne publie pas' in ftxt, ftxt[:900].replace(chr(10), ' | '))
     ctx.close()
 
     # 1.31: typed program times, typed evaluation period, AAR for the period (whole or by hour)
@@ -136,9 +168,9 @@ with sync_playwright() as p:
     check('One-hour period: a single AAR field at the program rate, no whole-period field', hours.count() == 1 and hours.first.locator('span').inner_text() == '1700Z' and hours.first.locator('input').input_value() == '34' and page.locator('[data-ge-aar] .gde-whole').count() == 0)
     hours.first.locator('input').fill('28'); time.sleep(.3)
     rep = page.locator('.gde-report').input_value()
-    kpi = page.locator('[data-ge-kpi=aar]').inner_text()
+    aark = page.locator('[data-ge-kpi=aar]').inner_text()
     chip = page.locator('.gde-h').filter(has=page.locator('span', has_text=re.compile(r'^1700Z$')))
-    check('Its AAR goes to the report, the AAR tile and the hour strip', rep.split(chr(10))[0].endswith('(by CTA) · AAR 28') and '28' in kpi and '≈ 28 arrivals' in kpi and 'chg' in chip.get_attribute('class') and chip.locator('small').inner_text() == '28', (rep.split(chr(10))[0], kpi))
+    check('Its AAR goes to the report, the AAR tile and the hour strip', rep.split(chr(10))[0].endswith('(by arrival time) · AAR 28') and '28' in aark and '≈ 28 arrivals' in aark and 'chg' in chip.get_attribute('class') and chip.locator('small').inner_text() == '28', (rep.split(chr(10))[0], aark))
     fr.fill('1630'); fr.press('Enter'); time.sleep(.3)
     to.fill('1715'); to.press('Enter'); time.sleep(.3)
     check('Typing the period makes it custom, to the minute', 'Evaluating 1630Z–1714Z' in step2.inner_text() and page.get_by_role('radio', name='Custom').get_attribute('aria-checked') == 'true', step2.inner_text()[:200])
@@ -177,15 +209,34 @@ with sync_playwright() as p:
         f'TST13\tDH8D\tA{dd}/{hh(-57)}\tA{dd}/{hh(12)}\tCZY\tCYTZ\tCYYZ\t18',
     ])
     ctx, page = new_page()
-    page.get_by_role('radio', name='FSM table (official)').click(); time.sleep(.3)
+    page.get_by_role('radio', name='FSM list only').click(); time.sleep(.3)
     page.locator('.gde-paste').fill(ARR); time.sleep(.4)
     page.get_by_role('radio', name=re.compile(r'Previous hour')).click(); time.sleep(.4)
     page.locator('.gdp-form select').nth(2).select_option('Test tier 2'); time.sleep(.4)
     sels = page.locator('.gde-map thead select')
     rct = page.locator('[data-ge-recap]').inner_text() if page.locator('[data-ge-recap]').count() else ''
-    check('FSM arrivals list (A-prefixed times, no CTA): columns recognised and the period taken by ETA',
-          [sels.nth(i).input_value() for i in range(sels.count())] == ['acid', 'type', 'etd', 'eta', 'center', 'origin', 'ignore', 'delay'] and 'selected by ETA' in page.locator('.gde').inner_text(), page.locator('.gde').inner_text()[:0] or [sels.nth(i).input_value() for i in range(sels.count())])
-    check('…its flights are evaluated: 3 arrivals, total 46 min, maximum 28 min (TST11)', page.locator('.gde-tab tbody tr').count() == 3 and '46 min' in rct and '28 min' in rct and 'TST11' in rct, rct.replace('\n', ' | '))
+    check('FSM arrivals list (A-prefixed times, no CTA): columns recognised and the period taken by arrival time',
+          [sels.nth(i).input_value() for i in range(sels.count())] == ['acid', 'type', 'etd', 'eta', 'center', 'origin', 'ignore', 'delay'] and 'selected by arrival time' in page.locator('.gde').inner_text(), [sels.nth(i).input_value() for i in range(sels.count())])
+    check('…its flights are evaluated: 3 arrivals, 46 min ÷ 3 = 15.3, maximum 28 min (TST11)', page.locator('.gde-tab tbody tr').count() == 3 and maths(page) == (46, 3, 15.3) and '28 min' in rct and 'TST11' in rct, rct.replace('\n', ' | '))
+    ctx.close()
+
+    # the default way: arrivals from the FAA list, program delays from the FSM list when one is given (by call sign)
+    ctx, page = new_page()
+    page.get_by_role('radio', name='Since GDP start').click(); time.sleep(.5)
+    base = maths(page)
+    caps = page.locator('.gde-tab tbody tr.in')
+    a1, a2 = caps.nth(0).locator('td.mono b').inner_text(), caps.nth(1).locator('td.mono b').inner_text()
+    d1 = int(page.locator(f'.gde-tab input[data-dly="{a1}"]').input_value()); d2 = int(page.locator(f'.gde-tab input[data-dly="{a2}"]').input_value())
+    zero = re.sub(r'^([A-Z]{3})(\d)', r'\g<1>0\2', a2)   # the FSM list writes this one with a leading zero
+    n_rows = page.locator('.gde-tab tbody tr').count()
+    page.locator('.gde-paste').fill(f'ACID\tProgramDelay\n{a1}\t{d1 + 11}\n{zero}\t{d2 + 7}\nNOPE99\t5'); time.sleep(.6)
+    mg = page.locator('[data-ge-merge]').inner_text() if page.locator('[data-ge-merge]').count() else ''
+    after = maths(page)
+    figs = [page.locator('.gde-tab tbody tr', has=page.locator(f'input[data-dly="{x}"]')).locator('[data-fig]').get_attribute('data-fig') for x in (a1, a2)]
+    check('With the FAA list, a pasted FSM list fills in the program delays by call sign (leading zero ignored)',
+          '3 rows — 2 matched' in mg and figs == ['fsm', 'fsm'] and after is not None and after[0] == base[0] + 18 and after[1] == base[1]
+          and page.locator(f'.gde-tab input[data-dly="{a1}"]').input_value() == str(d1 + 11), (mg, figs, base, after))
+    check('The arrivals still come from the FAA list (same captured flights; the unknown FSM row has no time and stays out)', captured(page) == base[1] and page.locator('.gde-tab tbody tr').count() == n_rows and 'FSM list 2' in page.locator('[data-ge-figs]').inner_text(), page.locator('[data-ge-figs]').inner_text())
     ctx.close()
 
     check('No page errors', not errs, errs)

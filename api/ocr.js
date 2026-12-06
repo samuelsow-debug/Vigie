@@ -1216,6 +1216,7 @@ function parseAadc(json2, fallbackRef = /* @__PURE__ */ new Date()) {
 
 // shared/etaLog.ts
 var KEEP_MS = 36 * 36e5;
+var WATCH_GAP_MS = 20 * 6e4;
 var SAME_FLIGHT_MS = 3 * 36e5;
 
 // shared/gdp.ts
@@ -6042,7 +6043,7 @@ function faaNavaidsToWire(systems, components) {
 }
 
 // server/http.ts
-var VERSION = "1.47.1";
+var VERSION = "1.48.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {

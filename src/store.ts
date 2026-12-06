@@ -27,8 +27,12 @@ export interface GdpEvalForm {
   source: 'aadc' | 'fsm';
   fsmText: string; hasHeader: boolean; mapping: string[] | null;
   period: 'prev' | 'since' | 'custom'; from: string; to: string;
-  by: 'cta' | 'eta' | 'ctd' | 'etd' | 'all';
+  by: 'arr' | 'cta' | 'eta' | 'ctd' | 'etd' | 'all';
   emptyAsZero: boolean; overrides: Record<string, boolean>;
+  /** program delays typed by hand, by flight key (call sign|origin) (1.48) */
+  delays?: Record<string, number>;
+  /** 2 = set up since 1.48 (the period is taken by arrival time by default) */
+  v?: number;
 }
 
 export interface GdpForm {

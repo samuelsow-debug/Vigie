@@ -19,9 +19,11 @@ export interface EtaRec {
   arrived: number | null;
   /** other spellings of the call sign this flight was listed under (KAL71 for KAL071) */
   aka?: string[];
-  /** seen on the ground (before departure) at least once; false = first seen airborne or landed, so Vigie cannot
-   *  tell whether it was controlled (1.47.1). Unset on records kept from earlier versions. */
+  /** (1.47.1 only, no longer read) */
   gnd?: boolean;
+  /** last time the flight was seen on the ground (before departure), and first time it was seen airborne or landed
+   *  (1.48). A flight never seen controlled had no program delay only if Vigie watched it up to its departure. */
+  gndAt?: number | null; offAt?: number | null;
 }
 export type EtaLog = Record<string, EtaRec>;
 
@@ -31,6 +33,12 @@ const KEEP_MS = 36 * 3600_000;
 // The same flight can appear in the AADC under two spellings of its call sign — the flight number with and without
 // leading zeros (seen 2026-12-06 at CYVR: KAL71 with ETA 1848Z in earlier readings, then KAL071 arriving 1852Z, same
 // origin RKSI; the later readings list KAL071 only). Such records, same origin and within 3 h, are one flight.
+/** Longest gap between the last sighting on the ground and the first one airborne for the flight to count as watched
+ *  up to its departure (readings come every 2–5 minutes while Vigie is open). */
+export const WATCH_GAP_MS = 20 * 60_000;
+/** Vigie saw the flight on the ground until it left (or it has not left yet): what it saw of its control is complete. */
+export const watched = (r: EtaRec) => r.gndAt != null && (r.offAt == null || r.offAt - r.gndAt <= WATCH_GAP_MS);
+
 /** Call sign without the leading zeros of its flight number (ICAO three-letter designator + digits). */
 export const acidNorm = (acid: string) => acid.toUpperCase().replace(/^([A-Z]{3})0+(?=\d)/, '$1');
 export const SAME_FLIGHT_MS = 3 * 3600_000;
@@ -49,7 +57,8 @@ function mergeRec(keep: EtaRec, old: EtaRec): EtaRec {
   const limit = m.ctlAt ?? Infinity; // the last ETA seen before control, whichever spelling it was seen under
   if (old.preEta != null && old.preAt != null && old.preAt < limit && (m.preEta == null || m.preAt == null || m.preAt >= limit || old.preAt > m.preAt)) { m.preEta = old.preEta; m.preAt = old.preAt; }
   if (m.etdMs == null) m.etdMs = old.etdMs;
-  if (old.gnd) m.gnd = true;
+  if (old.gndAt != null && (m.gndAt == null || old.gndAt > m.gndAt)) m.gndAt = old.gndAt;
+  if (old.offAt != null && (m.offAt == null || old.offAt < m.offAt)) m.offAt = old.offAt;
   if (!m.center) m.center = old.center;
   return m;
 }
@@ -91,13 +100,13 @@ export function updateEtaLog(prev: EtaLog, d: DemandAirport, seenAt: number): Et
     // same call sign and origin on another day = a new flight
     const ref = r ? r.cta ?? r.preEta ?? r.arrived : null;
     if (r && ref != null && Math.abs(eta - ref) > 12 * 3600_000) r = null;
-    if (!r) r = { acid: f.acid, origin: f.origin, center: f.center, type: f.type, airline: f.airline, firstSeen: seenAt, lastSeen: seenAt, preEta: null, preAt: null, cta: null, ctlAt: null, etdRaw: f.etd, etaRaw: f.eta, etdMs: null, arrived: null, gnd: false };
+    if (!r) r = { acid: f.acid, origin: f.origin, center: f.center, type: f.type, airline: f.airline, firstSeen: seenAt, lastSeen: seenAt, preEta: null, preAt: null, cta: null, ctlAt: null, etdRaw: f.etd, etaRaw: f.eta, etdMs: null, arrived: null };
     r.lastSeen = seenAt; r.center = f.center || r.center; r.etdRaw = f.etd; r.etaRaw = f.eta;
     r.etdMs = f.etdIso ? Date.parse(f.etdIso) : r.etdMs;
     const p = f.eta.charAt(0), dp = f.etd.charAt(0);
     // departed: an actual or estimated airborne time (prefixes checked against the FAA status counts, see gdp.ts)
     const air = dp === 'A' || dp === 'E';
-    if (!air && p !== 'A') r.gnd = true;
+    if (!air && p !== 'A') r.gndAt = seenAt; else if (r.offAt == null) r.offAt = seenAt;
     if (p === 'C') {
       if (r.ctlAt == null) r.ctlAt = seenAt;
       r.cta = eta; // follows revisions
@@ -126,14 +135,15 @@ export function measuredDelay(r: EtaRec): number | null {
   return Math.max(0, Math.round((r.cta - r.preEta) / 60_000));
 }
 
-/** The log as evaluation rows: controlled flights carry the measured delay (or none, flagged); flights seen on the
- *  ground and never controlled are exempt from the program (no delay); flights first seen after departure are
- *  flagged `unseen` — Vigie cannot tell whether they were controlled. */
+/** The log as evaluation rows. A flight seen controlled carries the measured delay (or none, flagged `unmeasured`,
+ *  when Vigie first saw it already controlled). A flight watched up to its departure and never controlled had no
+ *  program delay: 0 (`exempt`). Any other flight — first seen airborne, not watched up to its departure, or kept
+ *  from a version before 1.48 — is `unseen`: whether it was controlled is unknown, so it has no figure. */
 export function flightsFromLog(log: EtaLog): EvalFlight[] {
   return Object.entries(dedupeLog(log)).map(([k, r]) => {
     const controlled = r.ctlAt != null;
-    const unseen = !controlled && r.gnd === false;
-    const delay = controlled ? measuredDelay(r) : null;
+    const unseen = !controlled && !watched(r);
+    const delay = controlled ? measuredDelay(r) : unseen ? null : 0;
     return {
       id: `log:${k}`, acid: r.acid, origin: r.origin.toUpperCase(), center: r.center.toUpperCase(), type: r.type,
       cta: r.cta, eta: r.arrived ?? r.preEta, ctd: null, etd: r.etdMs,

@@ -1,11 +1,13 @@
-// GDP evaluation (formerly the separate GDP evaluator): impact of a program in effect, hour by hour.
-// Program delays come from Vigie's own AADC ETA log (CTA − ETA seen before control) or from an FSM flight table
-// (pasted, or read from a photo on the server). Scope tiers are the ATFM Policy Manual's, served by /api/tiers.
+// GDP evaluation (formerly the separate GDP evaluator): for a chosen period — the last hour, since the program
+// start, or any period — the arrivals, the flights the program captured (within its scope, highlighted), their
+// program delays, and the maths: total ÷ captured = average → impact (1.48). Arrivals come from Vigie's own log of
+// the FAA AADC list; program delays from what is typed, the FSM list (pasted, or read from a photo on the server),
+// or Vigie's measurement (CTA − ETA seen before control). Scope tiers are the ATFM Policy Manual's (/api/tiers).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DemandAirport } from '../../shared/aadc';
 import { flightsFromLog } from '../../shared/etaLog';
 import { parseScope } from '../../shared/gdp';
-import { aarCapacity, aarText, COL_KEYS, detectColumns, evaluate, flightsFromTable, hourlyLog, parseTable, periodRates, reportText, smallestTier, toCsv, type ColKey, type EvalFlight, type PeriodBy } from '../../shared/gdpEval';
+import { aarCapacity, aarText, COL_KEYS, detectColumns, evaluate, flightsFromTable, hourlyLog, mergeFsm, parseTable, periodRates, reportText, smallestTier, toCsv, type ColKey, type EvalFlight, type EvalRow, type PeriodBy } from '../../shared/gdpEval';
 import { loadEtaLog, useEtaLogs } from '../etaStore';
 import { demoEtaLog } from '../fixtures';
 import { useT } from '../i18n';
@@ -76,6 +78,19 @@ async function toJpeg(file: Blob): Promise<string> {
   } finally { URL.revokeObjectURL(url); }
 }
 
+/** Program delay of one captured flight: shows the figure in use; typing another replaces it, clearing goes back.
+ *  The value is taken when the box is left (or Enter), so a figure can be retyped digit by digit. */
+function DelayCell({ row, label, onCommit }: { row: EvalRow; label: string; onCommit: (v: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input className={`gde-dly${row.fig === 'typed' ? ' typed' : ''}${row.delayEff == null ? ' none' : ''}`} type="number" min={0} max={999} inputMode="numeric" placeholder="?"
+      data-dly={row.acid} aria-label={label} value={draft ?? (row.delayEff ?? '')}
+      onFocus={e => e.target.select()} onChange={e => setDraft(e.target.value)}
+      onBlur={() => { if (draft != null) { onCommit(draft); setDraft(null); } }}
+      onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); else if (e.key === 'Escape') setDraft(null); }} />
+  );
+}
+
 export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; tz: string; now: number }) {
   const t = useT();
   const f = useFmt();
@@ -101,9 +116,10 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
     if (model) { start = Date.parse(model.start); end = Date.parse(model.end); rate = model.rate; tierName = model.tier; scopeText = model.scopeText || scopeText; }
     else if (ctas.length) { start = Math.floor(Math.min(...ctas) / H) * H; end = Math.ceil((Math.max(...ctas) + 1) / H) * H; rate = d.defaultAar ?? 30; }
     else { start = Math.floor(now / H) * H; end = start + 4 * H; rate = d.defaultAar ?? 30; }
-    return { start: new Date(start).toISOString(), end: new Date(end).toISOString(), rate, byHour: model?.byHour ?? {}, tier: tierName, scopeText, source: 'aadc', fsmText: '', hasHeader: true, mapping: null, period: 'prev', from: new Date(start).toISOString(), to: new Date(start + H).toISOString(), by: 'cta', emptyAsZero: false, overrides: {} };
+    return { start: new Date(start).toISOString(), end: new Date(end).toISOString(), rate, byHour: model?.byHour ?? {}, tier: tierName, scopeText, source: 'aadc', fsmText: '', hasHeader: true, mapping: null, period: 'prev', from: new Date(start).toISOString(), to: new Date(start + H).toISOString(), by: 'arr', v: 2, delays: {}, emptyAsZero: false, overrides: {} };
   };
-  const form: GdpEvalForm = stored ?? defaults();
+  // set-ups kept from before 1.48 took the period by CTA: it is now taken by arrival time (once)
+  const form: GdpEvalForm = stored ? (stored.v === 2 ? stored : { ...stored, by: stored.by === 'cta' || stored.by === 'eta' ? 'arr' : stored.by, v: 2 }) : defaults();
   const set = (p: Partial<GdpEvalForm>) => patch({ gdpEval: { ...prefs.gdpEval, [icao]: { ...form, ...p } } });
   // any minute (typed); the end is exclusive
   const start = Date.parse(form.start), end = Math.max(start + 60_000, Date.parse(form.end));
@@ -116,11 +132,18 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   const table = useMemo(() => parseTable(form.fsmText, form.hasHeader), [form.fsmText, form.hasHeader]);
   const cols: ColKey[] = form.mapping && form.mapping.length === table.headers.length ? (form.mapping as ColKey[]) : detectColumns(table.headers);
   const fsmFlights = useMemo(() => flightsFromTable(table, cols, start), [table, cols.join(','), start]);
+  // arrivals: Vigie's log of the FAA list — with the delays of the FSM list when one is given — or the FSM list alone
   const fsm = form.source === 'fsm';
-  const flights: EvalFlight[] = fsm ? fsmFlights : logFlights;
+  const merged = useMemo(() => mergeFsm(logFlights, fsmFlights), [logFlights, fsmFlights]);
+  const withFsm = !fsm && fsmFlights.length > 0;
+  const flights: EvalFlight[] = fsm ? fsmFlights : withFsm ? merged.flights : logFlights;
   const hasCenter = fsm ? cols.includes('center') : true;
-  // an FSM list without the chosen time column: CTA, else ETA (an arrivals list has the actual arrival time), else all rows
-  const by: PeriodBy = fsm && !cols.includes(form.by as ColKey) && form.by !== 'all' ? (cols.includes('cta') ? 'cta' : cols.includes('eta') ? 'eta' : 'all') : form.by;
+  // the time that puts a flight in the period: its arrival (actual once landed, else CTA, else ETA) by default
+  const byOpts: PeriodBy[] = fsm
+    ? (['arr', 'cta', 'eta', 'ctd', 'etd', 'all'] as PeriodBy[]).filter(k => k === 'all' || (k === 'arr' ? cols.includes('eta') || cols.includes('cta') : cols.includes(k as ColKey)))
+    : ['arr', 'cta', 'all'];
+  const by: PeriodBy = byOpts.includes(form.by) ? form.by : byOpts.includes('arr') ? 'arr' : 'all';
+  const byLabel = (k: PeriodBy) => (k === 'arr' ? t('ge.by.arr') : k === 'all' ? t('ge.allRows') : k === 'ctd' ? 'CTD/EDCT' : k.toUpperCase());
 
   // ---------------------------------------------------------------- period
   const nowH = Math.floor(now / H) * H;
@@ -137,9 +160,20 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
     else if (toH - fromH > H && h + H === toH) setPeriod(from, h);
     else setPeriod(clipA, clipB > clipA ? clipB : h + H);
   };
-  const params = { scope, from, to, by, emptyAsZero: form.emptyAsZero, overrides: form.overrides, hasCenter };
-  const r = useMemo(() => evaluate(flights, params), [flights, scopeText, from, to, by, form.emptyAsZero, form.overrides, hasCenter]);
-  const hourly = useMemo(() => hourlyLog(flights, { scope, by, emptyAsZero: form.emptyAsZero, overrides: form.overrides, hasCenter }, start, Math.min(Math.max(now, start + H), end)), [flights, scopeText, by, form.emptyAsZero, form.overrides, start, end, Math.floor(now / 60_000)]);
+  const delays = form.delays ?? {};
+  const params = { scope, from, to, by, emptyAsZero: form.emptyAsZero, overrides: form.overrides, hasCenter, delays };
+  const r = useMemo(() => evaluate(flights, params), [flights, scopeText, from, to, by, form.emptyAsZero, form.overrides, hasCenter, form.delays]);
+  const hourly = useMemo(() => hourlyLog(flights, { scope, by, emptyAsZero: form.emptyAsZero, overrides: form.overrides, hasCenter, delays }, start, Math.min(Math.max(now, start + H), end)), [flights, scopeText, by, form.emptyAsZero, form.overrides, form.delays, start, end, Math.floor(now / 60_000)]);
+  /** a typed delay replaces the flight's figure; an empty box, or the same number, goes back to it */
+  const typeDelay = (x: EvalRow, v: string) => {
+    const next = { ...delays };
+    const n = v.trim() === '' ? null : Math.round(Number(v));
+    if (n == null || !Number.isFinite(n) || n < 0 || n === x.delay) delete next[x.key]; else next[x.key] = n;
+    set({ delays: next });
+  };
+  // Vigie's log starts when this browser first read the FAA list, which then still showed the arrivals of about 2 h
+  const logFrom = logSince != null ? logSince - 2 * H : null;
+  const logLate = !demo && !fsm && logFrom != null && from < logFrom;
   const rateAt = (h: number) => form.byHour[new Date(h).toISOString()] ?? form.rate;
   const arrivals = useMemo(() => {
     const out: Array<{ h: number; rate: number; planned: number; landed: number }> = [];
@@ -157,7 +191,9 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   const rates = runs.map(x => x.rate);
   const aarShort = rates.length ? (Math.min(...rates) === Math.max(...rates) ? String(rates[0]) : `${Math.min(...rates)}–${Math.max(...rates)}`) : '—';
   const tierLabel = form.tier ? `${form.tier}${edited ? ` (${t('gdp.edited')})` : ''}` : t('gdp.custom');
-  const sourceLabel = fsm ? t('ge.src.fsm') : demo ? `${t('ge.src.aadc')} — ${t('trk.demo')}` : t('ge.src.aadc');
+  const figName = (k: 'typed' | 'fsm' | 'measured' | 'notctl' | 'zero') => t(`ge.fig.${k}`);
+  const figParts = (['fsm', 'measured', 'notctl', 'typed', 'zero'] as const).filter(k => r.bySource[k] > 0).map(k => `${figName(k)} ${r.bySource[k]}`).concat(r.noFigure ? [`${t('ge.fig.unknown')} ${r.noFigure}`] : []);
+  const sourceLabel = `${fsm ? t('ge.src.fsm') : demo ? `${t('ge.src.aadc')} — ${t('trk.demo')}` : t('ge.src.aadc')}${figParts.length ? ` · ${t('ge.figs')}: ${figParts.join(', ')}` : ''}`;
   const report = reportText({ icao, tier: tierLabel, scopeText, start, end, from, to, by, source: sourceLabel, r, fmt: ms => z(ms), levelName: n => t(`gdp.lvl.${n}`), aar: aarText(runs, ms => z(ms)) });
   const [reportEdit, setReportEdit] = useState<string | null>(null);
   useEffect(() => setReportEdit(null), [report]);
@@ -187,13 +223,15 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
       if (!text) { setOcrMsg(t('ge.ocrEmpty')); return; }
       // a second photo appends its rows (its header line is dropped when it matches)
       const add = form.fsmText.trim() ? text.split('\n').filter((l, i) => !(i === 0 && form.hasHeader && detectColumns(parseTable(l).headers).some(k => k !== 'ignore'))).join('\n') : text;
-      set({ fsmText: form.fsmText.trim() ? `${form.fsmText.trim()}\n${add}` : add, source: 'fsm', mapping: null });
+      set({ fsmText: form.fsmText.trim() ? `${form.fsmText.trim()}\n${add}` : add, mapping: null });
       setOcrMsg(j.complete === false ? t('ge.ocrPartial') : t('ge.ocrDone', { n: add.split('\n').length - (form.fsmText.trim() ? 0 : 1) }));
     } catch (e) { setOcrMsg(e instanceof Error ? e.message : String(e)); }
     finally { setOcrBusy(false); }
   };
 
-  const counted = r.rows.filter(x => x.counted);
+  const geq = r.noFigure > 0 ? '≥ ' : '';
+  const lvl = r.impact ? t(`gdp.lvl.${r.impact.name}`) : '—';
+  const figLabel = (x: EvalRow) => (x.fig ? figName(x.fig) : x.unmeasured ? t('ge.fig.unmeasured') : t('ge.fig.unknown'));
   return (
     <div className="gdp gde">
       {/* 1. program */}
@@ -234,7 +272,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
             { v: 'since', label: t('ge.since') },
             { v: 'custom', label: t('dc.custom') },
           ]} />
-          <Seg label={t('ge.by')} small value={by} onChange={x => set({ by: x })} options={(['cta', 'eta', 'ctd', 'etd', 'all'] as PeriodBy[]).filter(k => k === 'all' || !fsm || cols.includes(k as ColKey) || (!fsm && (k === 'cta' || k === 'eta'))).filter(k => fsm || k === 'cta' || k === 'eta' || k === 'all').map(k => ({ v: k, label: k === 'all' ? t('ge.allRows') : k === 'ctd' ? 'CTD/EDCT' : k.toUpperCase() }))} />
+          <Seg label={t('ge.by')} small value={by} onChange={x => set({ by: x })} options={byOpts.map(k => ({ v: k, label: byLabel(k) }))} />
         </div>
         <div className="gdp-form gde-period">
           <TimeField id="from" label={t('ge.from')} value={from} tz={tz} now={now} onChange={a => setPeriod(a, to)} />
@@ -247,81 +285,82 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
             </button>
           ))}
         </div>
-        <p className="small muted">{t('ge.periodIs', { a: z(from), b: zEnd(to), by: by === 'all' ? t('ge.allRows') : by.toUpperCase() })}</p>
+        <p className="small muted">{t('ge.periodIs', { a: z(from), b: zEnd(to), by: by === 'arr' || by === 'all' ? byLabel(by).toLowerCase() : byLabel(by) })}</p>
         <PeriodAar from={from} to={to} rate={form.rate} byHour={form.byHour} onChange={x => set({ byHour: x })} z={ms => z(ms)} />
       </section>
 
-      {/* 3. flights */}
+      {/* 3. arrivals and program delays */}
       <section className="gde-step">
         <h3><span className="gde-n">3</span>{t('ge.flights')}</h3>
+        <p className="small" data-ge-how>{t('ge.how')}</p>
         <Seg label={t('ge.source')} small value={form.source} onChange={x => set({ source: x })} options={[{ v: 'aadc', label: t('ge.src.aadc') }, { v: 'fsm', label: t('ge.src.fsm') }]} />
         {!fsm && (
           <p className="small muted">
             {demo ? t('ge.aadcDemo') : t('ge.aadcHow', { n: Object.keys(log).length, s: logSince ? f.timeDay(new Date(logSince).toISOString(), tz, new Date(now).toISOString()) : '—' })}
           </p>
         )}
-        {fsm && (
-          <div className="gde-fsm">
-            <div className="row-gap">
-              <button className="btn btn-sm" disabled={ocrBusy} onClick={() => fileRef.current?.click()}><Icon.plus />{t('ge.readPhoto')}</button>
-              <button className="btn btn-sm" disabled={ocrBusy} onClick={() => camRef.current?.click()}>{t('ge.takePhoto')}</button>
-              <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={async e => { for (const file of Array.from(e.target.files ?? [])) await readPhoto(file); e.target.value = ''; }} />
-              <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={async e => { const file = e.target.files?.[0]; if (file) await readPhoto(file); e.target.value = ''; }} />
-              {ocrBusy && <span className="small muted">{t('ge.reading')}</span>}
-              {form.fsmText && <button className="btn btn-sm btn-quiet" onClick={() => set({ fsmText: '', mapping: null, overrides: {} })}>{t('ge.clear')}</button>}
-            </div>
-            {ocrMsg && <p className="note small">{ocrMsg}</p>}
-            <textarea className="gde-paste" rows={form.fsmText ? 6 : 4} value={form.fsmText} placeholder={t('ge.pastePh')} spellCheck={false} aria-label={t('ge.pasteLabel')}
-              onChange={e => set({ fsmText: e.target.value, mapping: null })}
-              onPaste={async e => { const img = Array.from(e.clipboardData.items).find(i => i.type.startsWith('image/')); if (img) { e.preventDefault(); const file = img.getAsFile(); if (file) await readPhoto(file); } }} />
-            <label className="small gde-chk"><input type="checkbox" checked={form.hasHeader} onChange={e => set({ hasHeader: e.target.checked, mapping: null })} /> {t('ge.firstHeaders')}</label>
-            {table.headers.length > 0 && (
-              <div className="scroll">
-                <table className="xwtab gde-map">
-                  <thead>
-                    <tr>{table.headers.map((h, i) => <th key={i} className={`c-${cols[i]}`}>{h}</th>)}</tr>
-                    <tr>{table.headers.map((_, i) => (
-                      <th key={i}><select aria-label={t('ge.colMeaning', { c: table.headers[i] })} value={cols[i]} onChange={e => { const next = [...cols]; const v = e.target.value as ColKey; if (v !== 'ignore') next.forEach((k, j) => { if (k === v && j !== i) next[j] = 'ignore'; }); next[i] = v; set({ mapping: next }); }}>
-                        {COL_KEYS.map(k => <option key={k} value={k}>{t(`ge.col.${k}`)}</option>)}
-                      </select></th>
-                    ))}</tr>
-                  </thead>
-                  <tbody>{table.rows.slice(0, 4).map((row, ri) => <tr key={ri}>{row.map((c, ci) => <td key={ci} className={`mono c-${cols[ci]}`}>{c}</td>)}</tr>)}</tbody>
-                </table>
-                {table.rows.length > 4 && <p className="small muted">{t('ge.moreRows', { n: table.rows.length - 4 })}</p>}
-              </div>
-            )}
-            {table.rows.length > 0 && !cols.includes('center') && <p className="note warn small">{t('ge.noCenter')}</p>}
-            {table.rows.length > 0 && !cols.includes('delay') && <p className="note warn small">{t('ge.noDelay')}</p>}
+        {logLate && <p className="note warn small" data-ge-loglate>{t('ge.logLate', { s: z(logFrom!) })}</p>}
+        <div className="gde-fsm">
+          <p className="small"><b>{t(fsm ? 'ge.fsmOnlyTitle' : 'ge.fsmAddTitle')}</b></p>
+          <div className="row-gap">
+            <button className="btn btn-sm" disabled={ocrBusy} onClick={() => fileRef.current?.click()}><Icon.plus />{t('ge.readPhoto')}</button>
+            <button className="btn btn-sm" disabled={ocrBusy} onClick={() => camRef.current?.click()}>{t('ge.takePhoto')}</button>
+            <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={async e => { for (const file of Array.from(e.target.files ?? [])) await readPhoto(file); e.target.value = ''; }} />
+            <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={async e => { const file = e.target.files?.[0]; if (file) await readPhoto(file); e.target.value = ''; }} />
+            {ocrBusy && <span className="small muted">{t('ge.reading')}</span>}
+            {form.fsmText && <button className="btn btn-sm btn-quiet" onClick={() => set({ fsmText: '', mapping: null, overrides: {} })}>{t('ge.clear')}</button>}
           </div>
-        )}
+          {ocrMsg && <p className="note small">{ocrMsg}</p>}
+          <textarea className="gde-paste" rows={form.fsmText ? 6 : 3} value={form.fsmText} placeholder={t('ge.pastePh')} spellCheck={false} aria-label={t('ge.pasteLabel')}
+            onChange={e => set({ fsmText: e.target.value, mapping: null })}
+            onPaste={async e => { const img = Array.from(e.clipboardData.items).find(i => i.type.startsWith('image/')); if (img) { e.preventDefault(); const file = img.getAsFile(); if (file) await readPhoto(file); } }} />
+          {form.fsmText.trim() !== '' && <label className="small gde-chk"><input type="checkbox" checked={form.hasHeader} onChange={e => set({ hasHeader: e.target.checked, mapping: null })} /> {t('ge.firstHeaders')}</label>}
+          {table.headers.length > 0 && (
+            <div className="scroll">
+              <table className="xwtab gde-map">
+                <thead>
+                  <tr>{table.headers.map((h, i) => <th key={i} className={`c-${cols[i]}`}>{h}</th>)}</tr>
+                  <tr>{table.headers.map((_, i) => (
+                    <th key={i}><select aria-label={t('ge.colMeaning', { c: table.headers[i] })} value={cols[i]} onChange={e => { const next = [...cols]; const v = e.target.value as ColKey; if (v !== 'ignore') next.forEach((k, j) => { if (k === v && j !== i) next[j] = 'ignore'; }); next[i] = v; set({ mapping: next }); }}>
+                      {COL_KEYS.map(k => <option key={k} value={k}>{t(`ge.col.${k}`)}</option>)}
+                    </select></th>
+                  ))}</tr>
+                </thead>
+                <tbody>{table.rows.slice(0, 4).map((row, ri) => <tr key={ri}>{row.map((c, ci) => <td key={ci} className={`mono c-${cols[ci]}`}>{c}</td>)}</tr>)}</tbody>
+              </table>
+              {table.rows.length > 4 && <p className="small muted">{t('ge.moreRows', { n: table.rows.length - 4 })}</p>}
+            </div>
+          )}
+          {withFsm && <p className="note small" data-ge-merge>{t('ge.merge', { n: fsmFlights.length, m: merged.matched, a: merged.added })}</p>}
+          {fsm && table.rows.length > 0 && !cols.includes('center') && <p className="note warn small">{t('ge.noCenter')}</p>}
+          {table.rows.length > 0 && !cols.includes('delay') && <p className="note warn small">{t('ge.noDelay')}</p>}
+        </div>
         <label className="small gde-chk"><input type="checkbox" checked={form.emptyAsZero} onChange={e => set({ emptyAsZero: e.target.checked })} /> {t('ge.emptyAsZero')}</label>
       </section>
 
-      {/* 4. results */}
+      {/* 4. the count, the sum, the division */}
       <section className="gde-step gde-res" aria-label={t('gdp.results')}>
         <h3><span className="gde-n">4</span>{t('ge.results', { a: z(from), b: zEnd(to) })}</h3>
         <div className={`gde-banner imp-${r.impact?.tone ?? 'ok'}`}>
           <span className="eyebrow">{t('ge.impact')}</span>
-          <b>{r.impact ? t(`gdp.lvl.${r.impact.name}`) : '—'}</b>
-          <span>{r.avg != null ? t('ge.avgLine', { a: Math.round(r.avg), n: r.counted, t: r.total }) : t('ge.nothing')}</span>
+          <b>{r.impact ? `${geq}${lvl}` : '—'}</b>
+          <span data-ge-maths>{r.avg != null ? t(r.noFigure ? 'ge.mathsMin' : 'ge.maths', { t: r.total, n: r.captured, a: r.avg.toFixed(1), k: r.noFigure }) : t('ge.nothing')}</span>
         </div>
         <div className="d-kpis gde-kpis">
-          <div className="d-kpi"><span className="eyebrow">{t('ge.counted')}</span><b>{r.counted}</b><small>{t('ge.ofInScope', { n: r.inScope })}</small></div>
-          <div className="d-kpi"><span className="eyebrow">{t('gdp.total')}</span><b>{r.total}</b><small>min</small></div>
-          <div className="d-kpi"><span className="eyebrow">{t('gdp.avg')}</span><b>{r.avg != null ? Math.round(r.avg) : '—'}</b><small>{r.avg != null ? `${r.avg.toFixed(1)} min` : ''}</small></div>
-          <div className="d-kpi"><span className="eyebrow">{t('ge.outScope')}</span><b>{r.outOfScope}</b><small>{t('ge.inPeriod', { n: r.inPeriod })}</small></div>
+          <div className="d-kpi" data-ge-kpi="arr"><span className="eyebrow">{t('ge.k.arr')}</span><b>{r.arrivals}</b><small>{t('ge.k.out', { n: r.outOfScope })}</small></div>
+          <div className="d-kpi in" data-ge-kpi="cap"><span className="eyebrow">{t('ge.k.cap')}</span><b>{r.captured}</b><small>{t('ge.k.capHint')}</small></div>
+          <div className="d-kpi" data-ge-kpi="total"><span className="eyebrow">{t('ge.k.total')}</span><b>{geq}{r.total}</b><small>min</small></div>
+          <div className="d-kpi" data-ge-kpi="avg"><span className="eyebrow">{t('gdp.avg')}</span><b>{r.avg != null ? `${geq}${Math.round(r.avg)}` : '—'}</b><small>{r.avg != null ? `${r.total} ÷ ${r.captured} = ${r.avg.toFixed(1)} min` : ''}</small></div>
           <div className="d-kpi" data-ge-kpi="aar"><span className="eyebrow">AAR</span><b>{aarShort}</b><small>{t('ge.aarCap', { n: aarCapacity(runs) })}</small></div>
         </div>
         <ul className="d-points">
-          {r.missingDelay > 0 && <li className="warn">{fsm ? t('ge.missingFsm', { n: r.missingDelay }) : t('ge.missingAadc', { n: r.missingDelay })}</li>}
+          {r.noFigure > 0 && <li className="warn" data-ge-nofig>{t('ge.noFigure', { n: r.noFigure })}{r.unseen > 0 ? ` ${t('ge.noFigure.unseen', { n: r.unseen })}` : ''}{r.unmeasured > 0 ? ` ${t('ge.noFigure.unmeasured', { n: r.unmeasured })}` : ''}</li>}
           {r.emptyCenter > 0 && <li className="warn">{t('ge.emptyCenter', { n: r.emptyCenter })}</li>}
           {!hasCenter && <li className="warn">{t('ge.noCenter')}</li>}
           {r.cancelled > 0 && <li>{t('ge.cancelled', { n: r.cancelled })}</li>}
-          {r.unseen > 0 && <li className="warn" data-ge-unseen>{t('ge.unseen', { n: r.unseen })}</li>}
-          {r.exempt > 0 && <li>{t('ge.exempt', { n: r.exempt })}</li>}
-          {r.noTime > 0 && by !== 'all' && <li className="muted">{t('ge.noTime', { n: r.noTime, by: by.toUpperCase() })}</li>}
-          {!fsm && <li className="muted">{t('ge.aadcNote')}</li>}
+          {r.noTime > 0 && by !== 'all' && <li className="muted">{t('ge.noTime', { n: r.noTime, by: byLabel(by) })}</li>}
+          {figParts.length > 0 && <li className="muted" data-ge-figs>{t('ge.figs')}: {figParts.join(' · ')}</li>}
+          {r.bySource.measured > 0 && <li className="muted">{t('ge.aadcNote')}</li>}
         </ul>
         {(() => {
           // what FSM anticipated for the whole program, from the advisory pasted in the GDP model (1.47)
@@ -334,33 +373,37 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
         </div>
         <div className="scroll">
           <table className="xwtab gde-tab">
-            <thead><tr><th>{by === 'all' ? 'CTA/ETA' : by.toUpperCase()}</th><th>{t('dc.flight')}</th><th>{t('dc.origin')}</th><th>DCENTR</th><th>{t('ge.smallestTier')}</th><th className="num">{t('ge.pgmDelay')}</th><th>{t('ge.inScope')}</th></tr></thead>
+            <thead><tr><th>{by === 'all' ? 'CTA/ETA' : by === 'arr' ? t('ge.arrCol') : byLabel(by)}</th><th>{t('dc.flight')}</th><th>{t('dc.origin')}</th><th>DCENTR</th><th className="gde-tier">{t('ge.smallestTier')}</th><th className="num">{t('ge.pgmDelay')}</th><th>{t('ge.captured')}</th></tr></thead>
             <tbody>
-              {(sortBy === 'delay' ? [...r.rows].sort((a, b) => Number(b.counted) - Number(a.counted) || (b.delay ?? -1) - (a.delay ?? -1) || (a.at ?? 0) - (b.at ?? 0)) : r.rows).map(x => (
-                <tr key={x.id} className={`${x.inScope ? 'in' : ''}${x.manual ? ' manual' : ''}${x.cancelled ? ' cnx' : ''}`}>
+              {(sortBy === 'delay' ? [...r.rows].sort((a, b) => Number(b.captured) - Number(a.captured) || (b.delayEff ?? -1) - (a.delayEff ?? -1) || (a.at ?? 0) - (b.at ?? 0)) : r.rows).map(x => (
+                <tr key={x.id} className={`${x.captured ? 'in' : ''}${x.manual ? ' manual' : ''}${x.cancelled ? ' cnx' : ''}`}>
                   <td className="mono">{z(x.at)}</td>
-                  <td className="mono"><b>{x.acid}</b>{x.aka?.length ? <small className="muted" data-aka> {t('ge.aka', { list: x.aka.join(', ') })}</small> : null}{x.cancelled && <span className="tag">CNX</span>}{x.exempt && <span className="tag">{t('ge.exemptTag')}</span>}{x.unseen && <span className="tag tag-warn" data-unseen>{t('ge.unseenTag')}</span>}</td>
+                  <td className="mono"><b>{x.acid}</b>{x.aka?.length ? <small className="muted" data-aka> {t('ge.aka', { list: x.aka.join(', ') })}</small> : null}{x.cancelled && <span className="tag">CNX</span>}</td>
                   <td className="mono">{x.origin}</td>
                   <td className={`mono${x.emptyCenter ? ' bad' : ''}`}>{x.center || '—'}</td>
-                  <td className="mono small">{tierOf(x) ?? '—'}</td>
-                  <td className={`num${x.inScope && x.delay == null && !x.exempt && !x.unseen ? ' bad' : ''}`}>{x.delay ?? (x.unmeasured ? t('ge.notMeasured') : '—')}</td>
+                  <td className="mono small gde-tier">{tierOf(x) ?? '—'}</td>
+                  <td className="num gde-dc">
+                    {x.captured ? <DelayCell row={x} label={t('ge.delayFor', { a: x.acid })} onCommit={v => typeDelay(x, v)} /> : <span className="muted">{x.delayEff ?? '—'}</span>}
+                    {(x.captured || x.delayEff != null) && <small className={`gde-fig f-${x.fig ?? 'none'}`} data-fig={x.fig ?? 'none'}>{figLabel(x)}</small>}
+                  </td>
                   <td><label className="gde-in"><input type="checkbox" checked={x.inScope} onChange={e => { const ov = { ...form.overrides }; if (e.target.checked === x.auto) delete ov[x.id]; else ov[x.id] = e.target.checked; set({ overrides: ov }); }} aria-label={t('ge.inScopeFor', { a: x.acid })} />{x.manual && <span className="tag tag-warn">{t('ge.manual')}</span>}</label></td>
                 </tr>
               ))}
               {!r.rows.length && <tr><td colSpan={7} className="muted">{t('ge.noRows')}</td></tr>}
             </tbody>
-            {counted.length > 0 && <tfoot><tr><td colSpan={5}>{t('ge.footer', { n: counted.length })}</td><td className="num"><b>{r.total}</b></td><td>{t('ge.avgShort', { a: r.avg != null ? Math.round(r.avg) : '—' })}</td></tr></tfoot>}
+            {r.captured > 0 && <tfoot><tr><td colSpan={4}>{t('ge.footer', { n: r.captured })}</td><td className="gde-tier" /><td className="num"><b>{geq}{r.total}</b></td><td>{t('ge.avgShort', { a: `${geq}${r.avg != null ? r.avg.toFixed(1) : '—'}` })}</td></tr></tfoot>}
           </table>
         </div>
-        {/* recap of the period under the list (1.46.5) */}
+        {r.captured > 0 && <p className="small muted">{t('ge.delayHint')}</p>}
+        {/* recap of the period under the list */}
         {r.rows.length > 0 && (
           <dl className="gde-recap" data-ge-recap aria-label={t('ge.recap')}>
-            <div><dt>{t('ge.rc.arr')}</dt><dd>{r.inPeriod}</dd></div>
-            <div className="in"><dt>{t('ge.rc.scope')}</dt><dd>{r.inScope}{r.counted !== r.inScope && <small> · {t('ge.rc.counted', { n: r.counted })}</small>}</dd></div>
-            <div><dt>{t('ge.rc.total')}</dt><dd>{r.total} min</dd></div>
-            <div><dt>{t('ge.rc.avg')}</dt><dd>{r.avg != null ? `${r.avg.toFixed(1)} min` : '—'}</dd></div>
-            <div><dt>{t('ge.rc.max')}</dt><dd>{r.max != null ? <>{r.max} min<small> · {r.maxAcid}</small></> : '—'}</dd></div>
-            <div className={`rc-imp imp-${r.impact?.tone ?? 'ok'}`}><dt>{t('ge.impact')}</dt><dd>{r.impact ? t(`gdp.lvl.${r.impact.name}`) : '—'}</dd></div>
+            <div><dt>{t('ge.rc.arr')}</dt><dd>{r.arrivals}</dd></div>
+            <div className="in"><dt>{t('ge.rc.scope')}</dt><dd>{r.captured}</dd></div>
+            <div><dt>{t('ge.rc.total')}</dt><dd>{geq}{r.total} min</dd></div>
+            <div><dt>{t('ge.rc.avg')}</dt><dd>{r.avg != null ? <>{geq}{r.avg.toFixed(1)} min<small>{r.total} ÷ {r.captured}</small></> : '—'}</dd></div>
+            <div><dt>{t('ge.rc.max')}</dt><dd>{r.max != null ? <>{r.max} min<small>{r.maxAcid}</small></> : '—'}</dd></div>
+            <div className={`rc-imp imp-${r.impact?.tone ?? 'ok'}`}><dt>{t('ge.impact')}</dt><dd>{r.impact ? `${geq}${lvl}` : '—'}</dd></div>
           </dl>
         )}
       </section>
@@ -368,12 +411,12 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
       <Disclosure summary={<>{t('ge.hourlyLog')} ({hourly.length})</>} open>
         <div className="scroll">
           <table className="xwtab d-htab">
-            <thead><tr><th>{t('dc.hour')}</th><th className="num">AAR</th><th className="num">{t('ge.inScope')}</th><th className="num">{t('ge.counted')}</th><th className="num">{t('gdp.totalCol')}</th><th className="num">{t('gdp.avgCol')}</th><th>{t('ge.impact')}</th><th>{t('ge.trend')}</th></tr></thead>
+            <thead><tr><th>{t('dc.hour')}</th><th className="num">AAR</th><th className="num">{t('ge.hl.arr')}</th><th className="num">{t('ge.captured')}</th><th className="num">{t('gdp.totalCol')}</th><th className="num">{t('gdp.avgCol')}</th><th>{t('ge.impact')}</th><th>{t('ge.trend')}</th></tr></thead>
             <tbody>
               {hourly.map(h => (
                 <tr key={h.start}>
-                  <td className="mono">{z(Math.max(h.start, start))}–{zEnd(Math.min(h.start + H, end))}</td><td className={`num${rateAt(h.start) !== form.rate ? ' changed' : ''}`}>{rateAt(h.start)}</td><td className="num">{h.inScope}</td><td className="num">{h.counted}</td><td className="num">{h.total}</td>
-                  <td className="num">{h.avg != null ? Math.round(h.avg) : '—'}</td>
+                  <td className="mono">{z(Math.max(h.start, start))}–{zEnd(Math.min(h.start + H, end))}</td><td className={`num${rateAt(h.start) !== form.rate ? ' changed' : ''}`}>{rateAt(h.start)}</td><td className="num">{h.arrivals}</td><td className="num">{h.captured}</td><td className="num">{h.noFigure ? '≥ ' : ''}{h.total}</td>
+                  <td className="num">{h.avg != null ? `${h.noFigure ? '≥ ' : ''}${Math.round(h.avg)}` : '—'}</td>
                   <td>{h.impact ? <span className={`imp imp-${h.impact.tone}`}>{t(`gdp.lvl.${h.impact.name}`)}</span> : '—'}</td>
                   <td>{h.trend === 'up' ? '▲' : h.trend === 'down' ? '▼' : h.trend === 'flat' ? '▬' : ''}</td>
                 </tr>
