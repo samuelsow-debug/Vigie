@@ -87,6 +87,20 @@ describe('Demand vs capacity analysis', () => {
     expect(a.queue.endsWith).toBe(0); // the 05Z hour (20 vs 48) absorbs the queue
     expect(a.queue.clearMin).toBe(Math.round(7 / 40 * 60));
   });
+  it('a period typed to the minute is counted on the 15-minute buckets it covers; hourly figures keep whole hours', () => {
+    const q = periods(d, 15);
+    const T = (hhmm: string) => Date.parse(`2026-11-30T${hhmm.slice(0, 2)}:${hhmm.slice(2)}:00Z`);
+    const inQ = (a: string, b: string) => q.filter(p => Date.parse(p.start) >= T(a) && Date.parse(p.start) < T(b));
+    const a = analyse(d, T('0330'), T('0510')); // 0510 rounds up to 0515
+    expect(a.from).toBe('2026-11-30T03:30:00.000Z');
+    expect(a.to).toBe('2026-11-30T05:15:00.000Z');
+    expect(a.hours).toBe(1.75);
+    expect(a.demand).toBe(inQ('0330', '0515').reduce((x, p) => x + p.total, 0));
+    expect(a.capacity).toBe(inQ('0330', '0515').reduce((x, p) => x + (p.cap ?? 0), 0));
+    expect(a.overHours.map(p => p.start.slice(11, 13))).toEqual(['04']); // the whole hours touched: 03, 04, 05
+    const whole = analyse(d, T('0400'), T('0500'));
+    expect(whole.hours).toBe(1); // whole hours: unchanged
+  });
   it('reports how firm the demand is and the main flows', () => {
     const a = analyse(d, Date.parse('2026-11-30T04:00:00Z'), Date.parse('2026-11-30T05:00:00Z'));
     expect(a.firm.airborneOrLanded).toBe(6);

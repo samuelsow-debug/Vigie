@@ -672,7 +672,7 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .d-title b { font: 700 24px var(--mono); }
 .d-title > span:not(.cat):not(.tag) { color: var(--ink-2); }
 .d-controls { display: flex; gap: 10px 14px; flex-wrap: wrap; align-items: center; }
-.d-custom { display: inline-flex; gap: 6px; align-items: center; }
+.d-custom { display: inline-flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
 .d-custom select, .d-aar-in input { border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; background: var(--bg); min-height: 34px; }
 .d-aar-in { display: inline-flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
 .d-aar-in input { width: 92px; color: var(--ink); font-family: var(--mono); }

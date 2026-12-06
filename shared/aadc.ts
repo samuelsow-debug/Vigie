@@ -238,12 +238,19 @@ export interface DemandAnalysis {
   flights: number;
 }
 
-/** Demand vs capacity over [fromMs, toMs), hourly. */
+/** Demand vs capacity over [fromMs, toMs), hourly. A period that does not start and end on whole hours (typed by
+ *  hand) is counted on the FAA's 15-minute buckets it covers (start rounded down, end up, to 15 min): demand, capacity
+ *  (the hourly rate prorated), status, fixes and centres; the busiest hour, hours above the rate and the queue stay
+ *  on the whole hours the period touches. */
 export function analyse(d: DemandAirport, fromMs: number, toMs: number, spec?: AarSpec): DemandAnalysis {
+  const Q = 15 * 60_000;
+  const q0 = Math.floor(fromMs / Q) * Q, q1 = Math.ceil(toMs / Q) * Q;
+  const partial = q0 % 3600_000 !== 0 || q1 % 3600_000 !== 0;
   const hrs = periods(d, 60, spec).filter(p => Date.parse(p.start) >= Math.floor(fromMs / 3600_000) * 3600_000 && Date.parse(p.start) < toMs);
-  const demand = hrs.reduce((a, p) => a + p.total, 0);
-  const capKnown = hrs.every(p => p.cap != null) && hrs.length > 0;
-  const capacity = capKnown ? hrs.reduce((a, p) => a + (p.cap ?? 0), 0) : null;
+  const qs = partial ? periods(d, 15, spec).filter(p => Date.parse(p.start) >= q0 && Date.parse(p.start) < q1) : hrs;
+  const demand = qs.reduce((a, p) => a + p.total, 0);
+  const capKnown = qs.every(p => p.cap != null) && qs.length > 0;
+  const capacity = capKnown ? qs.reduce((a, p) => a + (p.cap ?? 0), 0) : null;
   const peak = hrs.reduce<DemandPeriod | null>((best, p) => (!best || p.total > best.total ? p : best), null);
   const overHours = hrs.filter(p => p.over > 0);
   let q = 0, qMax = 0, qAt: string | null = null, qCap: number | null = null;
@@ -252,24 +259,25 @@ export function analyse(d: DemandAirport, fromMs: number, toMs: number, spec?: A
     q = Math.max(0, q + p.total - p.cap);
     if (q > qMax) { qMax = q; qAt = p.start; qCap = p.cap; }
   }
-  const sum = (k: string) => hrs.reduce((a, p) => a + (p.raw[k] ?? 0), 0);
-  const airborneOrLanded = hrs.reduce((a, p) => a + p.status.arrived + p.status.active, 0);
-  const notDeparted = hrs.reduce((a, p) => a + p.status.departing + p.status.pastDept, 0);
-  const edct = hrs.reduce((a, p) => a + p.status.edct, 0);
+  const sum = (k: string) => qs.reduce((a, p) => a + (p.raw[k] ?? 0), 0);
+  const airborneOrLanded = qs.reduce((a, p) => a + p.status.arrived + p.status.active, 0);
+  const notDeparted = qs.reduce((a, p) => a + p.status.departing + p.status.pastDept, 0);
+  const edct = qs.reduce((a, p) => a + p.status.edct, 0);
+  const lo = partial ? q0 : Math.floor(fromMs / 3600_000) * 3600_000, hi = partial ? q1 : toMs;
   const tally = (pick: (b: DemandBucket) => Record<string, number>) => {
     const m = new Map<string, number>();
     for (const b of d.buckets) {
       const ms = Date.parse(b.start);
-      if (ms < Math.floor(fromMs / 3600_000) * 3600_000 || ms >= toMs) continue;
+      if (ms < lo || ms >= hi) continue;
       for (const [k, v] of Object.entries(pick(b))) m.set(k, (m.get(k) ?? 0) + v);
     }
     const tot = [...m.values()].reduce((a, x) => a + x, 0) || 1;
     return [...m.entries()].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([name, n]) => ({ name, n, share: n / tot }));
   };
   return {
-    from: hrs[0]?.start ?? new Date(fromMs).toISOString(),
-    to: hrs.length ? new Date(Date.parse(hrs[hrs.length - 1].start) + 3600_000).toISOString() : new Date(toMs).toISOString(),
-    hours: hrs.length,
+    from: partial ? new Date(q0).toISOString() : hrs[0]?.start ?? new Date(fromMs).toISOString(),
+    to: partial ? new Date(q1).toISOString() : hrs.length ? new Date(Date.parse(hrs[hrs.length - 1].start) + 3600_000).toISOString() : new Date(toMs).toISOString(),
+    hours: partial ? (q1 - q0) / 3600_000 : hrs.length,
     demand, capacity, utilisation: capacity ? demand / capacity : null,
     peak, overHours, excess: overHours.reduce((a, p) => a + p.over, 0),
     queue: { max: qMax, at: qAt, clearMin: qMax > 0 && qCap ? Math.round((qMax / qCap) * 60) : null, endsWith: q },

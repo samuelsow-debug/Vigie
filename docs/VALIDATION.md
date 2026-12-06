@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.46.2 (2026-12-06)
+# Validation report — Vigie 1.46.3 (2026-12-06)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -127,7 +127,7 @@ Reported: on the map, runway closures and runways in use did not line up with th
 
 ## 2. Simulated tests (automated)
 
-### Unit and server tests — `npm test` → **401 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
+### Unit and server tests — `npm test` → **402 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
 | Area | Cases |
 |---|---|
 | METAR | real samples; SCT/FEW never a ceiling; multiple BKN; VV ceiling; fractions `1 1/2SM`, `M1/4SM`; calm; `VRB`; `dddVddd`; month-boundary day resolution; tokens that drive the category are flagged. |
@@ -166,6 +166,8 @@ Reported: on the map, runway closures and runways in use did not line up with th
 | EN/FR | every literal UI key exists; both languages filled; placeholders match; dynamic families (categories, attention codes, alert kinds, windows, periods, views, ATIS sources) complete. |
 
 ### Browser tests — demo fixtures, headless Chrome (1.0 interface)
+
+**1.46.3 Demand: custom period typed by hand.** `tests/aadc.test.ts`: a period typed to the minute (0330–0510) is counted on the 15-minute buckets it covers (0330–0515, 1.75 h; demand and capacity equal the sums of those buckets), the hours above the rate stay on whole hours; whole-hour periods unchanged. `e2e/interact.py` → **90/90**: *Custom* shows typed From/To (no hour menus); 2130 then 0215 kept to the minute with the end on the next day; the analysis reads *2130Z → 0215Z* and *arrivals in 4:45 h*; an unreadable time is said plainly and changes nothing. Checked on screen at iPad width (1180 px).
 
 **1.46.2 No model name on screen.** The weather discussion and the capacity-check briefing no longer show the name *Claude* or the model: tabs *Discussion* / *Briefing*, signed *AI-written at hhmmZ* (*Rédigé par IA*), progress and notes in neutral words; *How this check works* says *an AI model (Anthropic API)*. The model used stays in the server log. Models set in Vercel: `ANTHROPIC_ASSESS_MODEL` and `ANTHROPIC_WXDISC_MODEL` = `claude-fable-5-2` (2026-12-06; first three capacity checks on Fable: complete, 33–36 s). `e2e/capacity_check.py` 23/23, `e2e/wx_disc.py` 20/20 (both also check that *claude* appears nowhere in the signature or explanation); unit tests 401.
 

@@ -14,6 +14,7 @@ import { GdpModel } from './GdpModel';
 import { GdpEval } from './GdpEval';
 import { CapacityCheck } from './CapacityCheck';
 import { AarPeriods, AarPeriodsToggle, AarSingle, useOwnRateLabel } from './AarRates';
+import { TimeField } from './TimeField';
 
 interface DemandFeed {
   generatedAt: string;
@@ -27,11 +28,19 @@ const H = 3600_000;
 const RANK: Record<FlightCat, number> = { VFR: 0, MVFR: 1, IFR: 2, LIFR: 3 };
 const pct = (x: number) => `${Math.round(x * 100)} %`;
 
+/** The custom period: the times typed by hand (to the minute) while they still end within the last 6 h; before
+ *  any is typed, or once they are older, the hours from the current hour kept from earlier versions. */
+export function customBounds(at: [number, number] | undefined, rel: [number, number], now: number): [number, number] {
+  const nowH = Math.floor(now / H) * H;
+  if (at && Number.isFinite(at[0]) && Number.isFinite(at[1]) && at[1] > at[0] && at[1] > now - 6 * H) return at;
+  return [nowH + rel[0] * H, nowH + rel[1] * H];
+}
+
 function frameBounds(frame: string, custom: [number, number], list: DemandPeriod[], now: number): [number, number] {
   const nowH = Math.floor(now / H) * H;
   if (frame === 'next3') return [nowH, nowH + 3 * H];
   if (frame === 'next6') return [nowH, nowH + 6 * H];
-  if (frame === 'custom') return [nowH + custom[0] * H, nowH + custom[1] * H];
+  if (frame === 'custom') return custom;
   if (!list.length) return [nowH, nowH + 6 * H];
   return [Date.parse(list[0].start), Date.parse(list[list.length - 1].start) + list[list.length - 1].minutes * 60_000];
 }
@@ -239,7 +248,7 @@ function Analysis({ a, v, d, tz, lang, ownLabel }: { a: DemandAnalysis; v: Airpo
     <section className="d-analysis" aria-label={t('dc.analysis')}>
       <h3>{t('dc.analysisFor', { a: f.timeDay(a.from, tz, null), b: f.timeDay(a.to, tz, a.from), z: f.zone(a.from, tz) })}</h3>
       <div className="d-kpis">
-        <div className="d-kpi"><span className="eyebrow">{t('dc.demand')}</span><b>{a.demand}</b><small>{t('dc.arrivalsIn', { h: a.hours })}</small></div>
+        <div className="d-kpi"><span className="eyebrow">{t('dc.demand')}</span><b>{a.demand}</b><small>{t('dc.arrivalsIn', { h: Number.isInteger(a.hours) ? a.hours : `${Math.floor(a.hours)}:${String(Math.round((a.hours % 1) * 60)).padStart(2, '0')}` })}</small></div>
         <div className="d-kpi"><span className="eyebrow">{t('dc.capacity')}</span><b>{a.capacity != null ? Math.round(a.capacity) : '—'}</b><small>{ownLabel ?? t('dc.faaRate')}</small></div>
         <div className={`d-kpi${a.utilisation != null && a.utilisation > 1 ? ' over' : ''}`}><span className="eyebrow">{t('dc.load')}</span><b>{a.utilisation != null ? pct(a.utilisation) : '—'}</b><small>{t('dc.ofCapacity')}</small></div>
         <div className={`d-kpi${a.overHours.length ? ' over' : ''}`}><span className="eyebrow">{t('dc.overHours')}</span><b>{a.overHours.length}</b><small>{a.excess ? t('dc.excess', { n: Math.round(a.excess) }) : t('dc.noExcess')}</small></div>
@@ -388,13 +397,12 @@ export function DemandView({ views }: { views: AirportView[] }) {
   const list = useMemo(() => (d ? periods(d, prefs.demandGran, spec) : []), [d, prefs.demandGran, spec]);
   const colorBy = prefs.demandColor;
   const hourly = useMemo(() => (d ? periods(d, 60, spec) : []), [d, spec]);
-  const frame = frameBounds(prefs.demandFrame, prefs.demandCustom, hourly, now);
+  const custom = customBounds(prefs.demandCustomAt, prefs.demandCustom, now);
+  const frame = frameBounds(prefs.demandFrame, custom, hourly, now);
   const a = useMemo(() => (d ? analyse(d, frame[0], frame[1], spec) : null), [d, frame[0], frame[1], spec]);
   useEffect(() => setPicked(null), [sel, prefs.demandGran]);
   const pickedP = picked != null ? list[picked] : null;
   const flights = pickedP && d ? d.buckets.filter(b => Date.parse(b.start) >= Date.parse(pickedP.start) && Date.parse(b.start) < Date.parse(pickedP.start) + pickedP.minutes * 60_000).flatMap(b => b.flights).sort((x, y) => (x.etaIso ?? '').localeCompare(y.etaIso ?? '')) : [];
-  const nowH = Math.floor(now / H) * H;
-  const hourOpts = hourly.map(p => Math.round((Date.parse(p.start) - nowH) / H));
   const v = views.find(x => x.icao === sel);
   const frameRows = hourly.filter(p => Date.parse(p.start) >= frame[0] && Date.parse(p.start) < frame[1]);
   // eta A = arrived; etd A or E = airborne — matches the FAA's own per-bucket status counts (checked 2026-11-30)
@@ -457,14 +465,12 @@ export function DemandView({ views }: { views: AirportView[] }) {
                   { v: 'next3', label: t('dc.next3') }, { v: 'next6', label: t('dc.next6') }, { v: 'all', label: t('dc.all') }, { v: 'custom', label: t('dc.custom') },
                 ]} />
                 {prefs.demandFrame === 'custom' && (
-                  <span className="d-custom">
-                    <select aria-label={t('dc.from')} value={prefs.demandCustom[0]} onChange={e => { const a0 = Number(e.target.value); patch({ demandCustom: [a0, Math.max(a0 + 1, prefs.demandCustom[1])] }); }}>
-                      {hourOpts.slice(0, -1).map(o => <option key={o} value={o}>{f.time(new Date(nowH + o * H).toISOString(), tz)}</option>)}
-                    </select>
-                    →
-                    <select aria-label={t('dc.to')} value={prefs.demandCustom[1]} onChange={e => patch({ demandCustom: [prefs.demandCustom[0], Number(e.target.value)] })}>
-                      {hourOpts.map(o => o + 1).filter(o => o > prefs.demandCustom[0]).map(o => <option key={o} value={o}>{f.time(new Date(nowH + o * H).toISOString(), tz)}</option>)}
-                    </select>
+                  <span className="d-custom" data-dc-custom>
+                    {/* typed by hand (HHMM, or DD/HHMM for another day), to the minute; a start after the end keeps the length */}
+                    <TimeField id="dc-from" label={t('ge.from')} value={custom[0]} tz={tz} now={now}
+                      onChange={a => patch({ demandCustomAt: [a, a < custom[1] ? custom[1] : a + (custom[1] - custom[0])] })} />
+                    <TimeField id="dc-to" label={t('ge.toUntil')} value={custom[1]} tz={tz} now={now} end min={custom[0]} rollover={36}
+                      onChange={b => patch({ demandCustomAt: [custom[0], b] })} />
                   </span>
                 )}
                 <Seg label={t('dc.gran')} small value={prefs.demandGran} onChange={x => patch({ demandGran: x })} options={[{ v: 60, label: '60 min' }, { v: 30, label: '30 min' }, { v: 15, label: '15 min' }]} />

@@ -101,7 +101,9 @@ export interface Prefs {
   /** airports on the Demand page, in order (unset: the monitored airports without CYHZ, CYEG, CYOW) */
   demandAirports?: string[];
   demandFrame: 'next3' | 'next6' | 'all' | 'custom';
-  demandCustom: [number, number]; // hours from the current hour
+  demandCustom: [number, number]; // hours from the current hour (used until times are typed)
+  /** custom period typed by hand (UTC ms, end exclusive, to the minute) */
+  demandCustomAt?: [number, number];
   demandGran: 60 | 30 | 15;
   demandColor: 'status' | 'afix' | 'center';
   /** user-entered arrival rate per airport (replaces the FAA AAR in the analysis) */
