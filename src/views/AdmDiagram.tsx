@@ -1,7 +1,7 @@
 // Airport diagram (1.43): runways, taxiways, aprons and terminals (OpenStreetMap), with the NOTAM closures in red
 // (in force now), amber dashed (starting within 24 h) or amber dotted (restricted), and the runways in use in blue.
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type WheelEvent as RWheelEvent } from 'react';
-import { admClosures, refsOf, twyLabels, type AdmClosure, type AdmData, type AdmWay } from '../../shared/aerodrome';
+import { admClosures, refsOf, runwayIn, runwaysOf, twyLabels, type AdmClosure, type AdmData, type AdmRunway, type AdmWay } from '../../shared/aerodrome';
 import { useAdm } from '../adm';
 import type { AirportView } from '../derive';
 import { useT } from '../i18n';
@@ -29,19 +29,16 @@ const pathOf = (c: number[], p: Proj, close = false) => {
   return close ? `${s}Z` : s;
 };
 
-/** Runway end designators placed at the ends of each runway (the threshold of "06" is at the south-west end). */
-function runwayEnds(d: AdmData, p: Proj): Array<{ id: string; x: number; y: number }> {
-  const byRef = new Map<string, number[]>();
-  for (const w of d.ways) if (w.k === 'rwy' && w.ref) (byRef.get(w.ref) ?? byRef.set(w.ref, []).get(w.ref)!).push(...w.c);
+/** Runway end designators placed just beyond the ends of each runway as drawn (the "06" end is the south-west one). */
+function runwayEnds(rs: AdmRunway[], p: Proj): Array<{ id: string; x: number; y: number }> {
   const out: Array<{ id: string; x: number; y: number }> = [];
-  for (const [ref, c] of byRef) {
-    const ends = ref.split('/').map(s => s.trim()).filter(Boolean);
+  for (const r of rs) {
+    const ends = r.name.split(/[;/]/).map(s => s.trim()).filter(Boolean);
     const n = Number.parseInt(ends[0], 10);
     if (!Number.isFinite(n)) continue;
     const th = (n * 10 * Math.PI) / 180, hx = Math.sin(th), hy = -Math.cos(th);
-    let lo = Infinity, hi = -Infinity, pLo: [number, number] = [0, 0], pHi: [number, number] = [0, 0];
-    for (let i = 0; i + 1 < c.length; i += 2) { const X = p.x(c[i]), Y = p.y(c[i + 1]), dot = X * hx + Y * hy; if (dot < lo) { lo = dot; pLo = [X, Y]; } if (dot > hi) { hi = dot; pHi = [X, Y]; } }
-    // labels just beyond each end
+    const [P0, P1] = r.ends.map(e => [p.x(e[0]), p.y(e[1])] as [number, number]);
+    const [pLo, pHi] = P0[0] * hx + P0[1] * hy <= P1[0] * hx + P1[1] * hy ? [P0, P1] : [P1, P0];
     const off = 140;
     out.push({ id: ends[0], x: pLo[0] - hx * off, y: pLo[1] - hy * off });
     if (ends[1]) out.push({ id: ends[1], x: pHi[0] + hx * off, y: pHi[1] + hy * off });
@@ -49,7 +46,6 @@ function runwayEnds(d: AdmData, p: Proj): Array<{ id: string; x: number; y: numb
   return out;
 }
 
-const inUseOf = (w: AdmWay, inUse: string[]) => w.k === 'rwy' && refsOf(w).some(r => r.split('/').some(e => inUse.includes(e.replace(/^0(?=\d)/, '')) || inUse.includes(e)));
 
 export function AdmSvg({ d, lat0, lon0, closures, inUse, labels = 'auto', zoomable = false, height }: {
   d: AdmData; lat0: number; lon0: number; closures: AdmClosure[]; inUse: string[]; labels?: 'auto' | 'all'; zoomable?: boolean; height?: number;
@@ -77,7 +73,10 @@ export function AdmSvg({ d, lat0, lon0, closures, inUse, labels = 'auto', zoomab
     return m;
   }, [closures]);
   const tl = useMemo(() => twyLabels(d), [d]);
-  const ends = useMemo(() => runwayEnds(d, p), [d, p]);
+  const rws = useMemo(() => runwaysOf(d), [d]);
+  const ends = useMemo(() => runwayEnds(rws, p), [rws, p]);
+  // a way is in use when the runway it belongs to (untagged extensions included) is
+  const usedWay = useMemo(() => new Set(rws.filter(r => runwayIn(r, inUse)).flatMap(r => r.ways)), [rws, inUse]);
   const showAll = labels === 'all' || u < 6;
   // zoom and pan (enlarged view)
   const drag = useRef<{ x: number; y: number; vb: typeof vb } | null>(null);
@@ -102,8 +101,8 @@ export function AdmSvg({ d, lat0, lon0, closures, inUse, labels = 'auto', zoomab
       {d.ways.filter(w => w.k === 'term' && w.area).map((w, i) => <path key={`t${i}`} className="adm-term" d={pathOf(w.c, p, true)} />)}
       {d.ways.filter(w => w.k === 'tl').map((w, i) => <path key={`l${i}`} className="adm-tl" d={pathOf(w.c, p)} />)}
       {d.ways.filter(w => w.k === 'twy').map((w, i) => <path key={`w${i}`} className="adm-twy" d={pathOf(w.c, p)}><title>{w.ref ? `TWY ${w.ref}` : 'TWY'}</title></path>)}
-      {d.ways.filter(w => w.k === 'rwy').map((w, i) => (
-        <path key={`r${i}`} className={`adm-rwy${w.area ? ' area' : ''}${inUseOf(w, inUseN) ? ' inuse' : ''}`} d={pathOf(w.c, p, w.area)} style={w.area ? undefined : { strokeWidth: Math.max(w.w ?? 45, 4 * u) }}>
+      {d.ways.map((w, i) => w.k !== 'rwy' ? null : (
+        <path key={`r${i}`} className={`adm-rwy${w.area ? ' area' : ''}${usedWay.has(i) || (w.area && refsOf(w).some(r => r.split('/').some(e => inUseN.includes(e.replace(/^0(?=\d)/, ''))))) ? ' inuse' : ''}`} d={pathOf(w.c, p, w.area)} style={w.area ? undefined : { strokeWidth: Math.max(w.w ?? 45, 4 * u) }}>
           <title>{`RWY ${w.ref}`}</title>
         </path>
       ))}

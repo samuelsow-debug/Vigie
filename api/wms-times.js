@@ -1110,6 +1110,7 @@ function compactOverpass(j, icao, fetchedAt = (/* @__PURE__ */ new Date()).toISO
   }
   return { icao, fetchedAt, source: ADM_SOURCE, ways };
 }
+var rad = Math.PI / 180;
 var TWY_ID = "[A-Z]{1,2}\\d{0,2}";
 var REF = `(?:(TWY|RWY)\\s+)?(\\d{2}[LRC]?(?:\\/\\d{2}[LRC]?)?|${TWY_ID})`;
 
@@ -6040,7 +6041,7 @@ function faaNavaidsToWire(systems, components) {
 }
 
 // server/http.ts
-var VERSION = "1.44.0";
+var VERSION = "1.44.1";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {

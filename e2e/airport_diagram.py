@@ -12,6 +12,15 @@ def check(name, cond, detail=''):
     res.append((name, bool(cond))); print(('PASS' if cond else 'FAIL'), name, ('— ' + str(detail)) if detail else '')
 
 LAT0, LON0 = 45.4706, -73.7408
+BUNDLED_06L = [e for a in json.load(open('src/data/airports.json'))['airports'] if a['icao'] == 'CYUL' for r in a['runways'] for e in r['ends'] if e['id'] == '06L'][0]['hdgTrue'] % 180
+def cl_axis(pg, key):
+    """Axis (0–180°) of an extended centreline on screen, from its first two SVG points (Mercator keeps angles)."""
+    d = pg.evaluate(f"() => {{ const p = document.querySelector('path.rwcl-{key}'); return p && p.getAttribute('d'); }}")
+    if not d: return None
+    import re
+    n = [float(x) for x in re.findall(r'-?\d+(?:\.\d+)?', d)[:4]]
+    if len(n) < 4 or (n[0], n[1]) == (n[2], n[3]): return None
+    return round(math.degrees(math.atan2(n[2] - n[0], -(n[3] - n[1]))) % 180, 1)
 def ll(x, y): return [round(LON0 + x / (111320 * math.cos(math.radians(LAT0))), 6), round(LAT0 + y / 110540, 6)]
 def line(*pts): return [v for p in pts for v in ll(*p)]
 # two parallel runways 06L/24R (north) and 06R/24L (south), taxiway B parallel between them, A and C crossing B
@@ -103,6 +112,7 @@ with sync_playwright() as p:
 
     # map layer
     ctx, pg = page_for('map')
+    layer_box(pg, 'runways').check(); pg.wait_for_timeout(300)
     layer_box(pg, 'adm').check(); pg.wait_for_timeout(2500)
     pn = pg.locator('[data-adm-panel]')
     check('Map: "Airport diagrams" layer with a legend; CYUL shown', pn.count() == 1 and 'CYUL' in pn.inner_text() and 'closed now' in pn.inner_text(), ' '.join(pn.inner_text().split()) if pn.count() else '')
@@ -110,10 +120,23 @@ with sync_playwright() as p:
     reds = painted
     amb = pg.evaluate("""(() => { let n = 0; for (const c of document.querySelectorAll('.leaflet-overlay-pane canvas')) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 0 && d[i] > 230 && d[i + 1] > 140 && d[i + 1] < 175 && d[i + 2] < 30) n++; } return n; })()""")
     check('Map: closures painted (red now / amber within 24 h)', reds + amb > 50, f'red {reds} amber {amb}')
+    # runway layer drawn on the diagram's own runways (1.44.1): the bundled runway is replaced, its centreline follows
+    # the diagram's runway (invented 06L/24R here runs at 75.1°, the bundled one does not)
+    check('Map: no bundled runway body under the diagram (CYUL 06L/24R)', pg.locator('path.rwb-CYUL-06L').count() == 0 and pg.locator('path.rw-body').count() > 0)
+    b_on = cl_axis(pg, 'CYUL-06L')
+    pg.screenshot(path='/tmp/shots/adm_rw_align.png')
+    check('Map: the 06L centreline follows the diagram’s runway (75°)', b_on is not None and abs(b_on - 75.1) < 1.5 and pg.locator('path.rwcl-CYUL-06L.osm').count() == 1, b_on)
     labs = pg.locator('.adm-maplab').all_inner_texts()
     check('Map: taxiway labels from zoom 12, the closed one in red', sorted(labs) == ['A', 'B', 'C', 'D'] and pg.locator('.adm-maplab span.closed').count() == 1, labs)
     pg.locator('.leaflet-control-zoom-out').click(); time.sleep(.6); pg.locator('.leaflet-control-zoom-out').click(); time.sleep(.6); pg.locator('.leaflet-control-zoom-out').click(); time.sleep(1)
     check('Map: below zoom 11 the diagrams are hidden and the panel says to zoom in', pg.locator('.adm-maplab').count() == 0 and 'Zoom in' in pg.locator('[data-adm-panel]').inner_text())
+    check('Map: …and the runway is drawn again, on the diagram’s geometry', pg.locator('path.rwb-CYUL-06L').count() == 1 and abs((cl_axis(pg, 'CYUL-06L') or 0) - 75.1) < 1.5)
+    ctx.close()
+    # without the diagram the bundled thresholds are used, as before
+    ctx, pg = page_for('map'); pg.wait_for_timeout(1500)
+    layer_box(pg, 'runways').check(); pg.wait_for_timeout(800)
+    b_off = cl_axis(pg, 'CYUL-06L')
+    check('Map without the diagram: bundled runway (not the diagram’s)', b_off is not None and abs(b_off - BUNDLED_06L) < 1.5 and pg.locator('path.rwcl-CYUL-06L.osm').count() == 0, (b_off, BUNDLED_06L))
     ctx.close()
 
     # French

@@ -515,17 +515,6 @@ export function MapView({ views }: { views: AirportView[] }) {
     layers.current.__bp = g;
   }, [bpItems, lp.on.bedposts, lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // runways with extended centrelines (arrival runways in use highlighted)
-  useEffect(() => {
-    const m = map.current;
-    if (!m) return;
-    if (layers.current.__rw) { m.removeLayer(layers.current.__rw); delete layers.current.__rw; }
-    if (!lp.on.runways) return;
-    const g = drawRunways(views, t);
-    g.addTo(m);
-    layers.current.__rw = g;
-  }, [views, lp.on.runways, lang]); // eslint-disable-line react-hooks/exhaustive-deps
-
   // airport diagrams (OpenStreetMap) of the monitored airports in view, from zoom 11, with the NOTAM closures
   const admOn = Boolean(lp.on.adm);
   const [admView, setAdmView] = useState<{ z: number; b: L.LatLngBounds | null }>({ z: 0, b: null });
@@ -552,6 +541,19 @@ export function MapView({ views }: { views: AirportView[] }) {
     g.addTo(m);
     layers.current.__adm = g;
   }, [admOn, admView.z, admData, views, lang]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // runways with extended centrelines (arrival runways in use highlighted); drawn on the diagram's own runway
+  // geometry when the airport's diagram is loaded, so the runway, its centreline and the closures line up
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    if (layers.current.__rw) { m.removeLayer(layers.current.__rw); delete layers.current.__rw; }
+    if (!lp.on.runways) return;
+    const drawn = new Set(admOn && admView.z >= ADM_MIN_ZOOM ? views.filter(v => admData[v.icao]?.ways.length).map(v => v.icao) : []);
+    const g = drawRunways(views, t, { data: admData, drawn });
+    g.addTo(m);
+    layers.current.__rw = g;
+  }, [views, lp.on.runways, lang, admOn, admView.z >= ADM_MIN_ZOOM, admData]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // SIDs, STARs and approaches from the NOC's chart readings, kept on the server behind the passcode
   const [procs, setProcs] = useState<ProcFeed>({ state: 'idle', airports: {} });

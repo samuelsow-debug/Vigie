@@ -1,6 +1,6 @@
 // Airport diagram (1.43) — invented airport and NOTAMs: Overpass compaction, closures placed on the diagram.
 import { describe, expect, it } from 'vitest';
-import { admClosures, admRadius, closedItems, compactOverpass, normRwy, overpassQuery, twyLabels, type AdmData } from '../shared/aerodrome';
+import { admClosures, alignedEnds, bearingTo, runwayFor, runwayNamed, runwaysOf, admRadius, closedItems, compactOverpass, normRwy, overpassQuery, twyLabels, type AdmData } from '../shared/aerodrome';
 import type { Notam } from '../shared/types';
 
 // a straight runway 06/24 and a parallel taxiway A at 45° N, crossed by taxiways B, C and D (shared nodes)
@@ -96,4 +96,44 @@ describe('airport diagram', () => {
     const l = twyLabels(D);
     expect(l.map(x => x.ref).sort()).toEqual(['A', 'B', 'C', 'D']);
   });
+
+  it('runways as drawn: untagged pieces in line with a runway belong to it; matched to the bundled ends', () => {
+    // invented airport at 45°N: runway 09/27 along x, 2000 m, with a 300 m untagged extension east and a 150 m
+    // untagged piece west, an untagged piece 40 m off its axis (not part of it), and a runway mapped with no ref
+    const k = 111_320 * Math.cos(45 * Math.PI / 180);
+    const at = (x: number, y: number) => [-73 + x / k, 45 + y / 110_540];
+    const line = (...p: Array<[number, number]>) => p.flatMap(([x, y]) => at(x, y));
+    const d = { icao: 'TEST', fetchedAt: '', source: '', ways: [
+      { k: 'rwy', ref: '09/27', w: 45, c: line([0, 0], [1000, 0], [2000, 0]) },
+      { k: 'rwy', ref: '', c: line([2000, 0], [2300, 0]) },
+      { k: 'rwy', ref: '', c: line([-150, 0], [-5, 0]) },
+      { k: 'rwy', ref: '', c: line([500, 40], [900, 40]) },
+      { k: 'rwy', ref: '', c: line([0, 1000], [1500, 2000]) },
+      { k: 'twy', ref: 'A', c: line([0, 100], [2000, 100]) },
+    ] } as unknown as AdmData;
+    const rs = runwaysOf(d);
+    const main = rs.find(r => r.ref === '27/9')!;
+    expect(main.ways.sort()).toEqual([0, 1, 2]);
+    const xs = main.ends.map(e => Math.round((e[0] + 73) * k)).sort((a, b) => a - b);
+    expect(xs).toEqual([-150, 2300]);
+    expect(rs.filter(r => r.ref === '').length).toBe(2); // the off-axis piece and the runway without a designator
+    expect(runwayNamed(rs, '27')).toBe(main);
+    expect(runwayNamed(rs, '9')).toBe(main);
+    // bundled ends 30 m beside, named differently (re-designated runway): matched by position
+    const end = (id: string, x: number, y: number) => ({ id, lon: at(x, y)[0], lat: at(x, y)[1] });
+    expect(runwayFor(rs, end('10', 0, 30), end('28', 2000, 30))).toBe(main);
+    expect(runwayFor(rs, end('05', 0, 300), end('23', 2000, 300))).toBeNull();
+    // bundled ends 30 m beside and 60 m short: drawn at the diagram's ends, in the same order, with its bearing
+    const al = alignedEnds(rs, { ...end('09', 60, 30), hdgTrue: 91 }, { ...end('27', 1940, 30), hdgTrue: 271 })!;
+    expect(al.map(e => e.id)).toEqual(['09', '27']);
+    expect(al.map(e => [Math.round((e.lon! + 73) * k), Math.round((e.lat! - 45) * 110_540)])).toEqual([[-150, 0], [2300, 0]]);
+    expect(al.map(e => Math.round(e.hdgTrue!))).toEqual([90, 270]);
+    expect(alignedEnds(rs, { ...end('05', 0, 300), hdgTrue: 90 }, { ...end('23', 2000, 300), hdgTrue: 270 })).toBeNull();
+    expect(Math.round(bearingTo([45, -73], [46, -73]))).toBe(0);
+    // a runway closure covers the whole runway as drawn, extensions included
+    const cl = admClosures(d, [notam('R1/26', 'RWY 09/27 CLSD', 'RWY_CLOSURE', T0 - H, T0 + H)], T0);
+    expect(cl[0].lines.length).toBe(1);
+    expect(cl[0].lines[0].filter((_, i) => i % 2 === 0).map(x => Math.round((x + 73) * k)).sort((a, b) => a - b)).toEqual([-150, 2300]);
+  });
 });
+

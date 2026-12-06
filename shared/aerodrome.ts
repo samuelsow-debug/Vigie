@@ -79,6 +79,114 @@ export const refsOf = (w: AdmWay) => w.ref.toUpperCase().split(/\s*[;,]\s*/).fil
 /** The way is (one end of) the runway named: "06L/24R" matches a way "06L/24R", "24R" or "6L". */
 const rwyMatch = (w: AdmWay, rwy: string) => { const want = normRwy(rwy).split('/'); return refsOf(w).some(r => normRwy(r).split('/').some(e => want.includes(e))); };
 
+// ---------------------------------------------------------------- runways as drawn
+
+/**
+ * One runway, as one straight piece of pavement: OpenStreetMap often splits a runway into several ways and leaves
+ * the extensions and the stretches before a displaced threshold without a designator; those untagged pieces lying
+ * in line with a designated runway (within 20 m of its axis, within 3°, touching its ends) belong to it.
+ * `ends` are the two extremities on the axis (flat lon,lat pairs), `ways` the indices of the ways in d.ways.
+ */
+export interface AdmRunway {
+  /** designators normalized for matching ("24R/6L"), '' when mapped without one */
+  ref: string;
+  /** as mapped, for labels ("06L/24R") */
+  name: string;
+  ends: [[number, number], [number, number]]; ways: number[];
+}
+
+export function runwaysOf(d: AdmData): AdmRunway[] {
+  const lines = d.ways.map((w, i) => ({ w, i })).filter(x => x.w.k === 'rwy' && !x.w.area && x.w.c.length >= 4);
+  if (!lines.length) return [];
+  const lat0 = lines[0].w.c[1], kx = mLon(lat0);
+  const toM = (p: P): P => [p[0] * kx, p[1] * M_LAT];
+  const toLL = (m: P): [number, number] => [m[0] / kx, m[1] / M_LAT];
+  const groups = new Map<string, number[]>();
+  for (const x of lines) if (x.w.ref) { const k = normRwy(refsOf(x.w)[0] ?? x.w.ref); (groups.get(k) ?? groups.set(k, []).get(k)!).push(x.i); }
+  const loose = new Set(lines.filter(x => !x.w.ref).map(x => x.i));
+  const out: AdmRunway[] = [];
+  const build = (ref: string, idx: number[]) => {
+    const name = idx.map(i => d.ways[i].ref).find(Boolean) ?? '';
+    const pts = idx.flatMap(i => ptsOf(d.ways[i]).map(toM));
+    let a = pts[0], b = pts[0], far = 0;
+    for (const p of pts) for (const q of pts) { const dd = Math.hypot(p[0] - q[0], p[1] - q[1]); if (dd > far) { far = dd; a = p; b = q; } }
+    if (far < 1) return;
+    const u: P = [(b[0] - a[0]) / far, (b[1] - a[1]) / far];
+    const along = (p: P) => (p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1];
+    const beside = (p: P) => Math.abs((p[0] - a[0]) * u[1] - (p[1] - a[1]) * u[0]);
+    let lo = Math.min(...pts.map(along)), hi = Math.max(...pts.map(along));
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const i of [...loose]) {
+        const q = ptsOf(d.ways[i]).map(toM);
+        const s = q.map(along), qlen = Math.hypot(q[q.length - 1][0] - q[0][0], q[q.length - 1][1] - q[0][1]);
+        const ang = qlen > 30 ? Math.acos(Math.min(1, Math.abs(((q[q.length - 1][0] - q[0][0]) * u[0] + (q[q.length - 1][1] - q[0][1]) * u[1]) / qlen))) * 180 / Math.PI : 0;
+        const touches = Math.min(...s) <= hi + 50 && Math.max(...s) >= lo - 50;
+        if (q.every(p => beside(p) <= 20) && ang <= 3 && touches) {
+          loose.delete(i); idx.push(i); lo = Math.min(lo, ...s); hi = Math.max(hi, ...s); grew = true;
+        }
+      }
+    }
+    out.push({ ref, name, ways: idx, ends: [toLL([a[0] + u[0] * lo, a[1] + u[1] * lo]), toLL([a[0] + u[0] * hi, a[1] + u[1] * hi])] });
+  };
+  for (const [ref, idx] of groups) build(ref, [...idx]);
+  // runways mapped with no designator at all: each remaining piece with the ones in line with it
+  while (loose.size) { const i = loose.values().next().value as number; loose.delete(i); build('', [i]); }
+  return out;
+}
+
+/** Is the runway (as drawn) one of the runway ends listed (in use, say)? */
+export const runwayIn = (r: AdmRunway, ends: string[]) => !!r.ref && r.ref.split('/').some(e => ends.some(x => normRwy(x) === e));
+
+/** The runway named ("24R", "06L/24R", "6L") among the runways as drawn, or null. */
+export function runwayNamed(rs: AdmRunway[], rwy: string): AdmRunway | null {
+  const want = normRwy(rwy).split('/');
+  return rs.find(r => r.ref && r.ref.split('/').some(e => want.includes(e))) ?? null;
+}
+
+/**
+ * The runway as drawn that is the one given by its two ends (bundled threshold data): same designator, or failing
+ * that the piece lying along it (both ends within 100 m of its axis, within 5°). Null when the map data has none.
+ */
+export function runwayFor(rs: AdmRunway[], a: { id: string; lat: number; lon: number }, b: { id: string; lat: number; lon: number }): AdmRunway | null {
+  const byName = runwayNamed(rs, `${a.id}/${b.id}`);
+  if (byName) return byName;
+  const kx = mLon(a.lat), m = (lon: number, lat: number): P => [lon * kx, lat * M_LAT];
+  const A = m(a.lon, a.lat), B = m(b.lon, b.lat);
+  for (const r of rs) {
+    const p = m(...r.ends[0]), q = m(...r.ends[1]), L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (L < 1) continue;
+    const u: P = [(q[0] - p[0]) / L, (q[1] - p[1]) / L];
+    const beside = (x: P) => Math.abs((x[0] - p[0]) * u[1] - (x[1] - p[1]) * u[0]);
+    const LB = Math.hypot(B[0] - A[0], B[1] - A[1]);
+    const ang = Math.acos(Math.min(1, Math.abs(((B[0] - A[0]) * u[0] + (B[1] - A[1]) * u[1]) / LB))) * 180 / Math.PI;
+    if (beside(A) <= 100 && beside(B) <= 100 && ang <= 5) return r;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- bundled runway ends aligned on the diagram
+
+const rad = Math.PI / 180;
+/** Initial true bearing from p to q (degrees). */
+export function bearingTo(p: LatLon, q: LatLon): number {
+  const [f1, f2, dl] = [p[0] * rad, q[0] * rad, (q[1] - p[1]) * rad];
+  return (Math.atan2(Math.sin(dl) * Math.cos(f2), Math.cos(f1) * Math.sin(f2) - Math.sin(f1) * Math.cos(f2) * Math.cos(dl)) / rad + 360) % 360;
+}
+
+type End = { id: string; lat: number | null; lon: number | null; hdgTrue: number | null };
+type LatLon = [number, number];
+/** The two ends of a runway as drawn on the diagram, in the order of the bundled ends (a, b), or null. */
+export function alignedEnds<E extends End>(rs: AdmRunway[], a: E, b: E): [E, E] | null {
+  if (a.lat == null || a.lon == null || b.lat == null || b.lon == null) return null;
+  const r = runwayFor(rs, { id: a.id, lat: a.lat, lon: a.lon }, { id: b.id, lat: b.lat, lon: b.lon });
+  if (!r) return null;
+  const [e0, e1] = r.ends.map(e => [e[1], e[0]] as LatLon);
+  const d2 = (p: LatLon) => (p[0] - a.lat!) ** 2 + ((p[1] - a.lon!) * Math.cos(a.lat! * rad)) ** 2;
+  const [pa, pb] = d2(e0) <= d2(e1) ? [e0, e1] : [e1, e0];
+  return [{ ...a, lat: pa[0], lon: pa[1], hdgTrue: bearingTo(pa, pb) }, { ...b, lat: pb[0], lon: pb[1], hdgTrue: bearingTo(pb, pa) }];
+}
+
 // ---------------------------------------------------------------- NOTAM closures
 
 export type ClosureState = 'now' | 'later' | 'restricted';
@@ -208,6 +316,7 @@ export function closedItems(text: string, category: string): Array<{ kind: 'rwy'
 /** The closures in force now or starting within `aheadH` hours, placed on the diagram. */
 export function admClosures(d: AdmData | null, notams: Notam[], now: number, aheadH = 24): AdmClosure[] {
   const out: AdmClosure[] = [];
+  let rws: AdmRunway[] | undefined;
   for (const n of notams) {
     if (!['RWY_CLOSURE', 'RWY', 'TWY'].includes(n.category)) continue;
     const active = isActiveAt(n, now);
@@ -219,8 +328,9 @@ export function admClosures(d: AdmData | null, notams: Notam[], now: number, ahe
       const base = { notam: n.id, kind: it.kind, ref: it.ref, state, start: cur?.start ?? null, end: cur?.end ?? null, text: n.text };
       if (!d) { out.push({ ...base, part: it.between || it.side ? 'segment' : 'whole', lines: [] }); continue; }
       if (it.kind === 'rwy') {
-        const ws = d.ways.filter(w => w.k === 'rwy' && rwyMatch(w, it.ref));
-        out.push({ ...base, part: 'whole', lines: ws.map(w => w.c) });
+        // the whole runway as drawn (its untagged extensions included), as one straight line
+        const r = runwayNamed(rws ??= runwaysOf(d), it.ref);
+        out.push({ ...base, part: 'whole', lines: r ? [[...r.ends[0], ...r.ends[1]]] : [] });
         continue;
       }
       const ws = d.ways.filter(w => (w.k === 'twy' || w.k === 'tl') && refsOf(w).includes(it.ref));

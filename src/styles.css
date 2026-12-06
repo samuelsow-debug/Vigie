@@ -1512,7 +1512,6 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .adm-badge { margin-left: 6px; min-width: 18px; padding: 0 5px; border-radius: 9px; background: #dc2626; color: #fff; font: 700 11px var(--mono); display: inline-block; text-align: center; }
 .adm-mp { display: grid; gap: 4px; padding: 2px 0 6px; }
 .adm-mp p { margin: 0; }
-.adm-mp .sw { display: inline-block; width: 18px; height: 0; border-top: 4px solid; vertical-align: middle; margin-right: 6px; }
 .adm-maplab { background: none; border: 0; }
 .adm-maplab span { position: absolute; transform: translate(-50%, -50%); font: 700 11px var(--mono); color: #92400e; text-shadow: 0 0 3px #fff, 0 0 3px #fff; white-space: nowrap; }
 .adm-maplab span.closed { color: #b45309; }
