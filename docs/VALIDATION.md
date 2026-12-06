@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.46.3 (2026-12-06)
+# Validation report — Vigie 1.46.4 (2026-12-06)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -166,6 +166,8 @@ Reported: on the map, runway closures and runways in use did not line up with th
 | EN/FR | every literal UI key exists; both languages filled; placeholders match; dynamic families (categories, attention codes, alert kinds, windows, periods, views, ATIS sources) complete. |
 
 ### Browser tests — demo fixtures, headless Chrome (1.0 interface)
+
+**1.46.4 Tables: numbers under their heading.** Numeric column headings were left-aligned over right-aligned numbers (a general table rule overrode the numeric one), so a number looked as if it belonged to the next column. Numeric headings are now right-aligned in every table; in the Demand hour-by-hour table empty status cells show a faint 0 instead of a blank. Measured in the browser: each heading's right edge equals its numbers' right edge (10/10 columns). Regression: interact 90/90, screens 17/17, gdp_model 32/32, gdp_eval 37/37, capacity_check 23/23.
 
 **1.46.3 Demand: custom period typed by hand.** `tests/aadc.test.ts`: a period typed to the minute (0330–0510) is counted on the 15-minute buckets it covers (0330–0515, 1.75 h; demand and capacity equal the sums of those buckets), the hours above the rate stay on whole hours; whole-hour periods unchanged. `e2e/interact.py` → **90/90**: *Custom* shows typed From/To (no hour menus); 2130 then 0215 kept to the minute with the end on the next day; the analysis reads *2130Z → 0215Z* and *arrivals in 4:45 h*; an unreadable time is said plainly and changes nothing. Checked on screen at iPad width (1180 px).
 

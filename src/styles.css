@@ -275,6 +275,11 @@ textarea.paste { width: 100%; font: 13px var(--mono); border: 1px solid var(--li
 .windtxt { font-family: var(--mono); font-weight: 500; }
 .xwtab { width: 100%; border-collapse: collapse; font-size: 14px; }
 .xwtab th { font-weight: 600; color: var(--muted); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+/* numeric columns: the heading sits right-aligned over its right-aligned numbers (1.46.4) */
+.xwtab th.num { text-align: right; }
+.d-htab th.num { white-space: nowrap; }
+.xwtab th.num .sw { margin-right: 5px; }
+.xwtab td.zero { color: color-mix(in srgb, var(--muted) 50%, transparent); }
 .xwtab td { padding: 9px 8px; border-bottom: 1px solid var(--grid); cursor: pointer; }
 .xwtab tr.sel td { background: var(--accent-soft); }
 .xwtab td.tw { color: var(--warn); font-weight: 600; }

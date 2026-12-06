@@ -520,7 +520,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
                         <tr key={p.start} className={p.over > 0 ? 'over' : ''}>
                           <td className="mono">{f.timeDay(p.start, tz, new Date(now).toISOString())}</td>
                           <td className="num"><b>{p.total}</b></td>
-                          {DEMAND_STATUSES.map(s => <td key={s} className="num">{p.status[s] || ''}</td>)}
+                          {DEMAND_STATUSES.map(s => <td key={s} className={p.status[s] ? 'num' : 'num zero'}>{p.status[s] || 0}</td>)}
                           <td className="num">{p.cap != null ? Math.round(p.cap * 10) / 10 : '—'}</td>
                           <td className={`num${p.over > 0 ? ' over' : ''}`}>{p.cap != null ? (() => { const x = Math.round((p.total - p.cap) * 10) / 10; return x > 0 ? `+${x}` : x; })() : '—'}</td>
                         </tr>
