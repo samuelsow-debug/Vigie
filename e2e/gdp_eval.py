@@ -28,7 +28,7 @@ PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
     errs = []
-    def new_page(lang='en', ocr=None):
+    def new_page(lang='en', ocr=None, demo=True, demand=None):
         ctx = b.new_context(viewport={'width': 1440, 'height': 1100}, accept_downloads=True)
         page = ctx.new_page()
         page.on('pageerror', lambda e: errs.append(str(e)))
@@ -36,7 +36,9 @@ with sync_playwright() as p:
         page.route('**/api/tiers', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(TIERS)))
         if ocr is not None:
             page.route('**/api/ocr', lambda r: r.fulfill(status=ocr[0], content_type='application/json', body=json.dumps(ocr[1])))
-        st = {'state': {'prefs': {'lang': lang, 'view': 'demand', 'demo': True, 'demandSel': 'CYYZ', 'timeMode': 'utc', 'demandMode': 'eval'}}, 'version': 2}
+        if demand is not None:
+            page.route('**/api/demand**', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(demand)))
+        st = {'state': {'prefs': {'lang': lang, 'view': 'demand', 'demo': demo, 'demandSel': 'CYYZ', 'timeMode': 'utc', 'demandMode': 'eval'}}, 'version': 2}
         page.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ localStorage.setItem('vigie.v1', {json.dumps(json.dumps(st))}); sessionStorage.setItem('seeded', '1'); }}")
         page.goto(BASE + '/', wait_until='networkidle'); time.sleep(1.2)
         return ctx, page
@@ -237,6 +239,66 @@ with sync_playwright() as p:
           '3 rows — 2 matched' in mg and figs == ['fsm', 'fsm'] and after is not None and after[0] == base[0] + 18 and after[1] == base[1]
           and page.locator(f'.gde-tab input[data-dly="{a1}"]').input_value() == str(d1 + 11), (mg, figs, base, after))
     check('The arrivals still come from the FAA list (same captured flights; the unknown FSM row has no time and stays out)', captured(page) == base[1] and page.locator('.gde-tab tbody tr').count() == n_rows and 'FSM list 2' in page.locator('[data-ge-figs]').inner_text(), page.locator('[data-ge-figs]').inner_text())
+    ctx.close()
+
+    # ---------------------------------------------------------------- "Clear all": everything entered goes, the page starts fresh
+    ctx, page = new_page()
+    page.get_by_role('radio', name='Since GDP start').click(); time.sleep(.4)
+    page.locator('.gde-paste').fill(FSM); time.sleep(.4)
+    box = page.locator('.gde-tab tbody tr.in').first.locator('input[data-dly]')
+    box.fill('88'); box.press('Enter'); time.sleep(.3)
+    page.locator('.gde-tab tbody tr.in').first.locator('input[type=checkbox]').uncheck(); time.sleep(.3)
+    rate = page.locator('.gdp-form input[type=number]').first
+    rate.fill('33'); time.sleep(.3)
+    rep_box = page.locator('.gde-report'); rep_box.fill('my own words'); time.sleep(.2)
+    btn = page.locator('[data-ge-clear]')
+    check('A "Clear all" button sits at the top of the evaluation', btn.count() == 1 and btn.inner_text().strip() == 'Clear all' and page.locator('.gde > *').first.locator('[data-ge-clear]').count() == 1)
+    btn.click(); time.sleep(.2)
+    ask = page.locator('[data-ge-clear-ask]')
+    at = ask.inner_text() if ask.count() else ''
+    check('It asks first, and says what goes and what stays', 'Clear the CYYZ evaluation and start fresh?' in at and 'the FSM list' in at and 'the delays you typed' in at and 'they stay' in at, at)
+    check('Demonstration data: no arrival history to erase is offered', ask.locator('input[type=checkbox]').count() == 0)
+    ask.get_by_role('button', name='Cancel').click(); time.sleep(.2)
+    check('Cancel keeps everything', page.locator('[data-ge-clear-ask]').count() == 0 and 'ACA101' in page.locator('.gde-paste').input_value() and rate.input_value() == '33'
+          and page.locator('.gde-tab .tag', has_text='manual').count() == 1 and 'Delays typed by hand' not in rep_box.input_value() and rep_box.input_value() == 'my own words')
+    btn.click(); page.locator('[data-ge-clear-do]').click(); time.sleep(.5)
+    rep = page.locator('.gde-report').input_value()
+    check('Clear all: FSM list, typed delay, manual tick, program rate, period and edited report are gone',
+          page.locator('.gde-paste').input_value() == '' and page.locator('.gde-tab .tag', has_text='manual').count() == 0 and page.locator('.gde-tab [data-fig="typed"]').count() == 0
+          and rate.input_value() == '48' and page.get_by_role('radio', name=re.compile(r'Previous hour')).get_attribute('aria-checked') == 'true'
+          and page.get_by_role('radio', name='FAA arrival list (Vigie)').get_attribute('aria-checked') == 'true' and rep.startswith('CYYZ GDP evaluation — ') and 'my own words' not in rep
+          and page.locator('[data-ge-clear-ask]').count() == 0, (rate.input_value(), rep[:120]))
+    check('…it says so', page.locator('[data-ge-cleared]').count() == 1 and 'Cleared' in page.locator('[data-ge-cleared]').inner_text())
+    st_form = page.evaluate("JSON.parse(localStorage.getItem('vigie.v1')).state.prefs.gdpEval.CYYZ")
+    check('…the program restarts at the current hour (not taken from the model), with nothing entered', st_form['start'] == '2026-12-01T18:00:00.000Z' and st_form['end'] == '2026-12-01T22:00:00.000Z' and st_form['fsmText'] == '' and st_form['delays'] == {} and st_form['overrides'] == {} and st_form['byHour'] == {}, st_form)
+    page.reload(wait_until='networkidle'); time.sleep(1.2)
+    check('…and it stays cleared after a reload', page.locator('.gde-paste').input_value() == '' and page.locator('.gdp-form input[type=number]').first.input_value() == '48' and page.locator('.gde-tab .tag', has_text='manual').count() == 0)
+    ctx.close()
+
+    # live mode (FAA list answered locally with invented flights): the arrival history Vigie recorded can be erased too, only when asked
+    fl = lambda acid, orig, ctr, dep, arr: {'acid': acid, 'type': 'B738', 'origin': orig, 'airline': acid[:3], 'center': ctr, 'etd': f'A01/{dep}', 'eta': f'A01/{arr}',
+                                           'etdIso': f'2026-12-01T{dep[:2]}:{dep[2:]}:00Z', 'etaIso': f'2026-12-01T{arr[:2]}:{arr[2:]}:00Z'}
+    LIVE = {'generatedAt': '2026-12-01T18:04:00Z', 'airports': {'CYYZ': {'ok': True, 'covered': True, 'fetchedAt': '2026-12-01T18:04:00Z', 'data': {
+        'icao': 'CYYZ', 'updated': '2026-12-01T18:00:00.000Z', 'control': 'No GDP', 'defaultAar': 48, 'rates': [], 'totalFlights': 2, 'cancelled': 0, 'fixes': [],
+        'buckets': [{'start': '2026-12-01T17:30:00Z', 'status': {'arrived': 2, 'active': 0, 'departing': 0, 'pastDept': 0, 'edct': 0, 'irregular': 0}, 'raw': {'Arrived': 2}, 'total': 2, 'fix': {}, 'center': {},
+                     'flights': [fl('TST101', 'CYOW', 'CZU', '1640', '1735'), fl('TST102', 'KJFK', 'ZNY', '1630', '1745')]}]}}}}
+    IDB = """() => new Promise(res => { const r = indexedDB.open('keyval-store'); r.onerror = () => res(-1);
+      r.onsuccess = () => { try { const g = r.result.transaction('keyval').objectStore('keyval').get('vigie.etalog.CYYZ'); g.onsuccess = () => res(g.result ? Object.keys(g.result.log).length : null); g.onerror = () => res(-2); } catch (e) { res(-3); } }; })"""
+    ctx, page = new_page(demo=False, demand=LIVE)
+    rows = lambda: page.locator('.gde-tab tbody tr td.mono b').all_inner_texts()
+    check('Live: the two arrivals of the previous hour come from the arrival history Vigie keeps on this device', rows() == ['TST101', 'TST102'] and page.evaluate(IDB) == 2, (rows(), page.evaluate(IDB)))
+    page.route('**/api/demand**', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'generatedAt': '2026-12-01T18:05:00Z', 'airports': {}})))
+    page.locator('[data-ge-clear]').click(); time.sleep(.2)
+    opt = page.locator('[data-ge-clear-ask] input[type=checkbox]')
+    check('Live: erasing what Vigie recorded is offered, not ticked', opt.count() == 1 and not opt.is_checked() and 'cannot be rebuilt' in page.locator('[data-ge-clear-ask]').inner_text())
+    page.locator('[data-ge-clear-do]').click(); time.sleep(.5)
+    check('Clear all without it: the arrivals and their history stay', rows() == ['TST101', 'TST102'] and page.evaluate(IDB) == 2, (rows(), page.evaluate(IDB)))
+    page.locator('[data-ge-clear]').click(); time.sleep(.2)
+    page.locator('[data-ge-clear-ask] input[type=checkbox]').check()
+    page.locator('[data-ge-clear-do]').click(); time.sleep(.6)
+    check('Clear all with it: the history is erased on this device and the list is empty', rows() == [] and page.evaluate(IDB) is None, (rows(), page.evaluate(IDB)))
+    page.reload(wait_until='networkidle'); time.sleep(1.2)
+    check('…still empty after a reload (until the next FAA reading)', rows() == [] and page.evaluate(IDB) is None, (rows(), page.evaluate(IDB)))
     ctx.close()
 
     check('No page errors', not errs, errs)

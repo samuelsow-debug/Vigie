@@ -1,6 +1,6 @@
 // Browser-side ETA log per airport (IndexedDB). Every AADC reading is folded in, so that when a flight becomes
 // controlled Vigie still knows the ETA it had just before, and can measure its program delay. Kept 36 h.
-import { get, set } from 'idb-keyval';
+import { del, get, set } from 'idb-keyval';
 import { create } from 'zustand';
 import type { DemandAirport } from '../shared/aadc';
 import { updateEtaLog, type EtaLog } from '../shared/etaLog';
@@ -32,3 +32,10 @@ export async function recordReading(icao: string, d: DemandAirport, seenAt: numb
 }
 
 export async function loadEtaLog(icao: string) { await ensure(icao); }
+
+/** Forget everything recorded for one airport on this device (asked for by the user). The next reading starts a new log. */
+export async function clearEtaLog(icao: string) {
+  loaded.add(icao);
+  useEtaLogs.setState(st => ({ logs: { ...st.logs, [icao]: {} }, since: Object.fromEntries(Object.entries(st.since).filter(([k]) => k !== icao)) }));
+  try { await del(key(icao)); } catch { /* storage unavailable: memory is cleared all the same */ }
+}

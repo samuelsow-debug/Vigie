@@ -1620,3 +1620,10 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
   .gde-tab .gde-dly { width: 50px; padding: 4px; }
   .gde-tab .gde-fig { font-size: 10px; }
 }
+
+/* 1.49 GDP evaluation: "Clear all" */
+.gde-top { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-bottom: -6px; }
+.gde-clear { margin: 0; }
+.gde-clear p { margin: 0 0 6px; }
+.gde-clear .gde-chk { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; }
+.gde-clear-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }

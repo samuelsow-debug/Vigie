@@ -8,7 +8,7 @@ import type { DemandAirport } from '../../shared/aadc';
 import { flightsFromLog } from '../../shared/etaLog';
 import { parseScope } from '../../shared/gdp';
 import { aarCapacity, aarText, COL_KEYS, detectColumns, evaluate, flightsFromTable, hourlyLog, mergeFsm, parseTable, periodRates, reportText, smallestTier, toCsv, type ColKey, type EvalFlight, type EvalRow, type PeriodBy } from '../../shared/gdpEval';
-import { loadEtaLog, useEtaLogs } from '../etaStore';
+import { clearEtaLog, loadEtaLog, useEtaLogs } from '../etaStore';
 import { demoEtaLog } from '../fixtures';
 import { useT } from '../i18n';
 import { usePersist, type GdpEvalForm } from '../store';
@@ -199,6 +199,12 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   useEffect(() => setReportEdit(null), [report]);
   const [copied, setCopied] = useState(false);
   const [sortBy, setSortBy] = useState<'time' | 'delay'>('time');
+  // "Clear all": everything entered for this airport goes, and the page starts from an empty evaluation
+  const [clearAsk, setClearAsk] = useState(false);
+  const [clearLog, setClearLog] = useState(false);
+  const [cleared, setCleared] = useState(false);
+  useEffect(() => { setClearAsk(false); setClearLog(false); setCleared(false); }, [icao]);
+  useEffect(() => { if (!cleared) return; const id = setTimeout(() => setCleared(false), 8000); return () => clearTimeout(id); }, [cleared]);
   const tierOf = (x: { center: string; origin: string }) => smallestTier(x, tiers);
   const downloadCsv = () => {
     const blob = new Blob([toCsv(r, tierOf, ms => (ms == null ? '' : new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + 'Z'))], { type: 'text/csv' });
@@ -232,8 +238,32 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   const geq = r.noFigure > 0 ? '≥ ' : '';
   const lvl = r.impact ? t(`gdp.lvl.${r.impact.name}`) : '—';
   const figLabel = (x: EvalRow) => (x.fig ? figName(x.fig) : x.unmeasured ? t('ge.fig.unmeasured') : t('ge.fig.unknown'));
+  // An empty evaluation: not taken from the GDP model nor guessed from the arrivals ("Use the model's program" brings the model back).
+  const doClear = () => {
+    const tier = tiers[0] ?? null, s0 = Math.floor(now / H) * H;
+    const blank: GdpEvalForm = { start: iso(s0), end: iso(s0 + 4 * H), rate: d.defaultAar ?? 30, byHour: {}, tier: tier?.name ?? null, scopeText: tier?.scope ?? '', source: 'aadc', fsmText: '', hasHeader: true, mapping: null, period: 'prev', from: iso(s0), to: iso(s0 + H), by: 'arr', v: 2, delays: {}, emptyAsZero: false, overrides: {} };
+    patch({ gdpEval: { ...prefs.gdpEval, [icao]: blank } });
+    setReportEdit(null); setOcrMsg(null); setSortBy('time'); setCopied(false);
+    if (clearLog && !demo) void clearEtaLog(icao);
+    setClearAsk(false); setClearLog(false); setCleared(true);
+  };
   return (
     <div className="gdp gde">
+      <div className="gde-top">
+        {cleared && <span className="small muted" role="status" data-ge-cleared>{t('ge.cleared')}</span>}
+        <button className="btn btn-sm" data-ge-clear aria-expanded={clearAsk} onClick={() => { setClearAsk(a => !a); setClearLog(false); }}>{t('ge.clearAll')}</button>
+      </div>
+      {clearAsk && (
+        <div className="note warn gde-clear" role="group" aria-label={t('ge.clearAll')} data-ge-clear-ask>
+          <p><b>{t('ge.clearAsk', { a: icao })}</b></p>
+          <p className="small">{t('ge.clearWhat')}</p>
+          {!demo && <label className="small gde-chk"><input type="checkbox" checked={clearLog} onChange={e => setClearLog(e.target.checked)} /> {t('ge.clearLog', { a: icao })}</label>}
+          <div className="gde-clear-btns">
+            <button className="btn btn-sm btn-ack" data-ge-clear-do onClick={doClear}>{t('ge.clearDo')}</button>
+            <button className="btn btn-sm btn-quiet" onClick={() => setClearAsk(false)}>{t('nt.cancel')}</button>
+          </div>
+        </div>
+      )}
       {/* 1. program */}
       <section className="gde-step">
         <h3><span className="gde-n">1</span>{t('ge.program')}</h3>
@@ -250,7 +280,6 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
             </select>
           </label>
           {model && <button className="btn btn-sm" onClick={() => set({ start: model.start, end: model.end, rate: model.rate, byHour: model.byHour, tier: model.tier, scopeText: model.scopeText })}>{t('ge.useModel')}</button>}
-          <button className="btn btn-sm btn-quiet" onClick={() => patch({ gdpEval: Object.fromEntries(Object.entries(prefs.gdpEval).filter(([k]) => k !== icao)) })}>{t('gdp.resetForm')}</button>
         </div>
         <div className="gdp-scope">
           <label>
