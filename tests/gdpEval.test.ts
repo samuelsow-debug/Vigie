@@ -2,7 +2,7 @@
 // lets Vigie measure program delays from successive AADC readings. Inputs are constructed; scopes are examples.
 import { describe, expect, it } from 'vitest';
 import { parseAadc } from '../shared/aadc';
-import { flightsFromLog, measuredDelay, updateEtaLog, type EtaLog } from '../shared/etaLog';
+import { acidNorm, dedupeLog, flightsFromLog, measuredDelay, modelTimes, updateEtaLog, type EtaLog } from '../shared/etaLog';
 import { parseScope } from '../shared/gdp';
 import { aarCapacity, aarText, detectColumns, evaluate, flightsFromTable, hourlyLog, parseCellTime, parseDelay, parseTable, periodRates, reportText, smallestTier, toCsv, type EvalParams } from '../shared/gdpEval';
 
@@ -87,7 +87,7 @@ describe('evaluation', () => {
     const r = evaluate(flights, base);
     const txt = reportText({ icao: 'CYUL', tier: 'Example', scopeText: 'CZY CZU CZM ZBW ZNY', start: T('19:00'), end: T('23:00'), from: T('19:00'), to: T('20:00'), by: 'cta', source: 'FSM table', r, fmt: ms => new Date(ms).toISOString().slice(11, 16).replace(':', '') + 'Z', levelName: n => n });
     expect(txt.split('\n')[0]).toBe('CYUL GDP evaluation — 1900Z–1959Z (by CTA)');
-    expect(txt).toContain('2 flights counted · total program delay 75 min · average 38 min · impact Moderate');
+    expect(txt).toContain(`Recap: ${r.inPeriod} arrivals in the period · ${r.inScope} in scope · 2 flights counted · total program delay 75 min · average 38 min · impact Moderate`);
     const csv = toCsv(r, () => 'Tier 1', ms => (ms == null ? '' : new Date(ms).toISOString()));
     expect(csv.split('\n')).toHaveLength(7);
   });
@@ -137,6 +137,39 @@ describe('ETA log (delays measured by Vigie from AADC)', () => {
     expect(r.total).toBe(30);
     expect(r.missingDelay).toBe(1); // ACA202: controlled, not seen before
     expect(r.exempt).toBe(1);       // JZA303: never controlled
+  });
+  it('one flight under two spellings of its call sign (leading zero) is one record; its history is kept', () => {
+    expect(acidNorm('KAL071')).toBe('KAL71');
+    expect(acidNorm('ACA0101')).toBe('ACA101');
+    expect(acidNorm('XXXXXXX')).toBe('XXXXXXX');
+    expect(acidNorm('N071AB')).toBe('N071AB');
+    // invented: listed as TST71 before control, renamed TST071 when the program controls it
+    let log = updateEtaLog({}, reading('E30/1900', 'P30/1700', 'TST71'), T('17:00'));
+    log = updateEtaLog(log, reading('C30/1925', 'P30/1700', 'TST071'), T('17:30'));
+    expect(Object.keys(log)).toEqual(['TST071|CYYZ']);
+    expect(log['TST071|CYYZ'].aka).toEqual(['TST71']);
+    const f = flightsFromLog(log)[0];
+    expect(f).toMatchObject({ acid: 'TST071', controlled: true, delay: 25, aka: ['TST71'] }); // ETA seen as TST71
+    expect(modelTimes(log).pre['TST071|CYYZ']).toBe(Date.parse('2026-11-30T19:00:00Z'));
+  });
+  it('a log kept before the fix is healed: the stale spelling merges into the one seen last', () => {
+    const a = updateEtaLog({}, reading('E30/1848', 'P30/1700', 'TST71'), T('17:00'));
+    const b = updateEtaLog({}, reading('A30/1852', 'A30/0841', 'TST071'), T('19:30'));
+    const both: EtaLog = { ...a, ...b };
+    expect(Object.keys(both)).toHaveLength(2);
+    const fl = flightsFromLog(both);
+    expect(fl.map(x => x.acid)).toEqual(['TST071']);
+    expect(fl[0].aka).toEqual(['TST71']);
+    expect(Object.keys(dedupeLog(both))).toEqual(['TST071|CYYZ']);
+  });
+  it('not merged: other origin, more than 3 h apart, or a different flight number', () => {
+    const x = updateEtaLog({}, reading('E30/1848', 'P30/1700', 'TST71'), T('17:00'));
+    const far = updateEtaLog({}, reading('E30/2300', 'P30/2100', 'TST071'), T('17:00'));
+    expect(flightsFromLog({ ...x, ...far })).toHaveLength(2); // 4 h 12 apart: two legs
+    const other = updateEtaLog({}, reading('E30/1850', 'P30/1700', 'TST710'), T('17:00'));
+    expect(flightsFromLog({ ...x, ...other })).toHaveLength(2);
+    const o2 = { ...x['TST71|CYYZ'], acid: 'TST071', origin: 'KJFK' };
+    expect(flightsFromLog({ ...x, 'TST071|KJFK': o2 })).toHaveLength(2);
   });
   it('drops flights not seen for 36 h', () => {
     const log = updateEtaLog({}, reading('E30/1900'), T('17:00'));

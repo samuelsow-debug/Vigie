@@ -239,7 +239,7 @@ export function demoTracks(now = new Date()): TrackSet[] {
 /** DEMO ETA log: as if Vigie had seen each controlled demo flight 40 min before control, at an ETA 10–70 min
  *  earlier than its CTA. Demonstration only — live mode builds the log from real readings. */
 export function demoEtaLog(d: DemandAirport, now = Date.now()): EtaLog {
-  let seed = 7;
+  let seed = 7, renamed = false;
   const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
   const fmt = (ms: number) => { const x = new Date(ms); return `${String(x.getUTCDate()).padStart(2, '0')}/${String(x.getUTCHours()).padStart(2, '0')}${String(x.getUTCMinutes()).padStart(2, '0')}`; };
   const before: DemandAirport = {
@@ -247,7 +247,9 @@ export function demoEtaLog(d: DemandAirport, now = Date.now()): EtaLog {
     buckets: d.buckets.map(b => ({ ...b, flights: b.flights.map(f => {
       if (!f.eta.startsWith('C') || !f.etaIso) return f;
       const pre = Date.parse(f.etaIso) - (10 + Math.floor(rnd() * 60)) * 60_000;
-      return { ...f, eta: `E${fmt(pre)}`, etaIso: new Date(pre).toISOString() };
+      // one flight first listed with a leading zero in its flight number (as the AADC sometimes does): merged later
+      const acid = !renamed && /^[A-Z]{3}\d/.test(f.acid) ? ((renamed = true), f.acid.replace(/^([A-Z]{3})(\d)/, '$10$2')) : f.acid;
+      return { ...f, acid, eta: `E${fmt(pre)}`, etaIso: new Date(pre).toISOString() };
     }) })),
   };
   return updateEtaLog(updateEtaLog({}, before, now - 40 * 60_000), d, now);

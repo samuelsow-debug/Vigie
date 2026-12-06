@@ -102,6 +102,8 @@ export interface EvalFlight {
   exempt: boolean; cancelled: boolean; ctlType: string;
   /** AADC only: arrived, or seen controlled but not before control (delay not measurable) */
   arrived?: boolean; unmeasured?: boolean;
+  /** AADC only: other spellings of the call sign the flight was listed under (merged) */
+  aka?: string[];
 }
 
 export function flightsFromTable(t: Table, cols: ColKey[], ref: number): EvalFlight[] {
@@ -234,7 +236,7 @@ export function reportText(o: {
     `${o.icao} GDP evaluation — ${o.fmt(o.from)}–${o.fmt(o.to - 60_000)} (by ${o.by.toUpperCase()})${o.aar ? ` · ${o.aar}` : ''}`,
     `Program ${o.fmt(o.start)}–${o.fmt(o.end - 60_000)} · scope ${o.tier} (${o.scopeText.trim()})`,
     `Source: ${o.source}`,
-    `${r.counted} flights counted · total program delay ${r.total} min · average ${r.avg != null ? Math.round(r.avg) : '—'} min · impact ${r.impact ? o.levelName(r.impact.name) : '—'}`,
+    `Recap: ${r.inPeriod} arrivals in the period · ${r.inScope} in scope · ${r.counted} flights counted · total program delay ${r.total} min · average ${r.avg != null ? Math.round(r.avg) : '—'} min · impact ${r.impact ? o.levelName(r.impact.name) : '—'}`,
   ];
   if (r.missingDelay) lines.push(`${r.missingDelay} in-scope flights without a program delay (not counted)`);
   if (r.outOfScope) lines.push(`${r.outOfScope} flights in the period outside the scope`);

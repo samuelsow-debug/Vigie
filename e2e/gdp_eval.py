@@ -55,6 +55,17 @@ with sync_playwright() as p:
     check('Unticking a flight removes it and marks it manual', counted(page) == c0 - 1 and page.locator('.gde-tab .tag', has_text='manual').count() == 1)
     page.locator('.gde-tab tbody tr.manual input[type=checkbox]').check(); time.sleep(.3)
     check('Ticking it back clears the manual mark', counted(page) == c0 and page.locator('.gde-tab .tag', has_text='manual').count() == 0)
+    aka = page.locator('.gde-tab [data-aka]')
+    accs = [re.sub(r'^([A-Z]{3})0+(?=\d)', r'\1', r.split()[0]) for r in page.locator('.gde-tab tbody tr td.mono b').all_inner_texts()]
+    check('A flight listed under two spellings of its call sign (leading zero) is one row, the other spelling noted',
+          aka.count() == 1 and 'also listed as' in aka.inner_text() and len(accs) == len(set(accs)), (aka.count(), aka.all_inner_texts()))
+    rc = page.locator('[data-ge-recap]')
+    rct = rc.inner_text() if rc.count() else ''
+    kp = page.locator('.gde-res .d-kpi')
+    check('Recap under the list: arrivals in the period, in scope (highlighted), total delay, average, impact — same figures as above',
+          rc.count() == 1 and all(w in rct for w in ['ARRIVALS IN THE PERIOD', 'IN SCOPE (HIGHLIGHTED)', 'TOTAL DELAY', 'AVERAGE DELAY', 'IMPACT'])
+          and str(page.locator('.gde-tab tbody tr').count()) in rct and page.locator('.gde-banner b').inner_text().strip() in rct
+          and kp.nth(1).locator('b').inner_text() + ' min' in rct, rct.replace('\n', ' | '))
     check('Hourly program log present', page.locator('.gde details').first.locator('tbody tr').count() >= 1)
 
     # FSM table
@@ -80,7 +91,7 @@ with sync_playwright() as p:
     check('Without DCENTR: warned', 'No DCENTR column' in page.locator('.gde').inner_text())
     sels.nth(2).select_option('center'); time.sleep(.3)
     rep = page.locator('.gde-report').input_value()
-    check('Report ready to copy', rep.startswith('CYYZ GDP evaluation — ') and 'Source: FSM table (official)' in rep and 'flights counted' in rep, rep[:120])
+    check('Report ready to copy', rep.startswith('CYYZ GDP evaluation — ') and 'Source: FSM table (official)' in rep and 'flights counted' in rep and 'arrivals in the period' in rep and ' in scope · ' in rep, rep[:300])
     with page.expect_download() as dl:
         page.get_by_role('button', name='Download CSV').click()
     check('CSV download', dl.value.suggested_filename.startswith('CYYZ-gdp-evaluation-'))

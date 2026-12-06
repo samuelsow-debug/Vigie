@@ -16,20 +16,73 @@ export interface EtaRec {
   cta: number | null; ctlAt: number | null;
   etdRaw: string; etaRaw: string; etdMs: number | null;
   arrived: number | null;
+  /** other spellings of the call sign this flight was listed under (KAL71 for KAL071) */
+  aka?: string[];
 }
 export type EtaLog = Record<string, EtaRec>;
 
 export const etaKey = (acid: string, origin: string) => `${acid.toUpperCase()}|${origin.toUpperCase()}`;
 const KEEP_MS = 36 * 3600_000;
 
+// The same flight can appear in the AADC under two spellings of its call sign — the flight number with and without
+// leading zeros (seen 2026-12-06 at CYVR: KAL71 with ETA 1848Z in earlier readings, then KAL071 arriving 1852Z, same
+// origin RKSI; the later readings list KAL071 only). Such records, same origin and within 3 h, are one flight.
+/** Call sign without the leading zeros of its flight number (ICAO three-letter designator + digits). */
+export const acidNorm = (acid: string) => acid.toUpperCase().replace(/^([A-Z]{3})0+(?=\d)/, '$1');
+export const SAME_FLIGHT_MS = 3 * 3600_000;
+const refTime = (r: EtaRec) => r.cta ?? r.arrived ?? r.preEta ?? r.firstEta ?? null;
+const sameFlight = (a: EtaRec, b: EtaRec) => {
+  if (a.acid.toUpperCase() === b.acid.toUpperCase() || acidNorm(a.acid) !== acidNorm(b.acid) || a.origin.toUpperCase() !== b.origin.toUpperCase()) return false;
+  const ta = refTime(a), tb = refTime(b);
+  return ta != null && tb != null && Math.abs(ta - tb) <= SAME_FLIGHT_MS;
+};
+
+/** Fold the record of another spelling (`old`) into `keep`: `keep` stays the current state; the history is merged. */
+function mergeRec(keep: EtaRec, old: EtaRec): EtaRec {
+  const m: EtaRec = { ...keep, firstSeen: Math.min(keep.firstSeen, old.firstSeen) };
+  m.aka = [...new Set([...(keep.aka ?? []), ...(old.aka ?? []), old.acid])].filter(a => a.toUpperCase() !== keep.acid.toUpperCase());
+  if (old.firstEta != null && (m.firstEta == null || old.firstSeen < keep.firstSeen)) m.firstEta = old.firstEta; // schedule order: first seen
+  const limit = m.ctlAt ?? Infinity; // the last ETA seen before control, whichever spelling it was seen under
+  if (old.preEta != null && old.preAt != null && old.preAt < limit && (m.preEta == null || m.preAt == null || m.preAt >= limit || old.preAt > m.preAt)) { m.preEta = old.preEta; m.preAt = old.preAt; }
+  if (m.etdMs == null) m.etdMs = old.etdMs;
+  if (!m.center) m.center = old.center;
+  return m;
+}
+
+/** One record per flight: spellings of the same call sign (same origin, within 3 h) merged into the one seen last. */
+export function dedupeLog(log: EtaLog | undefined): EtaLog {
+  const recs = Object.values(log ?? {});
+  const rank = (r: EtaRec) => [r.lastSeen, r.ctlAt != null ? 1 : 0, r.acid.length];
+  const better = (a: EtaRec, b: EtaRec) => { const x = rank(a), y = rank(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] > y[i]; return a.acid > b.acid; };
+  const out: EtaLog = {};
+  const used = new Set<EtaRec>();
+  for (const r of recs) {
+    if (used.has(r)) continue;
+    const group = [r, ...recs.filter(o => o !== r && !used.has(o) && sameFlight(r, o))];
+    group.forEach(g => used.add(g));
+    const keep = group.reduce((a, b) => (better(a, b) ? a : b));
+    const merged = group.filter(g => g !== keep).reduce((a, g) => mergeRec(a, g), keep);
+    out[etaKey(merged.acid, merged.origin)] = merged;
+  }
+  return out;
+}
+
 /** Fold one AADC reading into the log (returns a new object). */
 export function updateEtaLog(prev: EtaLog, d: DemandAirport, seenAt: number): EtaLog {
   const log: EtaLog = { ...prev };
+  const seenNow = new Set<string>();
   for (const b of d.buckets) for (const f of b.flights) {
     if (!f.acid || !f.etaIso) continue;
     const eta = Date.parse(f.etaIso);
     const k = etaKey(f.acid, f.origin);
+    seenNow.add(k);
     let r = log[k] ? { ...log[k] } : null;
+    if (!r) {
+      // the same flight under another spelling of its call sign (renamed between readings): carry its history over
+      const probe = { acid: f.acid, origin: f.origin, cta: null, arrived: null, preEta: eta, firstEta: null } as unknown as EtaRec;
+      const sib = Object.entries(log).find(([ok, o]) => !seenNow.has(ok) && sameFlight(probe, o));
+      if (sib) { r = { ...sib[1], acid: f.acid, aka: [...new Set([...(sib[1].aka ?? []), sib[1].acid])].filter(a => a.toUpperCase() !== f.acid.toUpperCase()) }; delete log[sib[0]]; }
+    }
     // same call sign and origin on another day = a new flight
     const ref = r ? r.cta ?? r.preEta ?? r.arrived : null;
     if (r && ref != null && Math.abs(eta - ref) > 12 * 3600_000) r = null;
@@ -52,7 +105,7 @@ export function updateEtaLog(prev: EtaLog, d: DemandAirport, seenAt: number): Et
     log[k] = r;
   }
   for (const [k, r] of Object.entries(log)) if (seenAt - r.lastSeen > KEEP_MS) delete log[k];
-  return log;
+  return dedupeLog(log); // also heals logs kept before 1.46.5
 }
 
 /** Delay measured by Vigie: CTA − last ETA seen before control; null when Vigie did not see the flight before. */
@@ -64,7 +117,7 @@ export function measuredDelay(r: EtaRec): number | null {
 /** The log as evaluation rows: controlled flights carry the measured delay (or none, flagged); flights never
  *  controlled are exempt from the program (no delay). */
 export function flightsFromLog(log: EtaLog): EvalFlight[] {
-  return Object.entries(log).map(([k, r]) => {
+  return Object.entries(dedupeLog(log)).map(([k, r]) => {
     const controlled = r.ctlAt != null;
     const delay = controlled ? measuredDelay(r) : null;
     return {
@@ -73,6 +126,7 @@ export function flightsFromLog(log: EtaLog): EvalFlight[] {
       delay, source: 'measured' as const, controlled,
       exempt: !controlled, cancelled: false, ctlType: controlled ? 'GDP' : '',
       arrived: r.arrived != null, unmeasured: controlled && delay == null,
+      ...(r.aka?.length ? { aka: r.aka } : {}),
     };
   });
 }
@@ -80,7 +134,7 @@ export function flightsFromLog(log: EtaLog): EvalFlight[] {
 /** The GDP model's inputs from the log: first ETA seen (schedule order) and last ETA before control, per flight. */
 export function modelTimes(log: EtaLog | undefined): { order: Record<string, number>; pre: Record<string, number> } {
   const order: Record<string, number> = {}, pre: Record<string, number> = {};
-  for (const [k, r] of Object.entries(log ?? {})) {
+  for (const [k, r] of Object.entries(dedupeLog(log))) {
     if (r.firstEta != null) order[k] = r.firstEta;
     if (r.ctlAt != null && r.preEta != null && r.preAt != null && r.preAt < r.ctlAt) pre[k] = r.preEta;
   }

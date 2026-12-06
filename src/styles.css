@@ -1580,3 +1580,13 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .tf-flow-st p { margin: 2px 0; }
 .tf-trail { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .tf-fr24-btns { display: grid; gap: 4px; justify-items: start; }
+
+/* 1.46.5 GDP evaluation: recap of the period under the flight list */
+.gde-recap { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; margin: 10px 0 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.gde-recap > div { padding: 10px 12px; border-left: 1px solid var(--line); display: flex; flex-direction: column; justify-content: space-between; gap: 4px; }
+.gde-recap > div:first-child { border-left: 0; }
+.gde-recap dt { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.gde-recap dd { margin: 4px 0 0; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.gde-recap dd small { font-size: 12px; font-weight: 500; color: var(--muted); }
+.gde-recap > div.in { background: color-mix(in srgb, #f2c200 16%, transparent); }
+@media (max-width: 700px) { .gde-recap { grid-template-columns: repeat(2, minmax(0, 1fr)); } .gde-recap > div { border-left: 0; border-top: 1px solid var(--line); } }

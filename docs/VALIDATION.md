@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.46.4 (2026-12-06)
+# Validation report — Vigie 1.46.5 (2026-12-06)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -127,7 +127,7 @@ Reported: on the map, runway closures and runways in use did not line up with th
 
 ## 2. Simulated tests (automated)
 
-### Unit and server tests — `npm test` → **402 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
+### Unit and server tests — `npm test` → **405 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
 | Area | Cases |
 |---|---|
 | METAR | real samples; SCT/FEW never a ceiling; multiple BKN; VV ceiling; fractions `1 1/2SM`, `M1/4SM`; calm; `VRB`; `dddVddd`; month-boundary day resolution; tokens that drive the category are flagged. |
@@ -166,6 +166,8 @@ Reported: on the map, runway closures and runways in use did not line up with th
 | EN/FR | every literal UI key exists; both languages filled; placeholders match; dynamic families (categories, attention codes, alert kinds, windows, periods, views, ATIS sources) complete. |
 
 ### Browser tests — demo fixtures, headless Chrome (1.0 interface)
+
+**1.46.5 GDP evaluation: call-sign spellings merged; recap.** Live check (`scripts/dup-check.ts`, FAA AADC 2026-12-06 ~1930Z, sandbox): the CYVR reading listed only **KAL071** (RKSI, arrived 1852Z); the *KAL71* row (ETA 1848Z) in the evaluation came from earlier readings kept in the ETA log — the same flight renamed. Other airports: CYYZ, CYUL show same-call-sign entries that are different legs or blocked call signs (not merged by this rule). `tests/gdpEval.test.ts`: leading-zero normalisation (KAL071 → KAL71; XXXXXXX and N071AB unchanged); renamed before control → one record, *aka* kept, delay measured from the ETA seen under the old spelling; a log kept before the fix healed; not merged across origins, beyond 3 h, or another number (TST710). Report line: *Recap: N arrivals in the period · N in scope · N flights counted · total … · average … · impact …*. `e2e/gdp_eval.py` → **39/39**: one row for the demo flight first listed with a leading zero, with *(also listed as …)*; recap under the list with the same figures as the cards and the banner; report recap. Checked on screen at iPad width.
 
 **1.46.4 Tables: numbers under their heading.** Numeric column headings were left-aligned over right-aligned numbers (a general table rule overrode the numeric one), so a number looked as if it belonged to the next column. Numeric headings are now right-aligned in every table; in the Demand hour-by-hour table empty status cells show a faint 0 instead of a blank. Measured in the browser: each heading's right edge equals its numbers' right edge (10/10 columns). Regression: interact 90/90, screens 17/17, gdp_model 32/32, gdp_eval 37/37, capacity_check 23/23.
 

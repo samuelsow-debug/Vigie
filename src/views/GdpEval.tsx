@@ -327,7 +327,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
               {r.rows.map(x => (
                 <tr key={x.id} className={`${x.inScope ? 'in' : ''}${x.manual ? ' manual' : ''}${x.cancelled ? ' cnx' : ''}`}>
                   <td className="mono">{z(x.at)}</td>
-                  <td className="mono"><b>{x.acid}</b>{x.cancelled && <span className="tag">CNX</span>}{x.exempt && <span className="tag">{t('ge.exemptTag')}</span>}</td>
+                  <td className="mono"><b>{x.acid}</b>{x.aka?.length ? <small className="muted" data-aka> {t('ge.aka', { list: x.aka.join(', ') })}</small> : null}{x.cancelled && <span className="tag">CNX</span>}{x.exempt && <span className="tag">{t('ge.exemptTag')}</span>}</td>
                   <td className="mono">{x.origin}</td>
                   <td className={`mono${x.emptyCenter ? ' bad' : ''}`}>{x.center || '—'}</td>
                   <td className="mono small">{tierOf(x) ?? '—'}</td>
@@ -340,6 +340,16 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
             {counted.length > 0 && <tfoot><tr><td colSpan={5}>{t('ge.footer', { n: counted.length })}</td><td className="num"><b>{r.total}</b></td><td>{t('ge.avgShort', { a: r.avg != null ? Math.round(r.avg) : '—' })}</td></tr></tfoot>}
           </table>
         </div>
+        {/* recap of the period under the list (1.46.5) */}
+        {r.rows.length > 0 && (
+          <dl className="gde-recap" data-ge-recap aria-label={t('ge.recap')}>
+            <div><dt>{t('ge.rc.arr')}</dt><dd>{r.inPeriod}</dd></div>
+            <div className="in"><dt>{t('ge.rc.scope')}</dt><dd>{r.inScope}{r.counted !== r.inScope && <small> · {t('ge.rc.counted', { n: r.counted })}</small>}</dd></div>
+            <div><dt>{t('ge.rc.total')}</dt><dd>{r.total} min</dd></div>
+            <div><dt>{t('ge.rc.avg')}</dt><dd>{r.avg != null ? `${r.avg.toFixed(1)} min` : '—'}</dd></div>
+            <div className={`rc-imp imp-${r.impact?.tone ?? 'ok'}`}><dt>{t('ge.impact')}</dt><dd>{r.impact ? t(`gdp.lvl.${r.impact.name}`) : '—'}</dd></div>
+          </dl>
+        )}
       </section>
 
       <Disclosure summary={<>{t('ge.hourlyLog')} ({hourly.length})</>} open>
