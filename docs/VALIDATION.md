@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.44.0 (2026-12-05)
+# Validation report — Vigie 1.44.1 (2026-12-06)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -75,6 +75,16 @@ Claude's answer from the deployed app (1.32), runtime logs: `[wxdisc] CYUL 200 c
 | OurAirports navaids.csv (2026-12-04) | 622 Canadian navaids; each of the 76 DAH navaids matches one of the same kind within 0.08 NM. Community data, labelled as not official. |
 | Canadian high-level waypoints | No free official source: the DAH covers the low-level airways and T-routes only; the high structure is on NAV CANADA's licensed charts and data. The layer says so. |
 
+### Map runways on the diagram's geometry (1.44.1, 2026-12-06 ~0110Z, Vercel sandbox, production snapshots, no secrets)
+
+Reported: on the map, runway closures and runways in use did not line up with the airport (CYVR screenshot: the bundled runway line ran beside the red/amber closures painted on the OpenStreetMap runways).
+
+| What | Result |
+|---|---|
+| Bundled thresholds (OurAirports) vs the OpenStreetMap runways of the 11 snapshots | Within 0–15 m at CYUL, CYYZ, CYHZ, CYOW, CYQM; off by **20–100 m** sideways or along at CYVR, CYYC, CYYT (16/34, 3° off in bearing), CYWG, CYEG, CYLW. OpenStreetMap splits some runways and leaves pieces without a designator: real extensions (CYLW 16/34, CYVR 08R/26L west) but also pieces beyond the published length (CYVR 08R/26L east, CYUL 06R/24L). |
+| `scripts/rw-align-check.ts` after the fix | Every bundled runway of the 11 airports found on its diagram; ends moved by 0–98 m onto it. Lengths as drawn: CYVR 08R/26L 3500 m (bundled 3477), CYUL 06R/24L 2916 m, CYLW 16/34 2737 m (OSM designated part alone: 2387 m). A first version taking every untagged piece in line gave 3709 m and 3006 m → pieces now join a runway only within its bundled length + 30 m (the commit message of that fix quoted estimated figures; these are the measured ones). |
+| Tests | `tests/aerodrome.test.ts`: runways as drawn (untagged pieces in line joined, an off-axis piece not, a runway without designator kept), by name either end, matched to bundled ends 30 m beside and re-designated, aligned ends in bundled order with the diagram's bearing, no match 300 m away, extension clamped to the bundled length, a runway closure covering the whole runway as drawn. `e2e/airport_diagram.py` → **25/25**: no bundled runway body under the diagram, the 06L centreline along the diagram's runway (75°, invented geometry), drawn again on the diagram's geometry below zoom 11, bundled thresholds without the diagram. Regression: map_base 29/29, map_nav 30/30, map_sectors 18/18, map_procs 47/47, interact 86/86, screens 17/17, ils_cat23 24/24, runway_rec 13/13. Map legend swatches were grey (a later CSS rule reset their colour) → fixed. |
+
 ### ILS and CAT II/III (1.44, 2026-12-05 ~2340Z, from a Vercel sandbox in iad1, no secrets)
 
 | What | Result |
@@ -105,7 +115,7 @@ Claude's answer from the deployed app (1.32), runtime logs: `[wxdisc] CYUL 200 c
 
 ## 2. Simulated tests (automated)
 
-### Unit and server tests — `npm test` → **382 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
+### Unit and server tests — `npm test` → **383 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
 | Area | Cases |
 |---|---|
 | METAR | real samples; SCT/FEW never a ceiling; multiple BKN; VV ceiling; fractions `1 1/2SM`, `M1/4SM`; calm; `VRB`; `dddVddd`; month-boundary day resolution; tokens that drive the category are flagged. |
