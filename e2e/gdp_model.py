@@ -65,6 +65,18 @@ with sync_playwright() as p:
     page.locator('.gdp .disc', has_text='Pop-ups and UDP settings').locator('input[type=number]').nth(4).fill('30'); time.sleep(.4)
     a6 = num(kpi(page, 'Average delay'))
     check('The levels can be adjusted (High 30 %)', 'High (30 %)' in pu.inner_text() and a6 >= a5, (a5, a6))
+    check('…for this airport only: it now has its own levels', 'Levels for CYUL (its own)' in page.locator('[data-pu-for]').inner_text() and page.locator('[data-pu-reset]').count() == 1)
+    page.locator('[data-pu-reset]').click(); time.sleep(.4)
+    check('"Back to the general levels" returns to 5 / 10 / 20 %', 'High (20 %)' in pu.inner_text() and 'general' in page.locator('[data-pu-for]').inner_text())
+    aft = page.locator('[data-gdp-after]')
+    mx = lambda: num(kpi(page, 'Maximum delay'))
+    m_aar = mx()
+    check('After the program: the airport AAR by default; "Program rate continues" offered with its rate', aft.input_value() == 'aar' and re.search(r'Program rate continues \(\d+/h\)', aft.inner_text()) is not None, aft.inner_text())
+    aft.select_option('program'); time.sleep(.5)
+    m_prog = mx()
+    check('"Program rate continues": the model reruns with the program\'s flights alone on the slots after the end (a different, bounded result)', m_prog is not None and m_prog != m_aar and m_prog < 600, (m_aar, m_prog))
+    check('The choice is explained (not published by the FAA: compare both)', 'Which one FSM applies is not published' in page.locator('.gdp').inner_text())
+    aft.select_option('aar'); time.sleep(.3)
     pu.select_option('custom'); time.sleep(.3)
     check('Custom keeps a per-hour count', page.locator('.gdp-form label', has_text='Pop-ups / h').count() == 1)
     summ = page.locator('.gdp-summary p').inner_text()
@@ -114,6 +126,9 @@ with sync_playwright() as p:
     page.locator('.d-minis button, .d-minis [role=button], .d-minis > *', has_text='CYYZ').first.click(); time.sleep(.4)
     page.get_by_role('tab', name='GDP model').click(); time.sleep(.6)
     check('An existing GDP is flagged (delays would stack)', 'already in effect' in page.locator('.gdp-res').inner_text())
+    rt = page.locator('.gdp-res').inner_text()
+    check('…and how many controlled flights are modelled from a CTA with no earlier ETA is said plainly (understated, not comparable with FSM)',
+          re.search(r'\d+ of the \d+ controlled flights are modelled from a CTA', rt) is not None and 'understated' in rt, rt[:300])
     ctx.close()
 
     # no tiers on the server, French

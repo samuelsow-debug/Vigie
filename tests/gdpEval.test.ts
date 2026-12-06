@@ -87,7 +87,8 @@ describe('evaluation', () => {
     const r = evaluate(flights, base);
     const txt = reportText({ icao: 'CYUL', tier: 'Example', scopeText: 'CZY CZU CZM ZBW ZNY', start: T('19:00'), end: T('23:00'), from: T('19:00'), to: T('20:00'), by: 'cta', source: 'FSM table', r, fmt: ms => new Date(ms).toISOString().slice(11, 16).replace(':', '') + 'Z', levelName: n => n });
     expect(txt.split('\n')[0]).toBe('CYUL GDP evaluation — 1900Z–1959Z (by CTA)');
-    expect(txt).toContain(`Recap: ${r.inPeriod} arrivals in the period · ${r.inScope} in scope · 2 flights counted · total program delay 75 min · average 38 min · impact Moderate`);
+    expect(txt).toContain(`Recap: ${r.inPeriod} arrivals in the period · ${r.inScope} in scope · 2 flights counted · total program delay 75 min · average 38 min · maximum ${r.max} min (${r.maxAcid}) · impact Moderate`);
+    expect(r.max).toBe(Math.max(...r.rows.filter(x => x.counted).map(x => x.delay ?? 0)));
     const csv = toCsv(r, () => 'Tier 1', ms => (ms == null ? '' : new Date(ms).toISOString()));
     expect(csv.split('\n')).toHaveLength(7);
   });

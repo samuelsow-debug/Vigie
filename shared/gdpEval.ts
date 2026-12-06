@@ -141,6 +141,8 @@ export interface EvalResult {
   rows: EvalRow[];
   inPeriod: number; inScope: number; counted: number; missingDelay: number; outOfScope: number; emptyCenter: number; noTime: number; cancelled: number; exempt: number;
   total: number; avg: number | null; impact: ImpactLevel | null;
+  /** largest program delay among the counted flights, and whose it is */
+  max: number | null; maxAcid: string | null;
 }
 
 export const timeOf = (f: EvalFlight, by: PeriodBy) => (by === 'cta' ? f.cta ?? (f.controlled ? null : f.eta) : by === 'eta' ? f.eta : by === 'ctd' ? f.ctd : by === 'etd' ? f.etd : f.cta ?? f.eta);
@@ -166,6 +168,7 @@ export function evaluate(flights: EvalFlight[], p: EvalParams, impactTable?: Imp
   const counted = rows.filter(r => r.counted);
   const total = counted.reduce((s, r) => s + (r.delay ?? 0), 0);
   const avg = counted.length ? total / counted.length : null;
+  const top = counted.reduce<EvalRow | null>((m, r) => (r.delay != null && (!m || r.delay > (m.delay ?? -1)) ? r : m), null);
   return {
     rows,
     inPeriod: rows.length, inScope: rows.filter(r => r.inScope).length, counted: counted.length,
@@ -173,6 +176,7 @@ export function evaluate(flights: EvalFlight[], p: EvalParams, impactTable?: Imp
     outOfScope: rows.filter(r => !r.inScope).length, emptyCenter: rows.filter(r => r.emptyCenter).length, noTime,
     cancelled: rows.filter(r => r.cancelled).length, exempt: rows.filter(r => r.exempt).length,
     total, avg, impact: impactOf(avg, impactTable),
+    max: top?.delay ?? null, maxAcid: top?.acid ?? null,
   };
 }
 
@@ -236,7 +240,7 @@ export function reportText(o: {
     `${o.icao} GDP evaluation — ${o.fmt(o.from)}–${o.fmt(o.to - 60_000)} (by ${o.by.toUpperCase()})${o.aar ? ` · ${o.aar}` : ''}`,
     `Program ${o.fmt(o.start)}–${o.fmt(o.end - 60_000)} · scope ${o.tier} (${o.scopeText.trim()})`,
     `Source: ${o.source}`,
-    `Recap: ${r.inPeriod} arrivals in the period · ${r.inScope} in scope · ${r.counted} flights counted · total program delay ${r.total} min · average ${r.avg != null ? Math.round(r.avg) : '—'} min · impact ${r.impact ? o.levelName(r.impact.name) : '—'}`,
+    `Recap: ${r.inPeriod} arrivals in the period · ${r.inScope} in scope · ${r.counted} flights counted · total program delay ${r.total} min · average ${r.avg != null ? Math.round(r.avg) : '—'} min · maximum ${r.max != null ? `${r.max} min (${r.maxAcid})` : '—'} · impact ${r.impact ? o.levelName(r.impact.name) : '—'}`,
   ];
   if (r.missingDelay) lines.push(`${r.missingDelay} in-scope flights without a program delay (not counted)`);
   if (r.outOfScope) lines.push(`${r.outOfScope} flights in the period outside the scope`);

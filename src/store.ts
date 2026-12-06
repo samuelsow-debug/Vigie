@@ -43,11 +43,15 @@ export interface GdpForm {
   asOf?: string | null;
   /** UDP: target delay multiplier and delay limit (min) */
   targetMult?: number; delayLimit?: number;
+  /** slots after the program end: at the airport's AAR (default) or at the last program rate, for the program's flights only (1.47) */
+  afterMode?: 'program' | 'aar';
   /** the advisory pasted to set up this model: what FSM anticipated, for the comparison */
   adv?: GdpAdvRef | null;
 }
 
-export interface GdpAdvRef { number: string | null; proposed: boolean; adl: string | null; mode: string | null; avg: number | null; max: number | null; limit: number | null; start: string; end: string }
+export interface GdpAdvRef { number: string | null; proposed: boolean; adl: string | null; mode: string | null; avg: number | null; max: number | null; limit: number | null; start: string; end: string;
+  /** typed from the FSM power run, for the comparison (1.47): total flights, affected flights, total delay (min) */
+  fsmFlts?: number | null; fsmAffected?: number | null; fsmTotal?: number | null }
 
 export interface WxDiscPrefs { preset: 'n6' | 'n12' | 'n24' | 'custom'; from: string; to: string; other: string }
 
@@ -122,6 +126,8 @@ export interface Prefs {
   gdpEval: Record<string, GdpEvalForm>;
   /** pop-up levels for the GDP model, in % of each hour's program rate */
   popupPct: { low: number; medium: number; high: number };
+  /** pop-up levels of one airport (calibrated to its advisories), used instead of popupPct there (1.47) */
+  popupPctBy?: Record<string, { low: number; medium: number; high: number }>;
   /** GDP model inputs per airport (kept so a reload does not lose a modelled program) */
   gdpForm: Record<string, GdpForm>;
   /** runway wind limits (crosswind by surface condition, tailwind) and caution bands, including gusts */

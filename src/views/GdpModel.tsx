@@ -4,7 +4,7 @@
 // the GDP evaluator's table. A planning model — FSM remains the system of record.
 import { useEffect, useMemo, useState } from 'react';
 import { capacityBetween, hasOwnRate, ownRateAt, periods, type AarSpec, type DemandAirport } from '../../shared/aadc';
-import { impactOf, modelGdp, modelPeriods, parseScope, parseTiers, popupsFor, UDP_DEFAULTS, type GdpParams, type GdpResult, type GdpTiers } from '../../shared/gdp';
+import { calibratePopups, impactOf, modelGdp, modelPeriods, parseScope, parseTiers, popupsFor, UDP_DEFAULTS, type GdpParams, type GdpResult, type GdpTiers } from '../../shared/gdp';
 import { parseAdvisory, sameAirport, tierFor } from '../../shared/advisory';
 import { modelTimes } from '../../shared/etaLog';
 import { loadEtaLog, useEtaLogs } from '../etaStore';
@@ -73,6 +73,7 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
   const [advOpen, setAdvOpen] = useState(false);
   const [advText, setAdvText] = useState('');
   const [advMsg, setAdvMsg] = useState<string | null>(null);
+  const [calMsg, setCalMsg] = useState<string | null>(null);
   // Vigie's ETA log for this airport: first ETA seen (schedule order) and last ETA before control
   const demo = prefs.demo;
   useEffect(() => { if (!demo) loadEtaLog(icao); }, [icao, demo]);
@@ -91,12 +92,19 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
   const edited = tierScope != null && scopeText.trim().replace(/\s+/g, ' ') !== tierScope.trim().replace(/\s+/g, ' ');
   const scope = useMemo(() => parseScope(scopeText), [scopeText]);
   const level = form.popupLevel ?? (form.popups > 0 ? 'custom' : 'none');
-  const pct = level === 'low' || level === 'medium' || level === 'high' ? prefs.popupPct[level] : null;
+  const lv = prefs.popupPctBy?.[icao] ?? prefs.popupPct; // this airport's levels, else the general ones
+  const ownLv = prefs.popupPctBy?.[icao] != null;
+  const pct = level === 'low' || level === 'medium' || level === 'high' ? lv[level] : null;
+  const afterMode = form.afterMode ?? 'aar';
+  const lastRate = rateAt(progHours[progHours.length - 1] ?? Math.floor(start / H) * H);
+  // after the program: flights pushed past the end land at the airport's AAR (default), or keep getting slots at the
+  // last program rate — then only the program's flights take them (arrivals due after the end are outside it)
+  const afterAt = (h: number) => (afterMode === 'aar' ? aarAt(h) : lastRate);
   const asOf = form.asOf ? Date.parse(form.asOf) : null;
   const targetMult = form.targetMult ?? UDP_DEFAULTS.targetMult, delayLimit = form.delayLimit ?? UDP_DEFAULTS.delayLimit;
-  const params: GdpParams = { start, end, rates: progHours.map(rateAt), afterRate: aarAt, popups: level === 'custom' ? form.popups : 0, popupShare: pct != null ? pct / 100 : null, scope, now,
-    orderEta: times.order, preEta: times.pre, asOf, targetMult, delayLimit };
-  const r: GdpResult | null = useMemo(() => (end > start && scopeText.trim() ? modelGdp(d, params) : null), [d, form, scopeText, spec, prefs.popupPct, times, Math.floor(now / 60_000)]);
+  const params: GdpParams = { start, end, rates: progHours.map(rateAt), afterRate: afterAt, popups: level === 'custom' ? form.popups : 0, popupShare: pct != null ? pct / 100 : null, scope, now,
+    orderEta: times.order, preEta: times.pre, asOf, targetMult, delayLimit, afterProgramOnly: afterMode === 'program' };
+  const r: GdpResult | null = useMemo(() => (end > start && scopeText.trim() ? modelGdp(d, params) : null), [d, form, scopeText, spec, lv, times, Math.floor(now / 60_000)]);
   const adv = form.adv ?? null;
   const applyAdv = () => {
     const a = parseAdvisory(advText, new Date(now));
@@ -186,7 +194,7 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
           <span>{t('gdp.popups')}</span>
           <select value={level} onChange={e => set({ popupLevel: e.target.value as GdpForm['popupLevel'], popups: e.target.value === 'custom' ? Math.max(1, form.popups) : form.popups })}>
             <option value="none">{t('gdp.pu.none')}</option>
-            {(['low', 'medium', 'high'] as const).map(k => <option key={k} value={k}>{t(`gdp.pu.${k}`)} ({prefs.popupPct[k]} %)</option>)}
+            {(['low', 'medium', 'high'] as const).map(k => <option key={k} value={k}>{t(`gdp.pu.${k}`)} ({lv[k]} %)</option>)}
             <option value="custom">{t('gdp.pu.custom')}</option>
           </select>
         </label>
@@ -197,6 +205,13 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
           </label>
         )}
         {level !== 'none' && level !== 'custom' && <span className="small muted gdp-pu-n">{t('gdp.pu.held', { n: popupsPerHour, r: form.rate })}</span>}
+        <label className="gdp-f">
+          <span>{t('gdp.afterSel')}</span>
+          <select data-gdp-after value={afterMode} onChange={e => set({ afterMode: e.target.value as 'program' | 'aar' })}>
+            <option value="aar">{t('gdp.after.aar')}</option>
+            <option value="program">{t('gdp.after.program', { r: lastRate })}</option>
+          </select>
+        </label>
         <label className="gdp-f">
           <span>{t('gdp.asOf')}</span>
           <select data-asof value={asOf != null ? 'adl' : 'now'} onChange={e => set({ asOf: e.target.value === 'adl' ? (adv?.adl ?? new Date(Math.floor((now - 30 * 60_000) / 60_000) * 60_000).toISOString()) : null })}>
@@ -233,15 +248,17 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
         </div>
         <p className="small muted">{t('gdp.udp.help')}</p>
         <div className="gdp-hours">
+          <span className="small" data-pu-for>{t(ownLv ? 'gdp.pu.levelsOwn' : 'gdp.pu.levelsGeneral', { a: icao })}</span>
           {(['low', 'medium', 'high'] as const).map(k => (
             <label key={k} className="gdp-f sm">
               <span>{t(`gdp.pu.${k}`)} (%)</span>
-              <input type="number" min={0} max={100} inputMode="numeric" value={prefs.popupPct[k]} onChange={e => { const n = Number(e.target.value); if (n >= 0 && n <= 100) patch({ popupPct: { ...prefs.popupPct, [k]: n } }); }} />
+              <input type="number" min={0} max={100} inputMode="numeric" data-pu-level={k} value={lv[k]} onChange={e => { const n = Number(e.target.value); if (n >= 0 && n <= 100) patch({ popupPctBy: { ...(prefs.popupPctBy ?? {}), [icao]: { ...lv, [k]: n } } }); }} />
             </label>
           ))}
-          <button className="btn btn-sm btn-quiet" onClick={() => patch({ popupPct: { low: 5, medium: 10, high: 20 } })}>{t('gdp.pu.resetLevels')}</button>
+          {ownLv && <button className="btn btn-sm btn-quiet" data-pu-reset onClick={() => patch({ popupPctBy: Object.fromEntries(Object.entries(prefs.popupPctBy ?? {}).filter(([k]) => k !== icao)) })}>{t('gdp.pu.resetOwn', { l: prefs.popupPct.low, m: prefs.popupPct.medium, h: prefs.popupPct.high })}</button>}
         </div>
         <p className="small muted">{t('gdp.pu.help')}</p>
+        <p className="small muted">{t('gdp.after.help')}</p>
       </Disclosure>
       {!r && <p className="note warn">{t('gdp.needScope')}</p>}
       {r && (
@@ -263,11 +280,36 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
                 <b>{t('gdp.vs.title', { n: adv.number ?? '—', k: adv.proposed ? t('gdp.adv.proposed') : t('gdp.adv.issued'), t: adv.adl ? z(Date.parse(adv.adl)) : '—', m: adv.mode ?? '—' })}</b>
                 <table className="xwtab"><thead><tr><th /><th className="num">FSM</th><th className="num">Vigie</th><th className="num">Δ</th></tr></thead>
                   <tbody>
+                    {([['fsmFlts', 'gdp.vs.flts', r.inWindow], ['fsmAffected', 'gdp.vs.affected', r.controlled], ['fsmTotal', 'gdp.vs.total', r.totalDelay]] as const).map(([k, label, mine]) => (
+                      <tr key={k}><td>{t(label)}</td>
+                        <td className="num"><input className="gdp-vs-in" type="number" min={0} inputMode="numeric" data-vs-in={k} aria-label={`FSM — ${t(label)}`} placeholder="—" value={adv[k] ?? ''}
+                          onChange={e => { const n = e.target.value === '' ? null : Number(e.target.value); if (n == null || (Number.isFinite(n) && n >= 0)) set({ adv: { ...adv, [k]: n } }); }} /></td>
+                        <td className="num">{mine}</td><td className="num">{adv[k] != null ? signed(mine - adv[k]!) : '—'}</td></tr>
+                    ))}
                     {adv.avg != null && <tr><td>{t('gdp.avg')}</td><td className="num">{adv.avg}</td><td className="num">{r.avgDelay != null ? Math.round(r.avgDelay) : '—'}</td><td className="num">{r.avgDelay != null ? signed(Math.round(r.avgDelay) - adv.avg) : '—'}</td></tr>}
-                    {adv.max != null && <tr><td>{t('gdp.max')}</td><td className="num">{adv.max}</td><td className="num">{r.maxDelay}</td><td className="num">{signed(r.maxDelay - adv.max)}</td></tr>}
+                    {adv.max != null && <tr><td>{t('gdp.max')}</td><td className="num">{adv.max}</td><td className="num">{r.maxDelay}{r.maxAcid ? <small className="muted"> {r.maxAcid}</small> : null}</td><td className="num">{signed(r.maxDelay - adv.max)}</td></tr>}
                   </tbody>
                 </table>
+                <p className="small muted">{t('gdp.vs.note')}</p>
                 {(adv.start !== form.start || adv.end !== form.end) && <p className="small muted">{t('gdp.vs.changed')}</p>}
+                {adv.avg != null && (() => {
+                  // calibrate this airport's pop-up level so the modelled average matches FSM's (1.47) — only on data
+                  // from before control: once AADC shows the program's CTAs without an earlier ETA, the fit is meaningless
+                  const k = level === 'low' || level === 'high' ? level : 'medium';
+                  const blocked = r.ctaNoPre > 0;
+                  const go = () => {
+                    const c = calibratePopups(d, params, adv.avg!);
+                    if (!c) { setCalMsg(t('gdp.cal.none')); return; }
+                    patch({ popupPctBy: { ...(prefs.popupPctBy ?? {}), [icao]: { ...lv, [k]: c.pct } }, gdpForm: { ...prefs.gdpForm, [icao]: { ...form, popupLevel: k } } });
+                    setCalMsg(t('gdp.cal.done', { l: t(`gdp.pu.${k}`), a: icao, p: c.pct, v: Math.round(c.avg ?? 0), f: adv.avg!, m: c.max }));
+                  };
+                  return (
+                    <p className="small" data-gdp-cal>
+                      <button className="btn btn-sm" data-gdp-cal-btn disabled={blocked} onClick={go}>{t('gdp.cal.btn', { l: t(`gdp.pu.${k}`), a: icao })}</button>
+                      {blocked ? <span className="src-warn" data-gdp-cal-blocked> {t('gdp.cal.blocked', { n: r.ctaNoPre })}</span> : calMsg && <span data-gdp-cal-msg> {calMsg}</span>}
+                    </p>
+                  );
+                })()}
               </div>
             )}
             <ul className="d-points">
@@ -281,7 +323,7 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
               {r.spill > 0 ? <li className="warn">{t('gdp.spill', { n: r.spill, e: zEnd(end), x: r.lastSlot != null ? z(r.lastSlot) : '—' })}</li> : <li>{t('gdp.noSpill', { e: zEnd(end) })}</li>}
               {r.byCenter.length > 0 && <li>{t('gdp.topCenters')}: {r.byCenter.slice(0, 5).map(g => `${g.name} ${g.controlled} (${Math.round(g.avg)} min)`).join(' · ')}</li>}
               {r.warnings.filter(w => w.code !== 'spill').map(w => (
-                <li key={w.code} className={['existing', 'statusDiff', 'beyondData', 'unplaced', 'unknownCodes', 'asOfBeforeData'].includes(w.code) ? 'warn' : 'muted'}>
+                <li key={w.code} className={['existing', 'statusDiff', 'beyondData', 'unplaced', 'unknownCodes', 'asOfBeforeData', 'ctaNoPre'].includes(w.code) ? 'warn' : 'muted'}>
                   {t(`gdp.w.${w.code}`, { n: w.n ?? 0, x: w.code === 'beyondData' && w.x ? zEnd(Date.parse(w.x) + 60_000) : w.code === 'asOfBeforeData' && w.x ? z(Date.parse(w.x)) : w.x ?? '' })}
                 </li>
               ))}

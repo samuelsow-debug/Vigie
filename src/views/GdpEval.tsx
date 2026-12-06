@@ -161,6 +161,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   const [reportEdit, setReportEdit] = useState<string | null>(null);
   useEffect(() => setReportEdit(null), [report]);
   const [copied, setCopied] = useState(false);
+  const [sortBy, setSortBy] = useState<'time' | 'delay'>('time');
   const tierOf = (x: { center: string; origin: string }) => smallestTier(x, tiers);
   const downloadCsv = () => {
     const blob = new Blob([toCsv(r, tierOf, ms => (ms == null ? '' : new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + 'Z'))], { type: 'text/csv' });
@@ -320,11 +321,20 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
           {r.noTime > 0 && by !== 'all' && <li className="muted">{t('ge.noTime', { n: r.noTime, by: by.toUpperCase() })}</li>}
           {!fsm && <li className="muted">{t('ge.aadcNote')}</li>}
         </ul>
+        {(() => {
+          // what FSM anticipated for the whole program, from the advisory pasted in the GDP model (1.47)
+          const a = model?.adv;
+          if (!a || (a.avg == null && a.max == null)) return null;
+          return <p className="small gde-adv" data-ge-adv>{t('ge.advRef', { n: a.number ?? '—', k: a.proposed ? t('gdp.adv.proposed') : t('gdp.adv.issued'), a: a.avg ?? '—', m: a.max ?? '—', va: r.avg != null ? Math.round(r.avg) : '—', vm: r.max ?? '—' })}</p>;
+        })()}
+        <div className="gde-sort">
+          <Seg label={t('ge.sort')} small value={sortBy} onChange={setSortBy} options={[{ v: 'time', label: t('ge.sort.time') }, { v: 'delay', label: t('ge.sort.delay') }]} />
+        </div>
         <div className="scroll">
           <table className="xwtab gde-tab">
             <thead><tr><th>{by === 'all' ? 'CTA/ETA' : by.toUpperCase()}</th><th>{t('dc.flight')}</th><th>{t('dc.origin')}</th><th>DCENTR</th><th>{t('ge.smallestTier')}</th><th className="num">{t('ge.pgmDelay')}</th><th>{t('ge.inScope')}</th></tr></thead>
             <tbody>
-              {r.rows.map(x => (
+              {(sortBy === 'delay' ? [...r.rows].sort((a, b) => Number(b.counted) - Number(a.counted) || (b.delay ?? -1) - (a.delay ?? -1) || (a.at ?? 0) - (b.at ?? 0)) : r.rows).map(x => (
                 <tr key={x.id} className={`${x.inScope ? 'in' : ''}${x.manual ? ' manual' : ''}${x.cancelled ? ' cnx' : ''}`}>
                   <td className="mono">{z(x.at)}</td>
                   <td className="mono"><b>{x.acid}</b>{x.aka?.length ? <small className="muted" data-aka> {t('ge.aka', { list: x.aka.join(', ') })}</small> : null}{x.cancelled && <span className="tag">CNX</span>}{x.exempt && <span className="tag">{t('ge.exemptTag')}</span>}</td>
@@ -347,6 +357,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
             <div className="in"><dt>{t('ge.rc.scope')}</dt><dd>{r.inScope}{r.counted !== r.inScope && <small> · {t('ge.rc.counted', { n: r.counted })}</small>}</dd></div>
             <div><dt>{t('ge.rc.total')}</dt><dd>{r.total} min</dd></div>
             <div><dt>{t('ge.rc.avg')}</dt><dd>{r.avg != null ? `${r.avg.toFixed(1)} min` : '—'}</dd></div>
+            <div><dt>{t('ge.rc.max')}</dt><dd>{r.max != null ? <>{r.max} min<small> · {r.maxAcid}</small></> : '—'}</dd></div>
             <div className={`rc-imp imp-${r.impact?.tone ?? 'ok'}`}><dt>{t('ge.impact')}</dt><dd>{r.impact ? t(`gdp.lvl.${r.impact.name}`) : '—'}</dd></div>
           </dl>
         )}

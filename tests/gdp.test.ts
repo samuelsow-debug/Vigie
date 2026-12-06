@@ -2,7 +2,7 @@
 // slot and delay can be checked by hand. The ATFMPM tiers are NOT in this repository; scopes here are invented examples.
 import { describe, expect, it } from 'vitest';
 import { parseAadc } from '../shared/aadc';
-import { flightState, impactOf, modelGdp, modelPeriods, parseScope, parseTiers, type GdpParams } from '../shared/gdp';
+import { calibratePopups, flightState, impactOf, modelGdp, modelPeriods, parseScope, parseTiers, type GdpParams } from '../shared/gdp';
 import { etaKey } from '../shared/etaLog';
 
 type F = { acid: string; etd: string; eta: string; c: string; o?: string; al?: string };
@@ -214,6 +214,56 @@ describe('model', () => {
     const r = modelGdp(d, p);
     const per = modelPeriods(r, p, 60, T('1200'), T('1500'), T('1130'), () => 32);
     expect(per.map(x => [x.total, x.status.active, x.status.edct, x.cap])).toEqual([[2, 1, 1, 2], [1, 0, 1, 32], [0, 0, 0, 32]]);
+  });
+});
+
+describe('after the program and pop-up calibration (1.47)', () => {
+  // invented: 8 flights in scope all at 1200, program 1200–1300 at 4/h, nothing else
+  const many = aadc({ '1200': Array.from({ length: 8 }, (_, i) => ({ acid: `T${i}`, etd: `P30/11${String(i).padStart(2, '0')}`, eta: 'E30/1200', c: 'CZY' })) });
+  it('flights pushed past the end land at the program rate or at the airport AAR, as chosen', () => {
+    const prog = modelGdp(many, base({ afterRate: () => 4 }));   // the last program rate continues
+    const aar = modelGdp(many, base({ afterRate: () => 60 }));   // the airport's AAR after the end
+    expect(prog.maxDelay).toBe(105); // 8th flight: slots 1200,1215,1230,1245 then 1300,1315,1330,1345
+    expect(aar.maxDelay).toBe(63);   // then 1300,1301,1302,1303
+    expect(prog.avgDelay!).toBeGreaterThan(aar.avgDelay!);
+  });
+  it('"program rate continues": only the program’s flights take the slots after the end', () => {
+    // 6 in scope at 1200 (program 1200–1300 at 4/h) and 8 uncontrolled arrivals due right after the end
+    const d = aadc({
+      '1200': Array.from({ length: 6 }, (_, i) => ({ acid: `T${i}`, etd: `P30/11${String(i).padStart(2, '0')}`, eta: 'E30/1200', c: 'CZY' })),
+      '1300': Array.from({ length: 8 }, (_, i) => ({ acid: `L${i}`, etd: 'A30/1100', eta: 'E30/1300', c: 'ZLA' })),
+    });
+    const shared = modelGdp(d, base({ afterRate: () => 4 }));                       // later arrivals take the slots first
+    const own = modelGdp(d, base({ afterRate: () => 4, afterProgramOnly: true }));  // the program's flights only
+    const slots = (r: typeof own) => r.flights.filter(f => f.controlled).map(f => f.slot).sort();
+    expect(slots(own).slice(4)).toEqual([T('1300'), T('1315')]);
+    expect(own.maxDelay).toBe(75);
+    expect(shared.maxDelay).toBeGreaterThan(own.maxDelay); // pushed behind the 8 later arrivals
+    expect(own.maxAcid).toBe('T5');
+  });
+  it('counts controlled flights modelled from a CTA with no ETA from before control, and warns', () => {
+    const d = aadc({ '1200': [
+      { acid: 'C1', etd: 'P30/1100', eta: 'C30/1230', c: 'CZY' },
+      { acid: 'C2', etd: 'P30/1101', eta: 'C30/1245', c: 'CZY' },
+      { acid: 'E1', etd: 'P30/1102', eta: 'E30/1200', c: 'CZY' },
+    ] }, 'Actual');
+    const r = modelGdp(d, base());
+    expect(r.ctaNoPre).toBe(2);
+    expect(r.warnings.find(w => w.code === 'ctaNoPre')).toMatchObject({ n: 2, x: '3' });
+    const withLog = modelGdp(d, base({ preEta: { [etaKey('C1', 'CYYZ')]: T('1200'), [etaKey('C2', 'CYYZ')]: T('1200') } }));
+    expect(withLog.ctaNoPre).toBe(0);
+    expect(withLog.warnings.map(w => w.code)).not.toContain('ctaNoPre');
+  });
+  it('finds the pop-up share whose average delay matches FSM’s (smallest on a tie)', () => {
+    const p = base({ afterRate: () => 4 });
+    const at = (pct: number) => modelGdp(many, { ...p, popupShare: pct / 100 }).avgDelay!;
+    const c = calibratePopups(many, p, at(25))!;
+    expect(at(c.pct)).toBeCloseTo(at(25), 6);
+    expect(c.pct).toBeLessThanOrEqual(25);
+    expect(c.avg).toBeCloseTo(at(25), 6);
+    expect(calibratePopups(many, p, 0)!.pct).toBe(0);
+    const none = aadc({ '1200': [{ acid: 'X', etd: 'A30/1000', eta: 'E30/1200', c: 'CZY' }] }); // airborne only
+    expect(calibratePopups(none, p, 30)).toBeNull();
   });
 });
 

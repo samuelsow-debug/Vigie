@@ -62,10 +62,17 @@ with sync_playwright() as p:
     rc = page.locator('[data-ge-recap]')
     rct = rc.inner_text() if rc.count() else ''
     kp = page.locator('.gde-res .d-kpi')
-    check('Recap under the list: arrivals in the period, in scope (highlighted), total delay, average, impact — same figures as above',
-          rc.count() == 1 and all(w in rct for w in ['ARRIVALS IN THE PERIOD', 'IN SCOPE (HIGHLIGHTED)', 'TOTAL DELAY', 'AVERAGE DELAY', 'IMPACT'])
+    check('Recap under the list: arrivals in the period, in scope (highlighted), total delay, average, maximum, impact — same figures as above',
+          rc.count() == 1 and all(w in rct for w in ['ARRIVALS IN THE PERIOD', 'IN SCOPE (HIGHLIGHTED)', 'TOTAL DELAY', 'AVERAGE DELAY', 'MAXIMUM DELAY', 'IMPACT'])
           and str(page.locator('.gde-tab tbody tr').count()) in rct and page.locator('.gde-banner b').inner_text().strip() in rct
           and kp.nth(1).locator('b').inner_text() + ' min' in rct, rct.replace('\n', ' | '))
+    delays = lambda: [int(x) for x in page.locator('.gde-tab tbody tr.in td.num').all_inner_texts() if x.strip().isdigit()]
+    page.get_by_role('radiogroup', name='Order').get_by_role('radio', name='Largest delay first').click(); time.sleep(.3)
+    dl = delays()
+    mxm = re.search(r'MAXIMUM DELAY\s+(\d+) min', page.locator('[data-ge-recap]').inner_text())
+    check('"Largest delay first": counted flights lead, largest first, and the recap maximum is the first row',
+          len(dl) >= 1 and dl == sorted(dl, reverse=True) and 'in' in (page.locator('.gde-tab tbody tr').first.get_attribute('class') or '') and mxm is not None and int(mxm.group(1)) == dl[0], (dl[:5], mxm.group(0) if mxm else None))
+    page.get_by_role('radiogroup', name='Order').get_by_role('radio', name='By time').click(); time.sleep(.2)
     check('Hourly program log present', page.locator('.gde details').first.locator('tbody tr').count() >= 1)
 
     # FSM table
@@ -91,7 +98,7 @@ with sync_playwright() as p:
     check('Without DCENTR: warned', 'No DCENTR column' in page.locator('.gde').inner_text())
     sels.nth(2).select_option('center'); time.sleep(.3)
     rep = page.locator('.gde-report').input_value()
-    check('Report ready to copy', rep.startswith('CYYZ GDP evaluation — ') and 'Source: FSM table (official)' in rep and 'flights counted' in rep and 'arrivals in the period' in rep and ' in scope · ' in rep, rep[:300])
+    check('Report ready to copy', rep.startswith('CYYZ GDP evaluation — ') and 'Source: FSM table (official)' in rep and 'flights counted' in rep and 'arrivals in the period' in rep and ' in scope · ' in rep and ' · maximum ' in rep, rep[:300])
     with page.expect_download() as dl:
         page.get_by_role('button', name='Download CSV').click()
     check('CSV download', dl.value.suggested_filename.startswith('CYYZ-gdp-evaluation-'))

@@ -79,6 +79,9 @@ export interface GdpParams {
   targetMult?: number;
   /** UDP delay limit (min): what a pop-up gets when no reserved slot is near its target; default 180 */
   delayLimit?: number;
+  /** slots after the program end are for the program's flights only (those due inside it): arrivals due after the
+   *  end do not take them. Used with the "program rate continues" choice (1.47); default false */
+  afterProgramOnly?: boolean;
 }
 
 export const UDP_DEFAULTS = { targetMult: 1, delayLimit: 180 } as const;
@@ -120,6 +123,11 @@ export interface GdpResult {
   exempt: { arrived: number; airborne: number; scope: number };
   inWindow: number;
   totalDelay: number; avgDelay: number | null; maxDelay: number;
+  /** the flight with the largest delay */
+  maxAcid: string | null;
+  /** controlled flights modelled from a CTA (a program already in effect) with no ETA logged before control:
+   *  their time already includes the program's delay, so the model understates theirs */
+  ctaNoPre: number;
   /** controlled flights whose slot falls after the program end, and when the last one lands */
   spill: number; lastSlot: number | null;
   hours: GdpHour[];
@@ -163,6 +171,19 @@ function makeSlots(p: GdpParams, until: number): number[] {
     if (h + H > p.end) add(h, p.afterRate(h) ?? p.rates[p.rates.length - 1] ?? 0, Math.max(h, p.end), h + H);
   }
   return out.sort((a, b) => a - b);
+}
+
+/** The pop-up share (whole %, 0–60) whose modelled average delay comes closest to a target (FSM's anticipated average
+ *  from the advisory); ties go to the smaller share. Every other parameter stays as given. */
+export function calibratePopups(d: DemandAirport, p: GdpParams, targetAvg: number, maxPct = 60): { pct: number; avg: number | null; max: number } | null {
+  let best: { pct: number; avg: number | null; max: number; err: number } | null = null;
+  for (let pct = 0; pct <= maxPct; pct++) {
+    const r = modelGdp(d, { ...p, popups: 0, popupShare: pct / 100 });
+    if (r.avgDelay == null) continue;
+    const err = Math.abs(r.avgDelay - targetAvg);
+    if (!best || err < best.err - 1e-9) best = { pct, avg: r.avgDelay, max: r.maxDelay, err };
+  }
+  return best && { pct: best.pct, avg: best.avg, max: best.max };
 }
 
 /** Program rate of the clock hour starting at `h`. */
@@ -212,7 +233,7 @@ export function modelGdp(d: DemandAirport, p: GdpParams): GdpResult {
   all.sort((a, b) => a.erta - b.erta || a.acid.localeCompare(b.acid));
 
   // Flights competing for slots: everything that can arrive from the program start on.
-  const competing = all.filter(f => f.erta >= p.start);
+  const competing = all.filter(f => f.erta >= p.start && (!p.afterProgramOnly || f.erta < p.end));
   const queue = competing.filter(f => f.controlled).sort((a, b) => a.order - b.order || a.erta - b.erta || a.acid.localeCompare(b.acid));
   const lastEta = competing.length ? competing[competing.length - 1].erta : p.end;
   let horizon = Math.max(p.end, lastEta) + 2 * H;
@@ -319,6 +340,8 @@ export function modelGdp(d: DemandAirport, p: GdpParams): GdpResult {
   const unseen = [...p.scope.centers].filter(c => !seen.has(c) && !p.scope.all);
   if (unseen.length && !p.scope.all) warnings.push({ code: 'noTraffic', x: unseen.join(' ') });
   if (!p.popups && !p.popupShare) warnings.push({ code: 'noPopups' });
+  const ctaNoPre = ctl.filter(f => f.cta != null && p.preEta?.[etaKey(f.acid, f.origin)] == null).length;
+  if (ctaNoPre) warnings.push({ code: 'ctaNoPre', n: ctaNoPre, x: String(ctl.length) });
   if (unplaced) warnings.push({ code: 'unplaced', n: unplaced });
   const dataStart = d.buckets.length ? Date.parse(d.buckets[0].start) : p.start;
   if (p.asOf != null && Math.min(p.asOf, p.start) < dataStart) warnings.push({ code: 'asOfBeforeData', x: new Date(dataStart).toISOString() });
@@ -340,6 +363,8 @@ export function modelGdp(d: DemandAirport, p: GdpParams): GdpResult {
     inWindow: all.filter(f => f.inWindow).length,
     totalDelay, avgDelay: ctl.length ? totalDelay / ctl.length : null,
     maxDelay: ctl.reduce((m, f) => Math.max(m, f.delay), 0),
+    maxAcid: ctl.reduce<GdpFlight | null>((m, f) => (!m || f.delay > m.delay ? f : m), null)?.acid ?? null,
+    ctaNoPre,
     spill: spillers.length, lastSlot,
     hours,
     byCenter: group(f => f.center), byAirline: group(f => f.airline),
