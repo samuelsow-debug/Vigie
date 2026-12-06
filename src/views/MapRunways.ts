@@ -21,7 +21,7 @@ export function drawRunways(views: AirportView[], t: T, adm?: { data: Record<str
     const ap = v.ap;
     if (!ap?.runways?.length) continue;
     const d = adm?.data[v.icao];
-    const rs = d?.ways.length ? runwaysOf(d) : [];
+    const rs = d?.ways.length ? runwaysOf(d, ap.runways) : [];
     for (const rw of ap.runways) {
       const [a0, b0] = rw.ends;
       if (!a0 || !b0 || a0.lat == null || a0.lon == null || b0.lat == null || b0.lon == null) continue;

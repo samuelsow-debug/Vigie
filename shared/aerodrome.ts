@@ -95,7 +95,15 @@ export interface AdmRunway {
   ends: [[number, number], [number, number]]; ways: number[];
 }
 
-export function runwaysOf(d: AdmData): AdmRunway[] {
+/** A runway from the bundled threshold data, ends with coordinates. */
+export type BundledRunway = { ends: Array<{ id: string; lat: number | null; lon: number | null }> };
+
+/**
+ * bundled: the airport's runways from the bundled threshold data, when at hand. An untagged piece then joins a
+ * runway only if it stays within that runway's bundled length (+30 m): some untagged "runway" pieces are blast pads
+ * or stopways, and the bundled lengths are close to the published ones where the OpenStreetMap split is not.
+ */
+export function runwaysOf(d: AdmData, bundled?: BundledRunway[]): AdmRunway[] {
   const lines = d.ways.map((w, i) => ({ w, i })).filter(x => x.w.k === 'rwy' && !x.w.area && x.w.c.length >= 4);
   if (!lines.length) return [];
   const lat0 = lines[0].w.c[1], kx = mLon(lat0);
@@ -115,6 +123,11 @@ export function runwaysOf(d: AdmData): AdmRunway[] {
     const along = (p: P) => (p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1];
     const beside = (p: P) => Math.abs((p[0] - a[0]) * u[1] - (p[1] - a[1]) * u[0]);
     let lo = Math.min(...pts.map(along)), hi = Math.max(...pts.map(along));
+    // the bundled runway of the same name, projected on this axis
+    const want = ref ? ref.split('/') : [];
+    const br = want.length ? bundled?.find(r => r.ends.length === 2 && r.ends.every(e => e.lat != null && e.lon != null) && r.ends.some(e => want.includes(normRwy(e.id)))) : undefined;
+    const bs = br?.ends.map(e => along(toM([e.lon!, e.lat!])));
+    const [bLo, bHi] = bs ? [Math.min(...bs) - 30, Math.max(...bs) + 30] : [-Infinity, Infinity];
     for (let grew = true; grew;) {
       grew = false;
       for (const i of [...loose]) {
@@ -122,7 +135,7 @@ export function runwaysOf(d: AdmData): AdmRunway[] {
         const s = q.map(along), qlen = Math.hypot(q[q.length - 1][0] - q[0][0], q[q.length - 1][1] - q[0][1]);
         const ang = qlen > 30 ? Math.acos(Math.min(1, Math.abs(((q[q.length - 1][0] - q[0][0]) * u[0] + (q[q.length - 1][1] - q[0][1]) * u[1]) / qlen))) * 180 / Math.PI : 0;
         const touches = Math.min(...s) <= hi + 50 && Math.max(...s) >= lo - 50;
-        if (q.every(p => beside(p) <= 20) && ang <= 3 && touches) {
+        if (q.every(p => beside(p) <= 20) && ang <= 3 && touches && Math.min(...s) >= bLo && Math.max(...s) <= bHi) {
           loose.delete(i); idx.push(i); lo = Math.min(lo, ...s); hi = Math.max(hi, ...s); grew = true;
         }
       }
@@ -314,7 +327,7 @@ export function closedItems(text: string, category: string): Array<{ kind: 'rwy'
 }
 
 /** The closures in force now or starting within `aheadH` hours, placed on the diagram. */
-export function admClosures(d: AdmData | null, notams: Notam[], now: number, aheadH = 24): AdmClosure[] {
+export function admClosures(d: AdmData | null, notams: Notam[], now: number, aheadH = 24, bundled?: BundledRunway[]): AdmClosure[] {
   const out: AdmClosure[] = [];
   let rws: AdmRunway[] | undefined;
   for (const n of notams) {
@@ -329,7 +342,7 @@ export function admClosures(d: AdmData | null, notams: Notam[], now: number, ahe
       if (!d) { out.push({ ...base, part: it.between || it.side ? 'segment' : 'whole', lines: [] }); continue; }
       if (it.kind === 'rwy') {
         // the whole runway as drawn (its untagged extensions included), as one straight line
-        const r = runwayNamed(rws ??= runwaysOf(d), it.ref);
+        const r = runwayNamed(rws ??= runwaysOf(d, bundled), it.ref);
         out.push({ ...base, part: 'whole', lines: r ? [[...r.ends[0], ...r.ends[1]]] : [] });
         continue;
       }

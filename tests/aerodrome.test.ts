@@ -130,6 +130,12 @@ describe('airport diagram', () => {
     expect(al.map(e => Math.round(e.hdgTrue!))).toEqual([90, 270]);
     expect(alignedEnds(rs, { ...end('05', 0, 300), hdgTrue: 90 }, { ...end('23', 2000, 300), hdgTrue: 270 })).toBeNull();
     expect(Math.round(bearingTo([45, -73], [46, -73]))).toBe(0);
+    // with the bundled runway at hand (-160 m to 2010 m): the west piece is an extension, the east one (to 2300 m,
+    // beyond the bundled end) is not taken as runway — a blast pad or stopway mapped as runway
+    const bundled = [{ ends: [end('09', -160, 10), end('27', 2010, 10)] }];
+    const clamped = runwaysOf(d, bundled).find(r => r.ref === '27/9')!;
+    expect(clamped.ways.sort()).toEqual([0, 2]);
+    expect(clamped.ends.map(e => Math.round((e[0] + 73) * k)).sort((a, b) => a - b)).toEqual([-150, 2000]);
     // a runway closure covers the whole runway as drawn, extensions included
     const cl = admClosures(d, [notam('R1/26', 'RWY 09/27 CLSD', 'RWY_CLOSURE', T0 - H, T0 + H)], T0);
     expect(cl[0].lines.length).toBe(1);

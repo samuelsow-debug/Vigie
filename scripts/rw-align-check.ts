@@ -10,7 +10,7 @@ const m = (lat0: number) => (a: { lat: number | null; lon: number | null }, b: {
 for (const icao of Object.keys(idx)) {
   const d = (await (await fetch(`${BASE}/adm/${icao}.json`)).json()) as AdmData;
   const ap = db.airports.find(a => a.icao === icao)!;
-  const rs = runwaysOf(d);
+  const rs = runwaysOf(d, ap.runways);
   const lines = [`== ${icao}: ${rs.length} runways as drawn (${rs.map(r => `${r.name || '(no ref)'}:${r.ways.length}`).join(' ')})`];
   for (const rw of ap.runways) {
     const [a, b] = rw.ends;

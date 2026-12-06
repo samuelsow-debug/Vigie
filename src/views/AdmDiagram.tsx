@@ -1,7 +1,7 @@
 // Airport diagram (1.43): runways, taxiways, aprons and terminals (OpenStreetMap), with the NOTAM closures in red
 // (in force now), amber dashed (starting within 24 h) or amber dotted (restricted), and the runways in use in blue.
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type WheelEvent as RWheelEvent } from 'react';
-import { admClosures, refsOf, runwayIn, runwaysOf, twyLabels, type AdmClosure, type AdmData, type AdmRunway, type AdmWay } from '../../shared/aerodrome';
+import { admClosures, refsOf, runwayIn, runwaysOf, twyLabels, type AdmClosure, type AdmData, type AdmRunway, type AdmWay, type BundledRunway } from '../../shared/aerodrome';
 import { useAdm } from '../adm';
 import type { AirportView } from '../derive';
 import { useT } from '../i18n';
@@ -47,8 +47,10 @@ function runwayEnds(rs: AdmRunway[], p: Proj): Array<{ id: string; x: number; y:
 }
 
 
-export function AdmSvg({ d, lat0, lon0, closures, inUse, labels = 'auto', zoomable = false, height }: {
+export function AdmSvg({ d, lat0, lon0, closures, inUse, labels = 'auto', zoomable = false, height, bundled }: {
   d: AdmData; lat0: number; lon0: number; closures: AdmClosure[]; inUse: string[]; labels?: 'auto' | 'all'; zoomable?: boolean; height?: number;
+  /** the airport's bundled runways, to tell runway extensions from blast pads (see runwaysOf) */
+  bundled?: BundledRunway[];
 }) {
   const t = useT();
   const p = useMemo(() => projection(d, lat0, lon0), [d, lat0, lon0]);
@@ -73,7 +75,7 @@ export function AdmSvg({ d, lat0, lon0, closures, inUse, labels = 'auto', zoomab
     return m;
   }, [closures]);
   const tl = useMemo(() => twyLabels(d), [d]);
-  const rws = useMemo(() => runwaysOf(d), [d]);
+  const rws = useMemo(() => runwaysOf(d, bundled), [d, bundled]);
   const ends = useMemo(() => runwayEnds(rws, p), [rws, p]);
   // a way is in use when the runway it belongs to (untagged extensions included) is
   const usedWay = useMemo(() => new Set(rws.filter(r => runwayIn(r, inUse)).flatMap(r => r.ways)), [rws, inUse]);
@@ -141,7 +143,7 @@ export function AdmPanel({ v }: { v: AirportView }) {
   const { state, d, reload } = useAdm(v.ap, true);
   const [big, setBig] = useState(false);
   const now = Date.now();
-  const closures = useMemo(() => admClosures(d && d.ways.length ? d : null, v.movement, now), [d, v.movement, Math.floor(now / 60_000)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const closures = useMemo(() => admClosures(d && d.ways.length ? d : null, v.movement, now, 24, v.ap?.runways), [d, v.movement, Math.floor(now / 60_000)]); // eslint-disable-line react-hooks/exhaustive-deps
   const inUse = [...new Set([...v.arr, ...v.dep])];
   const time = (iso: string) => f.time(iso, v.tz);
   if (!v.ap) return null;
@@ -159,7 +161,7 @@ export function AdmPanel({ v }: { v: AirportView }) {
       </div>
       {state === 'loading' && !d?.ways.length && <p className="small muted">{t('adm.loading')}</p>}
       {state === 'empty' && <p className="small note warn" data-adm-err>{t('adm.none', { e: d?.error ?? '' })} <button className="linkish" onClick={reload}>{t('adm.retry')}</button></p>}
-      {d && d.ways.length > 0 && <AdmSvg d={d} lat0={v.ap.lat} lon0={v.ap.lon} closures={closures} inUse={inUse} />}
+      {d && d.ways.length > 0 && <AdmSvg d={d} lat0={v.ap.lat} lon0={v.ap.lon} closures={closures} inUse={inUse} bundled={v.ap.runways} />}
       {d && d.ways.length > 0 && legend}
       {closures.length > 0 ? (
         <ul className="adm-list small" data-adm-list>
@@ -170,7 +172,7 @@ export function AdmPanel({ v }: { v: AirportView }) {
       {big && d && (
         <Drawer title={`${v.icao} — ${t('adm.title')}`} onClose={() => setBig(false)} wide>
           <p className="small muted">{t('adm.zoomHint')}</p>
-          <AdmSvg d={d} lat0={v.ap.lat} lon0={v.ap.lon} closures={closures} inUse={inUse} labels="all" zoomable height={Math.round(window.innerHeight * 0.68)} />
+          <AdmSvg d={d} lat0={v.ap.lat} lon0={v.ap.lon} closures={closures} inUse={inUse} bundled={v.ap.runways} labels="all" zoomable height={Math.round(window.innerHeight * 0.68)} />
           {legend}
           {closures.length > 0 && <ul className="adm-list small">{closures.map((c, i) => <li key={i} className={`st-${c.state}`}><i className={`sw ${c.state}`} />{closureLine(c, t, time)} <span className="muted mono">{c.notam}</span><br /><span className="muted mono adm-ntext">{c.text}</span></li>)}</ul>}
         </Drawer>
