@@ -28,12 +28,12 @@ PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
     errs = []
-    def new_page(lang='en', ocr=None, demo=True, demand=None):
+    def new_page(lang='en', ocr=None, demo=True, demand=None, tiers=None):
         ctx = b.new_context(viewport={'width': 1440, 'height': 1100}, accept_downloads=True)
         page = ctx.new_page()
         page.on('pageerror', lambda e: errs.append(str(e)))
         page.clock.set_fixed_time(now)
-        page.route('**/api/tiers', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(TIERS)))
+        page.route('**/api/tiers', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(tiers or TIERS)))
         if ocr is not None:
             page.route('**/api/ocr', lambda r: r.fulfill(status=ocr[0], content_type='application/json', body=json.dumps(ocr[1])))
         if demand is not None:
@@ -299,6 +299,40 @@ with sync_playwright() as p:
     check('Clear all with it: the history is erased on this device and the list is empty', rows() == [] and page.evaluate(IDB) is None, (rows(), page.evaluate(IDB)))
     page.reload(wait_until='networkidle'); time.sleep(1.2)
     check('…still empty after a reload (until the next FAA reading)', rows() == [] and page.evaluate(IDB) is None, (rows(), page.evaluate(IDB)))
+    ctx.close()
+
+    # ---------------------------------------------------------------- a tier with sub-tiers: the base and what each sub-tier adds (invented tiers)
+    FAM = {'configured': True, 'tiers': {'CYYZ': [
+        {'name': 'Test tier 1', 'scope': 'CZY CZU'},
+        {'name': 'Test tier 2', 'scope': 'CZY CZU ZNY'},
+        {'name': 'Test tier 2.10', 'scope': 'CZY CZU ZNY ZOB ZBW CZM ZDC'},
+        {'name': 'Test tier 2.1', 'scope': 'CZY CZU ZNY ZOB'},
+        {'name': 'Test tier 2.2', 'scope': 'CZY CZU ZNY ZOB ZBW CZM'},
+        {'name': 'ALL', 'scope': 'ALL'}]}}
+    ctx, page = new_page(tiers=FAM)
+    sel = page.locator('.gdp-form select').nth(2)
+    bu = page.locator('[data-tier-bu]')
+    steps = lambda: [' '.join(x.split()) for x in bu.locator('.tier-bu-step').all_inner_texts()]
+    ins = lambda: bu.locator('.tier-bu-step.in').evaluate_all('els => els.map(e => e.dataset.step)')
+    sel.select_option('Test tier 1'); time.sleep(.3)
+    check('A tier without sub-tiers shows no build-up', bu.count() == 0)
+    sel.select_option('Test tier 2'); time.sleep(.3)
+    check('Tier 2 selected: its facilities, then what each sub-tier adds, in order (2.2 before 2.10)',
+          steps() == ['Test tier 2 CZY CZU ZNY', '2.1 + ZOB', '2.2 + ZBW CZM', '2.10 + ZDC'], steps())
+    check('…only the base is highlighted, and it is said to be the base', ins() == ['Test tier 2'] and 'Test tier 2 = the base' in bu.locator('[data-tier-sum]').inner_text(), (ins(), bu.locator('[data-tier-sum]').inner_text()))
+    sel.select_option('Test tier 2.2'); time.sleep(.3)
+    check('Tier 2.2 selected: "Test tier 2.2 = Test tier 2 + ZOB ZBW CZM"; base, 2.1 and 2.2 highlighted, 2.10 not',
+          ' '.join(bu.locator('[data-tier-sum]').inner_text().split()) == 'Test tier 2.2 = Test tier 2 + ZOB ZBW CZM' and ins() == ['Test tier 2', 'Test tier 2.1', 'Test tier 2.2']
+          and bu.locator('.tier-bu-step[aria-pressed=true]').get_attribute('data-step') == 'Test tier 2.2', (bu.locator('[data-tier-sum]').inner_text(), ins()))
+    bu.locator('.tier-bu-step[data-step="Test tier 2.10"]').click(); time.sleep(.4)
+    check('Tapping a step selects that tier: scope list and facilities follow', sel.input_value() == 'Test tier 2.10' and page.locator('.gdp-scope textarea').input_value() == 'CZY CZU ZNY ZOB ZBW CZM ZDC'
+          and len(ins()) == 4 and 'Test tier 2 + ZOB ZBW CZM ZDC' in ' '.join(bu.locator('[data-tier-sum]').inner_text().split()), (sel.input_value(), page.locator('.gdp-scope textarea').input_value()))
+    check('No page overflow with the build-up shown', page.evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth') == 0)
+    ctx.close()
+    ctx, page = new_page(lang='fr', tiers=FAM)
+    page.locator('.gdp-form select').nth(2).select_option('Test tier 2.1'); time.sleep(.3)
+    ft = page.locator('[data-tier-bu]').inner_text()
+    check('French build-up', 'Test tier 2.1 = Test tier 2 + ZOB' in ' '.join(ft.split()) and 'Chaque palier montre ce que ce sous-tier ajoute au précédent' in ft, ft)
     ctx.close()
 
     check('No page errors', not errs, errs)

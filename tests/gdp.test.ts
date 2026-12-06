@@ -2,7 +2,7 @@
 // slot and delay can be checked by hand. The ATFMPM tiers are NOT in this repository; scopes here are invented examples.
 import { describe, expect, it } from 'vitest';
 import { parseAadc } from '../shared/aadc';
-import { calibratePopups, flightState, impactOf, modelGdp, modelPeriods, parseScope, parseTiers, type GdpParams } from '../shared/gdp';
+import { calibratePopups, flightState, impactOf, modelGdp, modelPeriods, parseScope, parseTiers, tierFamily, type GdpParams } from '../shared/gdp';
 import { etaKey } from '../shared/etaLog';
 
 type F = { acid: string; etd: string; eta: string; c: string; o?: string; al?: string };
@@ -312,5 +312,42 @@ describe('typed times (GDP model)', () => {
     expect(parseClock('04 1430')).toEqual({ day: 4, h: 14, m: 30 });
     expect(parseClock('041430')).toEqual({ day: 4, h: 14, m: 30 });
     for (const bad of ['', '2460', '1475', '25', 'abc', '32/1200', '1430x']) expect(parseClock(bad)).toBeNull();
+  });
+});
+
+// Invented tiers and invented facility codes: the real ones are not in this repository.
+describe('tier family: base tier and what each sub-tier adds (1.50)', () => {
+  const tiers = [
+    { name: 'Test tier 1', scope: 'QAA QBB' },
+    { name: 'Test tier 2.10', scope: 'QAA QBB QCC QDD QEE QFF QGG' },
+    { name: 'Test tier 2', scope: 'QAA QBB QCC' },
+    { name: 'Test tier 2.2', scope: 'QAA, QBB QCC QDD QEE QFF' },
+    { name: 'Test tier 2.1', scope: 'qaa qbb qcc qdd' },
+    { name: 'ALL', scope: 'ALL CONTINENTAL US AND CANADA' },
+  ];
+  it('orders the sub-tiers by number (2.2 before 2.10) and compares each with the one before', () => {
+    const f = tierFamily(tiers, 'Test tier 2.2')!;
+    expect(f.base.name).toBe('Test tier 2');
+    expect(f.base.codes).toEqual(['QAA', 'QBB', 'QCC']);
+    expect(f.steps.map(x => [x.label, x.added.join(' ')])).toEqual([['2.1', 'QDD'], ['2.2', 'QEE QFF'], ['2.10', 'QGG']]);
+    expect(f.steps.every(x => x.removed.length === 0)).toBe(true);
+    expect(f.at).toBe(2);
+    expect(f.extra).toEqual(['QDD', 'QEE', 'QFF']);
+    expect(f.less).toEqual([]);
+  });
+  it('the base tier itself: position 0, nothing extra', () => {
+    const f = tierFamily(tiers, 'Test tier 2')!;
+    expect([f.at, f.extra, f.steps.length]).toEqual([0, [], 3]);
+  });
+  it('a tier without sub-tiers, an unnumbered tier, or none selected has no family', () => {
+    expect(tierFamily(tiers, 'Test tier 1')).toBeNull();
+    expect(tierFamily(tiers, 'ALL')).toBeNull();
+    expect(tierFamily(tiers, null)).toBeNull();
+    expect(tierFamily(tiers, 'Test tier 3.1')).toBeNull();
+    expect(tierFamily([{ name: 'Test tier 4.1', scope: 'QAA' }, { name: 'Test tier 4.2', scope: 'QAA QBB' }], 'Test tier 4.2')).toBeNull(); // no base tier 4
+  });
+  it('a sub-tier that drops a facility says so', () => {
+    const f = tierFamily([{ name: 'T 5', scope: 'QAA QBB' }, { name: 'T 5.1', scope: 'QAA QCC' }], 'T 5.1')!;
+    expect([f.steps[0].added, f.steps[0].removed, f.extra, f.less]).toEqual([['QCC'], ['QBB'], ['QCC'], ['QBB']]);
   });
 });

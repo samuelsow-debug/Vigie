@@ -1627,3 +1627,17 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .gde-clear p { margin: 0 0 6px; }
 .gde-clear .gde-chk { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; }
 .gde-clear-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+
+/* 1.50 tier build-up: base tier and what each sub-tier adds */
+.tier-bu { display: grid; gap: 6px; margin-top: 2px; }
+.tier-bu-sum { font-size: 14px; }
+.tier-bu-sum .mono { font-weight: 700; }
+.tier-bu-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.tier-bu-list li.base { flex: 1 0 100%; }
+.tier-bu-step { display: inline-flex; align-items: baseline; gap: 8px; max-width: 100%; text-align: left; padding: 6px 10px; min-height: 34px; border: 1px solid var(--line); border-radius: 9px; background: transparent; color: var(--muted); font: inherit; font-size: 13.5px; cursor: pointer; }
+.tier-bu-step b { white-space: nowrap; flex: none; }
+.tier-bu-step .mono { min-width: 0; }
+.tier-bu-step .mono { font-size: 13px; overflow-wrap: anywhere; }
+.tier-bu-step.in { background: color-mix(in srgb, #f2c200 16%, transparent); color: var(--ink); border-color: color-mix(in srgb, #f2c200 45%, var(--line)); }
+.tier-bu-step.sel { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.tier-bu-step:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

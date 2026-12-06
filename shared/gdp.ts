@@ -25,6 +25,38 @@ export interface GdpTier { name: string; scope: string }
 /** tiers per airport, e.g. { CYUL: [{ name: 'Tier 1', scope: 'CZY CZU …' }] } */
 export type GdpTiers = Record<string, GdpTier[]>;
 
+/** One member of a tier family, with what it adds to (or drops from) the member before it. */
+export interface TierStep { name: string; /** short label of a sub-tier, e.g. "2.4" */ label: string; codes: string[]; added: string[]; removed: string[] }
+/** A tier that has sub-tiers ("N" with "N.1", "N.2"…): the base, its sub-tiers in order, and where the selected tier sits. */
+export interface TierFamily {
+  base: TierStep; steps: TierStep[];
+  /** position of the selected tier in [base, ...steps] */
+  at: number;
+  /** selected tier = base + extra − less */
+  extra: string[]; less: string[];
+}
+const tierCodes = (scope: string) => [...new Set(scope.toUpperCase().split(/[\s,;/]+/).filter(Boolean))];
+const tierNum = (name: string) => { const m = /^(.*?)(\d+)(?:\.(\d+))?\s*$/.exec(name.trim()); return m ? { prefix: m[1].trim().toUpperCase(), major: m[2], minor: m[3] != null ? Number(m[3]) : null } : null; };
+/** The family of the selected tier, when it has one: null for a tier without sub-tiers (or none selected).
+ *  Computed from the tier list as served — nothing about any tier is written in the code. Sub-tiers are ordered by
+ *  number (2.9 before 2.10) and each is compared with the one before it. */
+export function tierFamily(tiers: GdpTier[], selected: string | null): TierFamily | null {
+  const sel = selected ? tierNum(selected) : null;
+  if (!sel) return null;
+  const fam = tiers.map(t => ({ t, n: tierNum(t.name) })).filter(x => x.n && x.n.prefix === sel.prefix && x.n.major === sel.major)
+    .sort((a, b) => (a.n!.minor ?? -1) - (b.n!.minor ?? -1));
+  if (fam.length < 2 || fam[0].n!.minor != null) return null; // needs the base tier and at least one sub-tier
+  const list: TierStep[] = [];
+  for (const x of fam) {
+    const codes = tierCodes(x.t.scope), prev = list.length ? list[list.length - 1].codes : [];
+    list.push({ name: x.t.name, label: `${x.n!.major}${x.n!.minor != null ? `.${x.n!.minor}` : ''}`, codes, added: list.length ? codes.filter(c => !prev.includes(c)) : [], removed: prev.filter(c => !codes.includes(c)) });
+  }
+  const at = list.findIndex(x => x.name === selected);
+  if (at < 0) return null;
+  const [base, ...steps] = list;
+  return { base, steps, at, extra: list[at].codes.filter(c => !base.codes.includes(c)), less: base.codes.filter(c => !list[at].codes.includes(c)) };
+}
+
 export const CANADA_CENTERS = ['CZV', 'CZE', 'CZW', 'CZY', 'CZU', 'CZM', 'CZQ'];
 export const US_CONUS_ARTCC = ['ZAB', 'ZAU', 'ZBW', 'ZDC', 'ZDV', 'ZFW', 'ZHU', 'ZID', 'ZJX', 'ZKC', 'ZLA', 'ZLC', 'ZMA', 'ZME', 'ZMP', 'ZNY', 'ZOA', 'ZOB', 'ZSE', 'ZTL'];
 const FILLER = new Set(['ALL', 'CONTINENTAL', 'US', 'USA', 'AND', 'CANADA', 'CDN', '+', '&', ',']);

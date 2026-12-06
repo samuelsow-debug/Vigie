@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.49.0 (2026-12-06)
+# Validation report — Vigie 1.50.0 (2026-12-06)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -127,7 +127,7 @@ Reported: on the map, runway closures and runways in use did not line up with th
 
 ## 2. Simulated tests (automated)
 
-### Unit and server tests — `npm test` → **416 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
+### Unit and server tests — `npm test` → **420 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
 | Area | Cases |
 |---|---|
 | METAR | real samples; SCT/FEW never a ceiling; multiple BKN; VV ceiling; fractions `1 1/2SM`, `M1/4SM`; calm; `VRB`; `dddVddd`; month-boundary day resolution; tokens that drive the category are flagged. |
@@ -166,6 +166,8 @@ Reported: on the map, runway closures and runways in use did not line up with th
 | EN/FR | every literal UI key exists; both languages filled; placeholders match; dynamic families (categories, attention codes, alert kinds, windows, periods, views, ATIS sources) complete. |
 
 ### Browser tests — demo fixtures, headless Chrome (1.0 interface)
+
+**1.50 GDP scope: how a tier with sub-tiers is built.** `tests/gdp.test.ts` (invented tiers and invented facility codes): sub-tiers ordered by number, each compared with the one before; base tier at position 0; no family for a tier without sub-tiers, an unnumbered tier, no selection, or sub-tiers without their base; a sub-tier that drops a facility says so. `e2e/gdp_eval.py` (68 checks) and `e2e/gdp_model.py` (41), invented tiers: nothing shown for a tier without sub-tiers; base selected → its facilities, then each sub-tier's addition in order, only the base highlighted; a sub-tier selected → *tier = base + additions*, the steps up to it highlighted; tapping a step selects that tier and fills the facilities; French; no page overflow. Layout also viewed locally at 1180 px and 390 px with the private tier list (kept outside the repository). **Not verified:** the tier list stored in production cannot be read from here (the value is not decrypted), so what the page shows in production is whatever that list contains.
 
 **1.49 GDP evaluation: Clear all.** `e2e/gdp_eval.py` (now 61 checks). Demo data: with an FSM list pasted, a delay typed, a flight unticked, the program rate changed and the report edited — the button opens a confirmation naming what goes and what stays; *Cancel* keeps everything; *Clear all* empties the FSM list, removes the typed delay and the manual tick, puts the rate, the period and the source back to their defaults, restores the generated report, restarts the program at the current hour (not from the model), says *Cleared*, and the page is still empty after a reload. Live mode with the FAA list answered locally (two invented arrivals): the option to erase Vigie's recorded arrival history is offered unticked; without it the arrivals and the stored history stay (2 records in the browser database); with it the history is erased (record gone from the browser database), the list is empty and stays so after a reload until the next FAA reading. Viewed at 1180 px and 390 px: no page overflow. **To know:** erasing the history is per device and cannot be undone — flights already controlled then have no measured delay (they show *no figure*), and the GDP model loses its ETAs from before control for that airport.
 

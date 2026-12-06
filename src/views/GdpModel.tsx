@@ -13,6 +13,7 @@ import { usePersist, type GdpForm } from '../store';
 import { Disclosure, Icon, useFmt } from '../ui';
 import { AarByHour, programHours } from './AarByHour';
 import { DemandChart, seriesFor } from './Demand';
+import { TierBuildUp } from './TierBuildUp';
 import { TimeField } from './TimeField';
 
 const H = 3600_000;
@@ -228,6 +229,7 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
           <textarea rows={2} value={scopeText} onChange={e => set({ scopeText: e.target.value })} spellCheck={false} aria-label={t('gdp.facilities')} />
         </label>
         {edited && <button className="btn btn-sm" onClick={() => set({ scopeText: tierScope! })}>{t('gdp.resetTier')}</button>}
+        <TierBuildUp tiers={tiers} selected={form.tier} onSelect={name => { const tr = tiers.find(x => x.name === name); if (tr) set({ tier: name, scopeText: tr.scope }); }} />
         <p className="small muted">
           {tiersResp == null ? t('loading') : tiersResp.configured ? t('gdp.tiersSource') : t('gdp.tiersMissing')}
           {tiersResp?.error ? ` (${tiersResp.error})` : ''} {t('gdp.scopeHelp')}

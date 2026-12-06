@@ -140,6 +140,21 @@ with sync_playwright() as p:
     check('A typed scope works without tiers', page.locator('.gdp-res').count() == 1 and 'Personnalisée' in page.locator('.gdp-summary p').inner_text())
     ctx.close()
 
+    # a tier with sub-tiers on the model page too (invented tiers, array form as stored on the server)
+    FAM = {'configured': True, 'tiers': {'CYUL': [['Test tier 1', 'CZY CZU'], ['Test tier 2', 'CZY CZU ZNY'], ['Test tier 2.1', 'CZY CZU ZNY ZOB'], ['Test tier 2.2', 'CZY CZU ZNY ZOB ZBW']]}}
+    ctx, page = new_page(FAM)
+    page.get_by_role('tab', name='GDP model').click(); time.sleep(.6)
+    tsel = page.locator('.gdp-form select').nth(2)
+    tsel.select_option('Test tier 2.1'); time.sleep(.4)
+    bu = page.locator('[data-tier-bu]')
+    st_ = [' '.join(x.split()) for x in bu.locator('.tier-bu-step').all_inner_texts()]
+    check('Model: a tier with sub-tiers shows the base and what each sub-tier adds', st_ == ['Test tier 2 CZY CZU ZNY', '2.1 + ZOB', '2.2 + ZBW'] and ' '.join(bu.locator('[data-tier-sum]').inner_text().split()) == 'Test tier 2.1 = Test tier 2 + ZOB', st_)
+    bu.locator('.tier-bu-step[data-step="Test tier 2.2"]').click(); time.sleep(.4)
+    check('Model: tapping a step selects that tier and its facilities', tsel.input_value() == 'Test tier 2.2' and page.locator('.gdp-scope textarea').input_value() == 'CZY CZU ZNY ZOB ZBW')
+    tsel.select_option('Test tier 1'); time.sleep(.3)
+    check('Model: none for a tier without sub-tiers', page.locator('[data-tier-bu]').count() == 0)
+    ctx.close()
+
     check('No page errors', not errs, errs)
     b.close()
 
