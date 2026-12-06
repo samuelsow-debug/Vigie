@@ -3,8 +3,8 @@
 // The key (VIGIE_ADSB_KEY) stays on the server. Areas are snapped to a grid and cached 15 s so the PC and the iPad share
 // one upstream call; after a 429 nothing is sent until the time adsb.lol gives (daily quota resets at 00:00 UTC).
 // Not ATC surveillance: aircraft that do not broadcast, or that no volunteer receiver hears, are missing.
-import { cached, env } from './http';
-import type { TrafficAc, TrafficResult } from '../shared/traffic';
+import { cached, env, mapLimit } from './http';
+import { TRACE_MAX, traceToTrail, type TraceResult, type TrafficAc, type TrafficResult } from '../shared/traffic';
 
 export const ADSB_BASE = 'https://api.adsb.lol';
 export const TRAFFIC_TTL_MS = 15_000;
@@ -82,5 +82,70 @@ export async function traffic(lat: number, lon: number, r: number): Promise<Traf
   }
 }
 
+// ---------------------------------------------------------------- past trails at opening (1.46.1)
+// Documented endpoint: GET https://api.adsb.lol/1/trace/recent/{hex} — the current part of one aircraft's trace
+// (readsb format), 404 when there is none; 1 request of the daily quota each (checked live 2026-12-06: a 7-minute,
+// 92-point trace for an arrival at CYYZ). Each answer is shared for 2 minutes, at most 25 aircraft per call, and at
+// most 60 upstream trace requests a minute per server instance, so a busy map cannot drain the quota.
+export const TRACE_TTL_MS = 120_000;
+export const TRACE_PER_MIN = 60;
+let traceCalls: number[] = [];
+
+export async function traces(hexes: string[]): Promise<TraceResult> {
+  const key = env('VIGIE_ADSB_KEY');
+  const source = 'adsb.lol recent traces (ODbL 1.0); not ATC surveillance';
+  const list = [...new Set(hexes.map(h => h.toLowerCase()).filter(h => /^[0-9a-f]{6}$/.test(h)))].slice(0, TRACE_MAX);
+  const base: TraceResult = { configured: Boolean(key), traces: [], none: [], asked: 0, skipped: [], source };
+  if (Date.now() < retryUntil) return { ...base, retryAt: new Date(retryUntil).toISOString() };
+  let left: number | null = null, quota = false, err: string | undefined;
+  const results = await mapLimit(list, 5, async h => {
+    if (quota) return null;
+    try {
+      const r = await cached(`trace:${h}`, TRACE_TTL_MS, async () => {
+        const now = Date.now();
+        traceCalls = traceCalls.filter(t => now - t < 60_000);
+        if (traceCalls.length >= TRACE_PER_MIN) throw new SkipError();
+        traceCalls.push(now);
+        let resp: Response;
+        try {
+          resp = await fetch(`${ADSB_BASE}/1/trace/recent/${h}`, { headers: { accept: 'application/json', 'user-agent': 'Vigie (personal ops dashboard)', ...(key ? { 'x-api-key': key } : {}) }, signal: AbortSignal.timeout(8000) });
+        } catch (e) { throw new Error(e instanceof Error && e.name === 'TimeoutError' ? 'adsb.lol: timeout after 8 s' : `adsb.lol: ${e instanceof Error ? e.message : String(e)}`); }
+        const l = Number(resp.headers.get('x-ratelimit-remaining'));
+        if (resp.headers.get('x-ratelimit-remaining') != null && Number.isFinite(l)) left = left == null ? l : Math.min(left, l);
+        if (resp.status === 429) {
+          const ra = Number(resp.headers.get('retry-after'));
+          const d = new Date(); const midnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+          retryUntil = Number.isFinite(ra) && ra > 0 ? Date.now() + ra * 1000 : midnight;
+          console.log(`[trace] adsb.lol 429 — quota reached, next try ${new Date(retryUntil).toISOString()}`);
+          throw new QuotaError(retryUntil);
+        }
+        if (resp.status === 404) return { pts: null as Array<[number, number, number]> | null, upstream: true };
+        if (!resp.ok) throw new Error(`adsb.lol: HTTP ${resp.status}`);
+        const pts = traceToTrail(await resp.json(), Date.now()).map(p => [p.t, p.lat, p.lon] as [number, number, number]);
+        return { pts, upstream: true };
+      }, { staleMaxMs: 0 });
+      return { h, pts: r.value.pts, fresh: !r.cached };
+    } catch (e) {
+      if (e instanceof QuotaError) { quota = true; return null; }
+      if (e instanceof SkipError) return { h, skip: true as const };
+      err = e instanceof Error ? e.message : String(e);
+      return null;
+    }
+  });
+  const out: TraceResult = { ...base };
+  for (const r of results) {
+    if (!r) continue;
+    if ('skip' in r) { out.skipped.push(r.h); continue; }
+    if (r.fresh) out.asked++;
+    if (r.pts && r.pts.length >= 2) out.traces.push({ h: r.h, pts: r.pts }); else out.none.push(r.h);
+  }
+  if (left != null) out.quotaLeft = left;
+  if (quota || retryUntil > Date.now()) out.retryAt = new Date(retryUntil).toISOString();
+  if (err) out.error = err;
+  console.log(`[trace] ${list.length} asked, ${out.asked} upstream, ${out.traces.length} trails, ${out.none.length} none, ${out.skipped.length} skipped key=${key ? 'yes' : 'no'} left=${left ?? '?'}${err ? ` error=${err}` : ''}`);
+  return out;
+}
+class SkipError extends Error { constructor() { super('per-minute guard'); } }
+
 /** for tests */
-export const _resetTraffic = () => { retryUntil = 0; };
+export const _resetTraffic = () => { retryUntil = 0; traceCalls = []; };

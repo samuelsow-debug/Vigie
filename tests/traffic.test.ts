@@ -394,3 +394,134 @@ describe('history trails built from the live refreshes', () => {
     expect(f[2].ll[f[2].ll.length - 1]).toEqual([44.05, -79]);
   });
 });
+
+// ---------------------------------------------------------------- past trails at opening (1.46.1)
+import { TRACE_MAX, demoPast, traceCandidates, traceToTrail } from '../shared/traffic';
+
+describe('past trails: readsb trace → trail, choice of aircraft, demo past', () => {
+  const NOW = Date.UTC(2026, 11, 6, 2, 10);
+  const ts = NOW / 1000 - 600; // trace starts 10 min ago
+  // invented trace in the documented readsb layout: [s after timestamp, lat, lon, alt, gs, track, flags, vr, …]
+  const trace = { icao: 'abc123', timestamp: ts, trace: [
+    [0, 43.0, -79.0, 'ground', 10, 90, 0, null, null, 'adsb_icao'],
+    [60, 43.01, -79.0, 'ground', 0, 90, 0, null, null, 'adsb_icao'],
+    [120, 43.2, -79.2, 3000, 250, 45, 2, 1500, null, 'adsb_icao'], // a new leg starts here
+    [124, 43.201, -79.201, 3100, 250, 45, 0, 1500, null, 'adsb_icao'], // 4 s later: thinned
+    [140, 43.21, -79.21, 3500, 250, 45, 0, 1500, null, 'adsb_icao'],
+    [300, 43.3, -79.3, 9000, 300, 45, 1, 0, null, 'mlat'], // stale flag only: kept
+    ['x', 1, 2], [400, null, -79], 'junk',
+    [590, 43.5, -79.5, 12000, 320, 45, 0, 0, null, 'adsb_icao'],
+  ] };
+  it('keeps the current leg, the last 10 minutes, one point every 8 s at most, times in ms', () => {
+    const p = traceToTrail(trace, NOW);
+    expect(p.map(x => x.t)).toEqual([120, 140, 300, 590].map(s => Math.round((ts + s) * 1000)));
+    expect(p[0]).toMatchObject({ lat: 43.2, lon: -79.2 });
+    expect(traceToTrail(trace, NOW, 4 * 60_000).map(x => x.t)).toEqual([590].map(s => Math.round((ts + s) * 1000)));
+    expect(traceToTrail({}, NOW)).toEqual([]);
+    expect(traceToTrail(null, NOW)).toEqual([]);
+  });
+  it('a past trail merges under the positions seen since opening', () => {
+    const s = new TrailStore();
+    s.add([ac({ h: 'abc123', lat: 43.6, lon: -79.6, age: 0 })], NOW);
+    s.seed('ABC123', traceToTrail(trace, NOW), NOW);
+    expect(s.get('abc123').map(x => x.lat)).toEqual([43.2, 43.21, 43.3, 43.5, 43.6]);
+    s.seed('abc123', [{ t: NOW - 500, lat: 1, lon: 1 }], NOW); // within a second of a known point: dropped
+    expect(s.get('abc123')).toHaveLength(5);
+  });
+  it('asks for the coloured airborne aircraft only: emergencies, arrivals, departures, nearest first, not twice, capped', () => {
+    const list = [
+      ac({ h: 'aaa001', c: 'ARR_FAR', lat: 46 }), ac({ h: 'aaa002', c: 'ARR_NEAR', lat: 43.8 }), ac({ h: 'aaa003', c: 'DEP1' }),
+      ac({ h: 'aaa004', c: 'OTHER' }), ac({ h: 'aaa005', c: 'EM', sq: '7700', lat: 47 }), ac({ h: 'aaa006', c: 'ARR_GND', a: 'gnd' }),
+      ac({ h: '~fff001', c: 'ARR_TISB' }), ac({ h: 'aaa007', c: 'ARR_ASKED' }),
+    ];
+    const role = (x: TrafficAc) => (x.c?.startsWith('ARR') ? 'arr' : x.c?.startsWith('DEP') ? 'dep' : null) as 'arr' | 'dep' | null;
+    const ref = { lat: 43.68, lon: -79.63 };
+    expect(traceCandidates(list, role, new Set(['aaa007']), ref, TRACE_MAX)).toEqual(['aaa005', 'aaa002', 'aaa001', 'aaa003']);
+    expect(traceCandidates(list, role, new Set(), ref, 2)).toEqual(['aaa005', 'aaa002']);
+    expect(traceCandidates(list, role, new Set(), ref, 0)).toEqual([]);
+  });
+  it('the demonstration past is invented from the demo circles, one point a refresh, airborne only', () => {
+    const m = demoPast(NOW, 30_000);
+    expect(m.size).toBe(10);
+    const a = m.get('d00000')!;
+    expect(a).toHaveLength(20);
+    expect(a[a.length - 1].t).toBe(NOW - 30_000 - 2000);
+    const cur = demoTraffic(NOW - 30_000).find(x => x.h === 'd00000')!;
+    expect(a[a.length - 1]).toMatchObject({ lat: cur.lat, lon: cur.lon });
+  });
+});
+
+describe('/api/tracks?what=trace (adsb.lol mocked)', () => {
+  let calls: Array<{ url: string; key: string | null }> = [];
+  let reply: (url: string) => Response;
+  const NOWS = () => Date.now() / 1000;
+  const tr = (n = 3) => ({ icao: 'x', timestamp: NOWS() - 300, trace: Array.from({ length: n }, (_, i) => [i * 60, 44 + i / 10, -79, 30000, 400, 90, 0, 0, null, 'adsb_icao']) });
+  beforeEach(() => {
+    _resetTraffic();
+    calls = [];
+    reply = url => (url.endsWith('/bbb404') ? new Response('not found', { status: 404 }) : Response.json(tr(), { headers: { 'x-ratelimit-remaining': '640' } }));
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), key: new Headers(init?.headers).get('x-api-key') });
+      return reply(String(input));
+    }));
+  });
+  afterEach(() => { vi.unstubAllGlobals(); delete process.env.VIGIE_ADSB_KEY; });
+  const get = async (path: string) => {
+    const { handleTracks } = await import('../server/handlers');
+    const r = await handleTracks(new Request(`http://localhost${path}`));
+    return { status: r.status, headers: r.headers, body: await r.json() };
+  };
+  it('asks the documented recent-trace endpoint once per aircraft with the server key; 404 = no trace; private answer', async () => {
+    process.env.VIGIE_ADSB_KEY = 'TESTKEY';
+    const r = await get('/api/tracks?what=trace&hex=BBB001,bbb404');
+    expect(r.status).toBe(200);
+    expect(calls.map(c => c.url).sort()).toEqual(['https://api.adsb.lol/1/trace/recent/bbb001', 'https://api.adsb.lol/1/trace/recent/bbb404']);
+    expect(calls.every(c => c.key === 'TESTKEY')).toBe(true);
+    expect(r.body).toMatchObject({ configured: true, asked: 2, none: ['bbb404'], skipped: [], quotaLeft: 640 });
+    expect(r.body.traces).toHaveLength(1);
+    expect(r.body.traces[0].h).toBe('bbb001');
+    expect(r.body.traces[0].pts).toHaveLength(3);
+    expect(r.body.traces[0].pts[0]).toHaveLength(3);
+    expect(JSON.stringify(r.body)).not.toContain('TESTKEY');
+    expect(r.headers.get('cache-control')).toBe('private, no-store');
+  });
+  it('shares each trace for 2 minutes: the same aircraft again costs no request', async () => {
+    await get('/api/tracks?what=trace&hex=bbb002');
+    const r = await get('/api/tracks?what=trace&hex=bbb002,bbb003');
+    expect(calls.map(c => c.url)).toEqual(['https://api.adsb.lol/1/trace/recent/bbb002', 'https://api.adsb.lol/1/trace/recent/bbb003']);
+    expect(r.body.asked).toBe(1);
+    expect(r.body.traces).toHaveLength(2);
+  });
+  it('refuses bad or too many addresses', async () => {
+    expect((await get('/api/tracks?what=trace&hex=xyz')).status).toBe(400);
+    expect((await get('/api/tracks?what=trace')).status).toBe(400);
+    const many = Array.from({ length: TRACE_MAX + 1 }, (_, i) => `cc${String(i).padStart(4, '0')}`).join(',');
+    expect((await get(`/api/tracks?what=trace&hex=${many}`)).status).toBe(400);
+    expect(calls).toHaveLength(0);
+  });
+  it('quota reached (429): stops asking, says until when, and asks nothing more until then', async () => {
+    reply = () => new Response('', { status: 429, headers: { 'retry-after': '600' } });
+    const r = await get('/api/tracks?what=trace&hex=bbb010');
+    expect(r.body.retryAt).toBeTruthy();
+    expect(r.body.traces).toEqual([]);
+    const n = calls.length;
+    const r2 = await get('/api/tracks?what=trace&hex=bbb011');
+    expect(calls.length).toBe(n);
+    expect(r2.body.retryAt).toBeTruthy();
+  });
+  it('at most 60 upstream trace requests a minute per server: the rest are reported as skipped', async () => {
+    const hex = (k: number) => Array.from({ length: 25 }, (_, i) => `d${k}${String(i).padStart(4, '0')}`).join(',');
+    await get(`/api/tracks?what=trace&hex=${hex(1)}`);
+    await get(`/api/tracks?what=trace&hex=${hex(2)}`);
+    const r = await get(`/api/tracks?what=trace&hex=${hex(3)}`);
+    expect(calls).toHaveLength(60);
+    expect(r.body.asked).toBe(10);
+    expect(r.body.skipped).toHaveLength(15);
+  });
+  it('an upstream error is put in words', async () => {
+    reply = () => new Response('', { status: 503 });
+    const r = await get('/api/tracks?what=trace&hex=bbb020');
+    expect(r.body.error).toBe('adsb.lol: HTTP 503');
+    expect(r.body.traces).toEqual([]);
+  });
+});

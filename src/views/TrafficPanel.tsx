@@ -1,5 +1,5 @@
 // Layer panel for live traffic: what is shown, how fresh, filters, refresh interval and the source's terms.
-import { FR24_AIRPORT_LIMIT, FR24_CREDITS_LIGHT, filterTraffic, type Flow, type TrafficAc } from '../../shared/traffic';
+import { FR24_AIRPORT_LIMIT, FR24_CREDITS_LIGHT, TRACE_MAX, filterTraffic, type Flow, type TrafficAc } from '../../shared/traffic';
 import { Seg } from '../ui';
 import type { TrafficState } from './MapTraffic';
 import { ALL_MONITORED, type RoleSide, type RolesState } from './TrafficFlow';
@@ -9,9 +9,11 @@ type T = (k: string, v?: Record<string, string | number>) => string;
 export type TrailMin = 0 | 2 | 5 | 10;
 export interface TrafficPrefs { alt?: 'all' | 'high' | 'low'; ground?: boolean; every?: 15 | 30 | 60; flow?: Flow; ap?: string; trail?: TrailMin }
 export const DEFAULT_TRAIL: TrailMin = 5;
+/** past trails filled in at opening (adsb.lol recent traces) */
+export interface TrailPre { n: number; asked: number; none: number; loading: boolean; error?: string; retryAt?: string; configured?: boolean }
 export interface FlowProps { st: RolesState; ap: string; choices: string[]; shown: TrafficAc[]; demo: boolean; counts: { arr: number; dep: number }; coloured: boolean }
 
-export function TrafficPanel({ st, prefs, set, t, now, flow: fl }: { st: TrafficState; prefs: TrafficPrefs; set: (p: TrafficPrefs) => void; t: T; now: number; flow?: FlowProps }) {
+export function TrafficPanel({ st, prefs, set, t, now, flow: fl, pre }: { st: TrafficState; prefs: TrafficPrefs; set: (p: TrafficPrefs) => void; t: T; now: number; flow?: FlowProps; pre?: TrailPre | null }) {
   const alt = prefs.alt ?? 'all', ground = prefs.ground ?? false, every = prefs.every ?? 30;
   const flow = prefs.flow ?? 'all';
   const shown = filterTraffic(fl && flow !== 'all' ? fl.shown : st.ac, { alt, ground }).length;
@@ -39,7 +41,13 @@ export function TrafficPanel({ st, prefs, set, t, now, flow: fl }: { st: Traffic
       <div className="tf-trail"><span className="muted">{t('tf.trail')}</span>
         <Seg label={t('tf.trail')} value={trail} onChange={v => set({ ...prefs, trail: v })} options={([0, 2, 5, 10] as const).map(v => ({ v, label: v ? `${v} min` : t('tf.trail.off') }))} />
       </div>
-      {trail > 0 && <p className="muted small" data-trail-note>{t('tf.trail.note', { n: trail, s: every })}</p>}
+      {trail > 0 && <p className="muted small" data-trail-note>{t(st.demo ? 'tf.trail.noteDemo' : 'tf.trail.note', { n: trail, s: every, max: TRACE_MAX })}</p>}
+      {trail > 0 && !st.demo && pre && <p className="small" data-trail-pre>
+        {pre.loading && <span className="muted">{t('tf.trail.preLoading')} </span>}
+        {(pre.n > 0 || pre.asked > 0 || pre.none > 0) && <span className="muted">{t('tf.trail.pre', { n: pre.n, k: pre.asked })}{pre.none ? ` · ${t('tf.trail.preNone', { n: pre.none })}` : ''}</span>}
+        {pre.retryAt && <span className="src-warn"> {t('tf.trail.preQuota', { t: new Date(pre.retryAt).toISOString().slice(11, 16) + 'Z' })}</span>}
+        {pre.error && <span className="src-warn"> {t('tf.trail.preErr', { e: pre.error })}</span>}
+      </p>}
       {fl?.coloured ? (
         <p className="muted tf-key" data-role-key>
           <span><i className="ac-k" style={{ background: ROLE_COL.arr }} />{t('tf.k.arr')} ↓</span><span><i className="ac-k" style={{ background: ROLE_COL.dep }} />{t('tf.k.dep')} ↑</span>

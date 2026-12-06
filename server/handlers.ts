@@ -18,7 +18,8 @@ import { ASSESS_EFFORT, ASSESS_MODEL, assessPrompt, cacheKey, streamClaude, type
 import { gatherWx, wxDiscPrompt, type WxDiscBody } from './wxdisc';
 import { periodError } from '../shared/wxdisc';
 import type { AtfmData } from '../shared/capacity';
-import { traffic } from './traffic';
+import { traces, traffic } from './traffic';
+import { TRACE_MAX } from '../shared/traffic';
 import { fr24Airport, fr24Lookup } from './fr24';
 import type { AtisBulletin, Metar, Notam, RscReport, SourceStatus, Taf } from '../shared/types';
 import { cached, env, errorJson, handleAuth, json, mapLimit, parseIds, status, VERSION, wrap } from './http';
@@ -460,6 +461,12 @@ export const handleTracks = wrap(async (_req, url) => {
     const lat = Number(url.searchParams.get('lat')), lon = Number(url.searchParams.get('lon')), r = Number(url.searchParams.get('r') ?? 100);
     if (![lat, lon, r].every(Number.isFinite) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return errorJson('lat, lon and r (NM) are required');
     return json(await traffic(lat, lon, r)); // private: behind the passcode, never cached by the CDN
+  }
+  // past trails of up to 25 coloured aircraft when the map opens (adsb.lol recent traces): /api/tracks?what=trace&hex=a,b,c
+  if (url.searchParams.get('what') === 'trace') {
+    const hex = (url.searchParams.get('hex') ?? '').split(',').filter(Boolean);
+    if (!hex.length || hex.length > TRACE_MAX || !hex.every(h => /^[0-9a-fA-F]{6}$/.test(h))) return errorJson(`hex: 1 to ${TRACE_MAX} ICAO addresses (6 hex digits), comma-separated`);
+    return json(await traces(hex)); // private: behind the passcode, never cached by the CDN
   }
   // Flightradar24: one aircraft, on request (paid credits): /api/tracks?what=fr24&cs=&reg=
   if (url.searchParams.get('what') === 'fr24') {

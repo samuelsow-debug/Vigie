@@ -29,7 +29,7 @@ with sync_playwright() as p:
     b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
     errs = []
 
-    def new_page(on, demo=True, lang='en', traffic=None, answer=None, zoom=8, hits=None, frozen=True, fr24=None, dem_hits=None, clock=None):
+    def new_page(on, demo=True, lang='en', traffic=None, answer=None, zoom=8, hits=None, frozen=True, fr24=None, dem_hits=None, clock=None, tr_hits=None, tr_answer=None):
         ctx = b.new_context(viewport={'width': 1440, 'height': 1000})
         page = ctx.new_page()
         page.on('pageerror', lambda e: errs.append(str(e)))
@@ -48,6 +48,12 @@ with sync_playwright() as p:
             if fr24 is not None: fr24.append(route.request.url)
             route.fulfill(status=200, content_type='application/json', body=json.dumps(FR24_DEP))
         page.route('**/api/tracks?what=fr24ap**', frap)
+        def trc(route):  # past trails (adsb.lol recent traces) — always mocked, never the real adsb.lol
+            hx = parse_qs(urlparse(route.request.url).query).get('hex', [''])[0].split(',')
+            if tr_hits is not None: tr_hits.append(hx)
+            body = tr_answer(hx) if tr_answer else {'configured': True, 'traces': [], 'none': hx, 'asked': 0, 'skipped': [], 'source': 'test'}
+            route.fulfill(status=200, content_type='application/json', body=json.dumps(body))
+        page.route('**/api/tracks?what=trace**', trc)
         def dem(route):
             ids = parse_qs(urlparse(route.request.url).query).get('ids', [''])[0]
             if dem_hits is not None: dem_hits.append(ids)
@@ -240,15 +246,17 @@ with sync_playwright() as p:
         for (let i = 0; i < d.length; i += 4) { if (d[i+3] < 20) continue;
           for (const k of ['arr','dep']) { const w = want[k]; if (Math.abs(d[i]-w[0]) < 14 && Math.abs(d[i+1]-w[1]) < 14 && Math.abs(d[i+2]-w[2]) < 14) n[k]++; } } }
       return n; }"""
-    ctx, page = new_page({'traffic': True}, clock='2026-12-04T01:20:00Z', traffic={'every': 30})
+    trh = []
+    ctx, page = new_page({'traffic': True}, clock='2026-12-04T01:20:00Z', traffic={'every': 30}, tr_hits=trh)
     t0 = page.evaluate(TRAIL_JS)
     note = page.locator('[data-trail-note]').inner_text() if page.locator('[data-trail-note]').count() else ''
-    check('Trail 5 min by default, explained (since the map opened, one position per refresh)', 'Last 5 min' in note and 'since the map opened' in note and 'every 30 s' in note, note)
-    check('Just opened: no trail yet (one position only)', t0['arr'] == 0 and t0['dep'] == 0, t0)
+    check('Demo: trail 5 min by default, said to be invented', 'Last 5 min' in note and 'invented past' in note, note)
+    check('Demo: trails already there when the map opens (amber arrivals, purple departures), nothing asked', t0['arr'] > 40 and t0['dep'] > 40 and trh == [], (t0, trh))
+    page.screenshot(path='/tmp/traffic-trails-open.png')
     for _ in range(3):
         page.clock.fast_forward(31_000); page.wait_for_timeout(700)
     t1 = page.evaluate(TRAIL_JS)
-    check('After three refreshes: amber arrival trails and purple departure trails drawn under the aircraft', t1['arr'] > 40 and t1['dep'] > 40, t1)
+    check('After three refreshes: the trails keep growing with the aircraft', t1['arr'] > 40 and t1['dep'] > 40, t1)
     page.screenshot(path='/tmp/traffic-trails.png')
     page.get_by_role('radiogroup', name='History trail').get_by_role('radio', name='Off').click(); page.wait_for_timeout(500)
     t2 = page.evaluate(TRAIL_JS)
@@ -258,7 +266,48 @@ with sync_playwright() as p:
     check('Back to 10 min: the positions already seen are drawn again at once (kept 10 min)', t3['arr'] > 40 and t3['dep'] > 40 and lp(page).get('traffic', {}).get('trail') == 10, (t3, lp(page).get('traffic')))
     layer_box(page, 'traffic').uncheck(); page.wait_for_timeout(300); layer_box(page, 'traffic').check(); page.wait_for_timeout(900)
     t4 = page.evaluate(TRAIL_JS)
-    check('Layer off then on: trails start again from nothing', t4['arr'] == 0 and t4['dep'] == 0, t4)
+    check('Layer off then on (demo): the invented past is drawn again at once', t4['arr'] > 40 and t4['dep'] > 40, t4)
+    ctx.close()
+
+    # live: past trails of the coloured aircraft from adsb.lol recent traces (server answer mocked)
+    T_END = 1796347190000  # 2026-12-04T01:19:50Z
+    def past(h, lat0, lon0, lat1, lon1):
+        return {'h': h, 'pts': [[T_END - (13 - i) * 20_000, round(lat0 + (lat1 - lat0) * i / 13, 5), round(lon0 + (lon1 - lon0) * i / 13, 5)] for i in range(14)]}
+    def tr_ans(hx):
+        known = {'aaaaa1': past('aaaaa1', 43.55, -80.1, 43.8, -79.4), 'aaaaa2': past('aaaaa2', 43.62, -79.62, 43.6, -79.8)}
+        return {'configured': True, 'traces': [known[h] for h in hx if h in known], 'none': [h for h in hx if h not in known], 'asked': len(hx), 'skipped': [], 'quotaLeft': 700, 'source': 'test'}
+    trh, fr = [], []
+    ctx, page = new_page({'traffic': True}, demo=False, fr24=fr, tr_hits=trh, tr_answer=tr_ans, traffic={'flow': 'all', 'ap': 'CYYZ'})
+    page.wait_for_timeout(800)
+    t0 = page.evaluate(TRAIL_JS)
+    check('Live: one request at opening, for the coloured aircraft only (the FAA arrival; not the unknown or the ground one)', trh == [['aaaaa1']], trh)
+    check('Live: its past trail is there at once, in amber', t0['arr'] > 40 and t0['dep'] == 0, t0)
+    pre = page.locator('[data-trail-pre]').inner_text() if page.locator('[data-trail-pre]').count() else ''
+    check('Panel: past trails filled in and the adsb.lol requests they cost', 'Past trails filled in for 1 coloured aircraft · 1 adsb.lol requests' in pre, pre)
+    note = page.locator('[data-trail-note]').inner_text()
+    check('Note says who gets a past trail, its cost and the cap', '1 request each, at most 25 per opening' in note and 'build up' in note, note)
+    page.locator('.tf-flow button:has-text("Arr + Dep")').click(); page.wait_for_timeout(300)
+    page.locator('[data-flow-fr24="out"]').click(); page.wait_for_timeout(1000)
+    t1 = page.evaluate(TRAIL_JS)
+    check('Departures found: their past trail is asked once more (only the new one) and drawn in purple', trh == [['aaaaa1'], ['aaaaa2']] and t1['dep'] > 40, (trh, t1))
+    page.locator('[data-flow-ap]').select_option('CYQM'); page.wait_for_timeout(600)
+    page.locator('[data-flow-ap]').select_option('CYYZ'); page.wait_for_timeout(1200)
+    check('Choosing an airport again starts a new opening (asked again; the server shares each trace for 2 min)', len(trh) >= 3 and sorted(trh[2]) == ['aaaaa1', 'aaaaa2'], trh)
+    ctx.close()
+    trh = []
+    ctx, page = new_page({'traffic': True}, demo=False, tr_hits=trh, tr_answer=tr_ans, traffic={'flow': 'all', 'ap': 'CYYZ', 'trail': 0})
+    page.wait_for_timeout(800)
+    check('Trail Off: no past trail asked', trh == [] and page.locator('[data-trail-pre]').count() == 0, trh)
+    ctx.close()
+    ctx, page = new_page({'traffic': True}, demo=False, tr_answer=lambda hx: {'configured': True, 'traces': [], 'none': [], 'asked': 0, 'skipped': [], 'retryAt': '2026-12-05T00:00:00Z', 'source': 'test'}, traffic={'flow': 'all', 'ap': 'CYYZ'})
+    page.wait_for_timeout(800)
+    pre = page.locator('[data-trail-pre]').inner_text() if page.locator('[data-trail-pre]').count() else ''
+    check('Quota reached: the panel says no past trails until the reset', 'quota reached: no past trails until 00:00Z' in pre, pre)
+    ctx.close()
+    ctx, page = new_page({'traffic': True}, demo=False, lang='fr', tr_answer=tr_ans, traffic={'flow': 'all', 'ap': 'CYYZ'})
+    page.wait_for_timeout(800)
+    pre = page.locator('[data-trail-pre]').inner_text() if page.locator('[data-trail-pre]').count() else ''
+    check('French: traces passées ajoutées, requêtes adsb.lol', 'Traces passées ajoutées pour 1 aéronefs en couleur · 1 requêtes adsb.lol' in pre, pre)
     ctx.close()
 
     ctx, page = new_page({'traffic': True}, demo=False, answer={**LIVE, 'ac': [], 'fetchedAt': None, 'retryAt': '2026-12-05T00:00:00Z'})

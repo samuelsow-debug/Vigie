@@ -6819,6 +6819,43 @@ function wxDiscPrompt(lang) {
   ].filter(Boolean).join("\n");
 }
 
+// shared/traffic.ts
+var FR24_CREDITS_FULL = 8;
+var FR24_CREDITS_EMPTY = 1;
+function fr24Query(callsign, reg) {
+  const cs = (callsign ?? "").trim().toUpperCase();
+  if (/^[A-Z0-9-]{3,8}$/.test(cs)) return { callsigns: cs };
+  const r = (reg ?? "").trim().toUpperCase();
+  if (/^[A-Z0-9-]{2,12}$/.test(r)) return { registrations: r };
+  return null;
+}
+var FR24_CREDITS_LIGHT = 6;
+var FR24_AIRPORT_LIMIT = 50;
+var TRAIL_KEEP_MS = 10 * 6e4;
+var TRAIL_GAP_MS = 3 * 6e4;
+var TRACE_MAX = 25;
+var TRACE_STEP_MS = 8e3;
+function traceToTrail(j, now, keepMs = TRAIL_KEEP_MS) {
+  const o = j && typeof j === "object" ? j : null;
+  const ts = typeof o?.timestamp === "number" && Number.isFinite(o.timestamp) ? o.timestamp : null;
+  if (ts == null || !Array.isArray(o?.trace)) return [];
+  let pts = [];
+  for (const e of o.trace) {
+    if (!Array.isArray(e)) continue;
+    const [dt, lat, lon, , , , flags] = e;
+    if (typeof dt !== "number" || typeof lat !== "number" || typeof lon !== "number" || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    if (typeof flags === "number" && flags & 2) pts = [];
+    pts.push({ t: Math.round((ts + dt) * 1e3), lat: Math.round(lat * 1e5) / 1e5, lon: Math.round(lon * 1e5) / 1e5 });
+  }
+  const recent2 = pts.filter((p) => now - p.t <= keepMs && p.t <= now + 6e4);
+  const out = [];
+  recent2.forEach((p, i) => {
+    const l = out[out.length - 1];
+    if (!l || p.t - l.t >= TRACE_STEP_MS || i === recent2.length - 1) out.push(p);
+  });
+  return out;
+}
+
 // server/traffic.ts
 var ADSB_BASE = "https://api.adsb.lol";
 var TRAFFIC_TTL_MS = 15e3;
@@ -6905,21 +6942,78 @@ async function traffic(lat, lon, r) {
     return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: e instanceof Error ? e.message : String(e), source };
   }
 }
-
-// shared/traffic.ts
-var FR24_CREDITS_FULL = 8;
-var FR24_CREDITS_EMPTY = 1;
-function fr24Query(callsign, reg) {
-  const cs = (callsign ?? "").trim().toUpperCase();
-  if (/^[A-Z0-9-]{3,8}$/.test(cs)) return { callsigns: cs };
-  const r = (reg ?? "").trim().toUpperCase();
-  if (/^[A-Z0-9-]{2,12}$/.test(r)) return { registrations: r };
-  return null;
+var TRACE_TTL_MS = 12e4;
+var TRACE_PER_MIN = 60;
+var traceCalls = [];
+async function traces(hexes) {
+  const key = env("VIGIE_ADSB_KEY");
+  const source = "adsb.lol recent traces (ODbL 1.0); not ATC surveillance";
+  const list = [...new Set(hexes.map((h) => h.toLowerCase()).filter((h) => /^[0-9a-f]{6}$/.test(h)))].slice(0, TRACE_MAX);
+  const base = { configured: Boolean(key), traces: [], none: [], asked: 0, skipped: [], source };
+  if (Date.now() < retryUntil) return { ...base, retryAt: new Date(retryUntil).toISOString() };
+  let left = null, quota = false, err;
+  const results = await mapLimit(list, 5, async (h) => {
+    if (quota) return null;
+    try {
+      const r = await cached(`trace:${h}`, TRACE_TTL_MS, async () => {
+        const now = Date.now();
+        traceCalls = traceCalls.filter((t) => now - t < 6e4);
+        if (traceCalls.length >= TRACE_PER_MIN) throw new SkipError();
+        traceCalls.push(now);
+        let resp;
+        try {
+          resp = await fetch(`${ADSB_BASE}/1/trace/recent/${h}`, { headers: { accept: "application/json", "user-agent": "Vigie (personal ops dashboard)", ...key ? { "x-api-key": key } : {} }, signal: AbortSignal.timeout(8e3) });
+        } catch (e) {
+          throw new Error(e instanceof Error && e.name === "TimeoutError" ? "adsb.lol: timeout after 8 s" : `adsb.lol: ${e instanceof Error ? e.message : String(e)}`);
+        }
+        const l = Number(resp.headers.get("x-ratelimit-remaining"));
+        if (resp.headers.get("x-ratelimit-remaining") != null && Number.isFinite(l)) left = left == null ? l : Math.min(left, l);
+        if (resp.status === 429) {
+          const ra = Number(resp.headers.get("retry-after"));
+          const d = /* @__PURE__ */ new Date();
+          const midnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+          retryUntil = Number.isFinite(ra) && ra > 0 ? Date.now() + ra * 1e3 : midnight;
+          console.log(`[trace] adsb.lol 429 \u2014 quota reached, next try ${new Date(retryUntil).toISOString()}`);
+          throw new QuotaError(retryUntil);
+        }
+        if (resp.status === 404) return { pts: null, upstream: true };
+        if (!resp.ok) throw new Error(`adsb.lol: HTTP ${resp.status}`);
+        const pts = traceToTrail(await resp.json(), Date.now()).map((p) => [p.t, p.lat, p.lon]);
+        return { pts, upstream: true };
+      }, { staleMaxMs: 0 });
+      return { h, pts: r.value.pts, fresh: !r.cached };
+    } catch (e) {
+      if (e instanceof QuotaError) {
+        quota = true;
+        return null;
+      }
+      if (e instanceof SkipError) return { h, skip: true };
+      err = e instanceof Error ? e.message : String(e);
+      return null;
+    }
+  });
+  const out = { ...base };
+  for (const r of results) {
+    if (!r) continue;
+    if ("skip" in r) {
+      out.skipped.push(r.h);
+      continue;
+    }
+    if (r.fresh) out.asked++;
+    if (r.pts && r.pts.length >= 2) out.traces.push({ h: r.h, pts: r.pts });
+    else out.none.push(r.h);
+  }
+  if (left != null) out.quotaLeft = left;
+  if (quota || retryUntil > Date.now()) out.retryAt = new Date(retryUntil).toISOString();
+  if (err) out.error = err;
+  console.log(`[trace] ${list.length} asked, ${out.asked} upstream, ${out.traces.length} trails, ${out.none.length} none, ${out.skipped.length} skipped key=${key ? "yes" : "no"} left=${left ?? "?"}${err ? ` error=${err}` : ""}`);
+  return out;
 }
-var FR24_CREDITS_LIGHT = 6;
-var FR24_AIRPORT_LIMIT = 50;
-var TRAIL_KEEP_MS = 10 * 6e4;
-var TRAIL_GAP_MS = 3 * 6e4;
+var SkipError = class extends Error {
+  constructor() {
+    super("per-minute guard");
+  }
+};
 
 // server/fr24.ts
 var FR24_BASE = "https://fr24api.flightradar24.com";
@@ -7504,6 +7598,11 @@ var handleTracks = wrap(async (_req, url) => {
     const lat = Number(url.searchParams.get("lat")), lon = Number(url.searchParams.get("lon")), r2 = Number(url.searchParams.get("r") ?? 100);
     if (![lat, lon, r2].every(Number.isFinite) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return errorJson("lat, lon and r (NM) are required");
     return json(await traffic(lat, lon, r2));
+  }
+  if (url.searchParams.get("what") === "trace") {
+    const hex = (url.searchParams.get("hex") ?? "").split(",").filter(Boolean);
+    if (!hex.length || hex.length > TRACE_MAX || !hex.every((h) => /^[0-9a-fA-F]{6}$/.test(h))) return errorJson(`hex: 1 to ${TRACE_MAX} ICAO addresses (6 hex digits), comma-separated`);
+    return json(await traces(hex));
   }
   if (url.searchParams.get("what") === "fr24") {
     const cs = url.searchParams.get("cs"), reg = url.searchParams.get("reg");

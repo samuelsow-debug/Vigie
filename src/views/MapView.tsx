@@ -29,8 +29,8 @@ import { ProcPanel, type ProcFeed } from './ProcPanel';
 import { drawTraffic, useTraffic } from './MapTraffic';
 import { openAircraftCard } from './Fr24Card';
 import { ALL_MONITORED, useRoles } from './TrafficFlow';
-import { TrailStore, roleAirport, roleOf, showFilter, type TrafficAc } from '../../shared/traffic';
-import { DEFAULT_TRAIL, TrafficPanel } from './TrafficPanel';
+import { TRACE_MAX, TrailStore, demoPast, roleAirport, roleOf, showFilter, traceCandidates, type TraceResult, type TrafficAc } from '../../shared/traffic';
+import { DEFAULT_TRAIL, TrafficPanel, type TrailPre } from './TrafficPanel';
 import { drawTracks, parsePasted, trackKey, TracksPanel, useTrackText, visibleSets, type DirFilter, type TracksFeed } from './MapTracks';
 
 const GEOMET = 'https://geo.weather.gc.ca/geomet';
@@ -600,6 +600,46 @@ export function MapView({ views }: { views: AirportView[] }) {
   const tfTrail = lp.traffic?.trail ?? DEFAULT_TRAIL;
   useEffect(() => { if (!lp.on.traffic) trails.current.clear(); }, [lp.on.traffic]);
   useEffect(() => { if (tf.fetchedAt && tf.ac.length) trails.current.add(tf.ac, tf.fetchedAt); }, [tf.fetchedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  // past trails at opening (1.46.1): the coloured aircraft (emergencies, arrivals, departures) get their recent trace
+  // from adsb.lol once — at most 25 per opening, layer switch or airport change; the server shares each for 2 min.
+  // Demonstration aircraft get their invented past at once. The others build up from the refreshes.
+  const [trailTick, setTrailTick] = useState(0);
+  const [trailPre, setTrailPre] = useState<TrailPre | null>(null);
+  const preAsked = useRef(new Set<string>());
+  const preGen = useRef(0);
+  const tfEvery = lp.traffic?.every ?? 30;
+  useEffect(() => { preGen.current++; preAsked.current = new Set(); setTrailPre(null); }, [lp.on.traffic, tfAp, demo]);
+  useEffect(() => {
+    if (!lp.on.traffic || !demo || !tfTrail) return;
+    const now = Date.now();
+    for (const [h, pts] of demoPast(now, tfEvery * 1000)) trails.current.seed(h, pts, now);
+    setTrailTick(x => x + 1);
+  }, [lp.on.traffic, demo, tfTrail > 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!lp.on.traffic || demo || !tfTrail || !coloured || !tf.ac.length) return;
+    const room = TRACE_MAX - preAsked.current.size;
+    if (room <= 0) return;
+    const a = tfAp !== ALL_MONITORED ? getAirport(tfAp) : null;
+    const c = map.current?.getCenter();
+    const ref = a ? { lat: a.lat, lon: a.lon } : c ? { lat: c.lat, lon: c.lng } : { lat: tf.ac[0].lat, lon: tf.ac[0].lon };
+    const hexes = traceCandidates(tf.ac, x => roleOf(x, roleSets), preAsked.current, ref, room);
+    if (!hexes.length) return;
+    hexes.forEach(h => preAsked.current.add(h));
+    const gen = preGen.current;
+    const zero: TrailPre = { n: 0, asked: 0, none: 0, loading: false };
+    setTrailPre(p => ({ ...(p ?? zero), loading: true }));
+    fetch(`/api/tracks?what=trace&hex=${hexes.join(',')}`)
+      .then(r => (r.ok ? r.json() as Promise<TraceResult> : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then(j => {
+        if (gen !== preGen.current) return;
+        const now = Date.now();
+        for (const x of j.traces) trails.current.seed(x.h, x.pts.map(([t, lat, lon]) => ({ t, lat, lon })), now);
+        for (const h of j.skipped) preAsked.current.delete(h); // the server's per-minute guard: try again later
+        setTrailPre(p => ({ n: (p?.n ?? 0) + j.traces.length, asked: (p?.asked ?? 0) + j.asked, none: (p?.none ?? 0) + j.none.length, loading: false, error: j.error, retryAt: j.retryAt, configured: j.configured }));
+        setTrailTick(x => x + 1);
+      })
+      .catch(e => { if (gen === preGen.current) setTrailPre(p => ({ ...(p ?? zero), loading: false, error: e instanceof Error ? e.message : String(e) })); });
+  }, [tf.fetchedAt, roleSets, lp.on.traffic, demo, tfTrail > 0, tfAp]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const m = map.current;
     if (!m) return;
@@ -617,7 +657,7 @@ export function MapView({ views }: { views: AirportView[] }) {
       x => { if (map.current) openAircraftCard(map.current, x, { demo, t, lang, note: note(x) }); });
     g.addTo(m);
     layers.current.__tf = g;
-  }, [tfList, lp.on.traffic, tfAlt, tfGround, lang, demo, roles.arr.source, coloured, tfTrail]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tfList, lp.on.traffic, tfAlt, tfGround, lang, demo, roles.arr.source, coloured, tfTrail, trailTick]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const m = map.current;
     if (!m || !lp.on.traffic) return;
@@ -827,7 +867,7 @@ export function MapView({ views }: { views: AirportView[] }) {
   const extra = (key: string) => {
     if (key === 'runways') return <p className="muted small bp-panel">{t('map.rw.note', { n: 10, m: 15 })}</p>;
     if (key === 'procs') return <ProcPanel procs={procs} views={views} prefs={lp.proc ?? {}} set={proc => setLayerPrefs({ proc })} t={t} />;
-    if (key === 'traffic') return <TrafficPanel st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: roles, ap: tfAp, choices: apChoices, shown: tfList, demo, counts: roleCounts, coloured }} />;
+    if (key === 'traffic') return <TrafficPanel st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: roles, ap: tfAp, choices: apChoices, shown: tfList, demo, counts: roleCounts, coloured }} pre={trailPre} />;
     if (key === 'adm') {
       const shown = views.filter(v => admData[v.icao]);
       return (
