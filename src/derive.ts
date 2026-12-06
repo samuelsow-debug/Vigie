@@ -1,5 +1,6 @@
 // Per-airport view model: joins weather, the selected arrival ATIS, runway geometry and NOTAMs.
 import { blocks, ilsImpacts, type IlsImpact } from '../shared/ils';
+import { procNotams, type ProcNotam } from '../shared/procNotam';
 import { useEffect, useMemo, useState } from 'react';
 import { arrivalRunways, departureRunways } from '../shared/atis';
 import { isActiveAt } from '../shared/notam';
@@ -50,6 +51,8 @@ export interface AirportView {
   movement: Notam[];
   /** ILS / CAT II-III / low-visibility support items out of service per the aerodrome NOTAMs (1.44), any time */
   ils: IlsImpact[];
+  /** SID / STAR NOTAMs of the aerodrome (1.45) */
+  procNotams: ProcNotam[];
   nextClosure: { n: Notam; start: string; end: string | null } | null;
   restrictions: number;
   attention: Attention[];
@@ -137,6 +140,7 @@ export function buildAirportView(icao: string, opts: {
   }
   const restrictions = notams.filter(n => ['RWY', 'TWY', 'NAV'].includes(n.category) && isActiveAt(n, opts.now)).length;
   const ils = ilsImpacts(notams, allEnds(ap).map(e => e.end.id));
+  const procN = procNotams(notams);
 
   const alerts = opts.alerts.filter(a => a.icao === icao);
   const attention: Attention[] = [];
@@ -175,7 +179,7 @@ export function buildAirportView(icao: string, opts: {
   if (unknownRunways.length) attention.push({ code: 'DATA', level: 'crit', detail: unknownRunways.join(' ') });
   return {
     icao, ap, tz, wx, metar, metarAge, metarStale, taf, tafExpired, atis, atisReason: sel.reason, atisConsidered: sel.considered, atisAge, atisStale,
-    arr, dep, inUse, rvr, unknownRunways, rsc, winds, windsInUse: inUse.length > 0, worstXw, tail, closuresNow, closures, movement: notams.filter(n => ['RWY_CLOSURE', 'RWY', 'TWY'].includes(n.category)), ils, nextClosure, restrictions, attention, alerts,
+    arr, dep, inUse, rvr, unknownRunways, rsc, winds, windsInUse: inUse.length > 0, worstXw, tail, closuresNow, closures, movement: notams.filter(n => ['RWY_CLOSURE', 'RWY', 'TWY'].includes(n.category)), ils, procNotams: procN, nextClosure, restrictions, attention, alerts,
     atisErrors: opts.atis?.stations[icao]?.errors ?? {}, atisNotes: opts.atis?.stations[icao]?.notes ?? {},
     limits: opts.limits, condOverride, assess, windStatus,
   };

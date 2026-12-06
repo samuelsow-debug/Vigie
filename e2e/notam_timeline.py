@@ -43,13 +43,13 @@ with sync_playwright() as p:
 
     # ---- header
     check('Header: range label like AeroBrief (from — to (+n days) · zone · range)', label(page) == '00:00Z — 00:00Z (+2 days) · UTC · Today + tomorrow', label(page))
-    check('Count badge = notices in the visible range (15 with default filters)', count(page) == 15, count(page))
+    check('Count badge = notices in the visible range (16 with default filters)', count(page) == 16, count(page))
     opts = page.locator('.tl-select option').all_inner_texts()
     check('Range select: Today + tomorrow, Next 6 h, Next 12 h, 24 h, 48 h, 72 h, 7 days, Custom', opts == ['Today + tomorrow', 'Next 6 hours', 'Next 12 hours', '24 hours', '48 hours', '72 hours', '7 days', 'Custom'], opts)
     check('‹ Today › stepping and a date button', page.locator('.tl-nav button[aria-label^="Earlier"]').count() == 1 and page.locator('.tl-nav button:has-text("Today")').count() == 1 and page.locator('.tl-nav button[aria-label^="Later"]').count() == 1 and page.locator('.tl-cal').count() == 1)
 
     # ---- rows: one per notice, id + tags + two lines of text
-    check('One row per NOTAM', page.locator('.tl-nrow').count() == 15, page.locator('.tl-nrow').count())
+    check('One row per NOTAM', page.locator('.tl-nrow').count() == 16, page.locator('.tl-nrow').count())
     cyul = page.locator('.tl-group[data-g="CYUL"] .tl-nrow')
     ids = [cyul.nth(i).get_attribute('data-id') for i in range(cyul.count())]
     check('Airport rows ordered runway closures first, nearby aerodromes last', ids == ['E7504/26', 'E7499/26', 'E7441/26', 'E7512/26', 'E7511/26', 'Q1201/26'], ids)
@@ -107,7 +107,7 @@ with sync_playwright() as p:
     page.locator('.tl-nav button[aria-label^="Earlier"]').click(); time.sleep(.5)
     check('‹ steps one range earlier', re.match(r'^.*\(\+1 day\) — .*\(\+3 days\)', label(page)) is not None, label(page))
     page.locator('.tl-nav button:has-text("Today")').click(); time.sleep(.5)
-    check('Today returns to the preset', label(page) == '00:00Z — 00:00Z (+2 days) · UTC · Today + tomorrow' and page.locator('.tl-select').input_value() == 'tt' and count(page) == 15)
+    check('Today returns to the preset', label(page) == '00:00Z — 00:00Z (+2 days) · UTC · Today + tomorrow' and page.locator('.tl-select').input_value() == 'tt' and count(page) == 16)
 
     # ---- range presets
     page.locator('.tl-select').select_option('6h'); time.sleep(.5)
@@ -158,7 +158,7 @@ with sync_playwright() as p:
     page.get_by_role('radiogroup', name='Rows').get_by_role('radio', name='Compact').click(); time.sleep(.4)
     check('Compact option packs rows by category (previous layout)', page.locator('.tl-nrow').count() == 0 and page.locator('.tl-row').count() >= 8 and prefs(page)['notamRows'] == 'compact')
     page.get_by_role('radiogroup', name='Rows').get_by_role('radio', name='NOTAM rows').click(); time.sleep(.4)
-    check('…and back to one row per NOTAM', page.locator('.tl-nrow').count() == 15)
+    check('…and back to one row per NOTAM', page.locator('.tl-nrow').count() == 16)
     check('No page errors', not errs, errs[:3])
 
     # ---- past end times hidden (13:00Z: E7504's first period and Q1201 are over)
@@ -182,7 +182,7 @@ with sync_playwright() as p:
     # ---- iPad portrait and phone
     page6, errs6 = open_page(b, vw=820, vh=1180)
     lw = page6.evaluate("parseFloat(getComputedStyle(document.querySelector('.tl-scroll')).getPropertyValue('--lw'))")
-    check('iPad portrait keeps the wide label column', lw == 264 and page6.locator('.tl-nrow').count() == 15 and not errs6, lw)
+    check('iPad portrait keeps the wide label column', lw == 264 and page6.locator('.tl-nrow').count() == 16 and not errs6, lw)
     page7, errs7 = open_page(b, vw=390, vh=844)
     lw = page7.evaluate("parseFloat(getComputedStyle(document.querySelector('.tl-scroll')).getPropertyValue('--lw'))")
     check('Phone uses a narrower label column', lw == 172 and not errs7, lw)

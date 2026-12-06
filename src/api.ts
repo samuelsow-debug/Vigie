@@ -2,6 +2,8 @@
 import { useEffect } from 'react';
 import { configSignature, parseAtis, selectArrivalBulletin, arrivalRunways, departureRunways } from '../shared/atis';
 import { notamSignature } from '../shared/notam';
+import { procNotams, procSummary } from '../shared/procNotam';
+import { loadCapIls } from './ils';
 import type { AtisBulletin, Notam } from '../shared/types';
 import { activeAirports, demandAirports, HUBS, useLive, usePersist, type Alert, type FeedKey } from './store';
 import { demoFeed } from './fixtures';
@@ -58,7 +60,8 @@ export async function refreshAll(force = false) {
     load('notam', `/api/notam?ids=${ids}${f}`, { ids: list }),
   ]);
   if (atis) detectConfigChanges();
-  if (notam) detectNotamChanges(notam as NotamFeed);
+  if (notam) { detectNotamChanges(notam as NotamFeed); detectProcChanges(notam as NotamFeed); }
+  void detectCycle();
 }
 
 export async function refreshOutlook(force = false) {
@@ -213,6 +216,66 @@ export function detectNotamChanges(feed: NotamFeed) {
       }
     }
     st.setBaseline(icao, map);
+  }
+  if (alerts.length) st.pushAlerts(alerts);
+}
+
+// ---------------------------------------------------------------- SID / STAR changes (1.45)
+
+/**
+ * SID and STAR NOTAMs at the monitored aerodromes: new, changed, replaced, or gone before their scheduled end
+ * (cancelled). Same rules as the runway NOTAMs: the first look at an airport only records what is there; a failed
+ * refresh never counts as a removal.
+ */
+export function detectProcChanges(feed: NotamFeed) {
+  const st = usePersist.getState();
+  const alerts: Alert[] = [];
+  const now = new Date().toISOString();
+  for (const icao of activeAirports(st.prefs)) {
+    if (feed.perSite[icao] && !feed.perSite[icao].ok) continue;
+    const current = procNotams(feed.notams.filter(n => (n.locations.includes(icao) || n.queriedFor === icao)));
+    const map: Record<string, string> = Object.fromEntries(current.map(p => [p.notam.id, `${notamSignature(p.notam)}§${procSummary(p)}§${p.effect}`]));
+    const base = st.procBaseline?.[icao];
+    if (base) {
+      for (const p of current) {
+        const id = p.notam.id, sig = map[id];
+        const rep = feed.removed.replaced.find(r => r.by === id);
+        const info = { procs: procSummary(p), effect: p.effect, notamId: id, icao, at: now, title: '' };
+        if (!(id in base)) {
+          if (rep && base[rep.old] != null) { if (base[rep.old] !== sig) alerts.push({ id: `proc-replaced:${id}`, kind: 'proc-replaced', from: rep.old, ...info }); }
+          else alerts.push({ id: `proc-new:${id}`, kind: 'proc-new', ...info });
+        } else if (base[id] !== sig) alerts.push({ id: `proc-changed:${id}:${sig.length}`, kind: 'proc-changed', ...info });
+      }
+      for (const [oldId, oldSig] of Object.entries(base)) {
+        if (oldId in map || feed.removed.replaced.some(r => r.old === oldId) || feed.removed.expired.includes(oldId)) continue;
+        const endField = oldSig.split('|')[1];
+        if (endField && endField !== 'PERM' && Date.parse(endField) <= Date.now()) continue; // reached its scheduled end
+        alerts.push({ id: `proc-removed:${oldId}`, kind: 'proc-removed', icao, at: now, title: '', notamId: oldId, procs: oldSig.split('§')[1] ?? '' });
+      }
+    }
+    st.setProcBaseline(icao, map);
+  }
+  if (alerts.length) st.pushAlerts(alerts);
+}
+
+const CYCLE_WARN_DAYS = 7;
+/**
+ * The SIDs, STARs and approaches drawn from the NOC's chart readings belong to one chart cycle: say so a week before
+ * it ends (the new cycle may change them) and once it has ended, once per cycle.
+ */
+export async function detectCycle() {
+  const f = await loadCapIls().catch(() => null);
+  const ends = new Map<number, string[]>();
+  for (const [icao, end] of Object.entries(f?.cycles ?? {})) if (end != null) ends.set(end, [...(ends.get(end) ?? []), icao]);
+  const st = usePersist.getState(), seen = new Set(st.cycleSeen ?? []), now = Date.now();
+  const alerts: Alert[] = [];
+  for (const [end, icaos] of ends) {
+    const kind = now >= end ? 'cycle-ended' : end - now <= CYCLE_WARN_DAYS * 86400_000 ? 'cycle-soon' : null;
+    if (!kind) continue;
+    const key = `${kind}:${new Date(end).toISOString()}`;
+    if (seen.has(key)) continue;
+    alerts.push({ id: key, kind, icao: icaos[0], at: new Date().toISOString(), title: '', procs: icaos.sort().join(', '), until: new Date(end).toISOString() });
+    st.markCycle(key);
   }
   if (alerts.length) st.pushAlerts(alerts);
 }

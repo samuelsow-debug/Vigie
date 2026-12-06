@@ -1552,3 +1552,11 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 /* long surface guesses wrap inside the side column instead of running under the action buttons */
 .rwc-side { min-width: 0; }
 .rwc-side .surf.surf-guess { white-space: normal; }
+
+/* 1.45 SID / STAR NOTAMs in the procedures panel */
+.pr-notams { display: grid; gap: 2px; margin: 4px 0 6px; }
+.pr-notams ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.pr-notam { margin-left: 6px; cursor: pointer; font-size: 10.5px; }
+.pr-notams .pr-notam { margin-left: 0; }
+.al-proc-new, .al-proc-changed, .al-proc-replaced, .al-proc-removed { border-left-color: var(--accent); }
+.al-cycle-soon, .al-cycle-ended { border-left-color: var(--warn); }

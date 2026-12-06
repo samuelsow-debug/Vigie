@@ -203,7 +203,8 @@ export const demandAirports = (p: Pick<Prefs, 'airports' | 'paused' | 'demandAir
 
 export interface Alert {
   id: string;
-  kind: 'config' | 'notam-new' | 'notam-changed' | 'notam-replaced' | 'notam-removed';
+  kind: 'config' | 'notam-new' | 'notam-changed' | 'notam-replaced' | 'notam-removed'
+    | 'proc-new' | 'proc-changed' | 'proc-replaced' | 'proc-removed' | 'cycle-soon' | 'cycle-ended';
   icao: string;
   at: string; // detection time
   title: string; // already formatted parts (language-neutral data in fields below)
@@ -212,6 +213,12 @@ export interface Alert {
   notamId?: string;
   letter?: string | null;
   broadcastTime?: string | null;
+  /** SID/STAR alerts: the procedures named ("STAR ALOET FOUR · SID FRASER NINE"); cycle alerts: the airports */
+  procs?: string;
+  /** SID/STAR alerts: restricted / amended / other */
+  effect?: string;
+  /** cycle alerts: end of the chart cycle (ISO) */
+  until?: string;
 }
 
 export interface ManualAtis { icao: string; text: string; pastedAt: string; }
@@ -221,6 +228,10 @@ interface PersistedState {
   alerts: Alert[];
   lastConfig: Record<string, { sig: string; letter: string | null; time: string | null; arr: string[]; dep: string[] }>;
   notamBaseline: Record<string, Record<string, string>>; // icao -> id -> signature
+  /** SID/STAR NOTAMs seen last time (1.45): icao -> id -> signature */
+  procBaseline: Record<string, Record<string, string>>;
+  /** chart-cycle alerts already given (1.45): '<kind>:<end of cycle>' */
+  cycleSeen: string[];
   manualAtis: ManualAtis[];
   layerPrefs: {
     base: 'auto' | 'light' | 'dark' | 'aviation'; on: Record<string, boolean>; opacity: Record<string, number>;
@@ -273,6 +284,8 @@ interface Actions {
   ackAll: (icao?: string) => void;
   setLastConfig: (icao: string, v: PersistedState['lastConfig'][string]) => void;
   setBaseline: (icao: string, v: Record<string, string>) => void;
+  setProcBaseline: (icao: string, v: Record<string, string>) => void;
+  markCycle: (k: string) => void;
   addManualAtis: (m: ManualAtis) => void;
   removeManualAtis: (icao: string) => void;
   setLayer: (key: string, on: boolean) => void;
@@ -287,6 +300,8 @@ export const usePersist = create<PersistedState & Actions>()(
       alerts: [],
       lastConfig: {},
       notamBaseline: {},
+      procBaseline: {},
+      cycleSeen: [],
       manualAtis: [],
       layerPrefs: { base: 'auto', on: { radar: true, airports: true }, opacity: {}, saved: [], kmlOn: {}, kmlGroup: 'fir', kmlFirOn: [], kmlFirNodes: {} },
       setPref: (k, v) => set(s => ({ prefs: { ...s.prefs, [k]: v } })),
@@ -308,11 +323,13 @@ export const usePersist = create<PersistedState & Actions>()(
       ackAll: icao => set(s => ({ alerts: icao ? s.alerts.filter(a => a.icao !== icao) : [] })),
       setLastConfig: (icao, v) => set(s => ({ lastConfig: { ...s.lastConfig, [icao]: v } })),
       setBaseline: (icao, v) => set(s => ({ notamBaseline: { ...s.notamBaseline, [icao]: v } })),
+      setProcBaseline: (icao, v) => set(s => ({ procBaseline: { ...(s.procBaseline ?? {}), [icao]: v } })),
+      markCycle: k => set(s => ({ cycleSeen: [...new Set([...(s.cycleSeen ?? []), k])].slice(-50) })),
       addManualAtis: m => set(s => ({ manualAtis: [...s.manualAtis.filter(x => x.icao !== m.icao), m] })),
       removeManualAtis: icao => set(s => ({ manualAtis: s.manualAtis.filter(x => x.icao !== icao) })),
       setLayer: (key, on) => set(s => ({ layerPrefs: { ...s.layerPrefs, on: { ...s.layerPrefs.on, [key]: on } } })),
       setLayerPrefs: p => set(s => ({ layerPrefs: { ...s.layerPrefs, ...p } })),
-      resetAll: () => set({ prefs: defaultPrefs, alerts: [], lastConfig: {}, notamBaseline: {}, manualAtis: [] }),
+      resetAll: () => set({ prefs: defaultPrefs, alerts: [], lastConfig: {}, notamBaseline: {}, procBaseline: {}, cycleSeen: [], manualAtis: [] }),
     }),
     {
       name: 'vigie.v1',

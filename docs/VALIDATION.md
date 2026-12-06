@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.44.1 (2026-12-06)
+# Validation report — Vigie 1.45.0 (2026-12-06)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -115,7 +115,7 @@ Reported: on the map, runway closures and runways in use did not line up with th
 
 ## 2. Simulated tests (automated)
 
-### Unit and server tests — `npm test` → **383 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
+### Unit and server tests — `npm test` → **385 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
 | Area | Cases |
 |---|---|
 | METAR | real samples; SCT/FEW never a ceiling; multiple BKN; VV ceiling; fractions `1 1/2SM`, `M1/4SM`; calm; `VRB`; `dddVddd`; month-boundary day resolution; tokens that drive the category are flagged. |
@@ -154,6 +154,8 @@ Reported: on the map, runway closures and runways in use did not line up with th
 | EN/FR | every literal UI key exists; both languages filled; placeholders match; dynamic families (categories, attention codes, alert kinds, windows, periods, views, ATIS sources) complete. |
 
 ### Browser tests — demo fixtures, headless Chrome (1.0 interface)
+
+**1.45 SID / STAR monitoring.** `tests/procNotam.test.ts` (procedure names invented; wording in the forms seen live): SIDs named in an amendment (`… NINE DEP AND … FOUR DEP: DEP RTE DESCRIPTION …`, QPDCH) → amended; STARs named in a restriction (`STAR … FOUR ARR: NON GNSS EQUIPPED ACFT: NOT AUTH`, QPAAU) → restricted; "ALL RNAV STARS"; SID by Q-code with no name; a name with a digit (`…4 DEP`) read in words; STAR and SID in one notice; not SID/STAR: approach minima amendments, a runway closure, "START UP", FIR notices and cancellations. `e2e/proc_monitor.py` → **12/12** (demo NOTAM CYYZ A5177/26, invented chart data): the bell counts the changes; new SID/STAR NOTAM with procedures, "restricted" and number; one withdrawn before its end; chart cycle ending within a week (airport, date as charted, what to do); no alert for airports seen for the first time; Open shows the NOTAM; after acknowledging and a reload nothing comes back; map procedures panel lists the NOTAMs and tags the STAR named (not the other), the tag opens the NOTAM without unticking the STAR; French. Regression: interact 86/86, screens 17/17, notam_timeline 54/54 (one demo NOTAM added: 15→16; a first try reused an existing demo number and broke a filter click — renumbered), ils_cat23 24/24, airport_diagram 25/25, map_procs 47/47.
 
 **1.44 ILS and CAT II/III.** `tests/ils.test.ts` (runways and identifiers invented; NOTAM wording in the forms seen live): levels from chart titles (ILS, CAT II, CAT II or III); equipment and end of the chart cycle from the procedure data; runway ends named in the text, the airport's own only (not "2.22.4", not a frequency or channel); ILS U/S (one or two runways), CAT II/III not authorized, CAT III only, glide path, localizer unreliable, ILS DME by identifier, ILS DME by runway, RVR not available, low-intensity approach lights, ALS flashing out of sequence, TDZ lights; not outages: chart amendments and new minima, strobe lights that are not the airport's, a runway closure, a VOR/DME, a STAR restriction after a DME outage, FIR notices and cancellations; the parts of the active periods inside a day. `e2e/ils_cat23.py` → **24/24** (demo NOTAMs, invented chart titles routed): ILS button; CAT II/III and CAT II ends on the card from the charts; CYYZ badge and "ILS 23 U/S" on the card; no badge for RVR only; the four ILS ends with their equipment; today RVR "may limit CAT II/III"; no NOTAM elsewhere; seven day chips; tomorrow's chip counts the CAT II/III outage; tomorrow 24R "CAT II/III NOT AUTH 0200Z–0900Z — no CAT II/III", red; header names the day; any date; a tap opens the NOTAM; source line; no editor where charts exist; an airport without charts says so, the category entered appears in the table and on the card and survives a reload; French. Regression: interact 86/86, screens 17/17, notam_timeline 54/54 (two demo NOTAMs added: counts 13→15), airport_diagram 21/21, runway_surface 11/11, xw_calc 16/16, runway_rec 13/13, map_base 29/29, mail_drafts 17/17. Screenshot checked by eye (a long surface line ran under the action buttons → it now wraps).
 

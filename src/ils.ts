@@ -1,10 +1,14 @@
 // ILS equipment per runway end (1.44): the Canada Air Pilot approach titles read by the NOC (sealed procedure data,
 // served behind the passcode) where we have them, otherwise what the user entered. Never guessed.
 import { useEffect, useState } from 'react';
-import { capIlsOf, type CapIls, type IlsLevel } from '../shared/ils';
+import { capIlsOf, capValidTo, type CapIls, type IlsLevel } from '../shared/ils';
 import { usePersist } from './store';
 
-export type CapIlsFeed = { state: 'loading' | 'ok' | 'none' | 'error'; airports: Record<string, CapIls>; error?: string };
+export type CapIlsFeed = {
+  state: 'loading' | 'ok' | 'none' | 'error'; airports: Record<string, CapIls>; error?: string;
+  /** end of the chart cycle of every airport with chart data (SIDs, STARs, approaches), for the cycle alerts (1.45) */
+  cycles?: Record<string, number | null>;
+};
 
 let feed: Promise<CapIlsFeed> | null = null;
 export function loadCapIls(): Promise<CapIlsFeed> {
@@ -12,7 +16,7 @@ export function loadCapIls(): Promise<CapIlsFeed> {
     .then(async r => {
       if (!r.ok) return { state: 'error', airports: {}, error: `HTTP ${r.status}` } as CapIlsFeed;
       const j = await r.json();
-      return j.configured ? { state: 'ok', airports: capIlsOf(j.airports ?? {}) } as CapIlsFeed : { state: j.error ? 'error' : 'none', airports: {}, error: j.error } as CapIlsFeed;
+      return j.configured ? { state: 'ok', airports: capIlsOf(j.airports ?? {}), cycles: Object.fromEntries(Object.entries((j.airports ?? {}) as Record<string, { source?: string }>).map(([k, a]) => [k, capValidTo(a.source ?? '')])) } as CapIlsFeed : { state: j.error ? 'error' : 'none', airports: {}, error: j.error } as CapIlsFeed;
     })
     .catch(e => ({ state: 'error', airports: {}, error: e instanceof Error ? e.message : String(e) }) as CapIlsFeed));
 }

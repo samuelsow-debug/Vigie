@@ -2,6 +2,8 @@
 // and each SID, and jet / non-jet SIDs. What is unticked is kept in this browser (layerPrefs.proc.off), so a procedure
 // added to the data later shows by default.
 import { approachShortName, procKey, selectProcedures, type AirportProcedures, type SidAcft } from '../../shared/procedures';
+import { procNameKey, procSummary, type ProcKind, type ProcNotam } from '../../shared/procNotam';
+import { useLive } from '../store';
 import type { AirportView } from '../derive';
 import { Seg } from '../ui';
 
@@ -42,11 +44,26 @@ export function ProcPanel({ procs, views, prefs, set, t }: { procs: ProcFeed; vi
     );
   };
   const notInUse = <small className="pr-off">{t('map.pr.notInUse')}</small>;
+  // SID / STAR NOTAMs (1.45): in force or to come, per airport, and on each procedure they name
+  const live = (p: ProcNotam) => p.notam.intervals.some(i => !i.end || Date.parse(i.end) > Date.now());
+  const pnOf = (icao: string) => (views.find(x => x.icao === icao)?.procNotams ?? []).filter(live);
+  const openNotam = (id: string) => useLive.getState().setUi({ drawer: { kind: 'notam', id } });
+  const nTag = (p: ProcNotam) => (
+    <button key={p.notam.id} type="button" className={`tag linkish pr-notam${p.effect === 'restricted' ? ' tag-warn' : ''}`} title={p.notam.text}
+      onClick={e => { e.preventDefault(); e.stopPropagation(); openNotam(p.notam.id); }} data-proc-notam={p.notam.id}>NOTAM {p.notam.id}</button>
+  );
+  const tagsFor = (icao: string, kind: ProcKind, name: string) => pnOf(icao).filter(p => p.names.some(n => n.kind === kind && n.name === procNameKey(name))).map(nTag);
 
   return (
     <div className="bp-panel small pr-panel">
       <p className="muted">{procs.state === 'ok' ? t('map.pr.note', { list: airports.map(([i]) => i).join(', ') || '—' }) : procs.state === 'none' ? t('map.pr.none') : procs.state === 'error' ? t('map.pr.err', { e: procs.error ?? '' }) : t('map.pr.loading')}</p>
       {airports.map(([icao, p]) => <p key={icao} className="muted">{p.source}</p>)}
+      {views.filter(v => pnOf(v.icao).length).map(v => (
+        <div key={v.icao} className="pr-notams" data-pr-notams={v.icao}>
+          <b>{v.icao}</b> {t('map.pr.notams')}
+          <ul>{pnOf(v.icao).map(p => <li key={p.notam.id}>{nTag(p)} <span className="mono">{procSummary(p)}</span>{p.effect !== 'other' && <span className="muted"> · {t(`al.eff.${p.effect}`)}</span>}</li>)}</ul>
+        </div>
+      ))}
       <Seg label={t('map.procs')} value={all ? 'all' : 'use'} onChange={v => set({ ...prefs, all: v === 'all' })} options={[{ v: 'use', label: t('map.pr.inUse') }, { v: 'all', label: t('map.pr.all') }]} />
       {airports.length > 0 && <>
         {head('star', starsOn, t('map.pr.stars'))}
@@ -60,7 +77,7 @@ export function ProcPanel({ procs, views, prefs, set, t }: { procs: ProcFeed; vi
                 return (
                   <li key={k} data-proc={k}>
                     <label><input type="checkbox" checked={!off.has(k)} disabled={!starsOn} onChange={e => toggle(k, e.target.checked)} />
-                      <span>{s.name} <small className="mono">{s.code}</small>{!all && !use.stars.has(s.id) && notInUse}</span></label>
+                      <span>{s.name} <small className="mono">{s.code}</small>{!all && !use.stars.has(s.id) && notInUse}{tagsFor(icao, 'star', s.name)}</span></label>
                   </li>
                 );
               })}
@@ -99,10 +116,10 @@ export function ProcPanel({ procs, views, prefs, set, t }: { procs: ProcFeed; vi
                 return s.kind === 'RNAV' ? (
                   <li key={k} data-proc={k}>
                     <label><input type="checkbox" checked={!off.has(k)} disabled={!sidsOn} onChange={e => toggle(k, e.target.checked)} />
-                      <span>{s.name} <small className="mono">{s.code}</small> {tag}{other && <small className="pr-off">{t('map.pr.otherAcft')}</small>}</span></label>
+                      <span>{s.name} <small className="mono">{s.code}</small> {tag}{other && <small className="pr-off">{t('map.pr.otherAcft')}</small>}{tagsFor(icao, 'sid', s.name)}</span></label>
                   </li>
                 ) : (
-                  <li key={k} data-proc={k} className="pr-vec"><span>{s.name} <small className="mono">{s.code}</small> <small className="pr-off">{t('map.pr.vecOnly')}</small></span></li>
+                  <li key={k} data-proc={k} className="pr-vec"><span>{s.name} <small className="mono">{s.code}</small> <small className="pr-off">{t('map.pr.vecOnly')}</small>{tagsFor(icao, 'sid', s.name)}</span></li>
                 );
               })}
             </ul>

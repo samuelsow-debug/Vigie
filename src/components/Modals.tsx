@@ -137,6 +137,9 @@ function LimitsSettings() {
   );
 }
 
+/** "0901Z 24 DEC 2026", as the charts write it (the same in both languages). */
+const chartDate = (iso: string) => { const d = new Date(iso); return `${String(d.getUTCHours()).padStart(2, '0')}${String(d.getUTCMinutes()).padStart(2, '0')}Z ${String(d.getUTCDate()).padStart(2, '0')} ${['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
+
 export function AlertsModal({ onClose }: { onClose: () => void }) {
   const t = useT();
   const f = useFmt();
@@ -157,6 +160,14 @@ export function AlertsModal({ onClose }: { onClose: () => void }) {
               <div className="al-h"><b className="mono">{a.icao}</b> {t(`al.${a.kind}`)}</div>
               {a.kind === 'config' ? (
                 <div className="al-b mono"><span className="muted">{a.from}</span> → <b>{a.to}</b> {a.letter && <span>· ATIS {a.letter} {a.broadcastTime ? f.time(a.broadcastTime, tz) : ''}</span>}</div>
+              ) : a.kind === 'cycle-soon' || a.kind === 'cycle-ended' ? (
+                <div className="al-b" data-al-cycle>{t(`al.${a.kind}.b`, { aps: a.procs ?? '', t: a.until ? chartDate(a.until) : '' })}</div>
+              ) : a.kind.startsWith('proc-') ? (
+                <div className="al-b" data-al-proc>
+                  <b className="mono">{a.procs}</b>{a.effect && a.effect !== 'other' && <> <span className={`tag ${a.effect === 'restricted' ? 'tag-warn' : ''}`}>{t(`al.eff.${a.effect}`)}</span></>}{' '}
+                  <span className="mono">{a.notamId}</span>{a.from && <span className="muted"> ← {a.from}</span>}{' '}
+                  {a.kind !== 'proc-removed' && a.notamId && <button className="linkish" onClick={() => setUi({ modal: null, drawer: { kind: 'notam', id: a.notamId! } })}>{t('al.open')}</button>}
+                </div>
               ) : (
                 <div className="al-b">
                   <span className="mono">{a.notamId}</span>{a.from && <span className="muted"> ← {a.from}</span>}{' '}
