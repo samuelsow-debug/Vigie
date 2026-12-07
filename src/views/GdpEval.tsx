@@ -1,15 +1,13 @@
 // GDP evaluation (formerly the separate GDP evaluator): for a chosen period — the last hour, since the program
 // start, or any period — the arrivals, the flights the program captured (within its scope, highlighted), their
-// program delays, and the maths: total ÷ captured = average → impact (1.48). Arrivals come from Vigie's own log of
-// the FAA AADC list; program delays from what is typed, the FSM list (pasted, or read from a photo on the server),
-// or Vigie's measurement (CTA − ETA seen before control). Scope tiers are the ATFM Policy Manual's (/api/tiers).
+// program delays, and the maths: total ÷ captured = average → impact (1.48). Since 1.53 the arrivals and their
+// program delays come from the FSM list only (pasted, or read from a photo on the server), or a delay typed in the
+// table: the FAA arrival list does not keep program delays, so it is not offered here. Scope tiers are the ATFM
+// Policy Manual's (/api/tiers).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DemandAirport } from '../../shared/aadc';
-import { flightsFromLog } from '../../shared/etaLog';
 import { parseScope } from '../../shared/gdp';
 import { aarCapacity, aarText, COL_KEYS, detectColumns, evaluate, flightsFromTable, hourlyLog, parseTable, periodRates, reportText, smallestTier, toCsv, type ColKey, type EvalFlight, type EvalRow, type PeriodBy } from '../../shared/gdpEval';
-import { clearEtaLog, loadEtaLog, useEtaLogs } from '../etaStore';
-import { demoEtaLog } from '../fixtures';
 import { useT } from '../i18n';
 import { usePersist, type GdpEvalForm } from '../store';
 import { Disclosure, Icon, Seg, useFmt } from '../ui';
@@ -102,22 +100,15 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   const demo = prefs.demo;
   const tiersResp = useTiers();
   const tiers = tiersResp?.tiers?.[icao] ?? [];
-  useEffect(() => { if (!demo) loadEtaLog(icao); }, [icao, demo]);
-  const liveLog = useEtaLogs(s => s.logs[icao]);
-  const logSince = useEtaLogs(s => s.since[icao]);
-  const log = useMemo(() => (demo ? demoEtaLog(d, now) : liveLog ?? {}), [demo, d, liveLog, demo ? Math.floor(now / 600_000) : 0]);
-  const logFlights = useMemo(() => flightsFromLog(log), [log]);
 
   // ---------------------------------------------------------------- form (defaults from what is known)
   const model = prefs.gdpForm[icao];
   const stored = prefs.gdpEval[icao];
   const defaults = (): GdpEvalForm => {
-    const ctas = logFlights.filter(x => x.controlled && x.cta != null).map(x => x.cta!);
     const tier = tiers[0] ?? null;
     let start: number, end: number, rate: number;
     let tierName: string | null = tier?.name ?? null, scopeText: string = tier?.scope ?? "";
     if (model) { start = Date.parse(model.start); end = Date.parse(model.end); rate = model.rate; tierName = model.tier; scopeText = model.scopeText || scopeText; }
-    else if (ctas.length) { start = Math.floor(Math.min(...ctas) / H) * H; end = Math.ceil((Math.max(...ctas) + 1) / H) * H; rate = d.defaultAar ?? 30; }
     else { start = Math.floor(now / H) * H; end = start + 4 * H; rate = d.defaultAar ?? 30; }
     return { start: new Date(start).toISOString(), end: new Date(end).toISOString(), rate, byHour: model?.byHour ?? {}, tier: tierName, scopeText, source: 'fsm', fsmText: '', hasHeader: true, mapping: null, period: 'prev', from: new Date(start).toISOString(), to: new Date(start + H).toISOString(), by: 'arr', v: 3, delays: {}, emptyAsZero: false, overrides: {} };
   };
@@ -135,13 +126,12 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   const table = useMemo(() => parseTable(form.fsmText, form.hasHeader), [form.fsmText, form.hasHeader]);
   const cols: ColKey[] = form.mapping && form.mapping.length === table.headers.length ? (form.mapping as ColKey[]) : detectColumns(table.headers);
   const fsmFlights = useMemo(() => flightsFromTable(table, cols, start), [table, cols.join(','), start]);
-  // arrivals: one source at a time — the FSM list (default) or Vigie's log of the FAA arrival list, never mixed
-  const fsm = form.source !== 'aadc';
-  const flights: EvalFlight[] = fsm ? fsmFlights : logFlights;
-  const fsmEmpty = fsm && fsmFlights.length === 0;
-  const hasCenter = fsm ? cols.includes('center') : true;
+  // arrivals and program delays: the FSM list only
+  const flights: EvalFlight[] = fsmFlights;
+  const fsmEmpty = fsmFlights.length === 0;
+  const hasCenter = cols.includes('center');
   // the time that puts a flight in the period: its arrival (actual once landed, else CTA, else ETA) by default
-  const byOpts: PeriodBy[] = fsm && table.headers.length > 0
+  const byOpts: PeriodBy[] = table.headers.length > 0
     ? (['arr', 'cta', 'eta', 'ctd', 'etd', 'all'] as PeriodBy[]).filter(k => k === 'all' || (k === 'arr' ? cols.includes('eta') || cols.includes('cta') : cols.includes(k as ColKey)))
     : ['arr', 'cta', 'all'];
   const by: PeriodBy = byOpts.includes(form.by) ? form.by : byOpts.includes('arr') ? 'arr' : 'all';
@@ -173,18 +163,15 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
     if (n == null || !Number.isFinite(n) || n < 0 || n === x.delay) delete next[x.key]; else next[x.key] = n;
     set({ delays: next });
   };
-  // Vigie's log starts when this browser first read the FAA list, which then still showed the arrivals of about 2 h
-  const logFrom = logSince != null ? logSince - 2 * H : null;
-  const logLate = !demo && !fsm && logFrom != null && from < logFrom;
   const rateAt = (h: number) => form.byHour[new Date(h).toISOString()] ?? form.rate;
   const arrivals = useMemo(() => {
     const out: Array<{ h: number; rate: number; planned: number; landed: number }> = [];
     for (let h = Math.floor(start / H) * H; h < end; h += H) {
       const inH = (x: number | null) => x != null && x >= h && x < h + H;
-      out.push({ h, rate: rateAt(h), planned: logFlights.filter(x => inH(x.controlled ? x.cta : x.eta)).length, landed: logFlights.filter(x => x.arrived && inH(x.eta)).length });
+      out.push({ h, rate: rateAt(h), planned: flights.filter(x => !x.cancelled && inH(x.cta ?? x.eta)).length, landed: flights.filter(x => x.arrived && inH(x.eta)).length });
     }
     return out;
-  }, [logFlights, start, end, form.rate, form.byHour]);
+  }, [flights, start, end, form.rate, form.byHour]);
 
   // ---------------------------------------------------------------- formatting, report
   const z = (ms: number | null) => (ms == null ? '—' : f.time(new Date(ms).toISOString(), tz));
@@ -200,9 +187,9 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   const rates = runs.map(x => x.rate);
   const aarShort = rates.length ? (Math.min(...rates) === Math.max(...rates) ? String(rates[0]) : `${Math.min(...rates)}–${Math.max(...rates)}`) : '—';
   const tierLabel = form.tier ? `${form.tier}${edited ? ` (${t('gdp.edited')})` : ''}` : t('gdp.custom');
-  const figName = (k: 'typed' | 'fsm' | 'measured' | 'notctl' | 'zero') => t(`ge.fig.${k}`);
-  const figParts = (['fsm', 'measured', 'notctl', 'typed', 'zero'] as const).filter(k => r.bySource[k] > 0).map(k => `${figName(k)} ${r.bySource[k]}`).concat(r.noFigure ? [`${t('ge.fig.unknown')} ${r.noFigure}`] : []);
-  const sourceLabel = `${fsm ? t('ge.src.fsm') : demo ? `${t('ge.src.aadc')} — ${t('trk.demo')}` : t('ge.src.aadc')}${figParts.length ? ` · ${t('ge.figs')}: ${figParts.join(', ')}` : ''}`;
+  const figName = (k: 'typed' | 'fsm' | 'zero') => t(`ge.fig.${k}`);
+  const figParts = (['fsm', 'typed', 'zero'] as const).filter(k => r.bySource[k] > 0).map(k => `${figName(k)} ${r.bySource[k]}`).concat(r.noFigure ? [`${t('ge.fig.unknown')} ${r.noFigure}`] : []);
+  const sourceLabel = `${t('ge.src.fsm')}${figParts.length ? ` · ${t('ge.figs')}: ${figParts.join(', ')}` : ''}`;
   const report = reportText({ icao, tier: tierLabel, scopeText, start, end, from, to, by, source: sourceLabel, r, fmt: ms => z(ms), levelName: n => t(`gdp.lvl.${n}`), aar: aarText(runs, ms => z(ms)) });
   const [reportEdit, setReportEdit] = useState<string | null>(null);
   useEffect(() => setReportEdit(null), [report]);
@@ -210,9 +197,8 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   const [sortBy, setSortBy] = useState<'time' | 'delay'>('time');
   // "Clear all": everything entered for this airport goes, and the page starts from an empty evaluation
   const [clearAsk, setClearAsk] = useState(false);
-  const [clearLog, setClearLog] = useState(false);
   const [cleared, setCleared] = useState(false);
-  useEffect(() => { setClearAsk(false); setClearLog(false); setCleared(false); }, [icao]);
+  useEffect(() => { setClearAsk(false); setCleared(false); }, [icao]);
   useEffect(() => { if (!cleared) return; const id = setTimeout(() => setCleared(false), 8000); return () => clearTimeout(id); }, [cleared]);
   const tierOf = (x: { center: string; origin: string }) => smallestTier(x, tiers);
   const downloadCsv = () => {
@@ -246,27 +232,25 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
 
   const geq = r.noFigure > 0 ? '≥ ' : '';
   const lvl = r.impact ? t(`gdp.lvl.${r.impact.name}`) : '—';
-  const figLabel = (x: EvalRow) => (x.fig ? figName(x.fig) : x.unmeasured ? t('ge.fig.unmeasured') : t('ge.fig.unknown'));
+  const figLabel = (x: EvalRow) => (x.fig === 'typed' || x.fig === 'fsm' || x.fig === 'zero' ? figName(x.fig) : t('ge.fig.unknown'));
   // An empty evaluation: not taken from the GDP model nor guessed from the arrivals ("Use the model's program" brings the model back).
   const doClear = () => {
     const tier = tiers[0] ?? null, s0 = Math.floor(now / H) * H;
     const blank: GdpEvalForm = { start: iso(s0), end: iso(s0 + 4 * H), rate: d.defaultAar ?? 30, byHour: {}, tier: tier?.name ?? null, scopeText: tier?.scope ?? '', source: 'fsm', fsmText: '', hasHeader: true, mapping: null, period: 'prev', from: iso(s0), to: iso(s0 + H), by: 'arr', v: 3, delays: {}, emptyAsZero: false, overrides: {} };
     patch({ gdpEval: { ...prefs.gdpEval, [icao]: blank } });
     setReportEdit(null); setOcrMsg(null); setSortBy('time'); setCopied(false);
-    if (clearLog && !demo) void clearEtaLog(icao);
-    setClearAsk(false); setClearLog(false); setCleared(true);
+    setClearAsk(false); setCleared(true);
   };
   return (
     <div className="gdp gde">
       <div className="gde-top">
         {cleared && <span className="small muted" role="status" data-ge-cleared>{t('ge.cleared')}</span>}
-        <button className="btn btn-sm" data-ge-clear aria-expanded={clearAsk} onClick={() => { setClearAsk(a => !a); setClearLog(false); }}>{t('ge.clearAll')}</button>
+        <button className="btn btn-sm" data-ge-clear aria-expanded={clearAsk} onClick={() => { setClearAsk(a => !a); }}>{t('ge.clearAll')}</button>
       </div>
       {clearAsk && (
         <div className="note warn gde-clear" role="group" aria-label={t('ge.clearAll')} data-ge-clear-ask>
           <p><b>{t('ge.clearAsk', { a: icao })}</b></p>
           <p className="small">{t('ge.clearWhat')}</p>
-          {!demo && <label className="small gde-chk"><input type="checkbox" checked={clearLog} onChange={e => setClearLog(e.target.checked)} /> {t('ge.clearLog', { a: icao })}</label>}
           <div className="gde-clear-btns">
             <button className="btn btn-sm btn-ack" data-ge-clear-do onClick={doClear}>{t('ge.clearDo')}</button>
             <button className="btn btn-sm btn-quiet" onClick={() => setClearAsk(false)}>{t('nt.cancel')}</button>
@@ -332,15 +316,8 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
       {/* 3. arrivals and program delays */}
       <section className="gde-step">
         <h3><span className="gde-n">3</span>{t('ge.flights')}</h3>
-        <Seg label={t('ge.source')} small value={fsm ? 'fsm' : 'aadc'} onChange={x => set({ source: x })} options={[{ v: 'fsm', label: t('ge.src.fsm') }, { v: 'aadc', label: t('ge.src.aadc') }]} />
-        <p className="small" data-ge-how>{t(fsm ? 'ge.howFsm' : 'ge.howAadc')}</p>
-        {!fsm && (
-          <p className="small muted">
-            {demo ? t('ge.aadcDemo') : t('ge.aadcHow', { n: Object.keys(log).length, s: logSince ? f.timeDay(new Date(logSince).toISOString(), tz, new Date(now).toISOString()) : '—' })}
-          </p>
-        )}
-        {logLate && <p className="note warn small" data-ge-loglate>{t('ge.logLate', { s: z(logFrom!) })}</p>}
-        {fsm && <div className="gde-fsm">
+        <p className="small" data-ge-how>{t('ge.howFsm')}</p>
+        <div className="gde-fsm">
           <div className="row-gap">
             <button className="btn btn-sm" disabled={ocrBusy} onClick={() => fileRef.current?.click()}><Icon.plus />{t('ge.readPhoto')}</button>
             <button className="btn btn-sm" disabled={ocrBusy} onClick={() => camRef.current?.click()}>{t('ge.takePhoto')}</button>
@@ -372,7 +349,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
           )}
           {table.rows.length > 0 && !cols.includes('center') && <p className="note warn small">{t('ge.noCenter')}</p>}
           {table.rows.length > 0 && !cols.includes('delay') && <p className="note warn small">{t('ge.noDelay')}</p>}
-        </div>}
+        </div>
         <label className="small gde-chk"><input type="checkbox" checked={form.emptyAsZero} onChange={e => set({ emptyAsZero: e.target.checked })} /> {t('ge.emptyAsZero')}</label>
       </section>
 
@@ -392,13 +369,12 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
           <div className="d-kpi" data-ge-kpi="aar"><span className="eyebrow">AAR</span><b>{aarShort}</b><small>{t('ge.aarCap', { n: aarCapacity(runs) })}</small></div>
         </div>
         <ul className="d-points">
-          {r.noFigure > 0 && <li className="warn" data-ge-nofig>{t('ge.noFigure', { n: r.noFigure })}{r.unseen > 0 ? ` ${t('ge.noFigure.unseen', { n: r.unseen })}` : ''}{r.unmeasured > 0 ? ` ${t('ge.noFigure.unmeasured', { n: r.unmeasured })}` : ''}</li>}
+          {r.noFigure > 0 && <li className="warn" data-ge-nofig>{t('ge.noFigure', { n: r.noFigure })}</li>}
           {r.emptyCenter > 0 && <li className="warn">{t('ge.emptyCenter', { n: r.emptyCenter })}</li>}
           {!hasCenter && <li className="warn">{t('ge.noCenter')}</li>}
           {r.cancelled > 0 && <li>{t('ge.cancelled', { n: r.cancelled })}</li>}
           {r.noTime > 0 && by !== 'all' && <li className="muted">{t('ge.noTime', { n: r.noTime, by: byLabel(by) })}</li>}
           {figParts.length > 0 && <li className="muted" data-ge-figs>{t('ge.figs')}: {figParts.join(' · ')}</li>}
-          {r.bySource.measured > 0 && <li className="muted">{t('ge.aadcNote')}</li>}
         </ul>
         {(() => {
           // what FSM anticipated for the whole program, from the advisory pasted in the GDP model (1.47)
