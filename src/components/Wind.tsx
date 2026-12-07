@@ -1,9 +1,9 @@
 // Runway + wind graphic (true-north-up geometry from threshold coordinates) and crosswind comparison.
 import { useMemo, type ReactNode } from 'react';
 import type { Wind } from '../../shared/types';
-import { checkRunwayWind, crossLimit, norm360, runwayWind, type ComponentCheck, type LimitStatus, type RunwayWind, type SurfaceCond, type WindCheck } from '../../shared/wind';
+import { checkRunwayWind, crossLimit, norm360, runwayWind, type ComponentCheck, type LimitBasis, type LimitStatus, type RunwayWind, type SurfaceCond, type WindCheck } from '../../shared/wind';
 import { allEnds, displayHeading, findEnd, fmtHdg, type Airport } from '../airports';
-import { condFor, type AirportView, type WindAssessment } from '../derive';
+import { condCtx, type AirportView, type WindAssessment } from '../derive';
 import { useT } from '../i18n';
 import { useLive, usePersist, type XwCalc } from '../store';
 import { Icon, Seg } from '../ui';
@@ -42,7 +42,8 @@ export function limitPills(a: WindAssessment | null | undefined, t: (k: string, 
     if (!c || !x || (x.status !== 'over' && x.status !== 'near')) continue;
     const possible = x.why === 'sector' || x.why === 'vrb';
     const v = possible ? `≤${x.worst}` : String(x.value);
-    out.push({ key: code, status: x.status, text: `${t(`att.${code}`)} ${v}${x.status === 'over' ? ' > ' : '/'}${x.limit}`, title: `${c.runway} · ${limitMessage(x, k, c.cond, t)}` });
+    const why = k === 'cross' && c.basis !== 'cond' ? ` · ${t(`lim.b.${c.basis}.short`)}` : '';
+    out.push({ key: code, status: x.status, text: `${t(`att.${code}`)} ${v}${x.status === 'over' ? ' > ' : '/'}${x.limit}${why}`, title: `${c.runway} · ${limitMessage(x, k, c.cond, t, c.basis)}` });
   }
   return out;
 }
@@ -122,11 +123,14 @@ export function CrosswindDetail({ v, wind, caption, note }: { v: AirportView; wi
           {manual ? <span className="small tag tag-info">{t('calc.manualNote')}</span> : note}
         </div>
         {!v.windsInUse && <p className="note">{t('xw.allEnds')}</p>}
-        <CrosswindTable ap={v.ap} wind={eff} inUse={v.inUse} selected={sel} onSelect={setSel} check={id => checkRunwayWind(runwayWind(eff, id, findEnd(v.ap, id)?.end.hdgTrue ?? null), l, condFor(v, id, v.condOverride).cond)} />
+        <CrosswindTable ap={v.ap} wind={eff} inUse={v.inUse} selected={sel} onSelect={setSel} check={id => { const { g, ctx } = condCtx(v, id, v.condOverride, l); return checkRunwayWind(runwayWind(eff, id, findEnd(v.ap, id)?.end.hdgTrue ?? null), l, g.cond, ctx); }} />
         <details className="disc">
           <summary><Icon.chevron />{t('xw.criteria')}</summary>
           <div className="disc-b small">
             <p>{t('xw.criteriaText', { d: l.dry, w: l.wet, c: l.contam, t: l.tail, bx: l.nearXw, bt: l.nearTw })}</p>
+            {l.lowVis && <p data-xw-lowvis-rule>{t('xw.lowVisText', { sm: l.lowVis.visSm, ft: l.lowVis.rvrFt != null ? l.lowVis.rvrFt.toLocaleString(usePersist.getState().prefs.lang === 'fr' ? 'fr-CA' : 'en-CA') : '—', w: Math.min(l.dry, l.wet) })}</p>}
+            {l.trace != null && <p data-xw-trace-rule>{t('xw.traceText', { v: l.trace })}</p>}
+            <p>{t('xw.brakingNote')}</p>
             <p>{t('xw.geomNote', { v: v.ap ? `${Math.abs(v.ap.magVar).toFixed(1)}°${v.ap.magVar < 0 ? 'W' : 'E'}` : '—' })}</p>
             {end?.hdgTrue != null && <p className="mono">{sel}: {end.hdgTrue.toFixed(1)}°T / {fmtHdg(displayHeading(end.hdgTrue, v.ap, true))}°M · {end.hdgSrc}</p>}
             <p className="mono">{windLabel(eff, v.ap, magnetic, t)}</p>
@@ -141,9 +145,13 @@ const kt = (s: number | null, g: number | null) => (s == null ? '—' : `${Math.
 const cap = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
 
 /** One sentence explaining why a component is near or over its limit. */
-export function limitMessage(x: ComponentCheck, k: 'cross' | 'tail', cond: SurfaceCond, t: (k: string, v?: Record<string, string | number>) => string): string {
+/** The line of the criteria a crosswind limit comes from, in words: "dry", "dry, low visibility", "trace-depth contamination". */
+export const basisLabel = (cond: SurfaceCond, basis: LimitBasis | undefined, t: (k: string) => string) =>
+  (basis && basis !== 'cond' ? t(`lim.b.${basis}`) : t(`cond.${cond}`).toLowerCase());
+
+export function limitMessage(x: ComponentCheck, k: 'cross' | 'tail', cond: SurfaceCond, t: (k: string, v?: Record<string, string | number>) => string, basis?: LimitBasis): string {
   const name = t(`lim.k.${k}`);
-  const c = k === 'cross' ? ` (${t(`cond.${cond}`).toLowerCase()})` : '';
+  const c = k === 'cross' ? ` (${basisLabel(cond, basis, t)})` : '';
   const vars = { k: cap(name), kl: name, v: x.value ?? '', w: x.worst ?? '', l: x.limit, d: (x.value ?? 0) - x.limit, c };
   if (x.why === 'over') return t('lim.msg.over', vars);
   if (x.why === 'band') return t(x.value === x.limit ? 'lim.msg.at' : 'lim.msg.band', vars);
@@ -200,15 +208,15 @@ export function WindCalc({ v, wind, obsWind, caption, sel, onSelect }: { v: Airp
   const ends = allEnds(v.ap).map(e => e.end);
   const checkFor = (id: string) => {
     const f = findEnd(v.ap, id);
-    const cg = condFor(v, id, v.condOverride);
-    return { cg, c: checkRunwayWind(runwayWind(wind, id, f?.end.hdgTrue ?? null), v.limits, cg.cond) };
+    const { g: cg, ctx } = condCtx(v, id, v.condOverride, v.limits);
+    return { cg, c: checkRunwayWind(runwayWind(wind, id, f?.end.hdgTrue ?? null), v.limits, cg.cond, ctx) };
   };
   const cur = sel ? checkFor(sel) : null;
   const c: WindCheck | null = cur?.c ?? null;
   const l = v.limits;
   const apOwn = usePersist(s => s.prefs.windLimitsAp[v.icao]);
   const autoText = (g: { from: string; detail: string }) => (g.from === 'default' ? t('calc.autoNone') : t('calc.autoFrom', { d: g.detail }));
-  const msgs = c ? (['cross', 'tail'] as const).filter(k => c[k].status === 'near' || c[k].status === 'over').map(k => ({ k, st: c[k].status, text: limitMessage(c[k], k, c.cond, t) })) : [];
+  const msgs = c ? (['cross', 'tail'] as const).filter(k => c[k].status === 'near' || c[k].status === 'over').map(k => ({ k, st: c[k].status, text: limitMessage(c[k], k, c.cond, t, c.basis) })) : [];
   const openLimits = () => { useLive.getState().setUi({ modal: 'settings' }); setTimeout(() => document.getElementById('set-limits')?.scrollIntoView({ block: 'start' }), 60); };
   const vrb = c && c.cross.why === 'vrb';
   const sideTxt = c?.side ? ` ${t(`xw.from${c.side}`)}` : '';
@@ -254,6 +262,11 @@ export function WindCalc({ v, wind, obsWind, caption, sel, onSelect }: { v: Airp
           {cur && <span className="small muted">{v.condOverride ? t('calc.condManual') : <><b>{t(`cond.${cur.cg.cond}`)}</b> · {autoText(cur.cg)}</>}</span>}
         </div>
       </div>
+      {c && c.basis !== 'cond' && (
+        <p className="note small calc-basis" role="status" data-xw-basis={c.basis}>
+          {c.basis === 'lowvis' ? t('calc.basis.lowvis', { sm: l.lowVis?.visSm ?? '', ft: l.lowVis?.rvrFt != null ? l.lowVis.rvrFt.toLocaleString(usePersist.getState().prefs.lang === 'fr' ? 'fr-CA' : 'en-CA') : '—', v: c.cross.limit }) : t('calc.basis.trace', { v: c.cross.limit })}
+        </p>
+      )}
 
       {!sel ? <p className="small muted">{t('calc.pickRunway')}</p> : !wind ? <p className="small muted">{calc.src === 'manual' ? t('calc.enterWind') : t('xw.noWind')}</p> : c && c.status === 'unknown' ? <p className="small muted">{t('xw.noGeom')}</p> : c && (
         <>
@@ -264,7 +277,7 @@ export function WindCalc({ v, wind, obsWind, caption, sel, onSelect }: { v: Airp
               sub={<>{t('calc.limit', { v: c.tail.limit })}{c.tail.why === 'sector' ? ` · ${t('calc.sector', { v: c.tail.worst ?? '' })}` : ''}</>} />
             <Tile label={t('xw.title')} x={c.cross}
               value={vrb ? <>≤{c.cross.worst}<small>kt</small></> : <>{kt(c.cross.steady, c.cross.gust)}<small>kt{sideTxt}</small></>}
-              sub={<>{t('calc.limitCond', { v: c.cross.limit, c: t(`cond.${c.cond}`).toLowerCase() })}{c.cross.why === 'sector' ? ` · ${t('calc.sector', { v: c.cross.worst ?? '' })}` : ''}</>} />
+              sub={<>{t('calc.limitCond', { v: c.cross.limit, c: basisLabel(c.cond, c.basis, t) })}{c.cross.why === 'sector' ? ` · ${t('calc.sector', { v: c.cross.worst ?? '' })}` : ''}</>} />
           </div>
           <div className={`calc-status st-${c.status}`} role="status">
             {msgs.length ? msgs.map(m => <span key={m.k}>{m.text}</span>) : <span>{t('calc.allOk', { r: c.runway })}</span>}
@@ -273,7 +286,7 @@ export function WindCalc({ v, wind, obsWind, caption, sel, onSelect }: { v: Airp
       )}
 
       <p className="calc-lims small muted">
-        {t('calc.limitsLine', { d: l.dry, w: l.wet, c: l.contam, t: l.tail })}{apOwn ? ` · ${t('calc.apValues', { x: v.icao })}` : ''}{' '}
+        {t('calc.limitsLine', { d: l.dry, w: l.wet, c: l.contam, t: l.tail })}{l.trace != null ? ` · ${t('calc.traceLine', { v: l.trace })}` : ''}{l.lowVis ? ` · ${t('calc.lowVisLine', { v: Math.min(l.dry, l.wet) })}` : ''}{apOwn ? ` · ${t('calc.apValues', { x: v.icao })}` : ''}{' '}
         <button className="linkish" onClick={openLimits}>{t('calc.editLimits')}</button>
       </p>
       {crossLimit(l, 'dry') <= 0 && <p className="note warn">{t('calc.badLimits')}</p>}

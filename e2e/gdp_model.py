@@ -8,7 +8,7 @@ res = []
 def check(name, cond, detail=''):
     res.append((name, bool(cond))); print(('PASS' if cond else 'FAIL'), name, ('— ' + str(detail)) if detail else '')
 
-TIERS = {'configured': True, 'tiers': {'CYUL': [['Test tier 1', 'CZY CZU ZNY'], ['Test tier 2', 'ALL CONTINENTAL US AND CANADA']]}}
+TIERS = {'configured': True, 'tiers': {'CYUL': [['Test tier 1', 'CZY CZU ZNY'], ['Test tier 2', 'ALL CANADA AND CONTINENTAL US']]}}
 
 def kpi(page, label):
     return page.locator('.gdp-res .d-kpi', has=page.locator(f'text={label}')).locator('b').inner_text().strip()

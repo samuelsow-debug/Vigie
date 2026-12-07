@@ -7,6 +7,7 @@ import { useT } from '../i18n';
 import { defaultPrefs, useLive, usePersist, type AtisSourceKey } from '../store';
 import { DEFAULT_LIMITS, type WindLimits } from '../../shared/wind';
 import { Drawer, Kv, Seg, useFmt } from '../ui';
+import { useXwRules } from '../xwRules';
 
 export function SettingsModal({ onClose }: { onClose: () => void }) {
   const t = useT();
@@ -81,6 +82,7 @@ function KtInput({ value, onChange, placeholder, label }: { value: number | unde
 /** Settings → runway wind limits: global crosswind (by surface) and tailwind limits, caution bands, per-airport values. */
 function LimitsSettings() {
   const t = useT();
+  const lang = usePersist(s => s.prefs.lang);
   const L = usePersist(s => s.prefs.windLimits);
   const byAp = usePersist(s => s.prefs.windLimitsAp);
   const airports = usePersist(s => s.prefs.airports);
@@ -94,6 +96,10 @@ function LimitsSettings() {
     patch({ windLimitsAp: { ...byAp, [icao]: o } });
   };
   const removeAp = (icao: string) => { const next = { ...byAp }; delete next[icao]; patch({ windLimitsAp: next }); };
+  // what the manual's criteria add (served behind the passcode): shown, not editable here
+  const xw = useXwRules();
+  const ownList = xw.rules ? Object.keys(xw.rules.own) : [];
+  const traces = xw.rules ? Object.entries(xw.rules.own).filter(([, o]) => o.trace != null).map(([a, o]) => `${a} ${o.trace} kt`) : [];
   return (
     <section className="set" id="set-limits">
       <h4>{t('set.limits')}</h4>
@@ -132,6 +138,11 @@ function LimitsSettings() {
         {airports.filter(a => !(a in byAp)).map(a => <option key={a} value={a}>{a}</option>)}
       </select>
       <p className="small muted">{t('set.limits.note')}</p>
+      <div className="small" data-set-xwrules>
+        {xw.rules?.lowVis && <p>{t('set.limits.lowVis', { sm: xw.rules.lowVis.visSm, ft: xw.rules.lowVis.rvrFt != null ? xw.rules.lowVis.rvrFt.toLocaleString(lang === 'fr' ? 'fr-CA' : 'en-CA') : '—' })}{ownList.length ? ` ${t('set.limits.lowVisOwn', { a: ownList.join(', ') })}` : ''}</p>}
+        {traces.length > 0 && <p>{t('set.limits.trace', { x: traces.join(' · ') })}</p>}
+        {xw.state === 'none' && <p className="muted">{t('set.limits.noRules')}</p>}
+      </div>
       <button className="btn btn-sm btn-quiet" onClick={() => patch({ windLimits: DEFAULT_LIMITS, windLimitsAp: defaultPrefs.windLimitsAp })}>{t('set.limits.reset')}</button>
     </section>
   );
@@ -239,11 +250,18 @@ export function AboutModal({ onClose }: { onClose: () => void }) {
 export function AuthGate() {
   const t = useT();
   const [pass, setPass] = useState('');
-  const [err, setErr] = useState(false);
+  const [err, setErr] = useState<false | 'bad' | 'wait' | 'net'>(false);
+  const [waitMin, setWaitMin] = useState(0);
+  const [busy, setBusy] = useState(false);
   const setUi = useLive(s => s.setUi);
   const submit = async () => {
-    const r = await fetch('/api/auth', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ passcode: pass }), credentials: 'same-origin' });
-    if (r.ok) { setUi({ authRequired: false }); refreshAll(true); } else setErr(true);
+    setBusy(true);
+    try {
+      const r = await fetch('/api/auth', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ passcode: pass }), credentials: 'same-origin' });
+      if (r.ok) { setUi({ authRequired: false }); refreshAll(true); }
+      else if (r.status === 429) { const j = await r.json().catch(() => ({})); setWaitMin(Math.max(1, Math.ceil((j.retryAfterSec ?? 600) / 60))); setErr('wait'); }
+      else setErr('bad');
+    } catch { setErr('net'); } finally { setBusy(false); }
   };
   return (
     <div className="overlay">
@@ -252,8 +270,8 @@ export function AuthGate() {
         <div className="drawer-b">
           <p className="small muted">{t('auth.hint')}</p>
           <input type="password" autoFocus value={pass} onChange={e => { setPass(e.target.value); setErr(false); }} aria-label={t('auth.title')} placeholder={t('auth.ph')} autoComplete="current-password" />
-          {err && <p className="note warn" role="alert">{t('auth.bad')}</p>}
-          <button className="btn mail-pri" type="submit" disabled={!pass}>{t('auth.submit')}</button>
+          {err && <p className="note warn" role="alert" data-auth-err={err}>{err === 'wait' ? t('auth.wait', { n: waitMin }) : err === 'net' ? t('auth.net') : t('auth.bad')}</p>}
+          <button className="btn mail-pri" type="submit" disabled={!pass || busy}>{t('auth.submit')}</button>
         </div>
       </form>
     </div>

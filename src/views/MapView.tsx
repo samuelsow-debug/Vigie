@@ -900,7 +900,7 @@ export function MapView({ views }: { views: AirportView[] }) {
 
   return (
     <Panel id="map" title={t('nav.map')} className="mappanel" actions={<button className={`btn${panelOpen ? '' : ' btn-quiet'}`} data-layers-btn onClick={() => setPanelOpen(!panelOpen)} aria-expanded={panelOpen}>{t('map.layers')}{totalOn > 0 && <span className="lp-badge">{totalOn}</span>}</button>}>
-      <div className="mapwrap" onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDragging(true); } }}
+      <div className={`mapwrap${panelOpen ? ' lp-open' : ''}`} onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDragging(true); } }}
         onDragLeave={e => { if (e.currentTarget === e.target || !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setDragging(false); }} onDrop={onDrop}>
         <div ref={box} className="mapbox" role="application" aria-label={t('nav.map')} />
         <div className="map-tools">

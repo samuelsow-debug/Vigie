@@ -70,9 +70,9 @@ describe('program set by an advisory (1.54)', () => {
     expect(p.byHour).toEqual({ '2027-01-01T02:00:00.000Z': 32, '2027-01-01T03:00:00.000Z': 32 });
     expect([p.tier, p.scopeText.split(' ').sort().join(' ')]).toEqual([null, 'CYUL CYYZ ZBW ZDC ZNY ZOB']);
   });
-  it('the configured tier when its facilities are exactly the advisory’s (invented tier list)', () => {
+  it('the configured tier when its facilities are exactly the advisory’s (tier list written from the public advisory above)', () => {
     const a = parseAdvisory(CYVR)!;
-    const p = advisoryProgram(a, [{ name: 'Test tier 1', scope: 'CZV' }, { name: 'Test tier 2', scope: 'CZV CZE CZW ZSE ZOA ZLA ZLC ZDV' }]);
+    const p = advisoryProgram(a, [{ name: 'Test tier 1', scope: 'CZV' }, { name: 'Test tier 2', scope: 'CZW ZLA ZLC ZDV ZOA ZSE CZE CZV' }]);
     expect([p.tier, p.rate, Object.values(p.byHour)]).toEqual(['Test tier 2', 24, [27, 27]]);
   });
 });

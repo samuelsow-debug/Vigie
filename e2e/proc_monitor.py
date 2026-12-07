@@ -60,7 +60,10 @@ with sync_playwright() as p:
     pg.locator('.drawer button:has-text("Acknowledge all")').click(); pg.wait_for_timeout(300)
     pg.keyboard.press('Escape')
     pg.reload(wait_until='networkidle'); pg.wait_for_timeout(2500)
-    check('After acknowledging and a reload: nothing comes back (seen, cycle remembered)', pg.locator('.icon-btn.bell .count').count() == 0, pg.locator('.icon-btn.bell .count').inner_text() if pg.locator('.icon-btn.bell .count').count() else '')
+    # (until 1.55 this failed whenever the minute changed between the two loads: the demonstration NOTAMs timed from
+    # the clock came back as "changed". They are now timed from 0000Z — tests/fixtures.test.ts.)
+    back = pg.evaluate("() => (JSON.parse(localStorage.getItem('vigie.v1')).state.alerts || []).map(a => a.id)")
+    check('After acknowledging and a reload: nothing comes back (seen, cycle remembered)', pg.locator('.icon-btn.bell .count').count() == 0, back)
     ctx.close()
 
     # map procedures panel: the SID/STAR NOTAMs and a tag on the STAR named

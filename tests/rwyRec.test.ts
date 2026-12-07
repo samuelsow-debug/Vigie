@@ -67,3 +67,35 @@ describe('recommended runway from the airport view', () => {
     expect(endsFor(v, T('1200'), null).every(x => x.cond === 'wet' && x.condFrom === 'manual')).toBe(true);
   });
 });
+
+// Invented thresholds: the manual's are served by the server, not written here.
+describe('low-visibility clause and trace depth reach the recommendation (1.55)', () => {
+  const limits = { ...DEFAULT_LIMITS, lowVis: { visSm: 2, rvrFt: 4000 }, trace: 13 };
+  const metar = (sm: number, rvr: string[]) => ({ wx: [], vis: { sm, plus: false, minus: false, raw: '' }, rvr }) as unknown as AirportView['metar'];
+  it('now: the METAR visibility and the RVR reported for each runway decide', () => {
+    const ends = endsFor(view({ limits, metar: metar(0.5, ['R06/6000FT', 'R15/2000FT']) }), T('1200'), null);
+    const by = Object.fromEntries(ends.map(x => [x.id, x.ctx?.lowVis]));
+    expect(by).toEqual({ '06': false, '24': false, '15': true, '33': true });   // an RVR at or above the (invented) threshold lifts it on 06/24 only
+    expect(endsFor(view({ limits, metar: metar(3, []) }), T('1200'), null).every(x => x.ctx?.lowVis === false)).toBe(true);
+    expect(endsFor(view({ metar: metar(0.5, []) }), T('1200'), null).every(x => x.ctx?.lowVis === false)).toBe(true);   // no clause without the rules
+  });
+  it('a crosswind within the dry limit is over the limit in low visibility: the recommendation moves to the aligned runway', () => {
+    // wind 150° at 20 kt: 06/24 has 20 kt across (within 25 dry), 15 is aligned
+    const good = recommendNow(view({ limits, metar: metar(6, []), inUse: ['24'] }), W(150, 20), T('1200'));
+    const low = recommendNow(view({ limits, metar: metar(0.5, []), inUse: ['24'] }), W(150, 20), T('1200'));
+    expect(good.options.find(o => o.id === '24')!.check.status).toBe('ok');
+    const o24 = low.options.find(o => o.id === '24')!;
+    expect([o24.check.status, o24.check.cross.limit, o24.check.basis]).toEqual(['over', 15, 'lowvis']);
+    expect(low.best?.id).toBe('15');
+  });
+  it('at a forecast time the TAF visibility decides (no RVR is forecast)', () => {
+    expect(endsFor(view({ limits, metar: metar(6, []) }), T('1800'), [], 1).every(x => x.ctx?.lowVis === true)).toBe(true);
+    expect(endsFor(view({ limits, metar: metar(0.5, []) }), T('1800'), [], 5).every(x => x.ctx?.lowVis === false)).toBe(true);
+  });
+  it('trace depth from the RSC, not when the surface is chosen by hand', () => {
+    const rsc = [{ rwy: '24', codes: '5/5/5', desc: '50 PCT TRACE DRY SNOW, 50 PCT TRACE DRY SNOW, 50 PCT TRACE DRY SNOW', sourceId: 'S1' }];
+    const by = Object.fromEntries(endsFor(view({ limits, rsc }), T('1200'), null).map(x => [x.id, x.ctx?.trace]));
+    expect(by).toEqual({ '06': true, '24': true, '15': false, '33': false });
+    expect(endsFor(view({ limits, rsc, condOverride: 'contam' }), T('1200'), null).every(x => x.ctx?.trace === false)).toBe(true);
+  });
+});

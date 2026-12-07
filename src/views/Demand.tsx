@@ -107,7 +107,9 @@ export function DemandChart({ list, series, frame, now, tz, onPick, picked, own,
   }, []);
   if (!list.length) return <p className="empty">{t('noData')}</p>;
   const mins = list[0].minutes;
-  const HGT = 300, ML = 54, MR = 74, MT = 34, MB = 40;
+  // on a phone the margins shrink and the AAR label moves inside the plot, so the hours keep a readable width
+  const narrow = w < 480;
+  const HGT = 300, ML = narrow ? 30 : 54, MR = narrow ? 10 : 74, MT = 34, MB = 40;
   const iw = w - ML - MR, ih = HGT - MT - MB;
   const slot = iw / list.length;
   const bw = Math.max(3, Math.min(slot * (mins === 60 ? 0.72 : 0.8), 48));
@@ -149,6 +151,10 @@ export function DemandChart({ list, series, frame, now, tz, onPick, picked, own,
   });
   const isMidnight = (iso: string) => (f.mode === 'utc' ? iso.slice(11, 13) === '00' : hourLbl(iso) === '00');
   const colW = slot * (60 / mins);
+  // labels of the hours and of the AAR/demand header: every hour when there is room, otherwise every 2nd, 3rd… so
+  // that neighbours never run into each other (a "21Z" needs about 26 px, a "48/52" about 42 px)
+  const xEvery = colW >= 34 ? 1 : Math.max(2, Math.ceil(26 / colW));
+  const hEvery = colW >= 40 ? 1 : Math.ceil(Math.max(2, Math.ceil(42 / colW)) / xEvery) * xEvery;
   return (
     <div className="dchart" ref={ref}>
       <div className="d-ctitle">{title}</div>
@@ -187,21 +193,22 @@ export function DemandChart({ list, series, frame, now, tz, onPick, picked, own,
         {aarPath && <path className="fsm-aar" d={aarPath} />}
         {modelPath && <path className="fsm-model-halo" d={modelPath} />}
         {modelPath && <path className="fsm-model" d={modelPath} />}
-        {lastFaa != null && <text className="d-aar-l" x={ML + iw + 6} y={y(lastFaa) + 4}>AAR {Math.round(lastFaa * 10) / 10}</text>}
-        {own && lastCap != null && <text className="d-aar-l model" x={ML + iw + 6} y={y(lastCap) + (Math.abs(lastCap - (lastFaa ?? -99)) * 60 / mins < 3 ? 16 : 4)}>{yours}</text>}
+        {lastFaa != null && (narrow
+          ? <text className="d-aar-l in" x={ML + iw - 4} y={y(lastFaa) - 5}>AAR {Math.round(lastFaa * 10) / 10}</text>
+          : <text className="d-aar-l" x={ML + iw + 6} y={y(lastFaa) + 4}>AAR {Math.round(lastFaa * 10) / 10}</text>)}
+        {own && lastCap != null && !narrow && <text className="d-aar-l model" x={ML + iw + 6} y={y(lastCap) + (Math.abs(lastCap - (lastFaa ?? -99)) * 60 / mins < 3 ? 16 : 4)}>{yours}</text>}
         {now >= t0 && now <= t0 + list.length * span && <line className="fsm-now" x1={xAt(now)} x2={xAt(now)} y1={MT} y2={MT + ih} />}
-        <text className="fsm-head-k" x={ML - 6} y={MT - 14}>{t('dc.headKey')}</text>
+        {narrow ? <text className="fsm-head-k start" x={2} y={MT - 26}>{t('dc.headKey')}</text> : <text className="fsm-head-k" x={ML - 6} y={MT - 14}>{t('dc.headKey')}</text>}
         {hourHeads.map(({ p, i }) => {
           const tot = hourTotals(i), cap = hourCap(p);
-          const every = slot * (60 / mins) < 40 ? 2 : 1;
-          if (Number(p.start.slice(11, 13)) % every) return null;
+          if (Number(p.start.slice(11, 13)) % hEvery) return null;
           return <text key={'h' + p.start} className={`fsm-head${cap != null && tot > cap ? ' over' : ''}`} x={ML + i * slot + (slot * 60) / mins / 2} y={MT - 14}>{cap != null ? Math.round(cap) : '—'}/{tot}</text>;
         })}
         {bands.map(b => {
           // label each hour in the middle of its column; every other hour when columns are narrow; a cut first or last hour only when there is room
           const lbl = hourLbl(b.start), midnight = isMidnight(b.start), wpx = b.n * slot;
-          if (wpx < 18) return null;
-          if (colW < 34 && Number(b.start.slice(11, 13)) % 2 && !midnight) return null;
+          if (wpx < 18 && wpx < colW - 0.5) return null;   // a cut first or last hour without room
+          if (Number(b.start.slice(11, 13)) % xEvery && !(midnight && xEvery <= 2)) return null;
           const cx = ML + b.i * slot + wpx / 2;
           return (
             <g key={'x' + b.h} className={`d-x${midnight ? ' day' : ''}`}>
@@ -385,6 +392,8 @@ export function DemandView({ views }: { views: AirportView[] }) {
   const notCovered = shown.filter(i => feed?.airports[i] && feed.airports[i].covered === false);
   const failed = shown.filter(i => feed?.airports[i] && !feed.airports[i].ok && feed.airports[i].covered !== false);
   const pending = shown.filter(i => feed && !feed.airports[i]);
+  // shown from the last list received, because the last retrieval failed (1.55)
+  const kept = shown.filter(i => feed?.airports[i]?.ok && feed.airports[i].stale);
   const sel = covered.find(i => i === prefs.demandSel) ?? covered[0] ?? null;
   const entry = sel ? feed?.airports[sel] : null;
   const d = entry?.data ?? null;
@@ -422,17 +431,19 @@ export function DemandView({ views }: { views: AirportView[] }) {
       {feed && (
         <>
           {editing && <DemandAirportsEditor shown={shown} coverage={feed.coverage} uncovered={notCovered} onDone={() => setEditing(false)} />}
-          <div className="d-minis">
+          {/* on the working tabs the charts shrink to a row of airport chips, so the work starts higher on the page */}
+          <div className={`d-minis${prefs.demandMode !== 'demand' ? ' slim' : ''}`} data-minis={prefs.demandMode !== 'demand' ? 'slim' : 'full'}>
             {covered.map(x => <Mini key={x} icao={x} d={feed.airports[x].data!} now={now} on={x === sel} spec={aarSpecOf(prefs, x)} onClick={() => patch({ demandSel: x })} />)}
           </div>
-          {(notCovered.length > 0 || failed.length > 0 || pending.length > 0) && (
+          {(notCovered.length > 0 || failed.length > 0 || pending.length > 0 || kept.length > 0) && (
             <p className="small muted d-cover">
+              {kept.length > 0 && <span className="src-warn" data-dc-kept>{t('dc.kept', { x: kept.map(x => `${x} (${feed.airports[x].fetchedAt ? f.time(feed.airports[x].fetchedAt!, 'UTC') : '—'})`).join(', ') })} </span>}
               {notCovered.length > 0 && t('dc.notCovered', { x: notCovered.join(', ') })}
               {failed.length > 0 && <span className="src-warn"> {t('dc.failed', { x: failed.map(x => `${x} (${feed.airports[x].error})`).join(', ') })}</span>}
               {pending.length > 0 && <span> {t('dc.fetching', { x: pending.join(', ') })}</span>}
             </p>
           )}
-          {!covered.length && <p className="empty">{t('dc.none')}</p>}
+          {!covered.length && <p className="empty" data-dc-empty={failed.length ? 'failed' : pending.length ? 'pending' : 'none'}>{failed.length ? t('dc.unreachable') : pending.length ? t('loading') : t('dc.none')}</p>}
           {d && sel && a && (
             <div className="d-main">
               <div className="d-head">

@@ -66,6 +66,8 @@ export function useFmt() {
     /** short time, prefixed with day when not the reference day */
     timeDay: (iso: string | null | undefined, tz: string, refIso?: string | null) => (iso ? timeWithDayIfNeeded(iso, refIso ? dayKey(refIso, mode, tz) : null, mode, tz) : '—'),
     zone: (iso: string, tz: string) => (mode === 'utc' ? 'UTC' : tzAbbrev(iso, tz, lang === 'fr' ? 'fr-CA' : 'en-CA')),
+    /** short time with its zone: "2200Z" in UTC (the Z says it), "17:00 EST" in local time */
+    timeZ: (iso: string, tz: string) => (mode === 'utc' ? shortTime(iso, mode, tz) : `${shortTime(iso, mode, tz)} ${tzAbbrev(iso, tz, lang === 'fr' ? 'fr-CA' : 'en-CA')}`),
     age: (min: number | null) => ageLabel(min),
     date: (iso: string, tz: string, opts: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric', month: 'short' }) =>
       new Intl.DateTimeFormat(lang === 'fr' ? 'fr-CA' : 'en-CA', { timeZone: mode === 'utc' ? 'UTC' : tz, ...opts }).format(new Date(iso)),

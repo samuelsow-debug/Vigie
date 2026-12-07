@@ -42,6 +42,8 @@ export const watched = (r: EtaRec) => r.gndAt != null && (r.offAt == null || r.o
 /** Call sign without the leading zeros of its flight number (ICAO three-letter designator + digits). */
 export const acidNorm = (acid: string) => acid.toUpperCase().replace(/^([A-Z]{3})0+(?=\d)/, '$1');
 export const SAME_FLIGHT_MS = 3 * 3600_000;
+/** Two listings under the same call sign and origin with arrival times further apart than this are two flights. */
+export const TWIN_MS = 3600_000;
 const refTime = (r: EtaRec) => r.cta ?? r.arrived ?? r.preEta ?? r.firstEta ?? null;
 const sameFlight = (a: EtaRec, b: EtaRec) => {
   if (a.acid.toUpperCase() === b.acid.toUpperCase() || acidNorm(a.acid) !== acidNorm(b.acid) || a.origin.toUpperCase() !== b.origin.toUpperCase()) return false;
@@ -85,11 +87,22 @@ export function dedupeLog(log: EtaLog | undefined): EtaLog {
 export function updateEtaLog(prev: EtaLog, d: DemandAirport, seenAt: number): EtaLog {
   const log: EtaLog = { ...prev };
   const seenNow = new Set<string>();
+  // Two flights listed at once under the same call sign and origin (a second rotation the same day, or a duplicate
+  // flight plan): the log has one record per call sign and origin and cannot tell them apart. It keeps neither,
+  // rather than mixing their times; the model then works from the listed times of both.
+  const listed = new Map<string, number[]>();
+  for (const b of d.buckets) for (const f of b.flights) {
+    if (!f.acid || !f.etaIso) continue;
+    const k = etaKey(f.acid, f.origin);
+    listed.set(k, [...(listed.get(k) ?? []), Date.parse(f.etaIso)]);
+  }
+  const twins = new Set([...listed].filter(([, v]) => Math.max(...v) - Math.min(...v) > TWIN_MS).map(([k]) => k));
   for (const b of d.buckets) for (const f of b.flights) {
     if (!f.acid || !f.etaIso) continue;
     const eta = Date.parse(f.etaIso);
     const k = etaKey(f.acid, f.origin);
     seenNow.add(k);
+    if (twins.has(k)) { delete log[k]; continue; }
     let r = log[k] ? { ...log[k] } : null;
     if (!r) {
       // the same flight under another spelling of its call sign (renamed between readings): carry its history over
@@ -97,13 +110,15 @@ export function updateEtaLog(prev: EtaLog, d: DemandAirport, seenAt: number): Et
       const sib = Object.entries(log).find(([ok, o]) => !seenNow.has(ok) && sameFlight(probe, o));
       if (sib) { r = { ...sib[1], acid: f.acid, aka: [...new Set([...(sib[1].aka ?? []), sib[1].acid])].filter(a => a.toUpperCase() !== f.acid.toUpperCase()) }; delete log[sib[0]]; }
     }
+    const p = f.eta.charAt(0), dp = f.etd.charAt(0);
     // same call sign and origin on another day = a new flight
     const ref = r ? r.cta ?? r.preEta ?? r.arrived : null;
     if (r && ref != null && Math.abs(eta - ref) > 12 * 3600_000) r = null;
+    // … and so is one listed as still to come, well after the flight on record has landed (a second rotation)
+    if (r && r.arrived != null && p !== 'A' && eta - r.arrived > TWIN_MS) r = null;
     if (!r) r = { acid: f.acid, origin: f.origin, center: f.center, type: f.type, airline: f.airline, firstSeen: seenAt, lastSeen: seenAt, preEta: null, preAt: null, cta: null, ctlAt: null, etdRaw: f.etd, etaRaw: f.eta, etdMs: null, arrived: null };
     r.lastSeen = seenAt; r.center = f.center || r.center; r.etdRaw = f.etd; r.etaRaw = f.eta;
     r.etdMs = f.etdIso ? Date.parse(f.etdIso) : r.etdMs;
-    const p = f.eta.charAt(0), dp = f.etd.charAt(0);
     // departed: an actual or estimated airborne time (prefixes checked against the FAA status counts, see gdp.ts)
     const air = dp === 'A' || dp === 'E';
     if (!air && p !== 'A') r.gndAt = seenAt; else if (r.offAt == null) r.offAt = seenAt;

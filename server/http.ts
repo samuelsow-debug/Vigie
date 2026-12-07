@@ -2,7 +2,7 @@
 // request de-duplication, JSON responses, and optional passcode protection.
 import type { SourceStatus } from '../shared/types';
 
-export const VERSION = '1.54.0';
+export const VERSION = '1.55.0';
 export const USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 
 const env = (k: string): string | undefined => {
@@ -134,17 +134,36 @@ export async function guard(req: Request): Promise<Response | null> {
   return json({ error: 'authentication required', auth: true }, { status: 401 });
 }
 
+// Wrong passcodes are counted per client address, in this server instance: after `max` of them within the window,
+// further attempts from that address are refused until the window has passed (1.55). It slows guessing down; it is
+// not a lock on the account: sessions already open keep working, and other instances count on their own.
+export const AUTH_LIMIT = { max: 8, windowMs: 10 * 60_000, delayMs: 600 };
+const authFails = new Map<string, number[]>();
+const clientOf = (req: Request) => (req.headers.get('x-real-ip') ?? req.headers.get('x-forwarded-for')?.split(',')[0] ?? 'unknown').trim();
+
 export async function handleAuth(req: Request): Promise<Response> {
   const pass = env('VIGIE_PASSCODE');
   if (req.method === 'GET') return json({ required: Boolean(pass), ok: pass ? !(await guard(req)) : true });
   if (!pass) return json({ required: false, ok: true });
+  const who = clientOf(req), at = Date.now();
+  const recent = (authFails.get(who) ?? []).filter(t => at - t < AUTH_LIMIT.windowMs);
+  if (recent.length >= AUTH_LIMIT.max) {
+    const waitSec = Math.max(1, Math.ceil((recent[0] + AUTH_LIMIT.windowMs - at) / 1000));
+    const res = json({ ok: false, error: 'too many attempts', retryAfterSec: waitSec }, { status: 429 });
+    res.headers.set('retry-after', String(waitSec));
+    return res;
+  }
   let body: { passcode?: string } = {};
   try { body = await req.json(); } catch { /* empty */ }
   // constant-ish time compare via hashes
   if (!body.passcode || (await sessionToken(body.passcode)) !== (await sessionToken(pass))) {
-    await new Promise(r => setTimeout(r, 600));
-    return json({ ok: false, error: 'invalid passcode' }, { status: 401 });
+    recent.push(at);
+    if (authFails.size > 5000) for (const [k, v] of authFails) if (!v.some(t => at - t < AUTH_LIMIT.windowMs)) authFails.delete(k);
+    authFails.set(who, recent);
+    await new Promise(r => setTimeout(r, AUTH_LIMIT.delayMs));
+    return json({ ok: false, error: 'invalid passcode', left: Math.max(0, AUTH_LIMIT.max - recent.length) }, { status: 401 });
   }
+  authFails.delete(who);
   const token = await sessionToken(pass);
   return new Response(JSON.stringify({ ok: true }), {
     headers: {

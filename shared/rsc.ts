@@ -46,10 +46,17 @@ export function decodeThirds(desc: string): RscThird[] {
   return desc.toUpperCase().split(/\s*,\s*/).map(x => x.trim()).filter(Boolean).map(raw => {
     const pct = /(\d{1,3})\s*PCT/.exec(raw);
     const depth = /(\d+(?:\/\d+)?\s*(?:IN|MM|CM))\b/.exec(raw);
-    const words = raw.replace(/\d{1,3}\s*PCT/, '').replace(/\d+(?:\/\d+)?\s*(?:IN|MM|CM)\b/, '').trim();
+    const trace = /\bTRACE\b/.test(raw);   // a depth too thin to measure is reported as TRACE
+    const words = raw.replace(/\d{1,3}\s*PCT/, '').replace(/\d+(?:\/\d+)?\s*(?:IN|MM|CM)\b/, '').replace(/\bTRACE\b/, '').trim();
     const layers = words.split(/\s+(?:ON TOP OF|OVER)\s+/).map(layer);
-    return { pct: pct ? Number(pct[1]) : null, depth: depth ? depth[1].replace(/\s+/g, '').toLowerCase() : null, layers, raw };
+    return { pct: pct ? Number(pct[1]) : null, depth: depth ? depth[1].replace(/\s+/g, '').toLowerCase() : trace ? 'trace' : null, layers, raw };
   });
+}
+
+/** True when the report has contamination and all of it is of TRACE depth (some criteria give it its own crosswind limit). */
+export function traceOnly(thirds: RscThird[]): boolean {
+  const contam = thirds.filter(t => t.layers.some(l => l !== 'dry' && l !== 'wet'));
+  return contam.length > 0 && contam.every(t => t.depth === 'trace');
 }
 
 /** Dry, wet or contaminated, from the codes (lowest third: 6 dry, 5 wet or trace contaminant, ≤4 contaminated) or,

@@ -260,6 +260,34 @@ describe('optional passcode', () => {
     expect(r.status).toBe(200);
     expect(r.headers.get('cache-control')).toBe('private, no-store');
   });
+  it('refuses further attempts from an address after too many wrong passcodes, without touching open sessions', async () => {
+    process.env.VIGIE_PASSCODE = 'correct horse';
+    const { handleWx, handleAuthRoute } = await import('../server/handlers');
+    const { AUTH_LIMIT } = await import('../server/http');
+    const saved = { ...AUTH_LIMIT };
+    Object.assign(AUTH_LIMIT, { max: 3, delayMs: 0 });
+    try {
+      const attempt = (passcode: string, ip: string) => handleAuthRoute(new Request('http://localhost/api/auth', { method: 'POST', headers: { 'x-real-ip': ip }, body: JSON.stringify({ passcode }) }));
+      const good = await attempt('correct horse', '203.0.113.9');
+      const cookie = good.headers.get('set-cookie')!.split(';')[0];
+      for (const left of [2, 1, 0]) {
+        const bad = await attempt('nope', '203.0.113.7');
+        expect(bad.status).toBe(401);
+        expect((await bad.json()).left).toBe(left);
+      }
+      const blocked = await attempt('correct horse', '203.0.113.7');   // even the right one, from that address
+      expect(blocked.status).toBe(429);
+      expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(0);
+      expect((await blocked.json()).error).toBe('too many attempts');
+      expect(blocked.headers.get('set-cookie')).toBeNull();
+      expect((await attempt('correct horse', '203.0.113.8')).status).toBe(200);   // another address is not affected
+      expect((await get(handleWx, '/api/wx?ids=CYUL', { headers: { cookie } })).status).toBe(200);   // nor a session already open
+      // a right passcode clears the count of its address
+      await attempt('nope', '203.0.113.10'); await attempt('nope', '203.0.113.10');
+      expect((await attempt('correct horse', '203.0.113.10')).status).toBe(200);
+      expect((await (await attempt('nope', '203.0.113.10')).json()).left).toBe(2);
+    } finally { Object.assign(AUTH_LIMIT, saved); }
+  });
 });
 
 describe('Demand endpoint (FAA AADC, mocked network)', () => {

@@ -6043,7 +6043,7 @@ function faaNavaidsToWire(systems, components) {
 }
 
 // server/http.ts
-var VERSION = "1.54.0";
+var VERSION = "1.55.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -6156,19 +6156,36 @@ async function guard(req) {
   if (m && m[1] === await sessionToken(pass)) return null;
   return json({ error: "authentication required", auth: true }, { status: 401 });
 }
+var AUTH_LIMIT = { max: 8, windowMs: 10 * 6e4, delayMs: 600 };
+var authFails = /* @__PURE__ */ new Map();
+var clientOf = (req) => (req.headers.get("x-real-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0] ?? "unknown").trim();
 async function handleAuth(req) {
   const pass = env("VIGIE_PASSCODE");
   if (req.method === "GET") return json({ required: Boolean(pass), ok: pass ? !await guard(req) : true });
   if (!pass) return json({ required: false, ok: true });
+  const who = clientOf(req), at = Date.now();
+  const recent2 = (authFails.get(who) ?? []).filter((t) => at - t < AUTH_LIMIT.windowMs);
+  if (recent2.length >= AUTH_LIMIT.max) {
+    const waitSec = Math.max(1, Math.ceil((recent2[0] + AUTH_LIMIT.windowMs - at) / 1e3));
+    const res = json({ ok: false, error: "too many attempts", retryAfterSec: waitSec }, { status: 429 });
+    res.headers.set("retry-after", String(waitSec));
+    return res;
+  }
   let body = {};
   try {
     body = await req.json();
   } catch {
   }
   if (!body.passcode || await sessionToken(body.passcode) !== await sessionToken(pass)) {
-    await new Promise((r) => setTimeout(r, 600));
-    return json({ ok: false, error: "invalid passcode" }, { status: 401 });
+    recent2.push(at);
+    if (authFails.size > 5e3) {
+      for (const [k, v] of authFails) if (!v.some((t) => at - t < AUTH_LIMIT.windowMs)) authFails.delete(k);
+    }
+    authFails.set(who, recent2);
+    await new Promise((r) => setTimeout(r, AUTH_LIMIT.delayMs));
+    return json({ ok: false, error: "invalid passcode", left: Math.max(0, AUTH_LIMIT.max - recent2.length) }, { status: 401 });
   }
+  authFails.delete(who);
   const token = await sessionToken(pass);
   return new Response(JSON.stringify({ ok: true }), {
     headers: {
@@ -7443,6 +7460,7 @@ var handleTiers = wrap(async (_req, url) => {
   if (url.searchParams.get("what") === "bedposts") return bedposts();
   if (url.searchParams.get("what") === "procedures") return procedures();
   if (url.searchParams.get("what") === "atfm") return atfm();
+  if (url.searchParams.get("what") === "xw") return xwRules();
   if (url.searchParams.get("what") === "navdah") return navdah();
   if (url.searchParams.get("what") === "sectors") return sectors(_req);
   const raw = env("VIGIE_GDP_TIERS");
@@ -7498,6 +7516,17 @@ function atfm() {
     return data ? json({ configured: true, data }) : json({ configured: false });
   } catch (e) {
     return json({ configured: false, error: `ATFM data could not be read: ${e instanceof Error ? e.message : String(e)}` });
+  }
+}
+function xwRules() {
+  try {
+    const data = atfmData();
+    if (!data) return json({ configured: false });
+    const m = data.crosswind.mats;
+    const own = Object.fromEntries(Object.entries(data.crosswind.airports).map(([k, v]) => [k, v.trace != null ? { trace: v.trace } : {}]));
+    return json({ configured: true, lowVis: m.lowVisSm != null ? { visSm: m.lowVisSm, rvrFt: m.lowVisRvrFt ?? null } : null, own });
+  } catch (e) {
+    return json({ configured: false, error: `crosswind criteria could not be read: ${e instanceof Error ? e.message : String(e)}` });
   }
 }
 var ASSESS_PER_MIN = 6;

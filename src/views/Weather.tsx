@@ -92,7 +92,7 @@ function WxCard({ v, on, onSelect }: { v: AirportView; on: boolean; onSelect: ()
           <span className="wxc-grid">
             <span className="wxc-cell">
               <span className="k">{t('wx.wind')}</span>
-              <span className="v">{w && !w.missing ? (w.calm || w.speed === 0 ? t('xw.calm') : <>{w.variable || w.dir == null ? 'VRB' : windShort(w, v.ap, magnetic, lang).split(' ')[0]} {w.speed}{w.gust ? <em>G{w.gust}</em> : null}<small>kt</small></>) : '—'}</span>
+              <span className="v">{w && !w.missing ? (w.calm || w.speed === 0 ? t('xw.calm') : <><span className="nw">{w.variable || w.dir == null ? 'VRB' : windShort(w, v.ap, magnetic, lang).split(' ')[0]}</span> <span className="nw">{w.speed}{w.gust ? <em>G{w.gust}</em> : null}<small>kt</small></span></>) : '—'}</span>
             </span>
             <span className={`wxc-cell${drv('vis')}`}>
               <span className="k">{t('wx.visShort')}</span>
@@ -433,7 +433,7 @@ function WxDetail({ v, views }: { v: AirportView; views: AirportView[] }) {
           <div className="big">{v.icao}<CatBadge cat={m?.cat.cat} partial={m?.cat.partial} large />{m?.type === 'SPECI' && <span className="tag tag-info">SPECI</span>}</div>
         </div>
         <div className="small" style={{ textAlign: 'right' }}>
-          {m ? <Fresh stale={v.metarStale} label={t('wx.obsAge', { t: `${f.time(m.time, v.tz)} ${f.zone(m.time, v.tz)}`, a: f.age(v.metarAge) })} /> : <span className="muted">{t('wx.noMetar')}</span>}
+          {m ? <Fresh stale={v.metarStale} label={t('wx.obsAge', { t: f.timeZ(m.time, v.tz), a: f.age(v.metarAge) })} /> : <span className="muted">{t('wx.noMetar')}</span>}
           <div style={{ marginTop: 4 }}><SourceTag s={v.wx?.metarSource} /> {taf && v.wx?.tafSource !== v.wx?.metarSource && <SourceTag s={v.wx?.tafSource} />}</div>
         </div>
       </header>
@@ -445,7 +445,7 @@ function WxDetail({ v, views }: { v: AirportView; views: AirportView[] }) {
         {xwOpen && <div className="xw-drop"><CrosswindDetail v={v} wind={wind} caption={tafWind ? 'TAF' : 'METAR'} /></div>}
       </div>
       <RwyRec v={v} wind={wind} pick={recommendNow(v, wind, tafWind ? tafWind.at : Date.now(), tafWind ? tafWind.wx : null)}
-        caption={tafWind ? `TAF ${f.time(new Date(tafWind.at).toISOString(), v.tz)}` : m ? `METAR ${f.time(m.time, v.tz)}` : 'METAR —'} showTaf={!tafWind} />
+        caption={tafWind ? `TAF ${f.time(new Date(tafWind.at).toISOString(), v.tz)}` : m ? `METAR ${f.time(m.time, v.tz)}` : 'METAR —'} showTaf={!tafWind} noObs={!tafWind && !m} staleAge={!tafWind && m && v.metarStale ? f.age(v.metarAge) : null} />
 
       <div className="pill-tabs" role="tablist" aria-label={t('wx.title')}>
         <button role="tab" aria-selected={tab === 'metar'} className={tab === 'metar' ? 'on' : ''} onClick={() => setPref('wxTab', 'metar')}>{t('wx.tabMetar')}</button>
@@ -456,7 +456,7 @@ function WxDetail({ v, views }: { v: AirportView; views: AirportView[] }) {
       {tab === 'metar' && (
         m ? (
           <>
-            <ConditionsBlock v={v} cond={m} cat={m.cat} kind="obs" caption="METAR" title={t('wx.observedAt', { t: `${f.time(m.time, v.tz)} ${f.zone(m.time, v.tz)}` })} extra={
+            <ConditionsBlock v={v} cond={m} cat={m.cat} kind="obs" caption="METAR" title={t('wx.observedAt', { t: f.timeZ(m.time, v.tz) })} extra={
               <div className="kvs">
                 <Kv k={t('wx.temp')}>{m.tempC ?? '—'}° / {m.dewC ?? '—'}°C</Kv>
                 <Kv k={t('wx.altim')}><span className="mono">{m.altimInHg != null ? `${m.altimInHg.toFixed(2)} inHg` : '—'}{m.altimHpa != null ? ` · ${m.altimHpa} hPa` : ''}</span></Kv>

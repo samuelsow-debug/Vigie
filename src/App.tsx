@@ -4,7 +4,7 @@ import { useAirportViews } from './derive';
 import { useT } from './i18n';
 import { useLive, usePersist } from './store';
 import { Sidebar } from './components/Sidebar';
-import { TopBar } from './components/TopBar';
+import { FeedBanner, TopBar } from './components/TopBar';
 import { AboutModal, AddAirportModal, AlertsModal, AuthGate, SettingsModal } from './components/Modals';
 import { RunwaysPanel } from './views/Runways';
 import { NotamDrawer, NotamPanel } from './views/NotamTimeline';
@@ -79,6 +79,7 @@ export default function App() {
           </div>
         )}
         <TopBar />
+        <FeedBanner />
         <main className="main">
           {view === 'ops' && (<><RunwaysPanel views={views} /><NotamPanel views={views} /></>)}
           {view === 'wx' && <WeatherView views={views} />}

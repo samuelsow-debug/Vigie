@@ -50,7 +50,7 @@ const TABLE = [
 describe('evaluation', () => {
   const t = parseTable(TABLE);
   const flights = flightsFromTable(t, detectColumns(t.headers), REF);
-  const base: EvalParams = { scope: parseScope('CZY CZU CZM ZBW ZNY'), from: T('19:00'), to: T('20:00'), by: 'cta', emptyAsZero: false, overrides: {}, hasCenter: true };
+  const base: EvalParams = { scope: parseScope('CZM CZY ZOB CZU'), from: T('19:00'), to: T('20:00'), by: 'cta', emptyAsZero: false, overrides: {}, hasCenter: true };
 
   it('counts the arrivals, the captured flights, the total delay, and divides: total ÷ captured', () => {
     const r = evaluate(flights, base);
@@ -99,7 +99,7 @@ describe('evaluation', () => {
     const log = hourlyLog(flights, base, T('19:00'), T('21:00'));
     expect(log.map(h => [h.arrivals, h.captured, h.noFigure, h.avg, h.trend])).toEqual([[5, 3, 1, 25, null], [1, 1, 0, 90, 'up']]);
     const r = evaluate(flights, { ...base, emptyAsZero: true });
-    const txt = reportText({ icao: 'CYUL', tier: 'Example', scopeText: 'CZY CZU CZM ZBW ZNY', start: T('19:00'), end: T('23:00'), from: T('19:00'), to: T('20:00'), by: 'cta', source: 'FSM list only', r, fmt: ms => new Date(ms).toISOString().slice(11, 16).replace(':', '') + 'Z', levelName: n => n });
+    const txt = reportText({ icao: 'CYUL', tier: 'Example', scopeText: 'CZM CZY ZOB CZU', start: T('19:00'), end: T('23:00'), from: T('19:00'), to: T('20:00'), by: 'cta', source: 'FSM list only', r, fmt: ms => new Date(ms).toISOString().slice(11, 16).replace(':', '') + 'Z', levelName: n => n });
     expect(txt.split('\n')[0]).toBe('CYUL GDP evaluation — 1900Z–1959Z (by CTA)');
     expect(txt).toContain('Arrivals in the period: 5 · captured (in scope): 3');
     expect(txt).toContain('Total program delay: 75 min ÷ 3 captured flights = average 25.0 min · maximum 45 min (ACA102)');
@@ -279,6 +279,42 @@ describe('ETA log (delays measured by Vigie from AADC)', () => {
     expect(flightsFromLog({ ...x, ...other })).toHaveLength(2);
     const o2 = { ...x['TST71|CYYZ'], acid: 'TST071', origin: 'KJFK' };
     expect(flightsFromLog({ ...x, 'TST071|KJFK': o2 })).toHaveLength(2);
+  });
+  it('a second flight under the same call sign and origin does not inherit the first one\'s times', () => {
+    // invented: TST500 lands at 1900Z; the same call sign leaves the same airport again later that day
+    let log = updateEtaLog({}, reading('E30/1900', 'P30/1750', 'TST500'), T('17:00'));
+    log = updateEtaLog(log, reading('C30/1930', 'P30/1820', 'TST500'), T('17:30'));
+    log = updateEtaLog(log, reading('A30/1931', 'A30/1822', 'TST500'), T('19:35'));
+    expect(log['TST500|CYYZ']).toMatchObject({ arrived: Date.parse('2026-11-30T19:31:00Z'), cta: Date.parse('2026-11-30T19:30:00Z') });
+    // the next rotation, alone in the list: a new record, nothing kept from the flight that landed
+    const next = updateEtaLog(log, reading('E30/2330', 'P30/2220', 'TST500'), T('21:40'));
+    expect(next['TST500|CYYZ']).toMatchObject({ arrived: null, cta: null, ctlAt: null, firstSeen: T('21:40'), firstEta: Date.parse('2026-11-30T23:30:00Z') });
+    expect(measuredDelay(next['TST500|CYYZ'])).toBeNull();
+    // a landed flight listed again as landed (a few minutes apart) stays the same record
+    const same = updateEtaLog(log, reading('A30/1933', 'A30/1822', 'TST500'), T('19:40'));
+    expect(same['TST500|CYYZ'].firstSeen).toBe(T('17:00'));
+    expect(measuredDelay(same['TST500|CYYZ'])).toBe(30);
+  });
+  it('two flights listed at once under the same call sign and origin: neither is kept', () => {
+    const two = (etaA: string, etaB: string) => parseAadc({
+      name: 'CYUL', dateTime: '301700', month: 11, day: 30, year: 2026, defaultAarRate: 32, control: 'No GDP', rates: [], fixes: [],
+      timeBuckets: [
+        { day: 30, time: '1900', counts: [], flights: [{ acid: 'TST600', type: 'A320', origin: 'CYYZ', etd: 'P30/1750', destination: 'CYUL', eta: etaA, ete: '70', departureCenter: 'CZY', majorAirline: 'TST' }] },
+        { day: 30, time: '2300', counts: [], flights: [
+          { acid: 'TST600', type: 'A320', origin: 'CYYZ', etd: 'P30/2150', destination: 'CYUL', eta: etaB, ete: '70', departureCenter: 'CZY', majorAirline: 'TST' },
+          { acid: 'TST601', type: 'A320', origin: 'CYYZ', etd: 'P30/2155', destination: 'CYUL', eta: 'E30/2305', ete: '70', departureCenter: 'CZY', majorAirline: 'TST' },
+        ] },
+      ],
+    }, new Date('2026-11-30T17:00:00Z'));
+    let log = updateEtaLog({}, reading('E30/1900', 'P30/1750', 'TST600'), T('17:00'));
+    expect(log['TST600|CYYZ']).toBeDefined();
+    log = updateEtaLog(log, two('E30/1900', 'E30/2300'), T('17:05'));
+    expect(log['TST600|CYYZ']).toBeUndefined();          // 4 h apart: two flights, one key
+    expect(log['TST601|CYYZ']).toBeDefined();            // the other flights are logged as usual
+    expect(modelTimes(log).order['TST600|CYYZ']).toBeUndefined();
+    // listed twice a few minutes apart (the same flight): logged as before
+    const dup = updateEtaLog({}, two('E30/2255', 'E30/2300'), T('17:05'));
+    expect(dup['TST600|CYYZ']).toBeDefined();
   });
   it('drops flights not seen for 36 h', () => {
     const log = updateEtaLog({}, reading('E30/1900'), T('17:00'));

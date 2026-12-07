@@ -6043,7 +6043,7 @@ function faaNavaidsToWire(systems, components) {
 }
 
 // server/http.ts
-var VERSION = "1.54.0";
+var VERSION = "1.55.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -6156,6 +6156,7 @@ async function guard(req) {
   if (m && m[1] === await sessionToken(pass)) return null;
   return json({ error: "authentication required", auth: true }, { status: 401 });
 }
+var AUTH_LIMIT = { max: 8, windowMs: 10 * 6e4, delayMs: 600 };
 function wrap(handler) {
   return async (req) => {
     try {
@@ -7421,6 +7422,7 @@ var handleTiers = wrap(async (_req, url) => {
   if (url.searchParams.get("what") === "bedposts") return bedposts();
   if (url.searchParams.get("what") === "procedures") return procedures();
   if (url.searchParams.get("what") === "atfm") return atfm();
+  if (url.searchParams.get("what") === "xw") return xwRules();
   if (url.searchParams.get("what") === "navdah") return navdah();
   if (url.searchParams.get("what") === "sectors") return sectors(_req);
   const raw = env("VIGIE_GDP_TIERS");
@@ -7476,6 +7478,17 @@ function atfm() {
     return data ? json({ configured: true, data }) : json({ configured: false });
   } catch (e) {
     return json({ configured: false, error: `ATFM data could not be read: ${e instanceof Error ? e.message : String(e)}` });
+  }
+}
+function xwRules() {
+  try {
+    const data = atfmData();
+    if (!data) return json({ configured: false });
+    const m = data.crosswind.mats;
+    const own = Object.fromEntries(Object.entries(data.crosswind.airports).map(([k, v]) => [k, v.trace != null ? { trace: v.trace } : {}]));
+    return json({ configured: true, lowVis: m.lowVisSm != null ? { visSm: m.lowVisSm, rvrFt: m.lowVisRvrFt ?? null } : null, own });
+  } catch (e) {
+    return json({ configured: false, error: `crosswind criteria could not be read: ${e instanceof Error ? e.message : String(e)}` });
   }
 }
 var ASSESS_PER_MIN = 6;

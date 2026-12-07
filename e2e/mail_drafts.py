@@ -16,6 +16,7 @@ with sync_playwright() as p:
     boot(pg, mailGreeting='Good afternoon')
     body=lambda: pg.input_value('.mail-body')
     check('section opens', pg.locator('.mail').count()==1)
+    check('no "kept program" button while no program has been entered in the GDP evaluation', pg.locator('[data-mail-kept]').count()==0)
     check('menu entry key 6', 'Courriels' in pg.inner_text('.nav'))
     pg.click('.mail-chips button:has-text("CYUL")'); pg.click('.mail-chips button:has-text("Tier 2")')
     for r in ['construction','staffing','volume']: pg.click(f'.mail-chips button:text-is("{r}")')
@@ -61,6 +62,19 @@ with sync_playwright() as p:
     boot(m, theme='light', mailTab='emer')
     check('phone no sideways scroll', m.evaluate('document.documentElement.scrollWidth')<=390, m.evaluate('document.documentElement.scrollWidth'))
     m.screenshot(path='/tmp/v-phone.png')
+    # the program kept in the GDP evaluation (invented: CYYZ 1800Z–2159Z, 36/36/40/44, Tier 1, advisory average 41 min) fills the notice
+    pg2=b.new_page(viewport={'width':1440,'height':900}); pg2.on('pageerror', lambda e: errs.append(str(e)))
+    kept={'CYYZ': {'start':'2026-12-01T18:00:00.000Z','end':'2026-12-01T22:00:00.000Z','rate':36,'byHour':{'2026-12-01T20:00:00.000Z':40,'2026-12-01T21:00:00.000Z':44},'tier':'Tier 1','scopeText':'CZY CZU','source':'fsm','fsmText':'','hasHeader':True,'mapping':None,
+          'period':'prev','from':'2026-12-01T17:00:00.000Z','to':'2026-12-01T18:00:00.000Z','by':'arr','v':3,'delays':{},'emptyAsZero':False,'overrides':{},'programAt':'2026-12-01T17:50:00.000Z','adv':{'number':'078','proposed':False,'avg':41}}}
+    boot(pg2, mailGreeting='Good afternoon', gdpEval=kept, lang='en')
+    kb=pg2.locator('[data-mail-kept]')
+    check('"Use the kept program (CYYZ)" offered once a program is kept', kb.count()==1 and kb.inner_text()=='Use the kept program (CYYZ)', kb.inner_text() if kb.count() else '')
+    kb.click(); time.sleep(.3)
+    exp2='Good afternoon,\n\nCYYZ issued a GDP Tier 1 from 1800-2159z with a program rate of 36 for the first two hours (1800-1959z), 40 from 2000-2059z, then 44 thereafter.\nAverage delays of 41 minutes advertised.'
+    got=pg2.input_value('.mail-body')
+    check('…it fills airport, tier, times, the rate of each period and the advisory average delay', pg2.input_value('#mail-apt')=='CYYZ' and pg2.input_value('#mail-from')=='1800' and pg2.input_value('#mail-to')=='2159' and pg2.input_value('#mail-rate')=='36' and pg2.input_value('#mail-delay')=='41' and '2000' in pg2.input_value('#mail-chg0') and 'CYYZ issued a GDP Tier 1 from 1800-2159z' in got and 'Average delays of 41 minutes advertised.' in got, got)
+    check('the notice written from the kept program reads as expected', got==exp2, got)
+    pg2.close()
     check('no page errors', not errs, errs)
     print(json.dumps({'pass': sum(res), 'fail': len(res) - sum(res)}))
     b.close()

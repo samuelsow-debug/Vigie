@@ -21,7 +21,7 @@ function aadc(groups: Record<string, F[]>, control = 'No GDP') {
   }, new Date('2026-11-30T11:30:00Z'));
 }
 const T = (hhmm: string) => Date.parse(`2026-11-30T${hhmm.slice(0, 2)}:${hhmm.slice(2)}:00Z`);
-const scope = parseScope('CZY CZU ZNY ZBW CZM'); // example scope, not a published tier
+const scope = parseScope('CZY CZU ZNY ZBW ZOB'); // invented scope (checked against the sealed tiers: it is none of them)
 // now = 0930, before every ETD in these fixtures (time-outs are tested on their own)
 const base = (over: Partial<GdpParams> = {}): GdpParams => ({ start: T('1200'), end: T('1300'), rates: [4], afterRate: () => 60, popups: 0, scope, now: T('0930'), ...over });
 
@@ -30,7 +30,7 @@ describe('scope', () => {
     const s = parseScope('CZY CYOW CYTZ');
     expect([...s.centers]).toEqual(['CZY']);
     expect([...s.airports]).toEqual(['CYOW', 'CYTZ']);
-    const all = parseScope('ALL CONTINENTAL US AND CANADA');
+    const all = parseScope('ALL CANADA AND CONTINENTAL US');
     expect(all.all).toBe(true);
     expect(all.centers.size).toBe(27);
     expect(all.unknown).toEqual([]);
@@ -323,7 +323,7 @@ describe('tier family: base tier and what each sub-tier adds (1.50)', () => {
     { name: 'Test tier 2', scope: 'QAA QBB QCC' },
     { name: 'Test tier 2.2', scope: 'QAA, QBB QCC QDD QEE QFF' },
     { name: 'Test tier 2.1', scope: 'qaa qbb qcc qdd' },
-    { name: 'ALL', scope: 'ALL CONTINENTAL US AND CANADA' },
+    { name: 'ALL', scope: 'ALL CANADA AND CONTINENTAL US' },
   ];
   it('orders the sub-tiers by number (2.2 before 2.10) and compares each with the one before', () => {
     const f = tierFamily(tiers, 'Test tier 2.2')!;

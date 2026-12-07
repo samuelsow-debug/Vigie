@@ -78,3 +78,18 @@ export function rvrText(r: Rvr, lang: 'en' | 'fr', metres = false): string {
   const trend = r.trend ? ({ U: lang === 'fr' ? 'en hausse' : 'rising', D: lang === 'fr' ? 'en baisse' : 'falling', N: lang === 'fr' ? 'stable' : 'steady' })[r.trend] : '';
   return `${r.rwy} ${range} ${unit}${rvrMetresAfter(r, lang, metres)}${trend ? `, ${trend}` : ''}`;
 }
+
+/** Lowest RVR reported for a runway (either end), in feet; null when none is reported for it. A "P" value (more
+ *  than) counts as the value itself, an "M" value (less than) too: both are the conservative reading for a floor. */
+export function rvrFtFor(groups: string[], ends: string[]): number | null {
+  const n0 = (x: string) => x.trim().toUpperCase().replace(/^0(\d)/, '$1');
+  const ids = ends.map(n0);
+  let best: number | null = null;
+  for (const g of groups) {
+    const r = parseRvr(g);
+    if (!r || !ids.includes(n0(r.rwy))) continue;
+    const ft = r.unit === 'ft' ? r.min : Math.round(r.min * 3.28084);
+    if (best == null || ft < best) best = ft;
+  }
+  return best;
+}

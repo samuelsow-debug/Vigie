@@ -18,6 +18,7 @@ import type { NotamFeed } from '../api';
 import { translate, useT } from '../i18n';
 import { activeAirports, NOTAM_CATS, useLive, usePersist, type Lang } from '../store';
 import { CatBadge, Drawer, Icon, Kv, Panel, Seg, SourceTag, useFmt } from '../ui';
+import { SOURCES_DOWN } from '../feedHealth';
 
 const H = 3600_000;
 const ROW_C = 30; // compact row
@@ -658,9 +659,9 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
         )}
       </div>}
       {feed && <SourceBanner feed={feed} scope={scopeAirports} demo={prefs.demo} />}
-      {feedState.error && <p className="note warn">{t('refresh.failed', { t: feedState.lastOk ? new Date(feedState.lastOk).toISOString().slice(11, 16).replace(':', '') + 'Z' : '—' })} ({feedState.error})</p>}
+      {feedState.error && <p className="note warn">{feedState.lastOk ? t('refresh.failed', { t: new Date(feedState.lastOk).toISOString().slice(11, 16).replace(':', '') + 'Z' }) : t('refresh.failedNoneLong')} ({feedState.error === SOURCES_DOWN ? t('feed.down') : feedState.error})</p>}
       {feed && Object.entries(feed.perSite).filter(([k, s]) => !s.ok && scopeAirports.includes(k)).length > 0 && (
-        <p className="note warn small">{Object.entries(feed.perSite).filter(([k, s]) => !s.ok && scopeAirports.includes(k)).map(([k, s]) => `${k}: ${s.error}`).join(' · ')}</p>
+        <p className="note warn small" data-nt-failed>{Object.entries(feed.perSite).filter(([k, s]) => !s.ok && scopeAirports.includes(k)).map(([k, s]) => `${k}: ${s.error}${s.fetchedAt ? ` (${t('nt.kept', { t: new Date(s.fetchedAt).toISOString().slice(11, 16).replace(':', '') + 'Z' })})` : ''}`).join(' · ')}</p>
       )}
       {groups.length > 1 && (
         <div className="tl-jump" role="navigation" aria-label={t('nt.jump')}>

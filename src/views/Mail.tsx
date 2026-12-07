@@ -80,6 +80,10 @@ function GdpFields({ f, set, bad }: { f: GdpMail; set: (p: Partial<GdpMail>) => 
   const demandSel = usePersist(s => s.prefs.demandSel);
   const typed = f.apt.trim().toUpperCase();
   const modelIcao = gdpForm[typed] ? typed : gdpForm[demandSel] ? demandSel : Object.keys(gdpForm)[0];
+  // the program kept in the GDP evaluation (entered there or taken from its advisory, 1.54)
+  const gdpEval = usePersist(s => s.prefs.gdpEval);
+  const kept = (a: string) => Boolean(gdpEval[a]?.programAt);
+  const keptIcao = kept(typed) ? typed : kept(demandSel) ? demandSel : Object.keys(gdpEval).find(kept);
   const gs = f.kind === 'gs';
   return (
     <>
@@ -87,7 +91,10 @@ function GdpFields({ f, set, bad }: { f: GdpMail; set: (p: Partial<GdpMail>) => 
         <div className="mail-row">
           <Seg label={t('mail.kind')} value={f.kind} onChange={v => set({ kind: v })} options={[{ v: 'gdp', label: 'GDP' }, { v: 'gs', label: 'GS' }]} />
           {!gs && modelIcao && (
-            <button type="button" className="btn btn-sm" title={t('mail.fromModelHint')} onClick={() => set(gdpFromModel(modelIcao, gdpForm[modelIcao]))}>{t('mail.fromModel', { x: modelIcao })}</button>
+            <button type="button" className="btn btn-sm" title={t('mail.fromModelHint')} onClick={() => set(gdpFromModel(modelIcao, gdpForm[modelIcao], gdpForm[modelIcao].adv?.avg))}>{t('mail.fromModel', { x: modelIcao })}</button>
+          )}
+          {!gs && keptIcao && (
+            <button type="button" className="btn btn-sm" data-mail-kept title={t('mail.fromKeptHint')} onClick={() => set(gdpFromModel(keptIcao, gdpEval[keptIcao], gdpEval[keptIcao].adv?.avg))}>{t('mail.fromKept', { x: keptIcao })}</button>
           )}
         </div>
         <div className="mail-row">

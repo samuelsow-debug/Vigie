@@ -40,7 +40,7 @@ export function RecChip({ v, pick }: { v: AirportView; pick: RunwayPick }) {
   );
 }
 
-export function RwyRec({ v, pick, wind, caption, showTaf }: { v: AirportView; pick: RunwayPick; wind: Wind | null; caption: string; showTaf: boolean }) {
+export function RwyRec({ v, pick, wind, caption, showTaf, noObs, staleAge }: { v: AirportView; pick: RunwayPick; wind: Wind | null; caption: string; showTaf: boolean; /** no observation at all: nothing to recommend from */ noObs?: boolean; /** age of the observation when it is stale ("3 h 05") */ staleAge?: string | null }) {
   const t = useT();
   const f = useFmt();
   const magnetic = usePersist(s => s.prefs.magnetic);
@@ -58,7 +58,8 @@ export function RwyRec({ v, pick, wind, caption, showTaf }: { v: AirportView; pi
         <span className="eyebrow">{t('rr.title')}</span>
         <span className="small muted">{caption} · {windShort(wind, v.ap, magnetic, lang)}</span>
       </div>
-      {!v.ap?.runways.length ? <p className="small muted">{t('rr.noRunways')}</p> : !b ? <p className="note warn" data-rr-none>{t('rr.none')}</p> : (
+      {staleAge && !noObs && <p className="note warn small" data-rr-stale>{t('rr.staleObs', { a: staleAge })}</p>}
+      {!v.ap?.runways.length ? <p className="small muted">{t('rr.noRunways')}</p> : noObs ? <p className="note warn" data-rr-noobs>{t('rr.noObs')}</p> : !b ? <p className="note warn" data-rr-none>{t('rr.none')}</p> : (
         <>
           <div className="rr-main">
             <span className="rr-cfg" data-rr-best={pick.config.map(o => o.id).join('/')}>

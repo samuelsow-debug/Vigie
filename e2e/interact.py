@@ -226,8 +226,11 @@ with sync_playwright() as p:
       const bars = [...sv.querySelectorAll('.d-bar rect')].map(r => [+r.getAttribute('x'), +r.getAttribute('width')]);
       // every bar sits inside one hour column (no separator crosses a bar)
       const clean = bars.every(([x, w]) => !seps.some(s => s > x + 0.5 && s < x + w - 0.5));
-      return { bands: bands.length, seps: seps.length, day: sv.querySelectorAll('.d-hsep.day').length, dayLbl: sv.querySelectorAll('.d-x.day').length, firstDay: !!sv.querySelector('.d-x')?.classList.contains('day'), lbls, heads, clean, w: bands[0] ? bands[0][1] : 0, b0: bands[0] ? bands[0][0] : 0 };
+      return { bands: bands.length, seps: seps.length, day: sv.querySelectorAll('.d-hsep.day').length, dayLbl: sv.querySelectorAll('.d-x.day').length, firstDay: (() => { const d = sv.querySelector('.d-x.day text'); return !!d && seps.length > 0 && +d.getAttribute('x') < Math.min(...seps); })(), lbls, heads, clean, w: bands[0] ? bands[0][1] : 0, b0: bands[0] ? bands[0][0] : 0 };
     })()""")
+    # firstDay: midnight is the first hour column itself (no rule before it). It used to be read from the first label
+    # shown, which is wrong in the hour after midnight when the first (odd) hour has no label — the check then failed
+    # between 0000Z and 0059Z although the chart was right.
     centred = all(any(abs(l - h) < 0.6 for h in cols['heads']) for l in cols['lbls'])
     check('Hour columns: every other hour shaded, a rule at each hour (heavier at midnight, when the window crosses it), hour labels centred under the AAR/demand heads, no rule through a bar',
           cols['bands'] >= 6 and cols['seps'] >= 12 and cols['day'] <= 1 and cols['day'] == cols['dayLbl'] - (1 if cols['firstDay'] else 0) and centred and cols['clean'], cols)

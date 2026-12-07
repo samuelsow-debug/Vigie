@@ -1,5 +1,5 @@
 // Data access: polling scheduler, request de-duplication, failure handling, and change detection.
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { configSignature, parseAtis, selectArrivalBulletin, arrivalRunways, departureRunways } from '../shared/atis';
 import { notamSignature } from '../shared/notam';
 import { procNotams, procSummary } from '../shared/procNotam';
@@ -7,6 +7,7 @@ import { loadCapIls } from './ils';
 import type { AtisBulletin, Notam } from '../shared/types';
 import { activeAirports, demandAirports, HUBS, useLive, usePersist, type Alert, type FeedKey } from './store';
 import { demoFeed } from './fixtures';
+import { carryOver, sourcesDown, SOURCES_DOWN, type SiteStatus } from './feedHealth';
 import { recordReading } from './etaStore';
 import type { DemandAirport } from '../shared/aadc';
 
@@ -33,11 +34,18 @@ async function load(key: FeedKey, path: string, demoArgs?: unknown) {
   const demo = usePersist.getState().prefs.demo;
   setFeed(key, { loading: true, lastAttempt: Date.now() });
   try {
-    const data = demo ? await demoFeed(key, demoArgs) : await getJson(path);
-    // Keep panels stable: replace data in one step, keep previous data on failure.
-    setFeed(key, { data, error: null, lastOk: Date.now(), loading: false });
+    const raw = demo ? await demoFeed(key, demoArgs) : await getJson(path);
+    // the mode changed while this was loading: the answer belongs to the other mode and is not shown
+    if (usePersist.getState().prefs.demo !== demo) { setFeed(key, { loading: false }); return null; }
+    // Keep panels stable: replace data in one step, keep previous data on failure. A feed that answers while the
+    // sources behind it failed is a failure too (src/feedHealth.ts): what could not be refreshed keeps the last
+    // data received, and the refresh is reported as failed.
+    const data = demo ? raw : carryOver(key, useLive.getState().feeds[key].data, raw);
+    if (!demo && sourcesDown(key, raw)) setFeed(key, { data, error: SOURCES_DOWN, loading: false });
+    else setFeed(key, { data, error: null, lastOk: Date.now(), loading: false });
     return data;
   } catch (e) {
+    if (usePersist.getState().prefs.demo !== demo) { setFeed(key, { loading: false }); return null; }
     setFeed(key, { error: e instanceof Error ? e.message : String(e), loading: false });
     return null;
   }
@@ -94,6 +102,14 @@ export function useLiveData() {
   const srcKey = usePersist(s => JSON.stringify(s.prefs.atisSources));
   const view = usePersist(s => s.prefs.view);
   const demandKey = usePersist(s => demandAirports(s.prefs).join(','));
+  // Demonstration and live data never mix. When the mode changes, everything received in the other mode is dropped
+  // before anything is loaded (a failed live refresh would otherwise leave demonstration data on screen as if it
+  // were live), and so are the alerts and the baselines changes are detected against.
+  const mode = useRef(demo);
+  useEffect(() => {
+    usePersist.getState().startTracking(demo ? 'demo' : 'live');
+    if (mode.current !== demo) { mode.current = demo; useLive.getState().resetFeeds(); }
+  }, [demo]);
   useEffect(() => {
     refreshAll();
     loadHealth();
@@ -180,7 +196,7 @@ export interface NotamFeed {
   notams: Notam[];
   removed: { expired: string[]; cancelled: string[]; replaced: Array<{ old: string; by: string }> };
   rsc: Record<string, import('../shared/types').RscReport[]>;
-  perSite: Record<string, { ok: boolean; error?: string; fetchedAt?: string; note?: string }>;
+  perSite: Record<string, SiteStatus>;
   parseErrors: string[];
 }
 

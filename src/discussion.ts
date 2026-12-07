@@ -22,7 +22,7 @@ export interface OutlookResult {
   temp: string; precip: string; wind: string; ifr: string; sig: string;
   worstCat: FlightCat | null;
   discussion: string[];
-  confidence: 'high' | 'mod' | 'low';
+  confidence: 'high' | 'mod' | 'low' | 'none';
   tafCovers: 'full' | 'partial' | 'none';
   tafValidTo: string | null;
   cityIssued: string | null;
@@ -90,6 +90,8 @@ export function buildOutlook(o: {
     return o.mode === 'utc' ? shortTime(m, 'utc', tz) : `${shortTime(m, 'local', tz)} ${abbr}`;
   };
   const notes: string[] = [];
+  /** heights with the thousands separator of the language, as everywhere else in Vigie ("3,800 ft", "3 800 pi") */
+  const ft = (n: number) => new Intl.NumberFormat(lang === 'fr' ? 'fr-CA' : 'en-CA').format(n);
 
   // ---------------- TAF within window (never beyond validity)
   let tafCovers: OutlookResult['tafCovers'] = 'none';
@@ -148,16 +150,27 @@ export function buildOutlook(o: {
     temp = [hi != null ? L(lang, `high ${hi}°`, `max ${hi}°`) : null, lo != null ? L(lang, `low ${lo}°`, `min ${lo}°`) : null].filter(Boolean).join(' · ') + 'C';
   }
 
-  let precip = L(lang, 'none expected', 'aucune prévue');
+  // "None expected" only when a forecast covers the period and shows none: with no city forecast and no TAF the
+  // line is "—" (not known), and precipitation in the TAF is never placed after a "none expected".
+  const tafPrecip = [...tafWx].filter(w => !/^[-+]?(VC|BL|DR|MI|BC|PR)/.test(w) && /(DZ|RA|SN|SG|IC|PL|GR|GS|UP)/.test(w));
+  const cityKnown = hours.length > 0 || dayP != null || nightP != null;
+  const noneTxt = cityKnown ? L(lang, 'none expected', 'aucune prévue') : tafCovers !== 'none' ? L(lang, 'none in the TAF', 'aucune au TAF') : '—';
+  let precip = noneTxt;
+  let cityDry = true;
   if (wetHours.length) {
     const k = [...kinds].map(x => KIND_TXT[x][lang === 'fr' ? 1 : 0]).join(L(lang, ' and ', ' et ')) || L(lang, 'precipitation', 'précipitations');
     precip = `${k} ${T(Date.parse(wetHours[0].t))}–${T(Date.parse(wetHours[wetHours.length - 1].t) + 3600_000)}`;
+    cityDry = false;
   } else if (!hours.length && (dayP || nightP)) {
     const p = (o.period === 'night' || o.period === 'evening') ? nightP ?? dayP : dayP ?? nightP;
     const k = precipKind(p?.abbr) ?? (p?.precipTypes[0] ? precipKind(p.precipTypes[0]) : null);
-    precip = k ? `${KIND_TXT[k][lang === 'fr' ? 1 : 0]}${p?.pop ? ` ${p.pop}%` : ''}` : (p?.abbr ?? L(lang, 'none expected', 'aucune prévue'));
+    precip = k ? `${KIND_TXT[k][lang === 'fr' ? 1 : 0]}${p?.pop ? ` ${p.pop}%` : ''}` : (p?.abbr ?? noneTxt);
+    cityDry = !k && !p?.abbr;
   }
-  if (tafWx.size) precip += ` · TAF ${[...tafWx].slice(0, 4).join(' ')}`;
+  if (tafWx.size) {
+    const codes = `TAF ${[...tafWx].slice(0, 4).join(' ')}`;
+    precip = cityDry && tafPrecip.length ? (cityKnown ? `${codes} (${L(lang, 'city forecast: none', 'prévision urbaine : aucune')})` : codes) : `${precip} · ${codes}`;
+  }
 
   let wind = '—';
   if (tafWinds.length) {
@@ -197,7 +210,8 @@ export function buildOutlook(o: {
 
   // ---------------- confidence
   let confidence: OutlookResult['confidence'] = 'high';
-  if (o.dayIdx >= 2 || tafCovers === 'none') confidence = 'low';
+  if (tafCovers === 'none' && !cityKnown) confidence = 'none'; // nothing forecast for this period reached Vigie
+  else if (o.dayIdx >= 2 || tafCovers === 'none') confidence = 'low';
   else if (tafCovers === 'partial' || worstOvl?.kind === 'PROB' || o.dayIdx === 1) confidence = 'mod';
 
   // ---------------- discussion
@@ -208,7 +222,7 @@ export function buildOutlook(o: {
   }
   const s1: string[] = [];
   if (o.dayIdx === 0 && metar) {
-    const layer = metar.ceilingFt != null ? L(lang, `a ${metar.ceilingFt} ft ceiling`, `un plafond à ${metar.ceilingFt} pi`) : L(lang, 'no ceiling', 'aucun plafond');
+    const layer = metar.ceilingFt != null ? L(lang, `a ${ft(metar.ceilingFt)} ft ceiling`, `un plafond à ${ft(metar.ceilingFt)} pi`) : L(lang, 'no ceiling', 'aucun plafond');
     const wxs = metar.wx.length ? `, ${metar.wx.map(w => describeWx(w, lang)).join(', ')}` : '';
     s1.push(L(lang, `Currently ${metar.cat.cat ?? '—'} with ${layer}${wxs}; wind ${windPhrase(metar.wind, lang)}.`, `Actuellement ${metar.cat.cat ?? '—'} avec ${layer}${wxs}; vent ${windPhrase(metar.wind, lang)}.`));
   }
@@ -225,7 +239,7 @@ export function buildOutlook(o: {
     const s2: string[] = [];
     if (firstLowering) {
       const c = firstLowering.cond;
-      const why = [c.ceilingFt != null ? L(lang, `ceilings near ${c.ceilingFt} ft`, `plafonds vers ${c.ceilingFt} pi`) : null, c.vis?.sm != null && c.vis.sm < 6 ? `${c.vis.sm < 1 ? c.vis.sm.toFixed(2).replace(/0+$/, '') : c.vis.sm} SM${metresAfter(c.vis.sm, lang, Boolean(o.metres))}` : null, c.wx.length ? c.wx.map(w => describeWx(w, lang)).join(', ') : null].filter(Boolean).join(L(lang, ' and ', ' et '));
+      const why = [c.ceilingFt != null ? L(lang, `ceilings near ${ft(c.ceilingFt)} ft`, `plafonds vers ${ft(c.ceilingFt)} pi`) : null, c.vis?.sm != null && c.vis.sm < 6 ? `${c.vis.sm < 1 ? c.vis.sm.toFixed(2).replace(/0+$/, '') : c.vis.sm} SM${metresAfter(c.vis.sm, lang, Boolean(o.metres))}` : null, c.wx.length ? c.wx.map(w => describeWx(w, lang)).join(', ') : null].filter(Boolean).join(L(lang, ' and ', ' et '));
       s2.push(L(lang, `The TAF lowers conditions to ${firstLowering.cat} around ${T(firstLowering.at)}${why ? ` with ${why}` : ''}`, `Le TAF abaisse les conditions à ${firstLowering.cat} vers ${T(firstLowering.at)}${why ? ` avec ${why}` : ''}`) + (improving ? L(lang, `, improving to ${improving.cat} after ${T(improving.at)}.`, `, s’améliorant à ${improving.cat} après ${T(improving.at)}.`) : '.'));
     } else if (worstPrev) {
       s2.push(L(lang, `The TAF keeps prevailing conditions ${worstPrev.cat === 'VFR' ? 'VFR' : `at worst ${worstPrev.cat}`} through this period.`, `Le TAF maintient des conditions dominantes ${worstPrev.cat === 'VFR' ? 'VFR' : `au pire ${worstPrev.cat}`} pendant cette période.`));

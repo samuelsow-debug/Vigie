@@ -36,7 +36,7 @@ export interface GdpEvalForm {
   /** when the program (times, scope, AARs) was last entered — it is kept until the user starts a new program (1.54) */
   programAt?: string;
   /** the advisory the program was set from */
-  adv?: { number: string | null; proposed: boolean } | null;
+  adv?: { number: string | null; proposed: boolean; /** average delay advertised in the advisory (min) */ avg?: number | null } | null;
 }
 
 export interface GdpForm {
@@ -248,6 +248,9 @@ interface PersistedState {
   procBaseline: Record<string, Record<string, string>>;
   /** chart-cycle alerts already given (1.45): '<kind>:<end of cycle>' */
   cycleSeen: string[];
+  /** which data the alerts and baselines above were built from (1.55): they are dropped when the mode changes, so
+   *  that a change is never reported between demonstration data and live data */
+  trackMode?: 'demo' | 'live';
   manualAtis: ManualAtis[];
   layerPrefs: {
     base: 'auto' | 'light' | 'dark' | 'aviation'; on: Record<string, boolean>; opacity: Record<string, number>;
@@ -296,6 +299,8 @@ interface Actions {
   togglePaused: (icao: string) => void;
   moveAirport: (from: number, to: number) => void;
   pushAlerts: (a: Alert[]) => void;
+  /** Start following changes in this mode: when it differs from the one on record, alerts and baselines are dropped. */
+  startTracking: (mode: 'demo' | 'live') => void;
   ackAlert: (id: string) => void;
   ackAll: (icao?: string) => void;
   setLastConfig: (icao: string, v: PersistedState['lastConfig'][string]) => void;
@@ -335,6 +340,9 @@ export const usePersist = create<PersistedState & Actions>()(
         return { prefs: { ...s.prefs, airports: a } };
       }),
       pushAlerts: a => set(s => ({ alerts: [...s.alerts.filter(x => !a.some(y => y.id === x.id)), ...a].slice(-200) })),
+      startTracking: mode => set(s => (s.trackMode === mode ? s
+        : s.trackMode == null ? { trackMode: mode }   // first run with this version: what is on record belongs to the current mode
+        : { trackMode: mode, alerts: [], lastConfig: {}, notamBaseline: {}, procBaseline: {} })),
       ackAlert: id => set(s => ({ alerts: s.alerts.filter(a => a.id !== id) })),
       ackAll: icao => set(s => ({ alerts: icao ? s.alerts.filter(a => a.icao !== icao) : [] })),
       setLastConfig: (icao, v) => set(s => ({ lastConfig: { ...s.lastConfig, [icao]: v } })),
@@ -392,6 +400,8 @@ export type FeedKey = 'wx' | 'notam' | 'atis' | 'outlook' | 'health' | 'demand';
 interface LiveState {
   feeds: Record<FeedKey, Feed<any>>;
   setFeed: (k: FeedKey, f: Partial<Feed<any>>) => void;
+  /** Drop everything received (when demonstration data is switched on or off). */
+  resetFeeds: () => void;
   ui: {
     expanded: Record<string, boolean>;
     drawer: { kind: 'notam'; id: string } | { kind: 'atis'; icao: string } | null;
@@ -418,6 +428,7 @@ export interface XwCalc { src: 'obs' | 'manual'; dir: string; spd: string; gust:
 export const useLive = create<LiveState>()(set => ({
   feeds: { wx: emptyFeed(), notam: emptyFeed(), atis: emptyFeed(), outlook: emptyFeed(), health: emptyFeed(), demand: emptyFeed() },
   setFeed: (k, f) => set(s => ({ feeds: { ...s.feeds, [k]: { ...s.feeds[k], ...f } } })),
+  resetFeeds: () => set({ feeds: { wx: emptyFeed(), notam: emptyFeed(), atis: emptyFeed(), outlook: emptyFeed(), health: emptyFeed(), demand: emptyFeed() } }),
   ui: { expanded: {}, drawer: null, modal: null, tafGroup: {}, rwySel: {}, xwOpen: null, mobileDetail: false, authRequired: false, menuOpen: false, tafAt: {}, rwyCond: {}, xwCalc: {} },
   setUi: p => set(s => ({ ui: { ...s.ui, ...p } })),
   toggleExpanded: k => set(s => ({ ui: { ...s.ui, expanded: { ...s.ui.expanded, [k]: !s.ui.expanded[k] } } })),

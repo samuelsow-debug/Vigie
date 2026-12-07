@@ -297,6 +297,7 @@ export const handleTiers = wrap(async (_req, url) => {
   if (url.searchParams.get('what') === 'bedposts') return bedposts();
   if (url.searchParams.get('what') === 'procedures') return procedures();
   if (url.searchParams.get('what') === 'atfm') return atfm();
+  if (url.searchParams.get('what') === 'xw') return xwRules();
   if (url.searchParams.get('what') === 'navdah') return navdah();
   if (url.searchParams.get('what') === 'sectors') return sectors(_req);
   const raw = env('VIGIE_GDP_TIERS');
@@ -355,6 +356,19 @@ function atfm(): Response {
     const data = atfmData();
     return data ? json({ configured: true, data }) : json({ configured: false });
   } catch (e) { return json({ configured: false, error: `ATFM data could not be read: ${e instanceof Error ? e.message : String(e)}` }); }
+}
+
+/** What the manual's crosswind criteria add to the user's limits, for the runway cards and the crosswind calculator:
+ *  the low-visibility clause of the standard charts and, for airports with their own criteria, the limit for
+ *  trace-depth contamination. Numbers only (no text of the manual); behind the passcode like the rest. */
+function xwRules(): Response {
+  try {
+    const data = atfmData();
+    if (!data) return json({ configured: false });
+    const m = data.crosswind.mats;
+    const own = Object.fromEntries(Object.entries(data.crosswind.airports).map(([k, v]) => [k, v.trace != null ? { trace: v.trace } : {}]));
+    return json({ configured: true, lowVis: m.lowVisSm != null ? { visSm: m.lowVisSm, rvrFt: m.lowVisRvrFt ?? null } : null, own });
+  } catch (e) { return json({ configured: false, error: `crosswind criteria could not be read: ${e instanceof Error ? e.message : String(e)}` }); }
 }
 
 const ASSESS_PER_MIN = 6;

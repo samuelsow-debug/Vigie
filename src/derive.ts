@@ -7,7 +7,9 @@ import { isActiveAt } from '../shared/notam';
 import { parseRvr, worstBand, type Rvr } from '../shared/rvr';
 import { ageMinutes } from '../shared/tz';
 import type { AtisBulletin, Metar, Notam, RscReport, Taf } from '../shared/types';
-import { checkRunwayWind, guessCondition, hasTailwind, limitsFor, maxCross, runwayWind, worseStatus, type CondGuess, type LimitSettings, type LimitStatus, type RunwayWind, type SurfaceCond, type WindCheck } from '../shared/wind';
+import { checkRunwayWind, guessCondition, hasTailwind, limitsFor, lowVisMet, maxCross, runwayWind, worseStatus, type CondGuess, type LimitCtx, type LimitSettings, type LimitStatus, type RunwayWind, type SurfaceCond, type WindCheck } from '../shared/wind';
+import { rvrFtFor } from '../shared/rvr';
+import { loadXwRules, useXwRules } from './xwRules';
 import { allEnds, findEnd, getAirport, type Airport } from './airports';
 import { selectionFor, type AtisFeed, type NotamFeed } from './api';
 import { activeAirports, useLive, usePersist, type Alert } from './store';
@@ -17,7 +19,7 @@ export interface StationWxView {
   recent: Array<{ raw: string; time: string; source: string }>; alternates: Array<{ kind: string; source: string; raw: string; time: string }>; errors: string[];
 }
 
-export type Attention = { code: 'IFR' | 'LIFR' | 'XW' | 'TW' | 'CLSD' | 'CFG' | 'STALE' | 'NOATIS' | 'CAT23' | 'RVR1' | 'RVR2' | 'TS' | 'FZ' | 'NOTAM' | 'DATA' | 'ILS'; level: 'info' | 'warn' | 'crit'; detail?: string };
+export type Attention = { code: 'IFR' | 'LIFR' | 'XW' | 'TW' | 'CLSD' | 'CFG' | 'STALE' | 'NOATIS' | 'CAT23' | 'RVR1' | 'RVR2' | 'TS' | 'FZ' | 'NOTAM' | 'NONOTAM' | 'DATA' | 'ILS'; level: 'info' | 'warn' | 'crit'; detail?: string };
 
 export interface AirportView {
   icao: string;
@@ -54,6 +56,9 @@ export interface AirportView {
   /** SID / STAR NOTAMs of the aerodrome (1.45) */
   procNotams: ProcNotam[];
   nextClosure: { n: Notam; start: string; end: string | null } | null;
+  /** the NOTAMs of this airport could not be retrieved at the last refresh (1.55): the source's error, and when the
+   *  ones still shown were received (null = none are shown: closures are not known) */
+  notamIssue: { error: string; since: string | null } | null;
   restrictions: number;
   attention: Attention[];
   unknownRunways: string[];
@@ -83,9 +88,20 @@ export function condFor(v: { ap: Airport | null; rsc: RscReport[]; metar: Metar 
   return override ? { cond: override, from: auto.from, detail: auto.detail, manual: true } : { ...auto, manual: false };
 }
 
+/** Surface condition of one runway end with what else the criteria look at: the low-visibility clause (METAR
+ *  visibility and the RVR reported for that runway; `visSm` replaces the METAR's at a forecast time, where no RVR is
+ *  known) and trace-depth contamination (from the RSC, not when the surface was chosen by hand). */
+export function condCtx(v: { ap: Airport | null; rsc: RscReport[]; metar: Metar | null }, id: string, override: SurfaceCond | null, limits: LimitSettings, visSm?: number | null): { g: CondGuess & { manual: boolean }; ctx: LimitCtx } {
+  const g = condFor(v, id, override);
+  const forecast = visSm !== undefined;
+  const vis = forecast ? visSm : v.metar?.vis?.sm ?? null;
+  const rvr = forecast || !v.metar ? null : rvrFtFor(v.metar.rvr ?? [], runwayEndIds(v.ap, id));
+  return { g, ctx: { lowVis: lowVisMet(limits.lowVis, vis, rvr), trace: !g.manual && g.trace === true } };
+}
+
 /** Judges each runway's components against the limits and picks the worst crosswind and tailwind cases. */
 export function assessWinds(winds: RunwayWind[], v: { ap: Airport | null; rsc: RscReport[]; metar: Metar | null }, limits: LimitSettings, override: SurfaceCond | null): WindAssessment {
-  const checks = winds.map(w => checkRunwayWind(w, limits, condFor(v, w.runway, override).cond));
+  const checks = winds.map(w => { const { g, ctx } = condCtx(v, w.runway, override, limits); return checkRunwayWind(w, limits, g.cond, ctx); });
   const pick = (k: 'cross' | 'tail') => {
     let best: WindCheck | null = null;
     for (const c of checks) {
@@ -176,10 +192,15 @@ export function buildAirportView(icao: string, opts: {
     }
   }
   if (metarStale || (atis && atisStale)) attention.push({ code: 'STALE', level: 'warn' });
+  // NOTAMs not retrieved: "no closure shown" would otherwise read as "no closure"
+  const site = opts.notam?.perSite?.[icao];
+  // (a failed airport with a time has NOTAMs from then: the server's last good copy, or the ones Vigie kept)
+  const notamIssue = site && !site.ok ? { error: site.error ?? '', since: site.fetchedAt ?? null } : null;
+  if (notamIssue) attention.push({ code: 'NONOTAM', level: 'warn', detail: notamIssue.error });
   if (unknownRunways.length) attention.push({ code: 'DATA', level: 'crit', detail: unknownRunways.join(' ') });
   return {
     icao, ap, tz, wx, metar, metarAge, metarStale, taf, tafExpired, atis, atisReason: sel.reason, atisConsidered: sel.considered, atisAge, atisStale,
-    arr, dep, inUse, rvr, unknownRunways, rsc, winds, windsInUse: inUse.length > 0, worstXw, tail, closuresNow, closures, movement: notams.filter(n => ['RWY_CLOSURE', 'RWY', 'TWY'].includes(n.category)), ils, procNotams: procN, nextClosure, restrictions, attention, alerts,
+    arr, dep, inUse, rvr, unknownRunways, rsc, winds, windsInUse: inUse.length > 0, worstXw, tail, closuresNow, closures, movement: notams.filter(n => ['RWY_CLOSURE', 'RWY', 'TWY'].includes(n.category)), ils, procNotams: procN, nextClosure, notamIssue, restrictions, attention, alerts,
     atisErrors: opts.atis?.stations[icao]?.errors ?? {}, atisNotes: opts.atis?.stations[icao]?.notes ?? {},
     limits: opts.limits, condOverride, assess, windStatus,
   };
@@ -201,12 +222,16 @@ export function useAirportViews(): AirportView[] {
   const prefs = usePersist(s => s.prefs);
   const rwyCond = useLive(s => s.ui.rwyCond);
   const now = useNow();
+  // the manual's additions to the crosswind limits (low-visibility clause, trace depth), once the passcode is in
+  const xwRules = useXwRules(s => s.rules);
+  const authRequired = useLive(s => s.ui.authRequired);
+  useEffect(() => { if (!authRequired) loadXwRules(); }, [authRequired]);
   return useMemo(
     () => activeAirports(prefs).map(icao => buildAirportView(icao, {
       wx: wx?.stations ?? null, atis, notam, alerts, staleMetarMin: prefs.staleMetarMin, staleAtisMin: prefs.staleAtisMin, now,
-      limits: limitsFor(icao, prefs.windLimits, prefs.windLimitsAp), condOverride: rwyCond[icao] ?? null,
+      limits: limitsFor(icao, prefs.windLimits, prefs.windLimitsAp, xwRules), condOverride: rwyCond[icao] ?? null,
     })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [wx, atis, notam, alerts, manual, prefs.airports, prefs.paused, prefs.staleMetarMin, prefs.staleAtisMin, prefs.atisSources, prefs.atisOrder, prefs.windLimits, prefs.windLimitsAp, rwyCond, now],
+    [wx, atis, notam, alerts, manual, prefs.airports, prefs.paused, prefs.staleMetarMin, prefs.staleAtisMin, prefs.atisSources, prefs.atisOrder, prefs.windLimits, prefs.windLimitsAp, xwRules, rwyCond, now],
   );
 }

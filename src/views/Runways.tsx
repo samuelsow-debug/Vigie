@@ -24,9 +24,9 @@ function RwyList({ list, qual, unknown }: { list: string[]; qual?: Record<string
         const bad = unknown.includes(r);
         return (
           <span key={r}>
-            {i > 0 && <span className="sep" aria-hidden>· </span>}
             <span className={bad ? 'bad' : ''} title={bad ? t('rw.unknownRwy') : q.length ? q.join(' ') : undefined}>{r}</span>
             {mark && <span className="q" title={q.join(' ')}>{mark}</span>}
+            {i < list.length - 1 && <span className="sep" aria-hidden> ·</span>}
           </span>
         );
       })}
@@ -119,7 +119,7 @@ function SideInfo({ v }: { v: AirportView }) {
   const f = useFmt();
   const nowIso = new Date().toISOString();
   // XW/TW are shown on the crosswind bar of the card itself
-  const tags = v.attention.filter(a => !['IFR', 'LIFR', 'CAT23', 'RVR1', 'RVR2', 'CLSD', 'XW', 'TW', 'ILS'].includes(a.code));
+  const tags = v.attention.filter(a => !['IFR', 'LIFR', 'CAT23', 'RVR1', 'RVR2', 'CLSD', 'XW', 'TW', 'ILS', 'NONOTAM'].includes(a.code));
   const open = (id: string) => useLive.getState().setUi({ drawer: { kind: 'notam', id } });
   return (
     <div className="rwc-side">
@@ -144,6 +144,11 @@ function SideInfo({ v }: { v: AirportView }) {
           {t('rw.rwyX', { x: v.nextClosure.n.subjects.find(s => s.startsWith('RWY'))?.slice(4) ?? '' })} {t('rw.nextClosure', { t: f.timeDay(v.nextClosure.start, v.tz, nowIso) })}
           {v.nextClosure.end && <span className="muted">→{f.timeDay(v.nextClosure.end, v.tz, v.nextClosure.start)}</span>}
         </button>
+      )}
+      {v.notamIssue && (
+        <span className="small rwc-nonotam" role="status" title={v.notamIssue.error} data-rw-nonotam={v.notamIssue.since ? 'kept' : 'none'}>
+          {v.notamIssue.since ? t('rw.notamKept', { t: f.timeZ(v.notamIssue.since, v.tz) }) : t('rw.notamNone')}
+        </span>
       )}
       {tags.length > 0 && <span className="tags">{tags.map(a => <span key={a.code} className={`tag tag-${a.level}`} title={a.detail}>{t(`att.${a.code}`)}</span>)}</span>}
     </div>
@@ -280,7 +285,7 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
           <button className={`btn btn-sm${admOpen ? '' : ' btn-quiet'}`} aria-expanded={admOpen} onClick={() => toggle(`adm:${v.icao}`)} data-adm-toggle={v.icao} title={t('adm.toggleHint')}>
             {t('adm.btn')}{(v.closuresNow.length + twyClosed) > 0 && <span className="adm-badge" title={t('adm.badge', { r: v.closuresNow.length, w: twyClosed })}>{v.closuresNow.length + twyClosed}</span>}
           </button>
-          <button className={`btn btn-sm${detOpen ? '' : ' btn-quiet'}`} aria-expanded={detOpen} onClick={() => toggle(`rw:${v.icao}`)}>{t('rw.evidence')}</button>
+          <button className={`btn btn-sm${detOpen ? '' : ' btn-quiet'}`} aria-expanded={detOpen} onClick={() => toggle(`rw:${v.icao}`)} aria-label={t('rw.evidence')} title={t('rw.evidence')}><span className="lbl-long">{t('rw.evidence')}</span><span className="lbl-short" aria-hidden>{t('rw.evidenceShort')}</span></button>
         </div>
       </div>
       {cfg && (

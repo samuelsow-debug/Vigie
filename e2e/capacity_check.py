@@ -26,7 +26,7 @@ ATFM = {'configured': True, 'data': {
                  'thresholds': {'visual': {'ceilFt': 4000, 'visSm': 5}, 'vmc': {'ceilFt': 2000, 'visSm': 3}},
                  'rows': [row('U-2', 'offload', '06R/06L', '06L', ['40', '38', '34', 'N/A', 'N/A'], [{'a': ['06L', '06R'], 'd': ['06L']}])], 'notes': [], 'winter': []},
     },
-    'crosswind': {'mats': {'dry': 24, 'wet': 14, 'lowVisSm': 1, 'lowVisRvrFt': 5000, 'ref': 'Test chart', 'text': ['x']}, 'airports': {}},
+    'crosswind': {'mats': {'dry': 24, 'wet': 14, 'lowVisSm': 2, 'lowVisRvrFt': 4000, 'ref': 'Test chart', 'text': ['x']}, 'airports': {}},
     'rules': {'spikeRecoveryMin': 15, 'holdMin': 9, 'holdMax': 19, 'apreqMaxDelayMin': 29, 'apreqMaxConstraintMin': 110, 'apreqLongAvgMin': 14, 'sustainedMin': 60,
               'advisoryAirports': ['CYYZ', 'CYUL'], 'delayReportMin': 10},
     'refs': {'aar': 'Test appendix', 'xw': 'Test chart', 'odm': 'Test ODM', 'apreq': 'Test APREQ', 'gs': 'Test GS', 'matrix': 'Test matrix'},
@@ -41,7 +41,7 @@ with sync_playwright() as p:
         page = ctx.new_page()
         page.on('pageerror', lambda e: errs.append(str(e)))
         page.route('**/api/tiers?what=atfm', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(atfm)))
-        page.route('**/api/tiers', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'configured': True, 'tiers': {'CYYZ': [['Test tier 1', 'CZY'], ['Test tier 2', 'ALL CONTINENTAL US AND CANADA']]}})))
+        page.route('**/api/tiers', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'configured': True, 'tiers': {'CYYZ': [['Test tier 1', 'CZY'], ['Test tier 2', 'ALL CANADA AND CONTINENTAL US']]}})))
         sent = []
         def on_assess(r):
             sent.append(json.loads(r.request.post_data or '{}'))

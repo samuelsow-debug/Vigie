@@ -100,7 +100,7 @@ export function gdpMail(f: GdpMail, greeting: string): Draft {
 }
 
 /** The GDP model's program (start/end ISO whole hours, end exclusive; rate; per-hour rates; "Tier n") as email fields. */
-export function gdpFromModel(apt: string, m: { start: string; end: string; rate: number; byHour: Record<string, number>; tier: string | null }): Partial<GdpMail> {
+export function gdpFromModel(apt: string, m: { start: string; end: string; rate: number; byHour: Record<string, number>; tier: string | null }, avgDelay?: number | null): Partial<GdpMail> {
   const s = Date.parse(m.start), e = Date.parse(m.end);
   if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) return {};
   const hhmm = (ms: number) => { const d = new Date(ms); return pad(d.getUTCHours()) + pad(d.getUTCMinutes()); };
@@ -110,7 +110,7 @@ export function gdpFromModel(apt: string, m: { start: string; end: string; rate:
   const changes: GdpMail['changes'] = [];
   let prev = rateAt(s);
   for (let h = Math.floor(s / H) * H + H; h < e; h += H) { const r = rateAt(h); if (r !== prev) { changes.push({ at: hhmm(h), rate: String(r) }); prev = r; } }
-  return { kind: 'gdp', apt, from: hhmm(s), to: hhmm(e - 60_000), rate: String(rateAt(s)), changes, tier: m.tier?.match(/\d+\+?/)?.[0] ?? '' };
+  return { kind: 'gdp', apt, from: hhmm(s), to: hhmm(e - 60_000), rate: String(rateAt(s)), changes, tier: m.tier?.match(/\d+\+?/)?.[0] ?? '', ...(avgDelay != null ? { delay: String(Math.round(avgDelay)) } : {}) };
 }
 
 // ---------------------------------------------------------------- emergency (1.42: wording of the NOC's in-flight

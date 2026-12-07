@@ -139,6 +139,8 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
     return dayOf(a) === dayOf(u) ? { a: z(a), b: z(u) } : { a: `${dayOf(a)} ${z(a)} `, b: ` ${dayOf(u)} ${z(u)}` };
   };
   const longH = Math.round((to - from) / H);
+  /** one decimal, written the way the language writes it ("41.0", « 41,0 ») */
+  const d1 = (n: number) => (f.lang === 'fr' ? n.toFixed(1).replace('.', ',') : n.toFixed(1));
   const runs = periodRates(from, to, form.rate, form.byHour);
   const rates = runs.map(x => x.rate);
   const aarShort = rates.length ? (Math.min(...rates) === Math.max(...rates) ? String(rates[0]) : `${Math.min(...rates)}–${Math.max(...rates)}`) : '—';
@@ -214,7 +216,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
     const a = parseAdvisory(advText, new Date(now));
     if (!a) { setAdvMsg(t('gdp.adv.bad')); return; }
     if (!sameAirport(a, icao)) { setAdvMsg(t('ge.prog.advOther', { a: a.airport ?? '?', b: icao })); return; }
-    setProgram({ ...advisoryProgram(a, tiers), adv: { number: a.number, proposed: a.proposed } });
+    setProgram({ ...advisoryProgram(a, tiers), adv: { number: a.number, proposed: a.proposed, avg: a.avgDelay } });
     setAdvOpen(false); setAdvText(''); setAdvMsg(null); setNewAsk(false);
   };
   useEffect(() => { setNewAsk(false); setAdvOpen(false); setAdvMsg(null); }, [icao]);
@@ -244,7 +246,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
         {form.programAt && now >= end && <p className="note warn small" data-ge-ended>{t('ge.prog.ended', { t: zEnd(end) })}</p>}
         <div className="row-gap gde-prog-btns">
           <button className={`btn btn-sm${advOpen ? ' on' : ''}`} data-ge-adv-open aria-expanded={advOpen} onClick={() => { setAdvOpen(o => !o); setAdvMsg(null); setNewAsk(false); }}>{t('gdp.adv.paste')}</button>
-          {model && <button className="btn btn-sm" data-ge-use-model onClick={() => setProgram({ start: model.start, end: model.end, rate: model.rate, byHour: model.byHour, tier: model.tier, scopeText: model.scopeText, adv: model.adv ? { number: model.adv.number, proposed: model.adv.proposed } : null })}>{t('ge.useModel')}</button>}
+          {model && <button className="btn btn-sm" data-ge-use-model onClick={() => setProgram({ start: model.start, end: model.end, rate: model.rate, byHour: model.byHour, tier: model.tier, scopeText: model.scopeText, adv: model.adv ? { number: model.adv.number, proposed: model.adv.proposed, avg: model.adv.avg } : null })}>{t('ge.useModel')}</button>}
           <button className="btn btn-sm btn-quiet" data-ge-new aria-expanded={newAsk} onClick={() => { setNewAsk(a => !a); setAdvOpen(false); }}>{t('ge.prog.new')}</button>
         </div>
         {advOpen && (
@@ -317,6 +319,9 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
         </div>
         <p className="small muted" data-ge-period>{t('ge.periodIs', { ...span(from, to), by: by === 'arr' || by === 'all' ? byLabel(by).toLowerCase() : byLabel(by) })}</p>
         {to - from > 24 * H && <p className="note warn small" role="status" data-ge-long>{t('ge.longPeriod', { h: longH, ...span(from, to) })}</p>}
+        {end > start && (to <= start || from >= end
+          ? <p className="note warn small" role="status" data-ge-outside="all">{t('ge.outside', span(start, end))}</p>
+          : (from < start || to > end) && <p className="small muted" role="status" data-ge-outside="part">{t('ge.partOutside', span(start, end))}</p>)}
         <p className="small" data-ge-aar-period><b>{t('ge.periodAarIs', { ...span(from, to), r: aarText(runs, ms => z(ms)).replace(/^AAR /, '') })}</b> {t('ge.periodAarFrom')}</p>
       </section>
 
@@ -366,19 +371,19 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
         <div className={`gde-banner imp-${r.impact?.tone ?? 'ok'}`}>
           <span className="eyebrow">{t('ge.impact')}</span>
           <b>{r.impact ? `${geq}${lvl}` : '—'}</b>
-          <span data-ge-maths>{r.avg != null ? t(r.noFigure ? 'ge.mathsMin' : 'ge.maths', { t: r.total, n: r.captured, a: r.avg.toFixed(1), k: r.noFigure }) : t(fsmEmpty ? 'ge.fsmEmpty' : 'ge.nothing')}</span>
+          <span data-ge-maths>{r.avg != null ? t(r.noFigure ? 'ge.mathsMin' : 'ge.maths', { t: r.total, n: r.captured, a: d1(r.avg), k: r.noFigure }) : t(fsmEmpty ? 'ge.fsmEmpty' : 'ge.nothing')}</span>
         </div>
         <div className="d-kpis gde-kpis">
           <div className="d-kpi" data-ge-kpi="arr"><span className="eyebrow">{t('ge.k.arr')}</span><b>{r.arrivals}</b><small>{t('ge.k.out', { n: r.outOfScope })}</small></div>
           <div className="d-kpi in" data-ge-kpi="cap"><span className="eyebrow">{t('ge.k.cap')}</span><b>{r.captured}</b><small>{t('ge.k.capHint')}</small></div>
           <div className="d-kpi" data-ge-kpi="total"><span className="eyebrow">{t('ge.k.total')}</span><b>{geq}{r.total}</b><small>min</small></div>
-          <div className="d-kpi" data-ge-kpi="avg"><span className="eyebrow">{t('gdp.avg')}</span><b>{r.avg != null ? `${geq}${Math.round(r.avg)}` : '—'}</b><small>{r.avg != null ? `${r.total} ÷ ${r.captured} = ${r.avg.toFixed(1)} min` : ''}</small></div>
+          <div className="d-kpi" data-ge-kpi="avg"><span className="eyebrow">{t('gdp.avg')}</span><b>{r.avg != null ? `${geq}${Math.round(r.avg)}` : '—'}</b><small>{r.avg != null ? `${r.total} ÷ ${r.captured} = ${d1(r.avg)} min` : ''}</small></div>
           <div className="d-kpi" data-ge-kpi="aar"><span className="eyebrow">AAR</span><b>{aarShort}</b><small>{t('ge.aarCap', { n: aarCapacity(runs) })}</small></div>
         </div>
         <ul className="d-points">
           {r.noFigure > 0 && <li className="warn" data-ge-nofig>{t('ge.noFigure', { n: r.noFigure })}</li>}
           {r.emptyCenter > 0 && <li className="warn">{t('ge.emptyCenter', { n: r.emptyCenter })}</li>}
-          {!hasCenter && <li className="warn">{t('ge.noCenter')}</li>}
+          {!hasCenter && !fsmEmpty && <li className="warn">{t('ge.noCenter')}</li>}
           {r.cancelled > 0 && <li>{t('ge.cancelled', { n: r.cancelled })}</li>}
           {r.noTime > 0 && by !== 'all' && <li className="muted">{t('ge.noTime', { n: r.noTime, by: byLabel(by) })}</li>}
           {figParts.length > 0 && <li className="muted" data-ge-figs>{t('ge.figs')}: {figParts.join(' · ')}</li>}
@@ -412,7 +417,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
               ))}
               {!r.rows.length && <tr><td colSpan={7} className="muted" data-ge-norows>{t(fsmEmpty ? 'ge.fsmEmpty' : 'ge.noRows')}</td></tr>}
             </tbody>
-            {r.captured > 0 && <tfoot><tr><td colSpan={4}>{t('ge.footer', { n: r.captured })}</td><td className="gde-tier" /><td className="num"><b>{geq}{r.total}</b></td><td>{t('ge.avgShort', { a: `${geq}${r.avg != null ? r.avg.toFixed(1) : '—'}` })}</td></tr></tfoot>}
+            {r.captured > 0 && <tfoot><tr><td colSpan={4}>{t('ge.footer', { n: r.captured })}</td><td className="gde-tier" /><td className="num"><b>{geq}{r.total}</b></td><td>{t('ge.avgShort', { a: `${geq}${r.avg != null ? d1(r.avg) : '—'}` })}</td></tr></tfoot>}
           </table>
         </div>
         {r.captured > 0 && <p className="small muted">{t('ge.delayHint')}</p>}
@@ -422,7 +427,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
             <div><dt>{t('ge.rc.arr')}</dt><dd>{r.arrivals}</dd></div>
             <div className="in"><dt>{t('ge.rc.scope')}</dt><dd>{r.captured}</dd></div>
             <div><dt>{t('ge.rc.total')}</dt><dd>{geq}{r.total} min</dd></div>
-            <div><dt>{t('ge.rc.avg')}</dt><dd>{r.avg != null ? <>{geq}{r.avg.toFixed(1)} min<small>{r.total} ÷ {r.captured}</small></> : '—'}</dd></div>
+            <div><dt>{t('ge.rc.avg')}</dt><dd>{r.avg != null ? <>{geq}{d1(r.avg)} min<small>{r.total} ÷ {r.captured}</small></> : '—'}</dd></div>
             <div><dt>{t('ge.rc.max')}</dt><dd>{r.max != null ? <>{r.max} min<small>{r.maxAcid}</small></> : '—'}</dd></div>
             <div className={`rc-imp imp-${r.impact?.tone ?? 'ok'}`}><dt>{t('ge.impact')}</dt><dd>{r.impact ? `${geq}${lvl}` : '—'}</dd></div>
           </dl>

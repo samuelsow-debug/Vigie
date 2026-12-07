@@ -2,7 +2,7 @@
 // Advisory only — it knows the wind components against your limits, the RSC / surface condition, runway length and
 // NOTAM closures; it does not know noise abatement, preferential runway programs, approach aids in service,
 // traffic flows or the operator's and ATC's own reasons.
-import { checkRunwayWind, runwayWind, type LimitSettings, type LimitStatus, type SurfaceCond, type WindCheck } from './wind';
+import { checkRunwayWind, runwayWind, type LimitCtx, type LimitSettings, type LimitStatus, type SurfaceCond, type WindCheck } from './wind';
 import type { Wind } from './types';
 
 export interface EndIn {
@@ -17,6 +17,8 @@ export interface EndIn {
   /** NOTAM number when the runway is closed at the time considered */
   closedBy: string | null;
   inUse: boolean;
+  /** low-visibility clause met, trace-depth contamination (see shared/wind.ts) */
+  ctx?: LimitCtx;
 }
 
 export interface EndOption extends EndIn {
@@ -62,7 +64,7 @@ export function pickRunway(ends: EndIn[], wind: Wind | null, lim: LimitSettings)
     : wind.variable || wind.dir == null ? 'variable'
     : wind.calm || (wind.speed < LIGHT_KT && (wind.gust ?? 0) < LIGHT_KT) ? 'light' : 'wind';
   const options: EndOption[] = ends.map(e => {
-    const check = checkRunwayWind(runwayWind(wind, e.id, e.hdgTrue), lim, e.cond);
+    const check = checkRunwayWind(runwayWind(wind, e.id, e.hdgTrue), lim, e.cond, e.ctx);
     const d = (e.codes.match(/\d/g) ?? []).map(Number);
     return {
       ...e, check, rwyccMin: d.length ? Math.min(...d) : null,

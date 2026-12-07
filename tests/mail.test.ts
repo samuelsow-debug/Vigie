@@ -62,6 +62,12 @@ describe('GDP notification (NOC approved examples)', () => {
     const p = gdpFromModel('CYUL', { start: '2026-12-03T19:15:00.000Z', end: '2026-12-03T23:30:00.000Z', rate: 26, byHour: { '2026-12-03T19:00:00.000Z': 22, '2026-12-03T22:00:00.000Z': 30 }, tier: 'Tier 2' });
     expect(p).toMatchObject({ from: '1915', to: '2329', rate: '22', changes: [{ at: '2000', rate: '26' }, { at: '2200', rate: '30' }, { at: '2300', rate: '26' }] });
   });
+  it('carries the advertised average delay when the program came from an advisory (1.55)', () => {
+    const prog = { start: '2026-12-03T19:00:00.000Z', end: '2026-12-03T22:00:00.000Z', rate: 30, byHour: {}, tier: 'Tier 1' };
+    expect(gdpFromModel('CYYZ', prog, 37.6)).toMatchObject({ apt: 'CYYZ', from: '1900', to: '2159', rate: '30', tier: '1', delay: '38' });
+    expect('delay' in gdpFromModel('CYYZ', prog)).toBe(false);          // unknown: the field typed by hand is left alone
+    expect('delay' in gdpFromModel('CYYZ', prog, null)).toBe(false);
+  });
 });
 
 describe('GS notification', () => {
