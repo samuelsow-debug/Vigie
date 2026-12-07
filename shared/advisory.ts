@@ -99,3 +99,23 @@ export function sameAirport(adv: Pick<Advisory, 'airport'>, icao: string): boole
   const a = (adv.airport ?? '').toUpperCase(), b = icao.toUpperCase();
   return !a || a === b || (a.length === 3 && b.length === 4 && b.slice(1) === a);
 }
+
+/** The program an advisory sets: window, first hour's rate and the other hours' rates by clock hour (ISO keys, only
+ *  where they differ from the first), and the scope — the configured tier when its facilities are exactly the
+ *  advisory's, otherwise the advisory's facilities as a custom scope. Shared by the GDP model and the GDP evaluation. */
+export function advisoryProgram(a: Advisory, tiers: Array<{ name: string; scope: string }>): {
+  start: string; end: string; rate: number; byHour: Record<string, number>; tier: string | null; scopeText: string;
+} {
+  const H = 3600_000, s = Date.parse(a.start), e = Date.parse(a.end);
+  const byHour: Record<string, number> = {};
+  let i = 0;
+  for (let h = Math.floor(s / H) * H; h < e; h += H, i++) {
+    const v = a.rates[Math.min(i, a.rates.length - 1)];
+    if (v !== a.rates[0]) byHour[new Date(h).toISOString()] = v;
+  }
+  const tn = tierFor(a.tier, tiers.map(x => x.name));
+  const tScope = tiers.find(x => x.name === tn)?.scope ?? null;
+  const words = (x: string) => [...new Set(x.toUpperCase().split(/[\s,]+/).filter(Boolean))].sort().join(' ');
+  const match = tScope != null && words(tScope) === words(a.scope.join(' '));
+  return { start: a.start, end: a.end, rate: a.rates[0], byHour, tier: match ? tn : null, scopeText: match ? tScope! : a.scope.join(' ') };
+}

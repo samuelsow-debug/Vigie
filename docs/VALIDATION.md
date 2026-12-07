@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.53.0 (2026-12-06)
+# Validation report — Vigie 1.54.0 (2026-12-06)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -127,7 +127,7 @@ Reported: on the map, runway closures and runways in use did not line up with th
 
 ## 2. Simulated tests (automated)
 
-### Unit and server tests — `npm test` → **420 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
+### Unit and server tests — `npm test` → **422 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
 | Area | Cases |
 |---|---|
 | METAR | real samples; SCT/FEW never a ceiling; multiple BKN; VV ceiling; fractions `1 1/2SM`, `M1/4SM`; calm; `VRB`; `dddVddd`; month-boundary day resolution; tokens that drive the category are flagged. |
@@ -166,6 +166,8 @@ Reported: on the map, runway closures and runways in use did not line up with th
 | EN/FR | every literal UI key exists; both languages filled; placeholders match; dynamic families (categories, attention codes, alert kinds, windows, periods, views, ATIS sources) complete. |
 
 ### Browser tests — demo fixtures, headless Chrome (1.0 interface)
+
+**1.54 GDP evaluation: program kept until a new one; AAR by hour.** `tests/advisory.test.ts` (+2): the program set by an advisory — window, first rate, other hours by clock hour, custom scope when no tier matches (invented EWR advisory), the configured tier when its facilities match (public CYVR advisory, invented tier list). `e2e/gdp_eval.py` 87 checks (invented advisory and FSM lists): step 1 shows one AAR per program hour (1415Z–1859Z) at the program rate; step 2 shows the period's AAR read from the program, no field of its own; an hour set to 28 → period AAR, report, AAR tile, hour strip; a period across two hours → both runs; a new program rate fills the hours without their own AAR (1700Z keeps 28); *All hours back to*; runs in the report; program and AARs kept after reload, with *Kept on this device since*; advisory paste: refused when not a GDP advisory or for another airport; an advisory 1800Z–2159Z with rates 36/36/40/44 and a first-tier scope sets the times, the four hourly AARs and the tier, and names the advisory; *Clear all* keeps the program; after the program's end (clock moved to 2230Z) the page says it ended at 2159Z; *New program* asks, *Cancel* keeps, confirming gives an empty program at the current hour (2200Z–0159Z, AAR 48) and keeps the FSM list; a program typed by hand is kept too. `gdp_model` 41 and `gdp_precise` 26 (the model's advisory paste now uses the shared reading), `aar_periods` 17, `capacity_check` 23, `screens` 17, `interact` 90/90. Viewed at 1180 px and 390 px. **To know:** kept per device and browser (like the rest of Vigie's settings): another device starts without it.
 
 **1.53 GDP evaluation: FSM list only.** Reason (live FAA AADC checks of 1.47.1): the list publishes no program delay; a controlled flight's CTA (prefix C) shows only while it is on the ground and becomes an airborne estimate (E) at take-off; arrived flights keep only their actual time (A); the window reaches back about 2 h. So the FAA list cannot give the program delay of flights that have arrived, except through Vigie's own measurement on a device that was watching before control. The evaluation now uses the FSM list only. `e2e/gdp_eval.py` 74 checks (invented FSM lists): no source choice and no FAA option anywhere; *No FSM list yet* until a list is given; invented list for 1800Z–1859Z → 7 arrivals, 4 captured, 98 min ÷ 4 = 24.5 min, Moderate, rows add up to the total, all figures from FSM; untick/tick; recap; largest delay first 55, 25, 18, 0; typed delay and back; previous-hour FSM list with a missing figure (≥), known 0, photo row, report, CSV, French; *Arrivals vs program rate (FSM list)* counts the FSM row at 1810Z in the 1800Z hour; an evaluation stored with the FAA list opens on the FSM list; *Clear all* returns to an empty FSM list; live mode with the FAA list answered locally: Vigie still records the FAA list (2 records kept for the GDP model), the evaluation lists nothing until an FSM list is given, *Clear all* offers no erase and leaves those records. `gdp_model` 41, `gdp_precise` 26, `screens` 17, `capacity_check` 23, `npm test` 420 passed. Removed as unused: the demonstration ETA log used only by the evaluation, the log-erase function and the FAA-only wording.
 

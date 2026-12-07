@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { capacityBetween, hasOwnRate, ownRateAt, periods, type AarSpec, type DemandAirport } from '../../shared/aadc';
 import { calibratePopups, impactOf, modelGdp, modelPeriods, parseScope, parseTiers, popupsFor, UDP_DEFAULTS, type GdpParams, type GdpResult, type GdpTiers } from '../../shared/gdp';
-import { parseAdvisory, sameAirport, tierFor } from '../../shared/advisory';
+import { advisoryProgram, parseAdvisory, sameAirport } from '../../shared/advisory';
 import { modelTimes } from '../../shared/etaLog';
 import { loadEtaLog, useEtaLogs } from '../etaStore';
 import { useT } from '../i18n';
@@ -111,15 +111,8 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
     const a = parseAdvisory(advText, new Date(now));
     if (!a) { setAdvMsg(t('gdp.adv.bad')); return; }
     if (!sameAirport(a, icao)) { setAdvMsg(t('gdp.adv.other', { a: a.airport ?? '?', b: icao })); return; }
-    const hrs = programHours(Date.parse(a.start), Date.parse(a.end));
-    const byHour: Record<string, number> = {};
-    hrs.forEach((h, i) => { const v = a.rates[Math.min(i, a.rates.length - 1)]; if (v !== a.rates[0]) byHour[new Date(h).toISOString()] = v; });
-    const tn = tierFor(a.tier, tiers.map(x => x.name));
-    const tScope = tiers.find(x => x.name === tn)?.scope ?? null;
-    const words = (x: string) => [...new Set(x.toUpperCase().split(/[\s,]+/).filter(Boolean))].sort().join(' ');
-    const match = tScope != null && words(tScope) === words(a.scope.join(' '));
     set({
-      start: a.start, end: a.end, rate: a.rates[0], byHour, tier: match ? tn : null, scopeText: match ? tScope! : a.scope.join(' '),
+      ...advisoryProgram(a, tiers),
       asOf: a.adl, delayLimit: a.delayLimit ?? form.delayLimit,
       adv: { number: a.number, proposed: a.proposed, adl: a.adl, mode: a.mode, avg: a.avgDelay, max: a.maxDelay, limit: a.delayLimit, start: a.start, end: a.end },
     });

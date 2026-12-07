@@ -6,65 +6,19 @@
 // Policy Manual's (/api/tiers).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DemandAirport } from '../../shared/aadc';
+import { advisoryProgram, parseAdvisory, sameAirport } from '../../shared/advisory';
 import { parseScope } from '../../shared/gdp';
 import { aarCapacity, aarText, COL_KEYS, detectColumns, evaluate, flightsFromTable, hourlyLog, parseTable, periodRates, reportText, smallestTier, toCsv, type ColKey, type EvalFlight, type EvalRow, type PeriodBy } from '../../shared/gdpEval';
 import { useT } from '../i18n';
 import { usePersist, type GdpEvalForm } from '../store';
 import { Disclosure, Icon, Seg, useFmt } from '../ui';
-import { AarInput, programHours } from './AarByHour';
+import { AarByHour, programHours } from './AarByHour';
 import { useTiers } from './GdpModel';
 import { TierBuildUp } from './TierBuildUp';
 import { TimeField } from './TimeField';
 
 const H = 3600_000;
 const iso = (ms: number) => new Date(ms).toISOString();
-
-/** AAR of the evaluated period: one field for the whole period (when it spans several clock hours) and one per hour.
- *  Hours without their own AAR take the program rate; keys are the clock hours (ISO), shared with the hourly tables. */
-function PeriodAar({ from, to, rate, byHour, onChange, z, zu }: {
-  from: number; to: number; rate: number; byHour: Record<string, number>;
-  onChange: (byHour: Record<string, number>) => void; z: (ms: number) => string;
-  /** an end, shown as its last included minute */
-  zu: (ms: number) => string;
-}) {
-  const t = useT();
-  const hours = programHours(from, to);
-  if (!hours.length) return null;
-  const at = (h: number) => byHour[iso(h)] ?? rate;
-  const vals = hours.map(at);
-  const same = vals.every(v => v === vals[0]);
-  const changed = hours.filter(h => at(h) !== rate).length;
-  const setHours = (hs: number[], n: number) => {
-    const next = { ...byHour };
-    for (const h of hs) { if (n > 0 && n !== rate) next[iso(h)] = n; else delete next[iso(h)]; }
-    onChange(next);
-  };
-  return (
-    <div className="gde-aar" data-ge-aar>
-      <div className="gde-aar-h">
-        <span className="small"><b>{t('ge.periodAar', { a: z(from), b: zu(to) })}</b> · {t('ge.periodAarHint', { r: rate })}</span>
-        {changed > 0 && <button className="btn btn-sm btn-quiet" onClick={() => setHours(hours, rate)}>{t('ge.aarBack', { r: rate })}</button>}
-      </div>
-      <div className="gdp-hours">
-        {hours.length > 1 && (
-          <label className="gdp-f sm gde-whole">
-            <span>{t('ge.wholePeriod')}</span>
-            <AarInput id="whole" value={same ? vals[0] : null} placeholder="—" label={t('ge.wholeAar')} onChange={n => setHours(hours, n)} />
-          </label>
-        )}
-        {hours.map(h => {
-          const label = z(Math.max(h, from));
-          return (
-            <label key={h} className={`gdp-f sm${at(h) !== rate ? ' changed' : ''}`}>
-              <span>{label}</span>
-              <AarInput value={at(h)} label={t('ge.aarAt', { h: label })} onChange={n => setHours([h], n)} />
-            </label>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
 
 /** Resize a photo to JPEG (max 2000 px) in the browser; Safari also converts HEIC this way. */
 async function toJpeg(file: Blob): Promise<string> {
@@ -115,6 +69,8 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   // set-ups kept from before: 1.48 took the period by CTA (now by arrival time); 1.52 makes the FSM list the source (once)
   const form: GdpEvalForm = stored ? (stored.v === 3 ? stored : { ...stored, by: (stored.v ?? 0) < 2 && (stored.by === 'cta' || stored.by === 'eta') ? 'arr' : stored.by, source: 'fsm', v: 3 }) : defaults();
   const set = (p: Partial<GdpEvalForm>) => patch({ gdpEval: { ...prefs.gdpEval, [icao]: { ...form, ...p } } });
+  // the program (times, scope, AARs) is kept on this device until the user starts a new one (1.54)
+  const setProgram = (p: Partial<GdpEvalForm>) => set({ ...p, programAt: new Date().toISOString() });
   // any minute (typed); the end is exclusive
   const start = Date.parse(form.start), end = Math.max(start + 60_000, Date.parse(form.end));
   const tierScope = tiers.find(x => x.name === form.tier)?.scope ?? null;
@@ -234,13 +190,34 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   const lvl = r.impact ? t(`gdp.lvl.${r.impact.name}`) : '—';
   const figLabel = (x: EvalRow) => (x.fig === 'typed' || x.fig === 'fsm' || x.fig === 'zero' ? figName(x.fig) : t('ge.fig.unknown'));
   // An empty evaluation: not taken from the GDP model nor guessed from the arrivals ("Use the model's program" brings the model back).
+  // "Clear all": the evaluation work goes (period, FSM list, typed delays, ticks, report edits); the program stays
   const doClear = () => {
-    const tier = tiers[0] ?? null, s0 = Math.floor(now / H) * H;
-    const blank: GdpEvalForm = { start: iso(s0), end: iso(s0 + 4 * H), rate: d.defaultAar ?? 30, byHour: {}, tier: tier?.name ?? null, scopeText: tier?.scope ?? '', source: 'fsm', fsmText: '', hasHeader: true, mapping: null, period: 'prev', from: iso(s0), to: iso(s0 + H), by: 'arr', v: 3, delays: {}, emptyAsZero: false, overrides: {} };
+    const s0 = Math.floor(now / H) * H;
+    const blank: GdpEvalForm = { start: form.start, end: form.end, rate: form.rate, byHour: form.byHour, tier: form.tier, scopeText, programAt: form.programAt, adv: form.adv ?? null,
+      source: 'fsm', fsmText: '', hasHeader: true, mapping: null, period: 'prev', from: iso(s0), to: iso(s0 + H), by: 'arr', v: 3, delays: {}, emptyAsZero: false, overrides: {} };
     patch({ gdpEval: { ...prefs.gdpEval, [icao]: blank } });
     setReportEdit(null); setOcrMsg(null); setSortBy('time'); setCopied(false);
     setClearAsk(false); setCleared(true);
   };
+  // "New program": the program goes (an empty one at the current hour, not taken from the model); the evaluation stays
+  const [newAsk, setNewAsk] = useState(false);
+  const doNewProgram = () => {
+    const tier = tiers[0] ?? null, s0 = Math.floor(now / H) * H;
+    set({ start: iso(s0), end: iso(s0 + 4 * H), rate: d.defaultAar ?? 30, byHour: {}, tier: tier?.name ?? null, scopeText: tier?.scope ?? '', programAt: undefined, adv: null });
+    setNewAsk(false); setAdvOpen(false);
+  };
+  // the program from a pasted advisory: window, AAR of each hour, scope
+  const [advOpen, setAdvOpen] = useState(false);
+  const [advText, setAdvText] = useState('');
+  const [advMsg, setAdvMsg] = useState<string | null>(null);
+  const applyAdv = () => {
+    const a = parseAdvisory(advText, new Date(now));
+    if (!a) { setAdvMsg(t('gdp.adv.bad')); return; }
+    if (!sameAirport(a, icao)) { setAdvMsg(t('ge.prog.advOther', { a: a.airport ?? '?', b: icao })); return; }
+    setProgram({ ...advisoryProgram(a, tiers), adv: { number: a.number, proposed: a.proposed } });
+    setAdvOpen(false); setAdvText(''); setAdvMsg(null); setNewAsk(false);
+  };
+  useEffect(() => { setNewAsk(false); setAdvOpen(false); setAdvMsg(null); }, [icao]);
   return (
     <div className="gdp gde">
       <div className="gde-top">
@@ -260,29 +237,59 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
       {/* 1. program */}
       <section className="gde-step">
         <h3><span className="gde-n">1</span>{t('ge.program')}</h3>
+        <p className="small muted" data-ge-prog>
+          {form.programAt ? t('ge.prog.kept', { t: f.timeDay(form.programAt, tz, new Date(now).toISOString()) }) : t('ge.prog.none')}
+          {form.adv ? ` ${t('ge.prog.fromAdv', { n: form.adv.number ?? '—', k: form.adv.proposed ? t('gdp.adv.proposed') : t('gdp.adv.issued') })}` : ''}
+        </p>
+        {form.programAt && now >= end && <p className="note warn small" data-ge-ended>{t('ge.prog.ended', { t: zEnd(end) })}</p>}
+        <div className="row-gap gde-prog-btns">
+          <button className={`btn btn-sm${advOpen ? ' on' : ''}`} data-ge-adv-open aria-expanded={advOpen} onClick={() => { setAdvOpen(o => !o); setAdvMsg(null); setNewAsk(false); }}>{t('gdp.adv.paste')}</button>
+          {model && <button className="btn btn-sm" data-ge-use-model onClick={() => setProgram({ start: model.start, end: model.end, rate: model.rate, byHour: model.byHour, tier: model.tier, scopeText: model.scopeText, adv: model.adv ? { number: model.adv.number, proposed: model.adv.proposed } : null })}>{t('ge.useModel')}</button>}
+          <button className="btn btn-sm btn-quiet" data-ge-new aria-expanded={newAsk} onClick={() => { setNewAsk(a => !a); setAdvOpen(false); }}>{t('ge.prog.new')}</button>
+        </div>
+        {advOpen && (
+          <div className="gdp-adv" data-ge-adv>
+            <textarea rows={6} value={advText} onChange={e => setAdvText(e.target.value)} placeholder={t('gdp.adv.ph')} aria-label={t('gdp.adv.paste')} spellCheck={false} />
+            <div className="row-gap">
+              <button className="btn btn-sm mail-pri" data-ge-adv-apply onClick={applyAdv} disabled={!advText.trim()}>{t('ge.prog.advApply')}</button>
+              <span className="small muted">{t('ge.prog.advHelp')}</span>
+            </div>
+            {advMsg && <p className="note warn small" role="alert">{advMsg}</p>}
+          </div>
+        )}
+        {newAsk && (
+          <div className="note warn gde-clear" role="group" aria-label={t('ge.prog.new')} data-ge-new-ask>
+            <p><b>{t('ge.prog.newAsk', { a: icao })}</b></p>
+            <p className="small">{t('ge.prog.newWhat')}</p>
+            <div className="gde-clear-btns">
+              <button className="btn btn-sm btn-ack" data-ge-new-do onClick={doNewProgram}>{t('ge.prog.new')}</button>
+              <button className="btn btn-sm btn-quiet" onClick={() => setNewAsk(false)}>{t('nt.cancel')}</button>
+            </div>
+          </div>
+        )}
         <div className="gdp-form">
-          <TimeField id="start" label={t('gdp.start')} value={start} tz={tz} now={now} onChange={s => set({ start: iso(s), end: iso(end > s ? end : s + H) })} />
-          <TimeField id="end" label={t('ge.endUntil')} value={end} tz={tz} now={now} end min={start} onChange={e => set({ end: iso(e) })} />
+          <TimeField id="start" label={t('gdp.start')} value={start} tz={tz} now={now} onChange={s => setProgram({ start: iso(s), end: iso(end > s ? end : s + H) })} />
+          <TimeField id="end" label={t('ge.endUntil')} value={end} tz={tz} now={now} end min={start} onChange={e => setProgram({ end: iso(e) })} />
           <label className="gdp-f"><span>{t('gdp.rate')}</span>
-            <input type="number" min={1} max={120} inputMode="numeric" value={form.rate} onChange={e => { const n = Number(e.target.value); if (n > 0) set({ rate: n }); }} />
+            <input type="number" min={1} max={120} inputMode="numeric" value={form.rate} data-ge-rate onChange={e => { const n = Number(e.target.value); if (n > 0) setProgram({ rate: n }); }} />
           </label>
           <label className="gdp-f"><span>{t('gdp.tier')}</span>
-            <select value={form.tier ?? ''} onChange={e => { const name = e.target.value || null; const tr = tiers.find(x => x.name === name); set({ tier: name, scopeText: tr?.scope ?? scopeText }); }}>
+            <select value={form.tier ?? ''} onChange={e => { const name = e.target.value || null; const tr = tiers.find(x => x.name === name); setProgram({ tier: name, scopeText: tr?.scope ?? scopeText }); }}>
               {tiers.map(x => <option key={x.name} value={x.name}>{x.name}</option>)}
               <option value="">{t('gdp.custom')}</option>
             </select>
           </label>
-          {model && <button className="btn btn-sm" onClick={() => set({ start: model.start, end: model.end, rate: model.rate, byHour: model.byHour, tier: model.tier, scopeText: model.scopeText })}>{t('ge.useModel')}</button>}
         </div>
         <div className="gdp-scope">
           <label>
             <span className="small">{t('gdp.facilities')}{edited && <span className="tag tag-warn">{t('gdp.edited')}</span>}</span>
-            <textarea rows={2} value={scopeText} onChange={e => set({ scopeText: e.target.value })} spellCheck={false} aria-label={t('gdp.facilities')} />
+            <textarea rows={2} value={scopeText} onChange={e => setProgram({ scopeText: e.target.value })} spellCheck={false} aria-label={t('gdp.facilities')} />
           </label>
-          {edited && <button className="btn btn-sm" onClick={() => set({ scopeText: tierScope! })}>{t('gdp.resetTier')}</button>}
-          <TierBuildUp tiers={tiers} selected={form.tier} onSelect={name => { const tr = tiers.find(x => x.name === name); if (tr) set({ tier: name, scopeText: tr.scope }); }} />
+          {edited && <button className="btn btn-sm" onClick={() => setProgram({ scopeText: tierScope! })}>{t('gdp.resetTier')}</button>}
+          <TierBuildUp tiers={tiers} selected={form.tier} onSelect={name => { const tr = tiers.find(x => x.name === name); if (tr) setProgram({ tier: name, scopeText: tr.scope }); }} />
           <p className="small muted">{tiersResp == null ? t('loading') : tiersResp.configured ? t('gdp.tiersSource') : t('gdp.tiersMissing')}</p>
         </div>
+        <AarByHour start={start} end={end} rate={form.rate} byHour={form.byHour} onChange={byHour => setProgram({ byHour })} z={ms => z(ms)} />
         <p className="small muted">{t('ge.timeHint', { z: f.mode === 'utc' ? 'UTC' : t('ge.localTime') })}</p>
       </section>
 
@@ -310,7 +317,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
         </div>
         <p className="small muted" data-ge-period>{t('ge.periodIs', { ...span(from, to), by: by === 'arr' || by === 'all' ? byLabel(by).toLowerCase() : byLabel(by) })}</p>
         {to - from > 24 * H && <p className="note warn small" role="status" data-ge-long>{t('ge.longPeriod', { h: longH, ...span(from, to) })}</p>}
-        <PeriodAar from={from} to={to} rate={form.rate} byHour={form.byHour} onChange={x => set({ byHour: x })} z={ms => z(ms)} zu={zEnd} />
+        <p className="small" data-ge-aar-period><b>{t('ge.periodAarIs', { ...span(from, to), r: aarText(runs, ms => z(ms)).replace(/^AAR /, '') })}</b> {t('ge.periodAarFrom')}</p>
       </section>
 
       {/* 3. arrivals and program delays */}

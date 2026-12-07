@@ -1,7 +1,7 @@
 // GDP advisories → model inputs (shared/advisory.ts). The CYVR text is the NAV CANADA advisory of 2026-12-04 as
 // published on the ATCSCC advisory page (public); the EWR one is invented, in the FAA layout.
 import { describe, expect, it } from 'vitest';
-import { parseAdvisory, sameAirport, tierFor } from '../shared/advisory';
+import { advisoryProgram, parseAdvisory, sameAirport, tierFor } from '../shared/advisory';
 
 const CYVR = `ATCSCC Advisory
 NAV CANADA ADVZY 011 CYVR/CZV 12/04/2026 CDM PROPOSED GROUND DELAY PROGRAM
@@ -59,5 +59,20 @@ describe('GDP advisory', () => {
     expect(parseAdvisory(CYVR.replace(/ANTICIPATED PROGRAM RATE.*\n/, ''))).toBeNull();
     expect(tierFor('2NDTIER', ['Tier 1', 'Tier 2', 'Tier 3'])).toBe('Tier 2');
     expect(tierFor('MANUAL', ['Tier 1'])).toBeNull();
+  });
+});
+
+describe('program set by an advisory (1.54)', () => {
+  it('window, first rate, the other hours by clock hour, and a custom scope when no tier matches', () => {
+    const a = parseAdvisory(EWR)!;
+    const p = advisoryProgram(a, [{ name: 'Test tier 1', scope: 'ZNY ZDC' }]);
+    expect([p.start, p.end, p.rate]).toEqual(['2027-01-01T01:00:00.000Z', '2027-01-01T04:00:00.000Z', 36]);
+    expect(p.byHour).toEqual({ '2027-01-01T02:00:00.000Z': 32, '2027-01-01T03:00:00.000Z': 32 });
+    expect([p.tier, p.scopeText.split(' ').sort().join(' ')]).toEqual([null, 'CYUL CYYZ ZBW ZDC ZNY ZOB']);
+  });
+  it('the configured tier when its facilities are exactly the advisory’s (invented tier list)', () => {
+    const a = parseAdvisory(CYVR)!;
+    const p = advisoryProgram(a, [{ name: 'Test tier 1', scope: 'CZV' }, { name: 'Test tier 2', scope: 'CZV CZE CZW ZSE ZOA ZLA ZLC ZDV' }]);
+    expect([p.tier, p.rate, Object.values(p.byHour)]).toEqual(['Test tier 2', 24, [27, 27]]);
   });
 });

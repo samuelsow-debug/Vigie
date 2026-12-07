@@ -166,28 +166,32 @@ with sync_playwright() as p:
     en_in.fill('01/1400'); en_in.press('Enter'); time.sleep(.2)
     check('An end before the start (same day given) is refused; Escape restores', 'after the start' in page.locator('[data-tf=end]').inner_text() and en_in.get_attribute('aria-invalid') == 'true')
     en_in.press('Escape'); time.sleep(.2)
-    step1.locator('input[type=number]').fill('34'); time.sleep(.3)
+    page.locator('[data-ge-rate]').fill('34'); time.sleep(.3)
     fr, to = page.locator('[data-tf=from] input'), page.locator('[data-tf=to] input')
     check('The period has typed From/To fields, filled by the preset (previous hour 1700–1759)', fr.input_value() == '1700' and to.input_value() == '1759' and page.get_by_role('radio', name=re.compile('Previous hour')).get_attribute('aria-checked') == 'true', (fr.input_value(), to.input_value()))
-    hours = page.locator('[data-ge-aar] label:not(.gde-whole)')
-    check('One-hour period: a single AAR field at the program rate, no whole-period field', hours.count() == 1 and hours.first.locator('span').inner_text() == '1700Z' and hours.first.locator('input').input_value() == '34' and page.locator('[data-ge-aar] .gde-whole').count() == 0)
-    hours.first.locator('input').fill('28'); time.sleep(.3)
+    grid = step1.locator('[data-ge-aar] label')
+    glabels = lambda: [x.inner_text() for x in grid.locator('span').all()]
+    gvals = lambda: [x.input_value() for x in grid.locator('input').all()]
+    ap = page.locator('[data-ge-aar-period]')
+    check('Step 1: an AAR for each hour of the program (1415Z–1859Z), all at the program rate 34', glabels() == ['1415Z', '1500Z', '1600Z', '1700Z', '1800Z'] and gvals() == ['34'] * 5, (glabels(), gvals()))
+    check('Step 2 shows the AAR of the evaluated period, taken from the program', ap.inner_text().startswith('AAR for 1700Z–1759Z: 34') and step2.locator('input[type=number]').count() == 0, ap.inner_text())
+    grid.nth(3).locator('input').fill('28'); time.sleep(.3)
     rep = page.locator('.gde-report').input_value()
     aark = page.locator('[data-ge-kpi=aar]').inner_text()
     chip = page.locator('.gde-h').filter(has=page.locator('span', has_text=re.compile(r'^1700Z$')))
-    check('Its AAR goes to the report, the AAR tile and the hour strip', rep.split(chr(10))[0].endswith('(by arrival time) · AAR 28') and '28' in aark and '≈ 28 arrivals' in aark and 'chg' in chip.get_attribute('class') and chip.locator('small').inner_text() == '28', (rep.split(chr(10))[0], aark))
+    check('1700Z set to 28 in the program: the period AAR, the report, the AAR tile and the hour strip follow', ap.inner_text().startswith('AAR for 1700Z–1759Z: 28') and rep.split(chr(10))[0].endswith('(by arrival time) · AAR 28') and '28' in aark and '≈ 28 arrivals' in aark and 'chg' in chip.get_attribute('class') and chip.locator('small').inner_text() == '28', (rep.split(chr(10))[0], aark))
     fr.fill('1630'); fr.press('Enter'); time.sleep(.3)
     to.fill('1715'); to.press('Enter'); time.sleep(.3)
     check('Typing the period makes it custom, to the minute', 'Evaluating 1630Z–1714Z' in step2.inner_text() and page.get_by_role('radio', name='Custom').get_attribute('aria-checked') == 'true', step2.inner_text()[:200])
-    labels = [x.inner_text() for x in hours.locator('span').all()]
-    whole = page.locator('[data-ge-aar] .gde-whole input')
-    check('Two-hour period: one field per hour (1630Z, 1700Z) and a whole-period field left blank while they differ', labels == ['1630Z', '1700Z'] and whole.count() == 1 and whole.input_value() == '', labels)
-    whole.fill('30'); time.sleep(.3)
+    check('A period across two hours with different AARs: both, with their times', ap.inner_text().startswith('AAR for 1630Z–1714Z: 1630Z–1659Z 34, 1700Z–1714Z 28'), ap.inner_text())
+    page.locator('[data-ge-rate]').fill('30'); time.sleep(.3)
+    check('A new program rate fills the hours without their own AAR; 1700Z keeps 28', gvals() == ['30', '30', '30', '28', '30'], gvals())
+    page.get_by_role('button', name=re.compile(r'All hours back to 30')).click(); time.sleep(.3)
     rep = page.locator('.gde-report').input_value()
-    check('The whole-period AAR sets every hour of the period', [x.input_value() for x in hours.locator('input').all()] == ['30', '30'] and ' · AAR 30' in rep.split(chr(10))[0] and '≈ 23 arrivals' in page.locator('[data-ge-kpi=aar]').inner_text(), rep.split(chr(10))[0])
-    hours.nth(1).locator('input').fill('25'); time.sleep(.3)
+    check('"All hours back to 30": every hour at the program rate', gvals() == ['30'] * 5 and ' · AAR 30' in rep.split(chr(10))[0] and '≈ 23 arrivals' in page.locator('[data-ge-kpi=aar]').inner_text(), rep.split(chr(10))[0])
+    grid.nth(3).locator('input').fill('25'); time.sleep(.3)
     rep = page.locator('.gde-report').input_value()
-    check('An hour changed inside the period is written as runs', 'AAR 1630Z–1659Z 30, 1700Z–1714Z 25' in rep.split(chr(10))[0] and whole.input_value() == '' and '25–30' in page.locator('[data-ge-kpi=aar]').inner_text(), rep.split(chr(10))[0])
+    check('An hour changed inside the period is written as runs', 'AAR 1630Z–1659Z 30, 1700Z–1714Z 25' in rep.split(chr(10))[0] and '25–30' in page.locator('[data-ge-kpi=aar]').inner_text(), rep.split(chr(10))[0])
     chip_of = lambda lab: page.locator('.gde-h').filter(has=page.locator('span', has_text=re.compile('^' + lab + '$')))
     chip_of('1800Z').click(); time.sleep(.3)
     a = 'Evaluating 1630Z–1859Z' in step2.inner_text()
@@ -197,12 +201,12 @@ with sync_playwright() as p:
     check('Hour strip: the next hour extends, an end hour shrinks, another hour is evaluated alone (clipped to the program)', a and b2 and 'Evaluating 1415Z–1459Z' in step2.inner_text() and fr.input_value() == '1415' and to.input_value() == '1459', (a, b2, step2.inner_text()[:160]))
     page.get_by_role('radio', name='Since GDP start').click(); time.sleep(.3)
     log = page.locator('.gde details').first
-    check('The hourly log shows each hour\'s AAR, changed ones marked', log.locator('tbody tr').first.locator('td').first.inner_text().startswith('1415Z') and log.locator('td.changed').count() == 2)
-    step2.screenshot(path='/tmp/ge_step2.png')
+    check('The hourly log shows each hour\'s AAR, changed ones marked', log.locator('tbody tr').first.locator('td').first.inner_text().startswith('1415Z') and log.locator('td.changed').count() == 1)
     page.reload(wait_until='networkidle'); time.sleep(1)
-    check('Typed times and period AAR kept after reload', page.locator('[data-tf=start] input').input_value() == '1415' and page.locator('[data-ge-aar] label.changed').count() == 2)
-    page.get_by_role('button', name=re.compile(r'Period back to 34')).click(); time.sleep(.3)
-    check('"Period back to" puts the period\'s hours back to the program rate', page.locator('[data-ge-aar] label.changed').count() == 0 and ' · AAR 34' in page.locator('.gde-report').input_value().split(chr(10))[0])
+    check('Program and its AARs kept after reload, and said so', page.locator('[data-tf=start] input').input_value() == '1415' and gvals() == ['30', '30', '30', '25', '30'] and step1.locator('[data-ge-aar] label.changed').count() == 1
+          and page.locator('[data-ge-prog]').inner_text().startswith('Kept on this device since 1805Z'), page.locator('[data-ge-prog]').inner_text())
+    page.get_by_role('button', name=re.compile(r'All hours back to 30')).click(); time.sleep(.3)
+    check('"All hours back to" puts every hour back to the program rate', step1.locator('[data-ge-aar] label.changed').count() == 0 and ' · AAR 30' in page.locator('.gde-report').input_value().split(chr(10))[0])
     ctx.close()
 
     # an FSM "Arrivals" list: type-prefixed times (A01/1709), an ETA column, no CTA (invented flights)
@@ -255,24 +259,24 @@ with sync_playwright() as p:
     btn.click(); time.sleep(.2)
     ask = page.locator('[data-ge-clear-ask]')
     at = ask.inner_text() if ask.count() else ''
-    check('It asks first, and says what goes and what stays', 'Clear the CYYZ evaluation and start fresh?' in at and 'the FSM list' in at and 'the delays you typed' in at, at)
+    check('It asks first, and says what goes and what stays (the program)', 'Clear the CYYZ evaluation?' in at and 'The program (times, scope, AARs) is kept' in at and 'the FSM list' in at and 'the delays you typed' in at, at)
     check('Demonstration data: no arrival history to erase is offered', ask.locator('input[type=checkbox]').count() == 0)
     ask.get_by_role('button', name='Cancel').click(); time.sleep(.2)
     check('Cancel keeps everything', page.locator('[data-ge-clear-ask]').count() == 0 and 'ACA101' in page.locator('.gde-paste').input_value() and rate.input_value() == '33'
           and page.locator('.gde-tab .tag', has_text='manual').count() == 1 and 'Delays typed by hand' not in rep_box.input_value() and rep_box.input_value() == 'my own words')
     btn.click(); page.locator('[data-ge-clear-do]').click(); time.sleep(.5)
     rep = page.locator('.gde-report').input_value()
-    check('Clear all: FSM list, typed delay, manual tick, program rate, period and edited report are gone',
+    check('Clear all: FSM list, typed delay, manual tick, period and edited report are gone; the program (rate 33) is kept',
           page.locator('.gde-paste').input_value() == '' and page.locator('.gde-tab .tag', has_text='manual').count() == 0 and page.locator('.gde-tab [data-fig="typed"]').count() == 0
-          and rate.input_value() == '48' and page.get_by_role('radio', name=re.compile(r'Previous hour')).get_attribute('aria-checked') == 'true'
+          and rate.input_value() == '33' and page.get_by_role('radio', name=re.compile(r'Previous hour')).get_attribute('aria-checked') == 'true'
           and rep.startswith('CYYZ GDP evaluation — ') and 'my own words' not in rep
           and page.locator('.gde-tab tbody tr td.mono b').count() == 0 and 'No FSM list yet' in page.locator('[data-ge-norows]').inner_text()
           and page.locator('[data-ge-clear-ask]').count() == 0, (rate.input_value(), rep[:120]))
     check('…it says so', page.locator('[data-ge-cleared]').count() == 1 and 'Cleared' in page.locator('[data-ge-cleared]').inner_text())
     st_form = page.evaluate("JSON.parse(localStorage.getItem('vigie.v1')).state.prefs.gdpEval.CYYZ")
-    check('…the program restarts at the current hour (not taken from the model), with nothing entered', st_form['start'] == '2026-12-01T18:00:00.000Z' and st_form['end'] == '2026-12-01T22:00:00.000Z' and st_form['fsmText'] == '' and st_form['delays'] == {} and st_form['overrides'] == {} and st_form['byHour'] == {}, st_form)
+    check('…the program is kept as entered; nothing else is', st_form['rate'] == 33 and st_form.get('programAt') and st_form['fsmText'] == '' and st_form['delays'] == {} and st_form['overrides'] == {} and st_form['byHour'] == {}, st_form)
     page.reload(wait_until='networkidle'); time.sleep(1.2)
-    check('…and it stays cleared after a reload', page.locator('.gde-paste').input_value() == '' and page.locator('.gdp-form input[type=number]').first.input_value() == '48' and page.locator('.gde-tab .tag', has_text='manual').count() == 0)
+    check('…and it stays so after a reload', page.locator('.gde-paste').input_value() == '' and page.locator('.gdp-form input[type=number]').first.input_value() == '33' and page.locator('.gde-tab .tag', has_text='manual').count() == 0)
     ctx.close()
 
     # live mode (FAA list answered locally with invented flights): the arrival history Vigie recorded can be erased too, only when asked
@@ -291,6 +295,46 @@ with sync_playwright() as p:
     check('Live: Clear all no longer offers to erase that history', page.locator('[data-ge-clear-ask] input[type=checkbox]').count() == 0)
     page.locator('[data-ge-clear-do]').click(); time.sleep(.5)
     check('…and leaves it alone', page.evaluate(IDB) == 2, page.evaluate(IDB))
+    ctx.close()
+
+    # ---------------------------------------------------------------- the program kept until a new one (1.54); an invented advisory
+    ADV = '\n'.join(['ATCSCC ADVZY 078 CYYZ/CZY 12/01/2026 CDM GROUND DELAY PROGRAM', 'CTL ELEMENT: CYYZ', 'ELEMENT TYPE: APT', 'ADL TIME: 1745Z',
+                     'DELAY ASSIGNMENT MODE: UDP', 'ARRIVALS ESTIMATED FOR: 01/1800Z - 01/2159Z', 'PROGRAM RATE: 36/36/40/44',
+                     'DEP FACILITIES INCLUDED: (1STTIER) CZY CZU ZNY', 'DELAY LIMIT: 180'])
+    ctx, page = new_page()
+    step1 = page.locator('.gde-step').nth(0)
+    gvals = lambda: [x.input_value() for x in step1.locator('[data-ge-aar] input').all()]
+    prog = lambda: page.locator('[data-ge-prog]').inner_text()
+    check('Before anything is entered: the page says the program will be kept', 'Enter the program once' in prog(), prog())
+    page.locator('[data-ge-adv-open]').click()
+    ta = page.locator('[data-ge-adv] textarea')
+    ta.fill('ATCSCC ADVZY 001 DCC OPERATIONS PLAN\nnothing'); page.locator('[data-ge-adv-apply]').click(); time.sleep(.2)
+    check('Something that is not a GDP advisory is refused, plainly', 'Not read as a GDP advisory' in page.locator('[data-ge-adv]').inner_text())
+    ta.fill(ADV.replace('CYYZ', 'CYUL')); page.locator('[data-ge-adv-apply]').click(); time.sleep(.2)
+    check('An advisory for another airport is refused', 'This advisory is for CYUL; this evaluation is for CYYZ' in page.locator('[data-ge-adv]').inner_text())
+    ta.fill(ADV); page.locator('[data-ge-adv-apply]').click(); time.sleep(.5)
+    check('The advisory sets the program: 1800Z–2159Z, AAR 36/36/40/44 by hour, its tier', page.locator('[data-tf=start] input').input_value() == '1800' and page.locator('[data-tf=end] input').input_value() == '2159'
+          and page.locator('[data-ge-rate]').input_value() == '36' and gvals() == ['36', '36', '40', '44'] and page.locator('.gdp-form select').nth(2).input_value() == 'Test tier 1' and page.locator('[data-ge-adv]').count() == 0, gvals())
+    check('…and says it is kept, from which advisory', prog() == 'Kept on this device since 1805Z — until you start a new program. Set from advisory 078 (issued).', prog())
+    page.locator('.gde-paste').fill(FSM_A); time.sleep(.3)
+    page.locator('[data-ge-clear]').click(); page.locator('[data-ge-clear-do]').click(); time.sleep(.4)
+    check('Clear all keeps the program (times, AARs, advisory)', gvals() == ['36', '36', '40', '44'] and page.locator('[data-tf=start] input').input_value() == '1800' and 'advisory 078' in prog() and page.locator('.gde-paste').input_value() == '')
+    page.locator('.gde-paste').fill(FSM_A); time.sleep(.3)
+    page.clock.set_fixed_time(datetime(2026, 12, 1, 22, 30, tzinfo=timezone.utc))
+    page.reload(wait_until='networkidle'); time.sleep(1.2)
+    en = page.locator('[data-ge-ended]')
+    check('Kept after a reload; once the program has ended, the page says so and how to enter the new one', gvals() == ['36', '36', '40', '44'] and en.count() == 1 and 'This program ended at 2159Z' in en.inner_text() and 'New program' in en.inner_text(), en.inner_text() if en.count() else '')
+    page.locator('[data-ge-new]').click(); time.sleep(.2)
+    ask = page.locator('[data-ge-new-ask]')
+    check('"New program" asks first, and says the evaluation is kept', ask.count() == 1 and 'Start a new program for CYYZ?' in ask.inner_text() and 'The evaluation (FSM list, typed delays) is kept' in ask.inner_text())
+    ask.get_by_role('button', name='Cancel').click(); time.sleep(.2)
+    check('Cancel keeps the program', gvals() == ['36', '36', '40', '44'])
+    page.locator('[data-ge-new]').click(); page.locator('[data-ge-new-do]').click(); time.sleep(.4)
+    check('New program: an empty program at the current hour (2200Z–0159Z, AAR 48), not from the advisory; the FSM list is kept',
+          page.locator('[data-tf=start] input').input_value() == '2200' and page.locator('[data-tf=end] input').input_value() == '0159' and set(gvals()) == {'48'} and 'Enter the program once' in prog()
+          and page.locator('[data-ge-ended]').count() == 0 and 'TST301' in page.locator('.gde-paste').input_value(), (page.locator('[data-tf=start] input').input_value(), gvals(), prog()))
+    page.locator('[data-ge-rate]').fill('40'); time.sleep(.3)
+    check('A program typed by hand is kept too', prog().startswith('Kept on this device since 2230Z') and set(gvals()) == {'40'}, prog())
     ctx.close()
 
     # ---------------------------------------------------------------- a tier with sub-tiers: the base and what each sub-tier adds (invented tiers)

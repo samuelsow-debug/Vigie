@@ -33,6 +33,10 @@ export interface GdpEvalForm {
   delays?: Record<string, number>;
   /** 2 = set up since 1.48 (the period is taken by arrival time by default) */
   v?: number;
+  /** when the program (times, scope, AARs) was last entered — it is kept until the user starts a new program (1.54) */
+  programAt?: string;
+  /** the advisory the program was set from */
+  adv?: { number: string | null; proposed: boolean } | null;
 }
 
 export interface GdpForm {
