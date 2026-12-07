@@ -23,9 +23,11 @@ const iso = (ms: number) => new Date(ms).toISOString();
 
 /** AAR of the evaluated period: one field for the whole period (when it spans several clock hours) and one per hour.
  *  Hours without their own AAR take the program rate; keys are the clock hours (ISO), shared with the hourly tables. */
-function PeriodAar({ from, to, rate, byHour, onChange, z }: {
+function PeriodAar({ from, to, rate, byHour, onChange, z, zu }: {
   from: number; to: number; rate: number; byHour: Record<string, number>;
   onChange: (byHour: Record<string, number>) => void; z: (ms: number) => string;
+  /** an end, shown as its last included minute */
+  zu: (ms: number) => string;
 }) {
   const t = useT();
   const hours = programHours(from, to);
@@ -42,7 +44,7 @@ function PeriodAar({ from, to, rate, byHour, onChange, z }: {
   return (
     <div className="gde-aar" data-ge-aar>
       <div className="gde-aar-h">
-        <span className="small"><b>{t('ge.periodAar', { a: z(from), b: z(to - 60_000) })}</b> · {t('ge.periodAarHint', { r: rate })}</span>
+        <span className="small"><b>{t('ge.periodAar', { a: z(from), b: zu(to) })}</b> · {t('ge.periodAarHint', { r: rate })}</span>
         {changed > 0 && <button className="btn btn-sm btn-quiet" onClick={() => setHours(hours, rate)}>{t('ge.aarBack', { r: rate })}</button>}
       </div>
       <div className="gdp-hours">
@@ -188,6 +190,13 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   // ---------------------------------------------------------------- formatting, report
   const z = (ms: number | null) => (ms == null ? '—' : f.time(new Date(ms).toISOString(), tz));
   const zEnd = (ms: number) => z(ms - 60_000);
+  // a period within one day: "2330Z–2359Z"; across days, each end with its day: "Sun 6 2330Z – Mon 7 0059Z"
+  const dayOf = (ms: number) => f.date(new Date(ms).toISOString(), tz, { weekday: 'short', day: 'numeric' });
+  const span = (a: number, b: number) => {
+    const u = b - 60_000;
+    return dayOf(a) === dayOf(u) ? { a: z(a), b: z(u) } : { a: `${dayOf(a)} ${z(a)} `, b: ` ${dayOf(u)} ${z(u)}` };
+  };
+  const longH = Math.round((to - from) / H);
   const runs = periodRates(from, to, form.rate, form.byHour);
   const rates = runs.map(x => x.rate);
   const aarShort = rates.length ? (Math.min(...rates) === Math.max(...rates) ? String(rates[0]) : `${Math.min(...rates)}–${Math.max(...rates)}`) : '—';
@@ -316,8 +325,9 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
             </button>
           ))}
         </div>
-        <p className="small muted">{t('ge.periodIs', { a: z(from), b: zEnd(to), by: by === 'arr' || by === 'all' ? byLabel(by).toLowerCase() : byLabel(by) })}</p>
-        <PeriodAar from={from} to={to} rate={form.rate} byHour={form.byHour} onChange={x => set({ byHour: x })} z={ms => z(ms)} />
+        <p className="small muted" data-ge-period>{t('ge.periodIs', { ...span(from, to), by: by === 'arr' || by === 'all' ? byLabel(by).toLowerCase() : byLabel(by) })}</p>
+        {to - from > 24 * H && <p className="note warn small" role="status" data-ge-long>{t('ge.longPeriod', { h: longH, ...span(from, to) })}</p>}
+        <PeriodAar from={from} to={to} rate={form.rate} byHour={form.byHour} onChange={x => set({ byHour: x })} z={ms => z(ms)} zu={zEnd} />
       </section>
 
       {/* 3. arrivals and program delays */}
@@ -371,7 +381,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
 
       {/* 4. the count, the sum, the division */}
       <section className="gde-step gde-res" aria-label={t('gdp.results')}>
-        <h3><span className="gde-n">4</span>{t('ge.results', { a: z(from), b: zEnd(to) })}</h3>
+        <h3><span className="gde-n">4</span>{t('ge.results', span(from, to))}</h3>
         <div className={`gde-banner imp-${r.impact?.tone ?? 'ok'}`}>
           <span className="eyebrow">{t('ge.impact')}</span>
           <b>{r.impact ? `${geq}${lvl}` : '—'}</b>

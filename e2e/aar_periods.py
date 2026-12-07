@@ -50,7 +50,7 @@ with sync_playwright() as p:
     f0 = page.locator('[data-tf="aarp-from-0"] input').input_value()
     u0 = page.locator('[data-tf="aarp-to-0"] input').input_value()
     hh = int(f0[:2])
-    check('Add a period: from the current hour, until 2 h later, at the rate now in force', r0.count() == 1 and f0.endswith('00') and u0 == f'{(hh + 2) % 24:02d}00', f'{f0}–{u0} rate {page.locator("[data-aar-rate=\"0\"]").input_value()}')
+    check('Add a period: from the current hour, until 2 h later, at the rate now in force', r0.count() == 1 and f0.endswith('00') and u0 == f'{(hh + 1) % 24:02d}59', f'{f0}–{u0} rate {page.locator("[data-aar-rate=\"0\"]").input_value()}')
 
     page.locator('[data-aar-rate="0"]').fill('10'); time.sleep(.4)
     rows = table()
@@ -61,7 +61,7 @@ with sync_playwright() as p:
     # a second period starts where the first ends
     page.locator('[data-aar-add]').click(); time.sleep(.3)
     f1 = page.locator('[data-tf="aarp-from-1"] input').input_value()
-    check('A second period starts where the first ends', f1 == u0, f'{f1}')
+    check('A second period starts where the first ends (until hh59 → from the next hour)', f1 == f'{(hh + 2) % 24:02d}00', f'{u0} → {f1}')
     page.locator('[data-aar-rate="1"]').fill('20'); time.sleep(.3)
     # single rate elsewhere
     page.locator('[data-aar-single]').fill('40'); time.sleep(.3)
@@ -86,7 +86,7 @@ with sync_playwright() as p:
 
     # GDP model uses them after the program
     page.locator('.d-mode button:has-text("GDP model")').click(); time.sleep(.6)
-    after = page.locator('[data-gdp-after]')
+    after = page.locator('span[data-gdp-after]')
     check('GDP model: says it uses your AAR by period after the program', after.count() == 1 and 'your AAR by period' in after.inner_text(), after.inner_text() if after.count() else '')
     page.locator('.d-mode button:has-text("Demand")').first.click(); time.sleep(.4)
 

@@ -102,7 +102,7 @@ with sync_playwright() as p:
     s_txt, e_txt = f'{h0:02d}15', f'{(h0 + 3) % 24:02d}59'
     st_in.fill(s_txt); st_in.press('Enter'); time.sleep(.3)
     en_in.fill(e_txt); en_in.press('Enter'); time.sleep(.4)
-    check('Start and end typed to the minute (an end at hh59 is read as until the next hour)', st_in.input_value() == s_txt and en_in.input_value() == f'{(h0 + 4) % 24:02d}00', (st_in.input_value(), en_in.input_value()))
+    check('Start and end typed to the minute (an end at hh59 is read as until the next hour, and shown as typed)', st_in.input_value() == s_txt and en_in.input_value() == e_txt and page.locator('[data-ge-aar] label > span').last.inner_text() == f'{(h0 + 3) % 24:02d}00Z', (st_in.input_value(), en_in.input_value()))
     labels = [x.inner_text() for x in page.locator('[data-ge-aar] label > span').all()]
     check('AAR by hour shown with the program: one field per clock hour, the first from the start', len(labels) == 4 and labels[0] == f'{s_txt}Z' and labels[1] == f'{(h0 + 1) % 24:02d}00Z', labels)
     summ = page.locator('.gdp-summary p').inner_text()

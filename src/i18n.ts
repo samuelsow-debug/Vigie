@@ -1394,6 +1394,7 @@ export const DICT: Record<string, Entry> = {
   'ge.delayHint': ['Type a delay to fill in or replace a figure (taken when you leave the box); clear the box to go back to the original. Untick “Captured” to leave a flight out, or tick one to add it.', 'Entrez un retard pour ajouter ou remplacer un chiffre (pris en compte en quittant la case) ; videz la case pour revenir à l’original. Décochez « Visé » pour exclure un vol, ou cochez-en un pour l’ajouter.'],
   'ge.hl.arr': ['Arrivals', 'Arrivées'],
   'ge.results': ['Impact {a}–{b}', 'Impact {a}–{b}'],
+  'ge.longPeriod': ['This period lasts {h} h ({a}–{b}). If that is not what you meant, check the days next to From and To (until).', 'Cette période dure {h} h ({a}–{b}). Si ce n’est pas voulu, vérifiez les jours à côté de De et À (jusqu’à).'],
   'ge.impact': ['Impact', 'Impact'],
   'ge.nothing': ['No captured flight in this period.', 'Aucun vol visé pendant cette période.'],
   'ge.emptyCenter': ['{n} rows have an empty DCENTR and cannot be matched — tick them by hand if needed.', '{n} lignes ont un DCENTR vide et ne peuvent être classées — cochez-les à la main au besoin.'],
