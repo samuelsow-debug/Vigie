@@ -51,9 +51,14 @@ with sync_playwright() as p:
 
     ctx, page = new_page(ocr=(200, {'configured': True, 'text': OCR_TEXT, 'complete': True, 'parts': 1}))
     check('"GDP evaluation" tab, with steps 1–4', page.get_by_role('tab', name='GDP evaluation').get_attribute('aria-selected') == 'true' and page.locator('.gde-step h3 .gde-n').count() == 4)
-    check('Arrivals from the FAA arrival list by default (demo flagged); the page says where program delays come from',
+    check('The FSM list is the source by default: paste box shown, nothing evaluated until a list is given, and the page says so',
+          page.get_by_role('radio', name='FSM list', exact=True).get_attribute('aria-checked') == 'true' and page.locator('.gde-paste').count() == 1
+          and 'in that list only' in page.locator('[data-ge-how]').inner_text() and page.locator('.gde-tab tbody tr').count() == 1
+          and 'No FSM list yet' in page.locator('[data-ge-norows]').inner_text() and 'No FSM list yet' in page.locator('[data-ge-maths]').inner_text(), page.locator('[data-ge-how]').inner_text()[:120])
+    page.get_by_role('radio', name='FAA arrival list (Vigie)').click(); time.sleep(.4)
+    check('FAA arrival list chosen: its flights only, no FSM paste box (demo flagged); the page says where program delays come from',
           page.get_by_role('radio', name='FAA arrival list (Vigie)').get_attribute('aria-checked') == 'true' and 'invented' in page.locator('.gde').inner_text()
-          and 'The FAA does not publish program delays' in page.locator('[data-ge-how]').inner_text())
+          and page.locator('.gde-paste').count() == 0 and 'The FAA does not publish program delays' in page.locator('[data-ge-how]').inner_text())
     check('Previous hour offered with its times; the period is taken by arrival time', page.get_by_role('radio', name=re.compile(r'Previous hour \(\d{4}Z–\d{4}Z\)')).count() == 1 and page.get_by_role('radio', name='Arrival time').get_attribute('aria-checked') == 'true')
     page.get_by_role('radio', name='Since GDP start').click(); time.sleep(.5)
     c0 = captured(page)
@@ -104,7 +109,7 @@ with sync_playwright() as p:
     check('Hourly program log present', page.locator('.gde details').first.locator('tbody tr').count() >= 1)
 
     # FSM table
-    page.get_by_role('radio', name='FSM list only').click(); time.sleep(.3)
+    page.get_by_role('radio', name='FSM list', exact=True).click(); time.sleep(.3)
     page.locator('.gde-paste').fill(FSM); time.sleep(.4)
     sels = page.locator('.gde-map thead select')
     check('Columns recognised (DCENTR, CTA, program delay)', [sels.nth(i).input_value() for i in range(sels.count())] == ['acid', 'origin', 'center', 'cta', 'delay', 'ctl'])
@@ -130,7 +135,7 @@ with sync_playwright() as p:
     check('Without DCENTR: warned', 'No DCENTR column' in page.locator('.gde').inner_text())
     sels.nth(2).select_option('center'); time.sleep(.3)
     rep = page.locator('.gde-report').input_value()
-    check('Report ready to copy: arrivals, captured, the division, the impact', rep.startswith('CYYZ GDP evaluation — ') and 'Source: FSM list only' in rep and 'Arrivals in the period: 5 · captured (in scope): 4' in rep
+    check('Report ready to copy: arrivals, captured, the division, the impact', rep.startswith('CYYZ GDP evaluation — ') and 'Source: FSM list' in rep and 'FSM list only' not in rep and 'Arrivals in the period: 5 · captured (in scope): 4' in rep
           and 'Total program delay: at least 110 min ÷ 4 captured flights = average at least 27.5 min' in rep and ' · maximum 60 min (DAL200)' in rep and 'Impact: at least Moderate' in rep, rep[:400])
     with page.expect_download() as dl:
         page.get_by_role('button', name='Download CSV').click()
@@ -141,12 +146,12 @@ with sync_playwright() as p:
     ctx.close()
 
     ctx, page = new_page(lang='fr', ocr=(501, {'configured': False, 'error': 'x'}))
-    page.get_by_role('radio', name='Liste FSM seulement').click(); time.sleep(.3)
+    page.get_by_role('radio', name='Liste FSM', exact=True).click(); time.sleep(.3)
     page.locator('.gde-fsm input[type=file]').first.set_input_files(files=[{'name': 'fsm.png', 'mimeType': 'image/png', 'buffer': PNG}])
     page.locator('.gde-fsm .note').wait_for(timeout=10000)
     check('Photo reading not configured: said plainly (French)', 'ANTHROPIC_API_KEY' in page.locator('.gde-fsm').inner_text() and 'Collez plutôt' in page.locator('.gde-fsm').inner_text())
     ftxt = page.locator('.gde').inner_text()
-    check('French labels', page.get_by_role('tab', name='Évaluation de GDP').count() == 1 and 'Période évaluée' in ftxt and 'Arrivées et retards du programme' in ftxt and 'Liste FSM seulement' in ftxt and 'La FAA ne publie pas' in ftxt, ftxt[:900].replace(chr(10), ' | '))
+    check('French labels', page.get_by_role('tab', name='Évaluation de GDP').count() == 1 and 'Période évaluée' in ftxt and 'Arrivées et retards du programme' in ftxt and page.get_by_role('radio', name='Liste FSM', exact=True).get_attribute('aria-checked') == 'true' and 'dans cette liste seulement' in ftxt, ftxt[:900].replace(chr(10), ' | '))
     ctx.close()
 
     # 1.31: typed program times, typed evaluation period, AAR for the period (whole or by hour)
@@ -211,7 +216,7 @@ with sync_playwright() as p:
         f'TST13\tDH8D\tA{dd}/{hh(-57)}\tA{dd}/{hh(12)}\tCZY\tCYTZ\tCYYZ\t18',
     ])
     ctx, page = new_page()
-    page.get_by_role('radio', name='FSM list only').click(); time.sleep(.3)
+    page.get_by_role('radio', name='FSM list', exact=True).click(); time.sleep(.3)
     page.locator('.gde-paste').fill(ARR); time.sleep(.4)
     page.get_by_role('radio', name=re.compile(r'Previous hour')).click(); time.sleep(.4)
     page.locator('.gdp-form select').nth(2).select_option('Test tier 2'); time.sleep(.4)
@@ -222,28 +227,40 @@ with sync_playwright() as p:
     check('…its flights are evaluated: 3 arrivals, 46 min ÷ 3 = 15.3, maximum 28 min (TST11)', page.locator('.gde-tab tbody tr').count() == 3 and maths(page) == (46, 3, 15.3) and '28 min' in rct and 'TST11' in rct, rct.replace('\n', ' | '))
     ctx.close()
 
-    # the default way: arrivals from the FAA list, program delays from the FSM list when one is given (by call sign)
+    # one source at a time (1.52): the FSM list by default, its flights only; the FAA arrival list, its flights only — never mixed
     ctx, page = new_page()
-    page.get_by_role('radio', name='Since GDP start').click(); time.sleep(.5)
-    base = maths(page)
-    caps = page.locator('.gde-tab tbody tr.in')
-    a1, a2 = caps.nth(0).locator('td.mono b').inner_text(), caps.nth(1).locator('td.mono b').inner_text()
-    d1 = int(page.locator(f'.gde-tab input[data-dly="{a1}"]').input_value()); d2 = int(page.locator(f'.gde-tab input[data-dly="{a2}"]').input_value())
-    zero = re.sub(r'^([A-Z]{3})(\d)', r'\g<1>0\2', a2)   # the FSM list writes this one with a leading zero
-    n_rows = page.locator('.gde-tab tbody tr').count()
-    page.locator('.gde-paste').fill(f'ACID\tProgramDelay\n{a1}\t{d1 + 11}\n{zero}\t{d2 + 7}\nNOPE99\t5'); time.sleep(.6)
-    mg = page.locator('[data-ge-merge]').inner_text() if page.locator('[data-ge-merge]').count() else ''
-    after = maths(page)
-    figs = [page.locator('.gde-tab tbody tr', has=page.locator(f'input[data-dly="{x}"]')).locator('[data-fig]').get_attribute('data-fig') for x in (a1, a2)]
-    check('With the FAA list, a pasted FSM list fills in the program delays by call sign (leading zero ignored)',
-          '3 rows — 2 matched' in mg and figs == ['fsm', 'fsm'] and after is not None and after[0] == base[0] + 18 and after[1] == base[1]
-          and page.locator(f'.gde-tab input[data-dly="{a1}"]').input_value() == str(d1 + 11), (mg, figs, base, after))
-    check('The arrivals still come from the FAA list (same captured flights; the unknown FSM row has no time and stays out)', captured(page) == base[1] and page.locator('.gde-tab tbody tr').count() == n_rows and 'FSM list 2' in page.locator('[data-ge-figs]').inner_text(), page.locator('[data-ge-figs]').inner_text())
+    page.locator('.gdp-form select').nth(2).select_option('Test tier 1'); time.sleep(.3)
+    page.locator('.gde-paste').fill(FSM); time.sleep(.5)
+    acids = lambda: page.locator('.gde-tab tbody tr td.mono b').all_inner_texts()
+    figs = lambda: set(page.locator('.gde-tab [data-fig]').evaluate_all('els => els.map(e => e.dataset.fig)'))
+    fsm_rows = acids()
+    check('FSM list (default), previous hour: only the flights of the FSM list', fsm_rows == ['ACA101', 'ACA102', 'DAL200', 'JZA300'] and figs() <= {'fsm', 'none'}, fsm_rows)
+    page.get_by_role('radio', name='FAA arrival list (Vigie)').click(); time.sleep(.5)
+    page.get_by_role('radio', name='Since GDP start').click(); time.sleep(.4)
+    faa_rows = acids()
+    check('FAA arrival list chosen: only the flights of that list — no FSM row, no FSM figure, no paste box',
+          len(faa_rows) > 0 and not set(faa_rows) & {'ACA101', 'ACA102', 'DAL200', 'JZA300', 'WJA400'} and 'fsm' not in figs() and page.locator('.gde-paste').count() == 0
+          and 'FSM' not in page.locator('[data-ge-figs]').inner_text(), (faa_rows, figs()))
+    page.get_by_role('radio', name='FSM list', exact=True).click(); time.sleep(.3)
+    page.get_by_role('radio', name=re.compile(r'Previous hour')).click(); time.sleep(.4)
+    check('Back to the FSM list: the pasted list is still there, and its flights only again', acids() == fsm_rows and 'ACA101' in page.locator('.gde-paste').input_value(), acids())
+    page.reload(wait_until='networkidle'); time.sleep(1.2)
+    check('The choice is kept after a reload', page.get_by_role('radio', name='FSM list', exact=True).get_attribute('aria-checked') == 'true' and acids() == fsm_rows)
+    ctx.close()
+    # a set-up kept from before 1.52 (FAA list chosen) starts on the FSM list once
+    ctx, page = new_page()
+    page.get_by_role('radio', name='FAA arrival list (Vigie)').click(); time.sleep(.3)
+    page.evaluate("(() => { const v = JSON.parse(localStorage.getItem('vigie.v1')); const f = v.state.prefs.gdpEval.CYYZ; f.v = 2; f.source = 'aadc'; localStorage.setItem('vigie.v1', JSON.stringify(v)); })()")
+    page.reload(wait_until='networkidle'); time.sleep(1.2)
+    check('An evaluation kept from before opens on the FSM list', page.get_by_role('radio', name='FSM list', exact=True).get_attribute('aria-checked') == 'true')
+    page.get_by_role('radio', name='FAA arrival list (Vigie)').click(); time.sleep(.3)
+    page.reload(wait_until='networkidle'); time.sleep(1.2)
+    check('…and the FAA list, once chosen again, is kept', page.get_by_role('radio', name='FAA arrival list (Vigie)').get_attribute('aria-checked') == 'true')
     ctx.close()
 
     # ---------------------------------------------------------------- "Clear all": everything entered goes, the page starts fresh
     ctx, page = new_page()
-    page.get_by_role('radio', name='Since GDP start').click(); time.sleep(.4)
+    page.locator('.gdp-form select').nth(2).select_option('Test tier 1'); time.sleep(.3)
     page.locator('.gde-paste').fill(FSM); time.sleep(.4)
     box = page.locator('.gde-tab tbody tr.in').first.locator('input[data-dly]')
     box.fill('88'); box.press('Enter'); time.sleep(.3)
@@ -256,7 +273,7 @@ with sync_playwright() as p:
     btn.click(); time.sleep(.2)
     ask = page.locator('[data-ge-clear-ask]')
     at = ask.inner_text() if ask.count() else ''
-    check('It asks first, and says what goes and what stays', 'Clear the CYYZ evaluation and start fresh?' in at and 'the FSM list' in at and 'the delays you typed' in at and 'they stay' in at, at)
+    check('It asks first, and says what goes and what stays', 'Clear the CYYZ evaluation and start fresh?' in at and 'the FSM list' in at and 'the delays you typed' in at and 'FAA arrival list in Vigie is not touched' in at, at)
     check('Demonstration data: no arrival history to erase is offered', ask.locator('input[type=checkbox]').count() == 0)
     ask.get_by_role('button', name='Cancel').click(); time.sleep(.2)
     check('Cancel keeps everything', page.locator('[data-ge-clear-ask]').count() == 0 and 'ACA101' in page.locator('.gde-paste').input_value() and rate.input_value() == '33'
@@ -266,7 +283,8 @@ with sync_playwright() as p:
     check('Clear all: FSM list, typed delay, manual tick, program rate, period and edited report are gone',
           page.locator('.gde-paste').input_value() == '' and page.locator('.gde-tab .tag', has_text='manual').count() == 0 and page.locator('.gde-tab [data-fig="typed"]').count() == 0
           and rate.input_value() == '48' and page.get_by_role('radio', name=re.compile(r'Previous hour')).get_attribute('aria-checked') == 'true'
-          and page.get_by_role('radio', name='FAA arrival list (Vigie)').get_attribute('aria-checked') == 'true' and rep.startswith('CYYZ GDP evaluation — ') and 'my own words' not in rep
+          and page.get_by_role('radio', name='FSM list', exact=True).get_attribute('aria-checked') == 'true' and rep.startswith('CYYZ GDP evaluation — ') and 'my own words' not in rep
+          and page.locator('.gde-tab tbody tr td.mono b').count() == 0 and 'No FSM list yet' in page.locator('[data-ge-norows]').inner_text()
           and page.locator('[data-ge-clear-ask]').count() == 0, (rate.input_value(), rep[:120]))
     check('…it says so', page.locator('[data-ge-cleared]').count() == 1 and 'Cleared' in page.locator('[data-ge-cleared]').inner_text())
     st_form = page.evaluate("JSON.parse(localStorage.getItem('vigie.v1')).state.prefs.gdpEval.CYYZ")
@@ -285,6 +303,8 @@ with sync_playwright() as p:
     IDB = """() => new Promise(res => { const r = indexedDB.open('keyval-store'); r.onerror = () => res(-1);
       r.onsuccess = () => { try { const g = r.result.transaction('keyval').objectStore('keyval').get('vigie.etalog.CYYZ'); g.onsuccess = () => res(g.result ? Object.keys(g.result.log).length : null); g.onerror = () => res(-2); } catch (e) { res(-3); } }; })"""
     ctx, page = new_page(demo=False, demand=LIVE)
+    faa = lambda: (page.get_by_role('radio', name='FAA arrival list (Vigie)').click(), time.sleep(.4))
+    faa()
     rows = lambda: page.locator('.gde-tab tbody tr td.mono b').all_inner_texts()
     check('Live: the two arrivals of the previous hour come from the arrival history Vigie keeps on this device', rows() == ['TST101', 'TST102'] and page.evaluate(IDB) == 2, (rows(), page.evaluate(IDB)))
     page.route('**/api/demand**', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'generatedAt': '2026-12-01T18:05:00Z', 'airports': {}})))
@@ -292,10 +312,12 @@ with sync_playwright() as p:
     opt = page.locator('[data-ge-clear-ask] input[type=checkbox]')
     check('Live: erasing what Vigie recorded is offered, not ticked', opt.count() == 1 and not opt.is_checked() and 'cannot be rebuilt' in page.locator('[data-ge-clear-ask]').inner_text())
     page.locator('[data-ge-clear-do]').click(); time.sleep(.5)
-    check('Clear all without it: the arrivals and their history stay', rows() == ['TST101', 'TST102'] and page.evaluate(IDB) == 2, (rows(), page.evaluate(IDB)))
+    faa()
+    check('Clear all without it: the arrivals and their history stay (FAA list chosen again after the reset)', rows() == ['TST101', 'TST102'] and page.evaluate(IDB) == 2, (rows(), page.evaluate(IDB)))
     page.locator('[data-ge-clear]').click(); time.sleep(.2)
     page.locator('[data-ge-clear-ask] input[type=checkbox]').check()
     page.locator('[data-ge-clear-do]').click(); time.sleep(.6)
+    faa()
     check('Clear all with it: the history is erased on this device and the list is empty', rows() == [] and page.evaluate(IDB) is None, (rows(), page.evaluate(IDB)))
     page.reload(wait_until='networkidle'); time.sleep(1.2)
     check('…still empty after a reload (until the next FAA reading)', rows() == [] and page.evaluate(IDB) is None, (rows(), page.evaluate(IDB)))
