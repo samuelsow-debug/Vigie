@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.55.0 (2026-12-07)
+# Validation report — Vigie 1.55.1 (2026-12-08)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -166,6 +166,8 @@ Reported: on the map, runway closures and runways in use did not line up with th
 | EN/FR | every literal UI key exists; both languages filled; placeholders match; dynamic families (categories, attention codes, alert kinds, windows, periods, views, ATIS sources) complete. |
 
 ### Browser tests — demo fixtures, headless Chrome (1.0 interface)
+
+**1.55.1 Weather table columns.** Reported from an iPad Pro: in *Airport weather → Stack* the visibility ran into the ceiling. Cause: fixed column widths (visibility 62 px) that only fit with kilometres off; the 1.55 sweeps ran with the default settings (kilometres off) and the demonstration values, so they did not see it. `e2e/wx_table.py` (66 checks; invented METARs and TAFs with long values, served by the test): 1366×1024 (iPad Pro), 1440, 1300, 1920 and 1180 px, English and French, kilometres on and off — no text box of one cell over another cell's, nothing past the right edge of its row, no sideways scroll, the table kept at 1366 px with kilometres on their own line. With lettering made 15 % wider (to stand in for a wider font), the rows are stacked at 1366 px and the table is kept at 1920 px. Run against the 1.55.0 build, the same test fails at 1366, 1440 and 1920 px with kilometres on (the reported overlap) and at 1366 px without them (the TAF column cut by 6–7 px). Also run: `npm test` 450 passed; `wx_stack`, `wx_disc`, `interact`, `screens`, `layout_sweep`, `runway_rec`, `xw_criteria`, `feed_health` all passed. **Not verified**: on the iPad itself (Safari and its fonts are not available here; Chrome on Linux was used). The shared columns use CSS subgrid (Safari 16, Chrome and Edge 117 and later); older browsers get fixed, wider columns instead.
 
 **1.55 Audit: layout, failed sources, demonstration data, crosswind criteria.** Everything below is simulated (headless Chrome, demonstration fixtures or answers given by the test); nothing in this release was checked against a live source.
 

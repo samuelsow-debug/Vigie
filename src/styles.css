@@ -1141,11 +1141,26 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .scope-undo button { border: 0; background: none; color: var(--accent); font-weight: 700; min-height: 32px; padding: 0 6px; }
 
 /* ---------------------------------------------------------------- airport weather: stack layout */
-.wxs { --wxs-cols: minmax(128px, 1fr) 94px 96px 62px 82px minmax(90px, 1.1fr) 106px minmax(128px, 1.1fr) minmax(136px, 1.3fr); display: grid; gap: 8px; container-type: inline-size; }
+/* Table of all airports. One grid holds the header and every row, and the rows take its columns (subgrid): a
+   column is as wide as its widest value, header included, so a long value ("15 SM (24 km)", "176°M 20G40kt")
+   can no longer run into the next column whatever the font, language or settings (1.55.1; the columns were fixed
+   widths). When room is short, a cell wraps between its parts (.u) rather than overflowing. */
+.wxs { display: grid; gap: 8px; container-type: inline-size; }
+.wxs-grid { display: grid; grid-template-columns: minmax(112px, 1fr) auto auto auto auto minmax(84px, 1fr) auto minmax(104px, 1.1fr) minmax(120px, 1.5fr); column-gap: 10px; row-gap: 8px; }
+.wxs-grid > *, .wxs-row > * { grid-column: 1 / -1; min-width: 0; }
+.wxs-row { display: grid; grid-template-columns: subgrid; row-gap: 0; }
+.wxs-c .u, .wxs-rwy .u, .wxs-trend .u { display: inline-block; white-space: nowrap; }
+.wxs-c .alt { display: block; font: 500 11.5px var(--mono); color: var(--muted); margin: 1px 0 0; }
+@supports not (grid-template-columns: subgrid) {
+  /* older browsers: each row is its own grid, with fixed columns wide enough for the usual values */
+  .wxs-grid { grid-template-columns: minmax(0, 1fr); }
+  .wxs-row { display: block; }
+  .wxs-head, .wxs-main { grid-template-columns: minmax(112px, 1fr) 100px 112px 80px 82px minmax(84px, 1fr) 100px minmax(104px, 1.1fr) minmax(120px, 1.5fr); }
+}
 .wxs-tools { display: flex; gap: 10px 16px; align-items: center; flex-wrap: wrap; }
 .wxs-chk { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; font-weight: 600; min-height: 32px; }
 .wxs-chk input { width: 18px; height: 18px; accent-color: var(--accent); }
-.wxs-head, .wxs-main { display: grid; grid-template-columns: var(--wxs-cols); gap: 10px; align-items: center; }
+.wxs-head, .wxs-main { display: grid; grid-template-columns: subgrid; column-gap: 10px; row-gap: 0; align-items: center; }
 .wxs-head { padding: 0 12px 0 17px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .wxs-row { border: 1px solid var(--line); border-left: 5px solid var(--line); border-radius: 12px; background: var(--panel-2); overflow: hidden; }
 .wxs-row.c-VFR { border-left-color: var(--b-VFR); } .wxs-row.c-MVFR { border-left-color: var(--b-MVFR); } .wxs-row.c-IFR { border-left-color: var(--b-IFR); } .wxs-row.c-LIFR { border-left-color: var(--b-LIFR); }
@@ -1156,7 +1171,7 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .wxs-ap b { font: 700 17px/1 var(--mono); }
 .wxs-city { color: var(--ink-2); font-size: 12.5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex-basis: 100%; }
 .wxs-obs { font-size: 13px; }
-.wxs-c { font: 600 14px var(--mono); white-space: nowrap; }
+.wxs-c { font: 600 14px var(--mono); }
 .wxs-c small { font-size: 11px; color: var(--muted); margin-left: 1px; font-weight: 500; }
 .wxs-c em { font-style: normal; color: var(--warn); }
 .wxs-c.drv { border-radius: 6px; padding: 2px 5px; justify-self: start; }
@@ -1182,12 +1197,25 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .wxs-detail { border-top: 1px solid var(--line); padding: 14px 14px 16px; background: var(--panel); }
 @container (max-width: 980px) {
   .wxs-head { display: none; }
+  .wxs-grid { grid-template-columns: minmax(0, 1fr); }
+  .wxs-row { display: block; }
+  .wxs-c .alt { display: inline; margin-left: 4px; }
   .wxs-main { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; }
   .wxs-ap { flex-basis: 100%; }
   .wxs-city { flex-basis: auto; }
   .wxs-main > [data-k]::before { content: attr(data-k); display: block; font: 700 10.5px/1.3 var(--font); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 1px; }
   .wxs-wx, .wxs-trend, .wxs-rwy { flex-basis: 100%; }
 }
+/* the same, when the table does not fit its width with the fonts of this device (Weather.tsx measures it) */
+.wxs.as-cards .wxs-head { display: none; }
+.wxs.as-cards .wxs-grid { grid-template-columns: minmax(0, 1fr); }
+.wxs.as-cards .wxs-row { display: block; }
+.wxs.as-cards .wxs-c .alt { display: inline; margin-left: 4px; }
+.wxs.as-cards .wxs-main { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; }
+.wxs.as-cards .wxs-ap { flex-basis: 100%; }
+.wxs.as-cards .wxs-city { flex-basis: auto; }
+.wxs.as-cards .wxs-main > [data-k]::before { content: attr(data-k); display: block; font: 700 10.5px/1.3 var(--font); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 1px; }
+.wxs.as-cards .wxs-wx, .wxs.as-cards .wxs-trend, .wxs.as-cards .wxs-rwy { flex-basis: 100%; }
 
 /* ---------------------------------------------------------------- map: FIR code labels */
 .fir-edge { position: absolute; left: 0; top: 0; white-space: nowrap; pointer-events: none; font: 700 10.5px/1 var(--font); letter-spacing: .07em; color: #0b4f63; text-shadow: 0 0 3px #fff, 0 0 2px #fff, 0 0 1px #fff; }

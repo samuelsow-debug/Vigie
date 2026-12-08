@@ -1,14 +1,14 @@
 // Airport weather: decoded list + selected-airport detail.
 // Detail = Latest METAR | TAF forecast (time slider, elements in force at the chosen time, decoded wind,
 // weather, cloud bases, visibility and ceiling). The original message is always on the same screen.
-import { useEffect, useMemo, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
 import { CAT_ORDER } from '../../shared/flightcat';
 import { overlaysAt, prevailingAt } from '../../shared/taf';
 import type { CatResult, CloudLayer, Conditions, Taf, TafGroup, Token, Wind } from '../../shared/types';
 import { hasTailwind, maxCross, runwayWind } from '../../shared/wind';
 import { rvrText } from '../../shared/rvr';
 import { allEnds, findEnd } from '../airports';
-import { ceilingText, condSummary, coverGlyphs, coverName, feet, isCeilingLayer, oktas, tafNext, visShort, visText, windLong, windShort, wxText } from '../decode';
+import { ceilingText, condSummary, coverGlyphs, coverName, feet, isCeilingLayer, metresAfter, oktas, tafNext, visShort, visText, windLong, windShort, wxText } from '../decode';
 import { assessWinds, useNow, type AirportView } from '../derive';
 import { useT } from '../i18n';
 import { useLive, usePersist, type Lang } from '../store';
@@ -498,18 +498,42 @@ function WxStack({ views }: { views: AirportView[] }) {
   const [open, setOpen] = useState<string | null>(null);
   // raw METAR / TAF: hidden in a collapsible section per airport
   const [rawOpen, setRawOpen] = useState<Set<string>>(new Set());
+  // The table needs a certain width, which depends on the fonts of the device and on the values. When a value does
+  // not fit its column, the rows are stacked instead (as on narrow screens) until there is clearly more room.
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [cardsAt, setCardsAt] = useState<number | null>(null);   // width at which the table did not fit
+  useEffect(() => { setCardsAt(null); }, [lang, visM, prefs.magnetic, prefs.timeMode, views.length]);
+  useEffect(() => {
+    const g = gridRef.current;
+    if (!g) return;
+    const check = () => {
+      const w = g.clientWidth;
+      if (cardsAt != null) { if (w > cardsAt + 60) setCardsAt(null); return; }
+      const head = g.querySelector('.wxs-head');
+      if (!head || getComputedStyle(head).display === 'none') return;   // narrow screen: stacked already
+      const tooWide = [...g.querySelectorAll('.wxs-head, .wxs-main, .wxs-head > *, .wxs-main > *')].some(e => e.scrollWidth > e.clientWidth + 1);
+      if (tooWide) setCardsAt(w);
+    };
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(g);
+    return () => ro.disconnect();
+  }, [cardsAt, views]);
   const setRaw = (icao: string, on: boolean) => setRawOpen(s => { const n = new Set(s); if (on) n.add(icao); else n.delete(icao); return n; });
   const rows = prefs.wxStackSort === 'worst'
     ? [...views].sort((a, b) => (CAT_RANK[a.metar?.cat.cat ?? ''] ?? 4) - (CAT_RANK[b.metar?.cat.cat ?? ''] ?? 4) || (b.worstXw?.sustained?.cross ?? 0) - (a.worstXw?.sustained?.cross ?? 0))
     : views;
   const nowIso = new Date().toISOString();
   return (
-    <div className="wxs">
+    <div className={`wxs${cardsAt != null ? ' as-cards' : ''}`} data-wxs-layout={cardsAt != null ? 'stacked' : 'table'}>
       <div className="wxs-tools">
         <Seg label={t('wx.sort')} small value={prefs.wxStackSort} onChange={x => setPref('wxStackSort', x)} options={[{ v: 'scope', label: t('wx.sortScope') }, { v: 'worst', label: t('wx.sortWorst') }]} />
         <button className="btn btn-sm" onClick={() => setRawOpen(new Set(views.map(v => v.icao)))}>{t('wx.rawOpenAll')}</button>
         <button className="btn btn-sm btn-quiet" onClick={() => setRawOpen(new Set())} disabled={!rawOpen.size}>{t('wx.rawCloseAll')}</button>
       </div>
+      {/* one grid for the header and every row (the rows share its columns): each column is as wide as its widest
+          value, and a cell wraps between its parts rather than running into the next column (1.55.1) */}
+      <div className="wxs-grid" ref={gridRef}>
       <div className="wxs-head" aria-hidden="true">
         <span>{t('wx.stackAirport')}</span><span>{t('wx.stackObs')}</span><span>{t('wx.wind')}</span><span>{t('wx.visShort')}</span><span>{t('wx.cigShort')}</span><span>{t('wx.stackWx')}</span><span>{t('wx.stackTemp')}</span><span>{t('wx.stackRwy')}</span><span>{t('wx.next6')}</span>
       </div>
@@ -528,19 +552,19 @@ function WxStack({ views }: { views: AirportView[] }) {
             <button className="wxs-main" onClick={() => { setOpen(isOpen ? null : v.icao); if (!isOpen) setPref('selected', v.icao); }} aria-expanded={isOpen} title={t(isOpen ? 'wx.stackClose' : 'wx.stackOpen', { x: v.icao })}>
               <span className="wxs-ap"><b>{v.icao}</b><CatBadge cat={cat} partial={m?.cat.partial} small />{m?.type === 'SPECI' && <span className="tag tag-info">SPECI</span>}<span className="wxs-city">{v.ap?.city ?? ''}</span></span>
               <span className="wxs-obs" data-k={t('wx.stackObs')}>{m ? <Fresh stale={v.metarStale} label={<>{f.time(m.time, v.tz)} <span className="age">{f.age(v.metarAge)}</span></>} /> : <span className="muted">{t('wx.noMetar')}</span>}</span>
-              <span className="wxs-c" data-k={t('wx.wind')}>{m && w && !w.missing ? (w.calm || w.speed === 0 ? t('xw.calm') : <>{w.variable || w.dir == null ? 'VRB' : windShort(w, v.ap, prefs.magnetic, lang).split(' ')[0]} {w.speed}{w.gust ? <em>G{w.gust}</em> : null}<small>kt</small></>) : '—'}</span>
-              <span className={`wxs-c${drv('vis')}`} data-k={t('wx.visShort')}>{m ? visShort(m, lang, visM) : '—'}</span>
+              <span className="wxs-c" data-k={t('wx.wind')}>{m && w && !w.missing ? (w.calm || w.speed === 0 ? t('xw.calm') : <><span className="u">{w.variable || w.dir == null ? 'VRB' : windShort(w, v.ap, prefs.magnetic, lang).split(' ')[0]}</span> <span className="u">{w.speed}{w.gust ? <em>G{w.gust}</em> : null}<small>kt</small></span></>) : '—'}</span>
+              <span className={`wxs-c${drv('vis')}`} data-k={t('wx.visShort')}>{m ? <>{visShort(m, lang, false)}{visM && m.vis?.sm != null && !m.cavok && <small className="alt">{metresAfter(m.vis.sm, lang, true).trim()}</small>}</> : '—'}</span>
               <span className={`wxs-c${drv('ceiling')}`} data-k={t('wx.cigShort')}>{m ? (m.ceilingFt != null ? <>{new Intl.NumberFormat(lang === 'fr' ? 'fr-CA' : 'en-CA').format(m.ceilingFt)}<small>{lang === 'fr' ? 'pi' : 'ft'}</small></> : <span className="none">{t('wx.none')}</span>) : '—'}</span>
               <span className={`wxs-wx${sig ? ' sig' : ''}`} data-k={t('wx.stackWx')}>{wx || <span className="muted">—</span>}</span>
-              <span className="wxs-c mono" data-k={t('wx.stackTemp')}>{m ? <>{m.tempC ?? '—'}/{m.dewC ?? '—'}°{m.altimInHg != null ? <small> A{m.altimInHg.toFixed(2)}</small> : null}</> : '—'}</span>
+              <span className="wxs-c mono" data-k={t('wx.stackTemp')}>{m ? <><span className="u">{m.tempC ?? '—'}/{m.dewC ?? '—'}°</span>{m.altimInHg != null ? <> <small className="u">A{m.altimInHg.toFixed(2)}</small></> : null}</> : '—'}</span>
               <span className="wxs-rwy" data-k={t('wx.stackRwy')}>
-                {(v.arr.length > 0 || v.dep.length > 0) ? <><span className="muted">{t('wx.arrShort')}</span> {v.arr.join(' ') || '—'}{v.dep.length > 0 && <> <span className="muted">{t('wx.depShort')}</span> {v.dep.join(' ')}</>}</> : <span className="muted">{t('rw.noAtis')}</span>}
-                {xw?.sustained && <span className="wxs-xw"> · XW {Math.round(xw.sustained.cross)}{xw.gust && Math.round(xw.gust.cross) > Math.round(xw.sustained.cross) ? `G${Math.round(xw.gust.cross)}` : ''}</span>}
+                {(v.arr.length > 0 || v.dep.length > 0) ? <><span className="u"><span className="muted">{t('wx.arrShort')}</span> {v.arr.join(' ') || '—'}</span>{v.dep.length > 0 && <> <span className="u"><span className="muted">{t('wx.depShort')}</span> {v.dep.join(' ')}</span></>}</> : <span className="muted">{t('rw.noAtis')}</span>}
+                {xw?.sustained && <> <span className="wxs-xw u">XW {Math.round(xw.sustained.cross)}{xw.gust && Math.round(xw.gust.cross) > Math.round(xw.sustained.cross) ? `G${Math.round(xw.gust.cross)}` : ''}</span></>}
               </span>
               <span className="wxs-trend" data-k={t('wx.next6')}>
                 {next ? (next.seq.length > 1 || next.temp || (next.seq[0] && next.seq[0].cat !== cat)) ? (
-                  <>{next.seq.map((x, i) => <span key={i}>{i > 0 && <span className="arr">→</span>}<b className={x.cat ? `tc-${x.cat}` : ''}>{x.cat ?? '—'}</b>{i > 0 && <span className="muted"> {f.time(x.at, v.tz)}</span>}</span>)}
-                    {next.temp && <span className="tmp"> · {next.temp.label} <b className={`tc-${next.temp.cat}`}>{next.temp.cat}</b> <span className="muted">{f.timeDay(next.temp.from, v.tz, nowIso)}–{f.timeDay(next.temp.to, v.tz, next.temp.from)}</span></span>}</>
+                  <>{next.seq.map((x, i) => <Fragment key={i}>{i > 0 && ' '}<span className="u">{i > 0 && <span className="arr">→</span>}<b className={x.cat ? `tc-${x.cat}` : ''}>{x.cat ?? '—'}</b>{i > 0 && <span className="muted"> {f.time(x.at, v.tz)}</span>}</span></Fragment>)}
+                    {next.temp && <> <span className="tmp"><span className="u">· {next.temp.label}</span> <span className="u"><b className={`tc-${next.temp.cat}`}>{next.temp.cat}</b> <span className="muted">{f.timeDay(next.temp.from, v.tz, nowIso)}–{f.timeDay(next.temp.to, v.tz, next.temp.from)}</span></span></span></>}</>
                 ) : <span className="muted">{t('wx.noChange')}</span> : <span className="muted">—</span>}
               </span>
             </button>
@@ -559,6 +583,7 @@ function WxStack({ views }: { views: AirportView[] }) {
           </div>
         );
       })}
+      </div>
       {!views.length && <p className="empty">{t('side.noneMonitored')}</p>}
     </div>
   );
