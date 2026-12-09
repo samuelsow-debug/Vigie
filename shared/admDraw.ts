@@ -305,17 +305,20 @@ export function admCoverage(d: AdmData, p: AdmProj, u: number, rws: AdmRunway[])
   return { named: prep.twy.length, shown: prep.twy.filter(t => shown.has(t.ref)).length, missing: prep.twy.filter(t => !shown.has(t.ref)).map(t => t.ref) };
 }
 
-/** Taxiways in the source: how many carry a name, and the length drawn without one (m). */
-export function admNaming(d: AdmData, p: AdmProj): { named: number; unnamedM: number; totalM: number } {
-  let un = 0, all = 0;
+/**
+ * Naming in the source: how many taxiway names there are, the length of taxiway drawn without one, and (1.58) the
+ * same for the taxilanes of the aprons, which often carry none: a lane called by a name ("North Ramp") counts as named.
+ */
+export function admNaming(d: AdmData, p: AdmProj): { named: number; unnamedM: number; totalM: number; laneUnnamedM: number; laneTotalM: number } {
+  let un = 0, all = 0, lun = 0, lall = 0;
   const refs = new Set<string>();
   for (const w of d.ways) {
-    if (w.k !== 'twy' || w.area) continue;
+    if ((w.k !== 'twy' && w.k !== 'tl') || w.area || w.c.length < 4) continue;
     const len = lenOf(ptsOf(w, p));
-    all += len;
-    if (w.ref) for (const r of refsOf(w)) refs.add(r); else un += len;
+    if (w.k === 'twy') { all += len; if (w.ref) for (const r of refsOf(w)) refs.add(r); else un += len; }
+    else { lall += len; if (!w.ref && !w.name) lun += len; }
   }
-  return { named: refs.size, unnamedM: Math.round(un), totalM: Math.round(all) };
+  return { named: refs.size, unnamedM: Math.round(un), totalM: Math.round(all), laneUnnamedM: Math.round(lun), laneTotalM: Math.round(lall) };
 }
 
 const natural = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true });
@@ -325,8 +328,9 @@ export function admTaxiways(d: AdmData): string[] {
   for (const w of d.ways) if ((w.k === 'twy' || w.k === 'tl') && !w.area) for (const r of refsOf(w)) (w.k === 'twy' ? twy : tl).add(r);
   return [...[...twy].sort(natural), ...[...tl].filter(r => !twy.has(r)).sort(natural)];
 }
-/** The ways of one taxiway (taxilanes of the same name included), or with ref '' the taxiways mapped without a name. */
-export const admWaysOf = (d: AdmData, ref: string): AdmWay[] => d.ways.filter(w => !w.area && w.c.length >= 4 && (ref ? (w.k === 'twy' || w.k === 'tl') && refsOf(w).includes(ref) : w.k === 'twy' && !w.ref));
+/** The ways of one taxiway (taxilanes of the same name included), or with ref '' everything mapped without a name:
+ *  taxiways without a designator and taxilanes with neither designator nor name. */
+export const admWaysOf = (d: AdmData, ref: string): AdmWay[] => d.ways.filter(w => !w.area && w.c.length >= 4 && (ref ? (w.k === 'twy' || w.k === 'tl') && refsOf(w).includes(ref) : (w.k === 'twy' && !w.ref) || (w.k === 'tl' && !w.ref && !w.name)));
 /** Frame [x, y, width, height] around one taxiway, or null if the diagram has none of that name. */
 export function admExtent(d: AdmData, p: AdmProj, ref: string): [number, number, number, number] | null {
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;

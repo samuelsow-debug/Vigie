@@ -56,7 +56,7 @@ export function drawAdm(items: Array<{ v: AirportView; d: AdmData }>, zoom: numb
       if ((w.k !== 'twy' && w.k !== 'tl') || w.area || w.c.length < 4) return;
       const lane = w.k === 'tl';
       L.polyline(ll(w.c), { renderer: r, color: lane ? '#94a3b8' : '#64748b', weight: px(w.w ?? ADM_WIDTH[w.k], lane ? 1.2 : 2), opacity: 0.95, lineCap: 'round', lineJoin: 'round' })
-        .bindTooltip(`<b>${esc(v.icao)}</b> ${lane ? esc(t('adm.taxilane')) : 'TWY'} ${esc(w.ref || w.name || '—')}`, { sticky: true }).addTo(g);
+        .bindTooltip(`<b>${esc(v.icao)}</b> ${lane ? esc(t('adm.taxilane')) : 'TWY'} ${esc(w.ref || w.name || '—')}${w.x === 'a' ? ` · ${esc(t('adm.byHand'))}` : ''}`, { sticky: true }).addTo(g);
     });
     edged('twy');
     // yellow centrelines once the pavement is wide enough to carry them

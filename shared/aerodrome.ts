@@ -14,11 +14,21 @@ export type AdmKind = 'rwy' | 'twy' | 'tl' | 'apron' | 'term' | 'bldg' | 'pave' 
 /**
  * One feature: coordinates flattened [lon, lat, lon, lat, …]; a single pair is a point (stand, gate, tower);
  * area = closed polygon, h = its holes; w = width in metres when OpenStreetMap gives one;
- * t (holding position) = 'r' before a runway, 'i' intermediate.
+ * t (holding position) = 'r' before a runway, 'i' intermediate; x = laid over the source by a correction (1.58):
+ * 'a' a stretch added, 'n' a name set.
  */
-export interface AdmWay { k: AdmKind; ref: string; name?: string; area?: boolean; w?: number; c: number[]; h?: number[][]; t?: 'r' | 'i' }
+export interface AdmWay { k: AdmKind; ref: string; name?: string; area?: boolean; w?: number; c: number[]; h?: number[][]; t?: 'r' | 'i'; x?: 'a' | 'n' }
+/** What the corrections laid over an extract changed (1.58, shared/admFix.ts): taxiways added, names set, and the
+ *  number of places where pavement that no longer exists was removed. */
+export interface AdmFixed { asof: string; chart?: string; added: string[]; named: string[]; dropped: number }
 /** v: 2 from 1.57 (all the kinds above); absent in the copies made before, which hold rwy, twy, tl, apron and term only. */
-export interface AdmData { v?: number; icao: string; fetchedAt: string; source: string; ways: AdmWay[]; error?: string }
+export interface AdmData {
+  v?: number; icao: string; fetchedAt: string; source: string; ways: AdmWay[]; error?: string;
+  /** the corrections laid over the extract (1.58): what they changed */
+  fix?: AdmFixed;
+  /** set in the browser when the corrections could not be asked for: the extract is then shown as it is, and says so */
+  fixError?: boolean;
+}
 export const ADM_V = 2;
 export const ADM_SOURCE = '© OpenStreetMap contributors (ODbL), via the Overpass API';
 /** Pavement widths (m) drawn where OpenStreetMap gives none. */
@@ -394,11 +404,70 @@ function graphOf(ways: AdmWay[]) {
   }
   return { nodes, adj };
 }
-/** Points of the taxiway where it meets another feature: shared nodes, else the nearest point within 60 m. */
+/** Reach (m) within which a taxiway that ends beside another one, with no point in common, counts as joining it. */
+const TOUCH_M = 5;
+/** Where a–b and c–d cross (their ends included), or null. */
+function crossPt(a: P, b: P, c: P, d: P): P | null {
+  const rx = b[0] - a[0], ry = b[1] - a[1], sx = d[0] - c[0], sy = d[1] - c[1], den = rx * sy - ry * sx;
+  if (!den) return null;
+  const t = ((c[0] - a[0]) * sy - (c[1] - a[1]) * sx) / den, u = ((c[0] - a[0]) * ry - (c[1] - a[1]) * rx) / den;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? [a[0] + t * rx, a[1] + t * ry] : null;
+}
+/** Each edge of the graph once. */
+function edgesOf(g: ReturnType<typeof graphOf>): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  for (const [a, es] of g.adj) for (const e of es) if (a < e.to) out.push([a, e.to]);
+  return out;
+}
+/**
+ * Where the taxiway meets other taxiways it shares no point with: where the lines cross, where one of the others ends
+ * on it, where it ends on one of them (within TOUCH_M). OpenStreetMap ties ways together with common points, but a
+ * taxiway placed by hand, or cut where a name changes, meets its neighbours between two points.
+ */
+function meetings(g: ReturnType<typeof graphOf>, other: AdmWay[]): P[] {
+  const out: P[] = [];
+  const add = (p: P) => { if (!out.some(q => dist(p, q) < 1)) out.push(p); };
+  const edges = edgesOf(g).map(([a, b]) => [g.nodes.get(a)!, g.nodes.get(b)!] as [P, P]);
+  const ends = [...g.adj].filter(([, es]) => es.length === 1).map(([k]) => g.nodes.get(k)!);
+  for (const w of other) {
+    const q = ptsOf(w);
+    if (w.area || (w.k !== 'twy' && w.k !== 'tl') || q.length < 2) continue;
+    for (let i = 1; i < q.length; i++) for (const [a, b] of edges) { const x = crossPt(a, b, q[i - 1], q[i]); if (x) add(x); }
+    for (const e of [q[0], q[q.length - 1]]) if (edges.some(([a, b]) => segDist(e, a, b) <= TOUCH_M)) add(e);
+    for (const e of ends) for (let i = 1; i < q.length; i++) if (segDist(e, q[i - 1], q[i]) <= TOUCH_M) { add(e); break; }
+  }
+  return out;
+}
+/** The point of the graph at p, a place on one of its edges: an end of that edge within 1 m, else a point cut into it. */
+function nodeAt(g: ReturnType<typeof graphOf>, p: P): string | null {
+  let best: { a: string; b: string; d: number } | null = null;
+  for (const [a, b] of edgesOf(g)) { const d = segDist(p, g.nodes.get(a)!, g.nodes.get(b)!); if (!best || d < best.d) best = { a, b, d }; }
+  if (!best) return null;
+  const pa = g.nodes.get(best.a)!, pb = g.nodes.get(best.b)!, k = mLon(p[1]);
+  const dx = (pb[0] - pa[0]) * k, dy = (pb[1] - pa[1]) * M_LAT, L = dx * dx + dy * dy;
+  const tt = L ? Math.max(0, Math.min(1, (((p[0] - pa[0]) * k) * dx + ((p[1] - pa[1]) * M_LAT) * dy) / L)) : 0;
+  const q: P = [Math.round((pa[0] + tt * (pb[0] - pa[0])) * 1e6) / 1e6, Math.round((pa[1] + tt * (pb[1] - pa[1])) * 1e6) / 1e6];
+  if (dist(q, pa) < 1) return best.a;
+  if (dist(q, pb) < 1) return best.b;
+  const kq = key(q);
+  if (!g.nodes.has(kq)) g.nodes.set(kq, q);
+  const cut = (from: string, to: string) => { const l = g.adj.get(from) ?? [], i = l.findIndex(e => e.to === to); if (i >= 0) l.splice(i, 1); };
+  const link = (x: string, y: string) => {
+    const d = dist(g.nodes.get(x)!, g.nodes.get(y)!);
+    (g.adj.get(x) ?? g.adj.set(x, []).get(x)!).push({ to: y, d });
+    (g.adj.get(y) ?? g.adj.set(y, []).get(y)!).push({ to: x, d });
+  };
+  cut(best.a, best.b); cut(best.b, best.a); link(best.a, kq); link(kq, best.b);
+  return kq;
+}
+/** Points of the taxiway where it meets another feature: the points they have in common; else, for another taxiway,
+ *  where the two lines meet (the taxiway gets a point there); else its points within 60 m of the feature. */
 function junctions(g: ReturnType<typeof graphOf>, other: AdmWay[]): string[] {
   const otherKeys = new Set(other.flatMap(w => ptsOf(w).map(key)));
   const shared = [...g.nodes.keys()].filter(k => otherKeys.has(k));
   if (shared.length) return shared;
+  const met = meetings(g, other).map(p => nodeAt(g, p)).filter((k): k is string => k != null);
+  if (met.length) return [...new Set(met)];
   // runway drawn as an area, or crossing without a shared node: the taxiway points within 60 m of it
   const near: Array<[string, number]> = [];
   for (const [k, p] of g.nodes) {

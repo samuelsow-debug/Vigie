@@ -5,7 +5,7 @@ import { createDecipheriv } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 
-const FILES = [['procedures.sealed.json', d => Object.keys(d)], ['atfm.sealed.json', d => Object.keys(d.airports ?? {})], ['sectors.sealed.json', d => (d.firs ?? []).map(f => f.id)], ['navdah.sealed.json', d => [`issue ${d.issue}`, `${d.fixes?.length ?? 0} fixes`, `${d.navaids?.length ?? 0} navaids`]]];
+const FILES = [['procedures.sealed.json', d => Object.keys(d)], ['atfm.sealed.json', d => Object.keys(d.airports ?? {})], ['sectors.sealed.json', d => (d.firs ?? []).map(f => f.id)], ['navdah.sealed.json', d => [`issue ${d.issue}`, `${d.fixes?.length ?? 0} fixes`, `${d.navaids?.length ?? 0} navaids`]], ['admfix.sealed.json', d => Object.keys(d)]];
 const keyB64 = process.env.VIGIE_DATA_KEY;
 if (!keyB64) {
   console.log('[data-key] VIGIE_DATA_KEY not set: the procedures layer and the capacity check will say they are not configured');

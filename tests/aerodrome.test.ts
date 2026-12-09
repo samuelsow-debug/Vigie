@@ -89,6 +89,31 @@ describe('airport diagram', () => {
     expect(cs.find(c => c.notam === 'B6/26')?.where).toBe('BTN TWY A AND TWY B'); // not on the map, still says which part
     expect(cs[0].start).toBe(new Date(T0 + 3 * H).toISOString());
   });
+  it('taxiways that meet without a common point: the stretch runs to where they cross or end on each other', () => {
+    // K has points at its two ends only. L ends on it, M crosses it, N stops 3 m short of it, P stops 30 m short; Q leaves the top of M
+    const c = (...p: Array<[number, number]>) => p.flatMap(([x, y]) => [lon(x), lat(y)]);
+    const d: AdmData = { v: ADM_V, icao: 'TEST', fetchedAt: '2026-12-05T00:00:00Z', source: 'invented', ways: [
+      { k: 'twy', ref: 'K', c: c([0, 1000], [2000, 1000]) }, { k: 'twy', ref: 'L', c: c([500, 1400], [500, 1000]) },
+      { k: 'twy', ref: 'M', c: c([1200, 800], [1200, 1200]) }, { k: 'twy', ref: 'N', c: c([1700, 1300], [1700, 1003]) },
+      { k: 'twy', ref: 'P', c: c([1900, 1300], [1900, 1030]) }, { k: 'twy', ref: 'Q', c: c([1200, 1200], [1500, 1200]) },
+    ] };
+    const cs = admClosures(d, [
+      notam('J1/26', 'TWY K BTN TWY L AND TWY M CLSD', 'TWY', T0 - H, T0 + H),
+      notam('J2/26', 'TWY K BTN TWY M AND TWY N CLSD', 'TWY', T0 - H, T0 + H),
+      notam('J3/26', 'TWY M BTN TWY K AND TWY Q CLSD', 'TWY', T0 - H, T0 + H),
+      notam('J4/26', 'TWY K E OF TWY M CLSD', 'TWY', T0 - H, T0 + H),
+      notam('J5/26', 'TWY L BTN TWY K AND TWY M CLSD', 'TWY', T0 - H, T0 + H),
+      notam('J6/26', 'TWY K BTN TWY L AND TWY P CLSD', 'TWY', T0 - H, T0 + H),
+    ], T0);
+    const span = (id: string, i: 0 | 1) => { const v = cs.find(x => x.notam === id)!.lines.flat().filter((_, j) => j % 2 === i).map(q => (i ? Math.round((q - 45) * 110_540) : Math.round((q + 75) * 111_320 * Math.cos((45 * Math.PI) / 180)))); return [Math.min(...v), Math.max(...v)]; };
+    expect(cs.map(x => [x.notam, x.part])).toEqual([['J1/26', 'segment'], ['J2/26', 'segment'], ['J3/26', 'segment'], ['J4/26', 'segment'], ['J5/26', 'unplaced'], ['J6/26', 'unplaced']]);
+    expect(span('J1/26', 0)).toEqual([500, 1200]);     // from the end of L to the crossing with M, neither a point of K
+    expect(span('J2/26', 0)).toEqual([1200, 1700]);    // N, 3 m short, joins; the stretch stops abreast of it
+    expect(span('J3/26', 1)).toEqual([1000, 1200]);    // M from where it crosses K to the point it shares with Q
+    expect(span('J4/26', 0)).toEqual([1200, 2000]);
+    // L never meets M, and P stops too far from K to count as joining it: the whole taxiway is shown, marked as such
+    expect(span('J6/26', 0)).toEqual([0, 2000]);
+  });
   it('without map data, closures are still listed', () => {
     expect(admClosures(null, [notam('C1/26', 'TWY A BTN TWY B AND TWY C CLSD', 'TWY', T0 - H, T0 + H)], T0)).toMatchObject([{ ref: 'A', part: 'segment', lines: [] }]);
   });

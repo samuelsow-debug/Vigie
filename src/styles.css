@@ -1551,12 +1551,13 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .emer-occ dd { margin: 0; overflow-wrap: anywhere; }
 .mail-f textarea { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; background: var(--bg); color: var(--ink); resize: vertical; }
 
-/* 1.43 — airport diagram; 1.57 — pavement to scale, a sign on every named taxiway */
+/* 1.43 — airport diagram; 1.57 — pavement to scale, a sign on every named taxiway; 1.58 — dark theme in the colours
+   of an airport moving map: navy field, grey pavement, yellow centrelines, yellow signs on black */
 .adm { display: grid; gap: 8px; }
 .adm-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .adm-svg {
-  --adm-bg: #0c181d; --adm-field: #11261f; --adm-apron: #223a43; --adm-lane: #34525d; --adm-pave: #5a7985; --adm-rwy: #b4c5ca; --adm-mark: #0c181d;
-  --adm-term: #5b6fa3; --adm-bldg: #44557c; --adm-edge: #8496c4; --adm-cl: #e3c53c; --adm-ink: #dbe7e9;
+  --adm-bg: #18293b; --adm-field: #223850; --adm-apron: #56606b; --adm-lane: #747d87; --adm-pave: #9ea4ab; --adm-rwy: #d7dadd; --adm-mark: #4a5560;
+  --adm-term: #3c4450; --adm-bldg: #47505c; --adm-edge: #6a7482; --adm-cl: #ffe21a; --adm-ink: #f1f5f9;
   width: 100%; height: clamp(300px, 42vw, 440px); display: block; border: 1px solid var(--line); border-radius: 10px; background: var(--adm-bg);
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
@@ -1580,7 +1581,7 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .adm-tl { stroke: var(--adm-lane); }
 .adm-stop { stroke: var(--adm-lane); stroke-linecap: butt; }
 .adm-stop.area { fill: var(--adm-lane); stroke: none; }
-.adm-cl { fill: none; stroke: var(--adm-cl); stroke-width: 1px; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; opacity: .9; pointer-events: none; }
+.adm-cl { fill: none; stroke: var(--adm-cl); stroke-width: 1.2px; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; opacity: .9; pointer-events: none; }
 .adm-cl.tl { stroke-dasharray: 5 4; opacity: .65; }
 .adm-stand { fill: none; stroke: var(--adm-cl); stroke-width: 1px; vector-effect: non-scaling-stroke; opacity: .6; pointer-events: none; }
 .adm-hold { fill: none; stroke: #ffd84a; stroke-width: 2px; vector-effect: non-scaling-stroke; stroke-dasharray: 3 2.5; pointer-events: none; }
@@ -1612,8 +1613,8 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 /* names: taxiway signs (yellow on black, as on the airfield), runway ends, places */
 .adm-tlab, .adm-rlab, .adm-nlab { pointer-events: none; }
 .adm-tlab text, .adm-rlab text, .adm-nlab text { font-family: var(--mono); font-weight: 700; text-anchor: middle; dominant-baseline: central; }
-.adm-tlab rect { fill: #10191c; stroke: rgba(255, 216, 74, .55); stroke-width: 1px; }
-.adm-tlab text { fill: #ffd84a; }
+.adm-tlab rect { fill: #1b1c1f; stroke: rgba(255, 226, 26, .4); stroke-width: 1px; }
+.adm-tlab text { fill: #ffe21a; }
 .adm-lead { pointer-events: none; }
 .adm-lead line { stroke: #ffd84a; stroke-width: 1.2px; }
 .adm-lead line.case { stroke: #10191c; stroke-width: 3px; }

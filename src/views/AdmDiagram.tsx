@@ -5,6 +5,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { ADM_WIDTH, admClosures, inRing, refsOf, runwayIn, runwayNamed, runwaysOf, type AdmClosure, type AdmData, type AdmRunway, type AdmWay, type BundledRunway } from '../../shared/aerodrome';
 import { ADM_TEXT, admBox, admExtent, admLabels, admNaming, admProj, admTaxiways, admWaysOf, type AdmLabel, type AdmProj } from '../../shared/admDraw';
+import { nextChartDay } from '../../shared/admFix';
 import { useAdm } from '../adm';
 import type { AirportView } from '../derive';
 import { useT } from '../i18n';
@@ -74,7 +75,7 @@ const Detail = memo(function Detail({ g, u }: { g: ReturnType<typeof geometry>; 
   return (
     <g>
       {u <= 4.2 && g.tlLine && <path className="adm-cl tl" d={g.tlLine} />}
-      {u <= 4.2 && g.twyLine && <path className="adm-cl" d={g.twyLine} />}
+      {u <= 7 && g.twyLine && <path className="adm-cl" d={g.twyLine} />}
       {u <= 2.6 && g.stands && <path className="adm-stand" d={g.stands} />}
       {u <= 3.4 && g.hold && <><path className="adm-hold case" d={g.hold} /><path className="adm-hold" d={g.hold} /></>}
       {u <= 3.4 && g.holdRwy && <><path className="adm-hold case" d={g.holdRwy} /><path className="adm-hold rwy" d={g.holdRwy} /></>}
@@ -296,6 +297,22 @@ function useRoom(deps: unknown[]) {
   return { holder, room: h };
 }
 
+/** What the corrections laid over the extract changed, in words (1.58). */
+function fixWhat(x: NonNullable<AdmData['fix']>, t: ReturnType<typeof useT>, lang: string): string {
+  const parts = [
+    x.added.length ? t('adm.fix.added', { list: x.added.join(', ') }) : '',
+    x.named.length ? t('adm.fix.named', { list: x.named.join(', ') }) : '',
+    x.dropped ? t('adm.fix.dropped') : '',
+  ].filter(Boolean);
+  return parts.length ? parts.join(lang === 'fr' ? ' ; ' : '; ') : t('adm.fix.same');
+}
+/** The chart cycle after the one the diagram was checked against, once it is in force (charts change at 0901Z): its
+ *  first day; '' until then. */
+function newerChart(chart: string | undefined, now: number): string {
+  const n = chart ? nextChartDay(chart) : '';
+  return n && now >= Date.parse(`${n}T09:01:00Z`) ? n : '';
+}
+
 /** Diagram block of a runway card: the diagram, the closures listed, legend, source; a large view to zoom and move. */
 export function AdmPanel({ v }: { v: AirportView }) {
   const t = useT();
@@ -308,6 +325,9 @@ export function AdmPanel({ v }: { v: AirportView }) {
   const inUse = useMemo(() => [...new Set([...v.arr, ...v.dep])], [v.arr.join(), v.dep.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const naming = useMemo(() => (d && d.ways.length && v.ap ? admNaming(d, admProj(v.ap.lat, v.ap.lon)) : null), [d, v.ap]);
   const names = useMemo(() => (d && d.ways.length ? admTaxiways(d) : []), [d]);
+  // everything drawn without a name: taxiways and apron taxilanes (1.58)
+  const bare = naming ? naming.unnamedM + naming.laneUnnamedM : 0;
+  const newer = newerChart(d?.fix?.chart, Date.now());
   const { holder, room } = useRoom([big, names.length]);
   // a taxiway in the list takes the colour of its closure
   const stateOf = (ref: string) => { const st = closures.filter(c => c.kind === 'twy' && c.ref === ref).map(c => c.state); return st.includes('now') ? ' now' : st.includes('later') ? ' later' : st.length ? ' restricted' : ''; };
@@ -345,7 +365,7 @@ export function AdmPanel({ v }: { v: AirportView }) {
               <span className="eyebrow" title={t('adm.find')}>{t('adm.twys')} <b>{names.length}</b></span>
               <div className="adm-chips">
                 {names.map(r => <button key={r} className={`adm-chip${focus === r ? ' on' : ''}${stateOf(r)}`} onClick={() => setFocus(x => (x === r ? null : r))} aria-pressed={focus === r} title={`${t('adm.find')} — TWY ${r}`} data-adm-chip={r}>{r}</button>)}
-                {naming && naming.unnamedM >= 100 && <button className={`adm-chip none${focus === '' ? ' on' : ''}`} onClick={() => setFocus(x => (x === '' ? null : ''))} aria-pressed={focus === ''} data-adm-chip="">{t('adm.noName', { km: km(naming.unnamedM) })}</button>}
+                {bare >= 100 && <button className={`adm-chip none${focus === '' ? ' on' : ''}`} onClick={() => setFocus(x => (x === '' ? null : ''))} aria-pressed={focus === ''} data-adm-chip="">{t('adm.noName', { km: km(bare) })}</button>}
               </div>
             </div>
           )}
@@ -357,7 +377,8 @@ export function AdmPanel({ v }: { v: AirportView }) {
           {closures.length > 0 && <ul className="adm-list small">{closures.map((c, i) => <li key={i} className={`st-${c.state}`}><i className={`sw ${c.state}`} />{closureLine(c, t, time)} <span className="muted mono">{c.notam}</span><br /><span className="muted mono adm-ntext">{c.text}</span></li>)}</ul>}
           <p className="small muted adm-src" data-adm-naming>
             {t('adm.src', { d: d.fetchedAt.slice(0, 10) })}{d.error ? ` · ${t('adm.stale')}` : ''}
-            {naming && names.length > 0 ? ` ${t(naming.unnamedM >= 100 ? 'adm.named.some' : 'adm.named.all', { n: names.length, km: km(naming.unnamedM) })}` : ''}
+            {naming && names.length > 0 ? ` ${t(bare >= 100 ? 'adm.named.some' : 'adm.named.all', { n: names.length, km: km(naming.unnamedM), lkm: km(naming.laneUnnamedM) })}` : ''}
+            {' '}<span data-adm-fix={d.fix ? 'yes' : d.fixError ? 'failed' : 'no'}>{d.fix ? t('adm.fix', { d: d.fix.asof, c: d.fix.chart ?? '—', what: fixWhat(d.fix, t, f.lang) }) : t(d.fixError ? 'adm.fix.failed' : 'adm.unchecked')}{d.fix && newer ? ` ${t('adm.fix.older', { d: newer })}` : ''}</span>
             {d.v == null ? ` ${t('adm.oldCopy')}` : ''}
             {' '}<button className="linkish" onClick={reload} disabled={state === 'loading'} data-adm-refresh>{state === 'loading' ? t('adm.refreshing') : t('adm.refresh')}</button>
           </p>

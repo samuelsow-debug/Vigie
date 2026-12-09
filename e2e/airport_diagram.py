@@ -63,7 +63,14 @@ ADM_YYC = {'v': 2, 'icao': 'CYYC', 'fetchedAt': '2026-12-05T00:00:00Z', 'source'
 OLD = {k: v for k, v in ADM.items() if k != 'v'} | {'ways': WAYS}
 # the build-time snapshot (public/adm2/index.json, CYUL.json): fresh by default; 'old' = 40 days; the server can fail;
 # 'data': what the snapshot holds (the fuller form, or a copy of the earlier form)
-MODE = {'snap': 'fresh', 'api': 'ok', 'data': ADM}
+MODE = {'snap': 'fresh', 'api': 'ok', 'data': ADM, 'fix': {}}
+# corrections laid over the extract (1.58), invented like the layout: a taxiway the source lacks (N), the south half of
+# D called D1, the taxiway without a name called E, an apron lane that no longer exists
+def ring(x0, y0, x1, y1): return line((x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0))
+FIX = {'CYUL': {'asof': '2026-12-01', 'chart': '2026-10-29',
+                'add': [{'k': 'twy', 'ref': 'N', 'c': line((-800, 300), (-800, 800))}],
+                'rename': [{'from': 'D', 'to': 'D1', 'in': ring(900, -50, 1100, 500)}, {'from': '', 'to': 'E', 'in': ring(950, -50, 1250, 350)}],
+                'drop': [{'in': ring(-1250, -850, -550, -750)}]}}
 def iso_days_ago(n): return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - n * 86400))
 
 with sync_playwright() as p:
@@ -87,6 +94,7 @@ with sync_playwright() as p:
             else: r.fulfill(status=404, body='')
         pg.route('**/api/airspace?kind=aerodrome*', route)
         pg.route('**/adm2/*.json', snap)
+        pg.route('**/api/tiers?what=admfix*', lambda r: r.fulfill(status=500, content_type='application/json', body='{"error":"down"}') if MODE['fix'] == 'fail' else r.fulfill(status=200, content_type='application/json', body=json.dumps({'configured': True, 'airports': MODE['fix']})))
         pg.route('**/api/wms-times**', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'layers': []})))
         prefs = {'demo': True, 'lang': lang, 'view': view, 'timeMode': 'utc', 'selected': 'CYUL', **(extra or {})}
         st = {'state': {'prefs': prefs}, 'version': 2}
@@ -141,7 +149,7 @@ with sync_playwright() as p:
     check('Large view: nearly the whole window', bb['width'] > 1300 and bb['height'] > 600, bb)
     check('Large view: every named taxiway signed, nothing overlapping', set(pg.locator('.drawer .adm-tlab').evaluate_all('els => els.map(e => e.textContent)')) == {'A', 'B', 'C', 'D'} and big.evaluate(OVERLAP)[1] == 0)
     chips = pg.locator('[data-adm-chip]')
-    check('Large view: the list of taxiways above the diagram (A, B, C, D, then the stretch without a name), B in its closure colour', chips.evaluate_all('els => els.map(e => e.dataset.admChip)') == ['A', 'B', 'C', 'D', ''] and 'later' in (pg.locator('[data-adm-chip="B"]').get_attribute('class') or '') and '0.4 km' in pg.locator('[data-adm-chip=""]').inner_text(), chips.all_inner_texts())
+    check('Large view: the list of taxiways above the diagram (A, B, C, D, then what is drawn without a name: 361 m of taxiway and 600 m of apron lane), B in its closure colour', chips.evaluate_all('els => els.map(e => e.dataset.admChip)') == ['A', 'B', 'C', 'D', ''] and 'later' in (pg.locator('[data-adm-chip="B"]').get_attribute('class') or '') and '1.0 km' in pg.locator('[data-adm-chip=""]').inner_text(), chips.all_inner_texts())
     u0, vb0 = scale(), vbx()
     check('…"whole airport" button idle until the view is changed', pg.locator('[data-adm-zoom="fit"]').is_disabled())
     h0 = big.evaluate("e => e.querySelector('.adm-tlab rect').getBoundingClientRect().height")
@@ -189,11 +197,12 @@ with sync_playwright() as p:
     check('List: touching D lights up taxiway D (1,100 m), centres it and zooms on it', f is not None and f[0] == 'D' and abs(f[1] - 1100) < 5 and f[2] and f[3] >= 1 and scale() < u0 and pg.locator('[data-adm-chip="D"]').get_attribute('aria-pressed') == 'true', (f, scale()))
     pg.click('[data-adm-chip=""]'); pg.wait_for_timeout(300)
     f = big.evaluate("e => { const p = e.querySelector('.adm-focus'), b = p && p.getBBox(); return p ? [p.dataset.admFocus, Math.round(Math.hypot(b.width, b.height))] : null; }")
-    check('List: "no name" lights up the taxiway mapped without a name (361 m)', f is not None and f[0] == '' and abs(f[1] - 361) < 4, f)
+    check('List: "no name" lights up everything mapped without a name: the taxiway (361 m) and the apron lane (600 m), not the lane that has a name', f is not None and f[0] == '' and abs(f[1] - math.hypot(2400, 1100)) < 6, f)
     pg.click('[data-adm-chip=""]'); pg.wait_for_timeout(200)
     check('List: touching again lets go', big.locator('.adm-focus').count() == 0)
     note = pg.locator('[data-adm-naming]').inner_text()
-    check('Large view says how the taxiways are named in the source', '4 taxiways and taxilanes carry a name; 0.4 km of taxiway has none in OpenStreetMap' in note and 'Older copy' not in note, note)
+    check('Large view says how the taxiways are named in the source, taxilanes counted too', '4 taxiways and taxilanes carry a name. Without a name in OpenStreetMap, drawn without a sign: 0.4 km of taxiway and 0.6 km of apron taxilane.' in note and 'Older copy' not in note, note)
+    check('…and that this airport has not been checked against the official taxi chart', pg.locator('[data-adm-fix="no"]').count() == 1 and 'Not yet checked against NAV CANADA’s taxi chart' in note, note)
     calls.clear(); pg.click('[data-adm-refresh]'); pg.wait_for_timeout(1200)
     fresh = [c for c in calls if 'icao=CYUL' in c]
     check('"Refresh from OpenStreetMap" asks the server for a fresh copy of the fuller form', len(fresh) == 1 and 'fresh=' in fresh[0] and 'v=2' in fresh[0] and iso_days_ago(0)[:10] in pg.locator('[data-adm-naming]').inner_text(), fresh)
@@ -290,6 +299,52 @@ with sync_playwright() as p:
             if m['side'] > 1 or m['page'] > 1 or m['below'] > 0 or m['svg'][3] < 300 or m['svg'][2] < min(w, 1500) * 0.9 or m['find'] > 0 or not m['ctl'] or m['signs'] < 4 or m['chips'] != 5: bad.append((w, h, lang, m))
             ctx.close()
     check('Large view at 390, 768, 1024, 1366 and 1920 px, English and French: whole diagram on the screen (the window, 1,500 px at most), nothing past the edges', not bad, bad[:2])
+
+    # corrections from the server laid over the extract (1.58)
+    MODE['fix'] = FIX
+    ctx, pg = page_for()
+    pg.click('[data-adm-toggle="CYUL"]'); pg.wait_for_timeout(1500)
+    card = pg.locator('[data-adm="CYUL"] .adm-svg')
+    check('Corrections: the taxiway the source lacks is drawn, the lane that no longer exists is gone', (card.get_attribute('data-adm-twy'), card.get_attribute('data-adm-tl')) == ('7', '1'), (card.get_attribute('data-adm-twy'), card.get_attribute('data-adm-tl')))
+    pg.click('[data-adm-big]'); pg.wait_for_timeout(600)
+    chips = pg.locator('[data-adm-chip]').evaluate_all('els => els.map(e => e.dataset.admChip)')
+    check('Corrections: names as corrected in the list (N added, D1 and E named), nothing left without a name', chips == ['A', 'B', 'C', 'D', 'D1', 'E', 'N'], chips)
+    signs = set(pg.locator('.drawer .adm-tlab').evaluate_all('els => els.map(e => e.textContent)'))
+    check('Corrections: a sign on each of them, nothing overlapping', signs == {'A', 'B', 'C', 'D', 'D1', 'E', 'N'} and pg.locator('.drawer .adm-svg').evaluate(OVERLAP)[1] == 0, signs)
+    pg.click('[data-adm-chip="D1"]'); pg.wait_for_timeout(300)
+    f = pg.locator('.drawer .adm-svg').evaluate("e => { const p = e.querySelector('.adm-focus'), b = p && p.getBBox(); return p ? [p.dataset.admFocus, Math.round(b.height)] : null; }")
+    check('Corrections: D1 is the south half of D only (500 m of its 1,100 m)', f is not None and f[0] == 'D1' and abs(f[1] - 500) < 5, f)
+    note = pg.locator('[data-adm-naming]').inner_text()
+    check('Corrections: the note says what was checked, against which chart, and what was changed', pg.locator('[data-adm-fix="yes"]').count() == 1 and 'Checked on 2026-12-01 against NAV CANADA’s taxi chart of 2026-10-29: N added by hand (placed within about 10 m); D1, E named as on the chart; pavement that no longer exists removed.' in note and 'Not yet checked' not in note, note)
+    ctx.close()
+    ctx, pg = page_for(lang='fr')
+    pg.click('[data-adm-toggle="CYUL"]'); pg.wait_for_timeout(1500); pg.click('[data-adm-big]'); pg.wait_for_timeout(600)
+    note = pg.locator('[data-adm-naming]').inner_text()
+    check('Corrections, French: Vérifié le … avec la carte de circulation de NAV CANADA', 'Vérifié le 2026-12-01 avec la carte de circulation de NAV CANADA du 2026-10-29 : ajout à la main de N (à environ 10 m près) ; noms de la carte pour D1, E ; chaussée disparue retirée.' in note, note)
+    ctx.close()
+    # charts change every 56 days: once the one it was checked against has been replaced, the note says so
+    now = time.time(); day = lambda n: time.strftime('%Y-%m-%d', time.gmtime(now - n * 86400))
+    for back, lang in ((70, 'en'), (70, 'fr'), (10, 'en')):
+        MODE['fix'] = {'CYUL': FIX['CYUL'] | {'chart': day(back)}}
+        ctx, pg = page_for(lang=lang)
+        pg.click('[data-adm-toggle="CYUL"]'); pg.wait_for_timeout(1500); pg.click('[data-adm-big]'); pg.wait_for_timeout(600)
+        note = pg.locator('[data-adm-fix="yes"]').inner_text()
+        if back == 70 and lang == 'en': check('Corrections: a newer chart in force since the check (56-day cycles) is said, with its first day', f'taxi chart of {day(70)}' in note and f'A newer chart has been in force since {day(14)}: the diagram has not been checked against it.' in note, note)
+        elif back == 70: check('…in French too', f'Une carte plus récente est en vigueur depuis le {day(14)} : le schéma n’a pas été vérifié avec celle-ci.' in note, note)
+        else: check('…and nothing of the kind while the chart it was checked against is still the current one', f'taxi chart of {day(10)}' in note and 'newer chart' not in note, note)
+        ctx.close()
+    # the corrections cannot be loaded: the diagram says so (not "not yet checked"), and they are asked for again
+    MODE['fix'] = 'fail'
+    ctx, pg = page_for()
+    pg.click('[data-adm-toggle="CYUL"]'); pg.wait_for_timeout(1500); pg.click('[data-adm-big]'); pg.wait_for_timeout(600)
+    note = pg.locator('[data-adm-naming]').inner_text()
+    check('Corrections out of reach: the note says they could not be loaded and that this is OpenStreetMap as it is', pg.locator('[data-adm-fix="failed"]').count() == 1 and 'could not be loaded just now' in note and 'Not yet checked' not in note and 'Checked on' not in note, note)
+    MODE['fix'] = FIX
+    pg.click('[data-adm-refresh]'); pg.wait_for_timeout(1800)
+    note = pg.locator('[data-adm-naming]').inner_text(); chips = pg.locator('[data-adm-chip]').evaluate_all('els => els.map(e => e.dataset.admChip)')
+    check('…and on refresh they are asked for again, without reloading the page: the corrected diagram takes its place', pg.locator('[data-adm-fix="yes"]').count() == 1 and 'Checked on 2026-12-01' in note and chips == ['A', 'B', 'C', 'D', 'D1', 'E', 'N'], (note[-200:], chips))
+    ctx.close()
+    MODE['fix'] = {}
 
     # French
     ctx, pg = page_for(lang='fr')

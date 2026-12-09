@@ -13,6 +13,7 @@ import sealedProcedures from '../data/procedures.sealed.json';
 import sealedAtfm from '../data/atfm.sealed.json';
 import sealedNavdah from '../data/navdah.sealed.json';
 import sealedSectors from '../data/sectors.sealed.json';
+import sealedAdmFix from '../data/admfix.sealed.json';
 import { gzipSync } from 'node:zlib';
 import { ASSESS_EFFORT, ASSESS_MODEL, assessPrompt, cacheKey, streamClaude, type AssessBody } from './assess';
 import { gatherWx, wxDiscPrompt, type WxDiscBody } from './wxdisc';
@@ -303,6 +304,7 @@ export const handleTiers = wrap(async (_req, url) => {
   if (url.searchParams.get('what') === 'xw') return xwRules();
   if (url.searchParams.get('what') === 'navdah') return navdah();
   if (url.searchParams.get('what') === 'sectors') return sectors(_req);
+  if (url.searchParams.get('what') === 'admfix') return admFix();
   const raw = env('VIGIE_GDP_TIERS');
   if (!raw) return json({ configured: false, tiers: {} });
   try { return json({ configured: true, tiers: parseTiers(JSON.parse(raw)) }); }
@@ -327,6 +329,16 @@ function navdah(): Response {
   if (!key) return json({ configured: false });
   try { return json({ configured: true, ...(unseal(sealedNavdah as Sealed, key) as object) }); }
   catch (e) { return json({ configured: false, error: `DAH data could not be read: ${e instanceof Error ? e.message : String(e)}` }); }
+}
+
+/** Corrections to the airport diagrams (1.58): where an airport was checked against NAV CANADA's taxi chart, the
+ *  taxiways OpenStreetMap lacks and the names it has differently (shared/admFix.ts). Chart readings, so stored sealed in
+ *  data/admfix.sealed.json and served behind the passcode, never cached by the CDN. */
+function admFix(): Response {
+  const key = env('VIGIE_DATA_KEY');
+  if (!key) return json({ configured: false, airports: {} });
+  try { return json({ configured: true, airports: unseal(sealedAdmFix as Sealed, key) }); }
+  catch (e) { return json({ configured: false, airports: {}, error: `diagram corrections could not be read: ${e instanceof Error ? e.message : String(e)}` }); }
 }
 
 /** NAV CANADA Master Sector Description (2D): FIRs, specialties, sectors with altitude bands and frequencies. NAV CANADA

@@ -140,9 +140,15 @@ describe('airport diagram — drawing', () => {
     expect(admExtent(D, P, 'A')!.map(Math.round)).toEqual([0, -200, 3100, 0]);               // with the taxilane that carries on from it
     expect(admExtent(D, P, 'ZZ')).toBeNull();
     expect(admWaysOf(D, '').length).toBe(1);                                                  // the connector mapped without a name
+    // 1.58: a taxilane with neither designator nor name counts as drawn without a name; one called by a name does not
+    const lanes: AdmData = { ...D, ways: [...WAYS, { k: 'tl', ref: '', c: line([1000, 500], [1300, 500]) }] };
+    expect(admWaysOf(lanes, '').map(w => w.k)).toEqual(['twy', 'tl']);
   });
 
   it('says how much of the taxiways carries no name in the source', () => {
-    expect(admNaming(D, P)).toEqual({ named: 5, unnamedM: 424, totalM: 4224 });
+    expect(admNaming(D, P)).toEqual({ named: 5, unnamedM: 424, totalM: 4224, laneUnnamedM: 0, laneTotalM: 600 });
+    // 1.58: the apron taxilanes are counted apart — the named lane (500 m) and the one carrying A (100 m) are named
+    const lanes: AdmData = { ...D, ways: [...WAYS, { k: 'tl', ref: '', c: line([1000, 500], [1300, 500]) }] };
+    expect(admNaming(lanes, P)).toEqual({ named: 5, unnamedM: 424, totalM: 4224, laneUnnamedM: 300, laneTotalM: 900 });
   });
 });

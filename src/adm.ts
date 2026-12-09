@@ -2,8 +2,12 @@
 // a snapshot made when the app is built (public/adm2, OpenStreetMap); others, and snapshots over 30 days old, are
 // fetched from the server (OpenStreetMap via Overpass) and kept a week in this browser (IndexedDB: a large airport
 // is several hundred kB); the last copy is kept if the source is busy.
+// 1.58: where an airport has been checked against NAV CANADA's taxi chart, its corrections (taxiways OpenStreetMap
+// lacks, names it has differently) come from the server behind the passcode and are laid over the extract here, for
+// the diagram and the map alike. They are not kept in this browser.
 import { del, get, set } from 'idb-keyval';
 import { useEffect, useState } from 'react';
+import { applyAdmFix, parseAdmFixes, type AdmFix } from '../shared/admFix';
 import { ADM_V, admRadius, type AdmData } from '../shared/aerodrome';
 import type { Airport } from './airports';
 
@@ -26,7 +30,31 @@ function readOld(icao: string): AdmData | null {
   try { const s = localStorage.getItem(oldKeyOf(icao)); return s ? (JSON.parse(s) as Stored).d : null; } catch { return null; }
 }
 /** Forget the copy kept in this browser (tests, and a copy that turns out unusable). */
-export const forgetAdm = (icao: string) => { mem.delete(icao); return del(keyOf(icao)).catch(() => undefined); };
+export const forgetAdm = (icao: string) => { mem.delete(icao); shown.delete(icao); return del(keyOf(icao)).catch(() => undefined); };
+
+/**
+ * Corrections to the diagrams, per airport: asked once a visit. If the server cannot be reached, or cannot read them,
+ * the answer is not kept: they are asked for again with the next diagram, so that a passing failure does not leave a
+ * whole visit with taxiways missing; until then the diagrams say that the corrections could not be loaded.
+ */
+type Fixes = { ok: boolean; by: Record<string, AdmFix> };
+let fixes: Promise<Fixes> | null = null;
+export const loadAdmFixes = (): Promise<Fixes> => (fixes ??= fetch('/api/tiers?what=admfix')
+  .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+  .then((j: { configured?: boolean; airports?: unknown; error?: string } | null): Fixes => {
+    if (!j || j.error) throw new Error(j?.error ?? 'no answer');
+    return { ok: true, by: j.configured ? parseAdmFixes(j.airports) : {} };
+  })
+  .catch((): Fixes => { fixes = null; return { ok: false, by: {} }; }));
+/** What was last handed out for an airport: its extract with the corrections laid over. */
+const shown = new Map<string, AdmData>();
+async function withFix(d: AdmData): Promise<AdmData> {
+  const f = await loadAdmFixes();
+  const laid = applyAdmFix(d, f.by[d.icao]);
+  const out = f.ok ? laid : { ...laid, fixError: true };
+  if (out.ways.length) shown.set(d.icao, out);
+  return out;
+}
 
 /** Snapshots made at build time (public/adm2/index.json: ICAO → OpenStreetMap date); none in development. */
 let index: Promise<Record<string, string>> | null = null;
@@ -70,16 +98,17 @@ const upgrading = new Set<string>();
 function upgrade(ap: Airport) {
   if (upgrading.has(ap.icao)) return;
   upgrading.add(ap.icao);
-  void fromServer(ap, false).then(({ d }) => { if (d) { mem.set(ap.icao, d); write(ap.icao, d); watchers.get(ap.icao)?.forEach(fn => fn(d)); } });
+  void fromServer(ap, false).then(({ d }) => { if (d) { mem.set(ap.icao, d); write(ap.icao, d); void withFix(d).then(x => watchers.get(ap.icao)?.forEach(fn => fn(x))); } });
 }
 
 /**
  * The diagram of an airport: memory, then this browser (a week), then the build-time snapshot for the
  * monitored airports (used while under 30 days old), then the server (OpenStreetMap through Overpass, which is
  * often busy); if the server fails, the newest copy at hand, marked with the error. force: straight to the
- * server, which asks OpenStreetMap again.
+ * server, which asks OpenStreetMap again. The corrections of the airport, if any, are laid over what comes back.
  */
-export function loadAdm(ap: Airport, force = false): Promise<AdmData> {
+export const loadAdm = (ap: Airport, force = false): Promise<AdmData> => loadRaw(ap, force).then(withFix);
+function loadRaw(ap: Airport, force: boolean): Promise<AdmData> {
   const icao = ap.icao;
   if (!force && mem.has(icao)) return Promise.resolve(mem.get(icao)!);
   if (inflight.has(icao)) return inflight.get(icao)!;
@@ -104,14 +133,19 @@ export function loadAdm(ap: Airport, force = false): Promise<AdmData> {
 }
 
 export function useAdm(ap: Airport | null, on: boolean): { state: 'idle' | 'loading' | 'ok' | 'empty'; d: AdmData | null; reload: () => void } {
-  const [d, setD] = useState<AdmData | null>(() => (ap && mem.get(ap.icao)) || null);
+  const [d, setD] = useState<AdmData | null>(() => (ap && shown.get(ap.icao)) || null);
   const [state, setState] = useState<'idle' | 'loading' | 'ok' | 'empty'>(d ? 'ok' : 'idle');
   const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!ap || !on) return;
     let gone = false;
-    if (!mem.has(ap.icao) || tick) setState('loading');
-    loadAdm(ap, tick > 0).then(x => { if (!gone) { setD(x); setState(x.ways.length ? 'ok' : 'empty'); } });
+    if (!shown.has(ap.icao) || tick) setState('loading');
+    loadAdm(ap, tick > 0).then(x => {
+      if (gone) return;
+      // a fuller copy may have arrived while the corrections were being fetched: the latest one handed out wins
+      const y = (x.ways.length && !x.error && shown.get(ap.icao)) || x;
+      setD(y); setState(y.ways.length ? 'ok' : 'empty');
+    });
     return () => { gone = true; };
   }, [ap?.icao, on, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   // a fuller copy arriving behind an earlier one takes its place
