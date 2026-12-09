@@ -1,36 +1,45 @@
-// Airport diagram data in the browser (1.43): the default monitored airports come with a snapshot made when the
-// app is built (public/adm, OpenStreetMap); others, and snapshots over 30 days old, are fetched from the server (OpenStreetMap
-// via Overpass) and kept a week in this browser; the last copy is kept if the source is busy.
+// Airport diagram data in the browser (1.43; 1.57: the fuller diagrams): the default monitored airports come with
+// a snapshot made when the app is built (public/adm2, OpenStreetMap); others, and snapshots over 30 days old, are
+// fetched from the server (OpenStreetMap via Overpass) and kept a week in this browser (IndexedDB: a large airport
+// is several hundred kB); the last copy is kept if the source is busy.
+import { del, get, set } from 'idb-keyval';
 import { useEffect, useState } from 'react';
 import { admRadius, type AdmData } from '../shared/aerodrome';
 import type { Airport } from './airports';
 
 const TTL = 7 * 24 * 3600_000;
 const SNAP_MAX_DAYS = 30;
-const keyOf = (icao: string) => `vigie.adm.v1.${icao}`;
+const keyOf = (icao: string) => `vigie.adm.v2.${icao}`;
+/** where the versions before 1.57 kept their lighter copy (localStorage): the last resort, removed once replaced */
+const oldKeyOf = (icao: string) => `vigie.adm.v1.${icao}`;
 type Stored = { t: number; d: AdmData };
 const mem = new Map<string, AdmData>();
 const inflight = new Map<string, Promise<AdmData>>();
 
-function read(icao: string): Stored | null {
-  try { const s = localStorage.getItem(keyOf(icao)); return s ? (JSON.parse(s) as Stored) : null; } catch { return null; }
+async function read(icao: string): Promise<Stored | null> {
+  try { return (await get<Stored>(keyOf(icao))) ?? null; } catch { return null; }
 }
 function write(icao: string, d: AdmData) {
-  try { localStorage.setItem(keyOf(icao), JSON.stringify({ t: Date.now(), d })); } catch { /* storage full or off: memory only */ }
+  set(keyOf(icao), { t: Date.now(), d }).then(() => { try { localStorage.removeItem(oldKeyOf(icao)); } catch { /* no storage */ } }, () => { /* storage full or off: memory only */ });
 }
+function readOld(icao: string): AdmData | null {
+  try { const s = localStorage.getItem(oldKeyOf(icao)); return s ? (JSON.parse(s) as Stored).d : null; } catch { return null; }
+}
+/** Forget the copy kept in this browser (tests, and a copy that turns out unusable). */
+export const forgetAdm = (icao: string) => { mem.delete(icao); return del(keyOf(icao)).catch(() => undefined); };
 
-/** Snapshots made at build time (public/adm/index.json: ICAO → OpenStreetMap date); none in development. */
+/** Snapshots made at build time (public/adm2/index.json: ICAO → OpenStreetMap date); none in development. */
 let index: Promise<Record<string, string>> | null = null;
-const snapIndex = () => (index ??= fetch('/adm/index.json')
+const snapIndex = () => (index ??= fetch('/adm2/index.json')
   .then(r => (r.ok ? r.json() : {}))
   .then((j: unknown) => (j && typeof j === 'object' && !Array.isArray(j) ? (j as Record<string, string>) : {}))
   .catch(() => ({} as Record<string, string>)));
 
-/** Build-time OpenStreetMap snapshot of a monitored airport (public/adm), or null. */
+/** Build-time OpenStreetMap snapshot of a monitored airport (public/adm2), or null. */
 async function snapshot(icao: string): Promise<AdmData | null> {
   if (!(await snapIndex())[icao]) return null;
   try {
-    const r = await fetch(`/adm/${icao}.json`);
+    const r = await fetch(`/adm2/${icao}.json`);
     if (!r.ok) return null;
     const d = (await r.json()) as AdmData;
     return d.ways?.length ? d : null;
@@ -42,30 +51,33 @@ const newest = (...ds: Array<AdmData | null | undefined>) => ds.filter((d): d is
 /**
  * The diagram of an airport: memory, then this browser (a week), then the build-time snapshot for the
  * monitored airports (used while under 30 days old), then the server (OpenStreetMap through Overpass, which is
- * often busy); if the server fails, the newest copy at hand, marked with the error.
+ * often busy); if the server fails, the newest copy at hand, marked with the error. force: straight to the
+ * server, which asks OpenStreetMap again.
  */
 export function loadAdm(ap: Airport, force = false): Promise<AdmData> {
   const icao = ap.icao;
   if (!force && mem.has(icao)) return Promise.resolve(mem.get(icao)!);
-  const st = read(icao);
-  if (!force && st && Date.now() - st.t < TTL && st.d.ways.length) { mem.set(icao, st.d); return Promise.resolve(st.d); }
   if (inflight.has(icao)) return inflight.get(icao)!;
   const p = (async (): Promise<AdmData> => {
+    const st = await read(icao);
+    if (!force && st && Date.now() - st.t < TTL && st.d.ways.length) { mem.set(icao, st.d); return st.d; }
     const snap = await snapshot(icao);
     if (!force && snap && ageDays(snap) < SNAP_MAX_DAYS) {
       const d = newest(snap, st?.d)!;
       mem.set(icao, d);
       return d;
     }
-    const q = new URLSearchParams({ kind: 'aerodrome', icao, lat: ap.lat.toFixed(5), lon: ap.lon.toFixed(5), r: String(Math.round(admRadius(ap))) });
+    const q = new URLSearchParams({ kind: 'aerodrome', v: '2', icao, lat: ap.lat.toFixed(5), lon: ap.lon.toFixed(5), r: String(Math.round(admRadius(ap))) });
+    // asked for by the user ("Refresh from OpenStreetMap"): past the copies kept on the way, once an hour at most
+    if (force) q.set('fresh', String(Math.floor(Date.now() / 3600_000)));
     let err = 'no data', src = '';
     try {
       const d = (await (await fetch(`/api/airspace?${q}`)).json()) as AdmData;
       if (d.ways?.length) { mem.set(icao, d); write(icao, d); return d; }
       err = d.error ?? err; src = d.source ?? '';
     } catch (e) { err = String(e); }
-    const old = newest(st?.d, snap);
-    if (old) { mem.set(icao, old); return { ...old, error: err }; }
+    const old = newest(st?.d, snap) ?? readOld(icao);
+    if (old?.ways?.length) { mem.set(icao, old); return { ...old, error: err }; }
     return { icao, fetchedAt: new Date().toISOString(), source: src, ways: [], error: err };
   })().finally(() => inflight.delete(icao));
   inflight.set(icao, p);

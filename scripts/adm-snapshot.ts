@@ -1,14 +1,15 @@
-// Airport-diagram snapshots (public/adm/<ICAO>.json, 1.43): the monitored airports' runways, taxiways, aprons and
-// terminals from OpenStreetMap through the public Overpass service, with the same extent and compaction as the app
-// server, so the diagrams open at once even when Overpass is busy.
+// Airport-diagram snapshots (public/adm2/<ICAO>.json; 1.43, the fuller diagrams of 1.57): the monitored airports'
+// runways, taxiways, aprons, buildings, stands and holding positions from OpenStreetMap through the public Overpass
+// service, with the same extent and compaction as the app server, so the diagrams open at once even when Overpass
+// is busy. (public/adm, the lighter copies of the earlier versions, is no longer written.)
 //   npx tsx scripts/adm-snapshot.ts --build   during the Vercel build: best effort, two and a half minutes at most.
-//     Copies are kept in node_modules/.cache/vigie-adm, which Vercel's build cache carries from one deployment to
+//     Copies are kept in node_modules/.cache/vigie-adm2, which Vercel's build cache carries from one deployment to
 //     the next: a copy under 7 days old is reused as is, an older one is refreshed, and kept if Overpass is busy;
 //     an airport never fetched yet is left to the app server until a later build gets it.
 //   npx tsx scripts/adm-snapshot.ts CYQB …    by hand, for given airports
-// Data © OpenStreetMap contributors, ODbL 1.0 — see public/adm/LICENSE.md. Never fails the build.
+// Data © OpenStreetMap contributors, ODbL 1.0 — see public/adm2/LICENSE.md. Never fails the build.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { admRadius, compactOverpass, overpassQuery, type AdmData } from '../shared/aerodrome';
+import { ADM_V, admRadius, compactOverpass, overpassQuery, type AdmData } from '../shared/aerodrome';
 
 const INSTANCES = ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter'];
 const UA = 'Vigie (NOC operational awareness; airport diagram snapshot at build time)';
@@ -20,10 +21,10 @@ const list = args.filter(a => !a.startsWith('--')).map(s => s.toUpperCase());
 const todo = list.length ? list : defaults;
 const db = JSON.parse(readFileSync('src/data/airports.json', 'utf8')) as { airports: Array<{ icao: string; lat: number; lon: number; runways: Array<{ ends: Array<{ lat: number | null; lon: number | null }> }> }> };
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
-const CACHE = 'node_modules/.cache/vigie-adm';
+const CACHE = 'node_modules/.cache/vigie-adm2';
 const REUSE_DAYS = 7;
 const cached = (icao: string): AdmData | null => {
-  try { const d = JSON.parse(readFileSync(`${CACHE}/${icao}.json`, 'utf8')) as AdmData; return d.ways?.length ? d : null; } catch { return null; }
+  try { const d = JSON.parse(readFileSync(`${CACHE}/${icao}.json`, 'utf8')) as AdmData; return d.ways?.length && d.v === ADM_V ? d : null; } catch { return null; }
 };
 const age = (d: AdmData) => (Date.now() - Date.parse(d.fetchedAt)) / 86400_000;
 
@@ -40,8 +41,8 @@ async function fetchOne(icao: string, lane: number): Promise<AdmData> {
       const res = await fetch(`${base}?data=${q}`, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(Math.min(build ? 40_000 : 90_000, left)) });
       const text = await res.text();
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const d = compactOverpass(JSON.parse(text), icao);
-      if (!d.ways.length) throw new Error('no runway or taxiway mapped');
+      const d = compactOverpass(JSON.parse(text), icao, undefined, [ap.lon, ap.lat]);
+      if (!d.ways.some(w => w.k === 'rwy' || w.k === 'twy')) throw new Error('no runway or taxiway mapped');
       return d;
     } catch (e) {
       errors.push(`${new URL(base).host}: ${e instanceof Error ? e.message : String(e)}`);
@@ -52,9 +53,9 @@ async function fetchOne(icao: string, lane: number): Promise<AdmData> {
 }
 
 const done: Record<string, string> = {};
-mkdirSync('public/adm', { recursive: true });
+mkdirSync('public/adm2', { recursive: true });
 mkdirSync(CACHE, { recursive: true });
-const keep = (icao: string, d: AdmData) => { writeFileSync(`public/adm/${icao}.json`, JSON.stringify(d)); done[icao] = d.fetchedAt.slice(0, 10); };
+const keep = (icao: string, d: AdmData) => { writeFileSync(`public/adm2/${icao}.json`, JSON.stringify(d)); done[icao] = d.fetchedAt.slice(0, 10); };
 // recent copies as they are; the others fetched, never fetched first, then the oldest
 const queue: string[] = [];
 for (const icao of todo) {
@@ -77,5 +78,5 @@ await Promise.all([0, 1].map(async lane => {
     }
   }
 }));
-writeFileSync('public/adm/index.json', JSON.stringify(done));
+writeFileSync('public/adm2/index.json', JSON.stringify(done));
 console.log(`adm-snapshot: ${Object.keys(done).length}/${todo.length} airports`);

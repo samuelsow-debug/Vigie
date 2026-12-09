@@ -403,9 +403,9 @@ export const OVERPASS = [
   ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 15000],
   ['https://overpass-api.de/api/interpreter', 10000],
 ] as const; // 25 s in all, inside the 30 s function limit
-/** Runways, taxiways, aprons and terminals around an airport, compacted; kept a week (layouts rarely change). */
+/** Runways, taxiways, aprons, buildings, stands and holding positions around an airport, compacted; kept a week (layouts rarely change). */
 export async function aerodromeDiagram(icao: string, lat: number, lon: number, r: number, force = false) {
-  return cached(`adm:${icao}:${lat.toFixed(4)},${lon.toFixed(4)},${Math.round(r)}`, 7 * 24 * 3600_000, async (): Promise<AdmData> => {
+  return cached(`adm2:${icao}:${lat.toFixed(4)},${lon.toFixed(4)},${Math.round(r)}`, 7 * 24 * 3600_000, async (): Promise<AdmData> => {
     const q = encodeURIComponent(overpassQuery(lat, lon, r));
     const errors: string[] = [];
     for (const [base, timeoutMs] of OVERPASS) {
@@ -413,8 +413,8 @@ export async function aerodromeDiagram(icao: string, lat: number, lon: number, r
         const res = await fetchUpstream(`${base}?data=${q}`, { accept: 'application/json', timeoutMs });
         let j: unknown;
         try { j = JSON.parse(res.text); } catch { throw new UpstreamError('not JSON (instance busy)'); }
-        const d = compactOverpass(j, icao);
-        if (!d.ways.length) throw new UpstreamError('no runway or taxiway mapped here');
+        const d = compactOverpass(j, icao, undefined, [lon, lat]);
+        if (!d.ways.some(w => w.k === 'rwy' || w.k === 'twy')) throw new UpstreamError('no runway or taxiway mapped here');
         return d;
       } catch (e) { errors.push(`${new URL(base).host}: ${e instanceof Error ? e.message : String(e)}`); }
     }

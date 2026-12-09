@@ -167,7 +167,8 @@ export function Seg<T extends string | number>({ value, options, onChange, label
 }
 
 // ---------------------------------------------------------------- overlay containers
-export function Drawer({ title, onClose, children, wide }: { title: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean }) {
+/** wide: 780 px; full: the whole screen up to 1,500 px (a diagram, a map). */
+export function Drawer({ title, onClose, children, wide, full }: { title: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean; full?: boolean }) {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -179,7 +180,7 @@ export function Drawer({ title, onClose, children, wide }: { title: ReactNode; o
   }, [onClose]);
   return (
     <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={`drawer${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" tabIndex={-1} ref={ref}>
+      <div className={`drawer${wide ? ' wide' : ''}${full ? ' full' : ''}`} role="dialog" aria-modal="true" tabIndex={-1} ref={ref}>
         <header className="drawer-h">
           <h2>{title}</h2>
           <button className="icon-btn" onClick={onClose} aria-label={t('close')} title={t('close')}><Icon.x /></button>

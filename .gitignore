@@ -5,4 +5,4 @@ dist
 __pycache__/
 
 # airport-diagram snapshots, made during the Vercel build (scripts/adm-snapshot.ts)
-public/adm/*.json
+public/adm2/*.json
