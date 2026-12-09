@@ -95,6 +95,27 @@ export function rangeBearing(a: LatLon, b: LatLon): { nm: number; brg: number } 
 const POINTS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
 export const compass = (brg: number) => POINTS[Math.round(brg / 22.5) % 16];
 
+/** The airport's bedposts (arrival fixes) sent by the browser, as lines for the discussion: "- HABBS, S/SE arrivals:
+ *  38 NM SSE of the airport (43.12, -79.33)". Entries that are not a name with a position, or are further than
+ *  250 NM, are dropped; 12 at most. */
+export function bedpostLines(ap: LatLon, list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  const out: string[] = [];
+  const NAME = /^[A-Z0-9]{2,8}$/;
+  for (const b of list.slice(0, 12) as Array<Record<string, unknown>>) {
+    if (!b || typeof b !== 'object') continue;
+    const name = String(b.name ?? '').toUpperCase();
+    const lat = Number(b.lat), lon = Number(b.lon);
+    if (!NAME.test(name) || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
+    const point = String(b.point ?? '').toUpperCase();
+    const dir = String(b.dir ?? '');
+    const rb = rangeBearing(ap, { lat, lon });
+    if (rb.nm > 250) continue;
+    out.push(`- ${name}${NAME.test(point) && point !== name ? ` (at ${point})` : ''}${/^[NSEW/]{1,5}$/.test(dir) ? `, ${dir} arrivals` : ''}: ${Math.round(rb.nm)} NM ${compass(rb.brg)} of the airport (${lat.toFixed(2)}, ${lon.toFixed(2)})`);
+  }
+  return out;
+}
+
 /** The other stations within `nm`, nearest first, with "12 NM ESE". */
 export function around<T extends LatLon & { id: string }>(at: LatLon & { id: string }, list: T[], nm: number, max: number): Array<T & { where: string; nm: number }> {
   return list
@@ -147,3 +168,15 @@ export function periodError(from: number, to: number, now: number): string | nul
 /** "1700Z–0459Z" (the end is exclusive). */
 export const zSpan = (from: number, to: number) => `${hhmmZ(from)}–${hhmmZ(to - 60_000)}`;
 export const hhmmZ = (ms: number) => new Date(ms).toISOString().slice(11, 16).replace(':', '') + 'Z';
+
+/** The briefing section of a discussion ("## Briefing", "## Breffage") apart from the other sections, so that it can
+ *  be shown on its own (also while the text streams in). */
+export function splitBriefing(text: string): { briefing: string | null; rest: string } {
+  const lines = text.split('\n');
+  const i = lines.findIndex(l => /^##\s*(briefing|breffage)\b/i.test(l.trim()));
+  if (i < 0) return { briefing: null, rest: text };
+  let j = lines.findIndex((l, k) => k > i && /^##\s/.test(l.trim()));
+  if (j < 0) j = lines.length;
+  const briefing = lines.slice(i + 1, j).join('\n').replace(/\*\*/g, '').trim();
+  return { briefing, rest: [...lines.slice(0, i), ...lines.slice(j)].join('\n').trim() };
+}

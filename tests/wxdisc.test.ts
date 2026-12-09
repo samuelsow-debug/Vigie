@@ -1,6 +1,7 @@
 // Weather discussion helpers (invented data): GFA frame lists, SIGMET areas near the airport, upper winds, the period.
 import { describe, expect, it } from 'vitest';
-import { around, compass, cfpsUtc, framesFor, nmToArea, rangeBearing, parseGfa, parseUpperWind, periodError, upperWindText, warningsNear, zSpan } from '../shared/wxdisc';
+import { around, bedpostLines, compass, cfpsUtc, framesFor, nmToArea, rangeBearing, parseGfa, parseUpperWind, periodError, splitBriefing, upperWindText, warningsNear, zSpan } from '../shared/wxdisc';
+import { wxDiscPrompt } from '../server/wxdisc';
 
 const T = (s: string) => Date.parse(`2026-01-10T${s}:00Z`);
 const H = 3600_000;
@@ -81,5 +82,52 @@ describe('stations around the airport', () => {
     const list = [{ id: 'AAAA', lat: 45, lon: -75 }, { id: 'FAR', lat: 46.5, lon: -75 }, { id: 'B', lat: 45.5, lon: -75 }, { id: 'C', lat: 45, lon: -74.8 }];
     expect(around(me, list, 60, 8).map(x => `${x.id} ${x.where}`)).toEqual(['C 8 NM E', 'B 30 NM N']);
     expect(around(me, list, 60, 1).map(x => x.id)).toEqual(['C']);
+  });
+});
+
+describe('the briefing (read aloud at the ops briefing)', () => {
+  const TXT = '## Briefing\nSouthwest winds 20 knots gusting 35 from 2100Z. **Moderate rain** from 2200Z, visibility 2 miles, ceilings 600 feet, IFR.\n## Summary\nIFR in rain this evening.\n## Discussion\nA warm front.\n## Timeline\n- 2200Z IFR.\n## Confidence\nModerate.';
+  it('is taken apart from the other sections, without bold markers', () => {
+    const r = splitBriefing(TXT);
+    expect(r.briefing).toBe('Southwest winds 20 knots gusting 35 from 2100Z. Moderate rain from 2200Z, visibility 2 miles, ceilings 600 feet, IFR.');
+    expect(r.rest.startsWith('## Summary\nIFR in rain')).toBe(true);
+    expect(r.rest).not.toMatch(/Briefing|Southwest/);
+    expect(r.rest.match(/^## /gm)).toHaveLength(4);
+  });
+  it('in French, while it streams in, and when the model left it out', () => {
+    expect(splitBriefing('## Breffage\nVents du sud-ouest de 20 nœuds.\n## Résumé\nIFR.').briefing).toBe('Vents du sud-ouest de 20 nœuds.');
+    expect(splitBriefing('## Briefing\nSouthwest winds 20 kn')).toEqual({ briefing: 'Southwest winds 20 kn', rest: '' });
+    expect(splitBriefing('## Briefing')).toEqual({ briefing: '', rest: '' });
+    expect(splitBriefing('## Summary\nVFR.')).toEqual({ briefing: null, rest: '## Summary\nVFR.' });
+  });
+  it('the prompt asks for it first, only for what could happen, in both languages', () => {
+    const en = wxDiscPrompt('en'), fr = wxDiscPrompt('fr');
+    expect(en.indexOf('## Briefing')).toBeGreaterThan(0);
+    expect(en.indexOf('## Briefing')).toBeLessThan(en.indexOf('## Summary'));
+    expect(en).toMatch(/never say that something will not happen/);
+    for (const k of ['wind direction and speed', 'intensity', 'visibility and ceiling', 'thunderstorms', 'bedposts', 'accumulation in centimetres', 'runway surface conditions', 'could disrupt']) expect(en).toContain(k);
+    expect(fr).toContain('Section titles in French: Breffage, Résumé, Discussion, Chronologie, Confiance.');
+    expect(fr).toContain('nœuds, milles, pieds, centimètres');
+  });
+});
+
+describe('bedposts sent to the discussion', () => {
+  const AP = { lat: 45.0, lon: -75.0 };   // invented airport and fixes
+  it('gives each one its range and bearing, and drops what is not a fix with a position', () => {
+    const l = bedpostLines(AP, [
+      { name: 'TESTA', dir: 'S/SE', point: 'TESTA', lat: 44.4, lon: -74.7 },
+      { name: 'TSTAR', point: 'TESTB', lat: 45.5, lon: -75.9 },
+      { name: 'bad name!', lat: 45, lon: -75 },
+      { name: 'TESTC', lat: 'x', lon: -75 },
+      { name: 'TESTD', lat: 52, lon: -75 },          // 420 NM away
+      { name: 'TESTE', dir: '<script>', lat: 45.2, lon: -75.1 },
+    ]);
+    expect(l).toEqual([
+      '- TESTA, S/SE arrivals: 38 NM SSE of the airport (44.40, -74.70)',
+      '- TSTAR (at TESTB): 48 NM NW of the airport (45.50, -75.90)',   // 30 NM north, 38 NM west
+      '- TESTE: 13 NM NNW of the airport (45.20, -75.10)',
+    ]);
+    expect(bedpostLines(AP, 'nope')).toEqual([]);
+    expect(bedpostLines(AP, Array.from({ length: 20 }, (_, i) => ({ name: `TST${i}`, lat: 45.1, lon: -75 })))).toHaveLength(12);
   });
 });

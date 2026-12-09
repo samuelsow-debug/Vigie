@@ -1383,6 +1383,10 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .cc-brief-text ul { margin: 0 0 6px; padding-left: 20px; }
 .cc-thinking { margin: 8px 0; }
 .cc-brief-foot { margin: 10px 0 0; }
+/* weather discussion: the text read aloud at the ops briefing, apart from the discussion and in bold */
+.wd-brief { border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 12px; padding: 10px 16px 8px; margin-bottom: 10px; background: color-mix(in srgb, var(--accent) 6%, var(--panel-2)); }
+.wd-brief-h { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 32px; margin-bottom: 4px; font: 700 11.5px var(--font); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); }
+.wd-brief p { margin: 0 0 8px; font-size: 16px; font-weight: 700; line-height: 1.55; max-width: 80ch; color: var(--ink); }
 .cc-tab td { vertical-align: top; }
 .cc-cat { font: 600 12px var(--mono); padding: 1px 6px; border-radius: 6px; border: 1px solid currentColor; }
 .cc-visual { color: var(--t-VFR); } .cc-vmc { color: var(--t-MVFR); } .cc-imc { color: var(--t-IFR); } .cc-cat2, .cc-cat3 { color: var(--t-LIFR); } .cc-none { color: var(--ink-2); }

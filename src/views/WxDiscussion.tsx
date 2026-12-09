@@ -4,9 +4,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { allEnds, getAirport } from '../airports';
 import { limitsFor } from '../../shared/wind';
+import { splitBriefing } from '../../shared/wxdisc';
+import type { DemandAirport } from '../../shared/aadc';
+import { bedpostAirports } from './MapBedposts';
 import type { AirportView } from '../derive';
 import { useT } from '../i18n';
-import { usePersist, type WxDiscPrefs } from '../store';
+import { useLive, usePersist, type WxDiscPrefs } from '../store';
 import { Icon, Seg, useFmt } from '../ui';
 import { BriefText } from './CapacityCheck';
 import { TimeField } from './TimeField';
@@ -46,6 +49,7 @@ export function WxDiscussion({ v, views, now }: { v: AirportView; views: Airport
   const [disc, setDisc] = useState<Disc | null>(() => discs.get(key) ?? null);
   const [st, setSt] = useState<{ loading: boolean; error?: string }>({ loading: false });
   const [copied, setCopied] = useState(false);
+  const [briefCopied, setBriefCopied] = useState(false);
   const ctl = useRef<AbortController | null>(null);
   useEffect(() => { setDisc(discs.get(key) ?? null); setSt({ loading: false }); return () => ctl.current?.abort(); }, [key]);
 
@@ -60,7 +64,20 @@ export function WxDiscussion({ v, views, now }: { v: AirportView; views: Airport
     const ac = new AbortController();
     ctl.current = ac;
     setSt({ loading: true });
+    // the airport's bedposts as the map shows them, with positions (NOC positions are on the server, behind the
+    // passcode): the briefing speaks of the weather near them
+    let bedposts: Array<{ name: string; dir?: string; point: string; lat: number; lon: number }> = [];
+    if (ap) {
+      let noc: Record<string, { lat: number; lon: number }> = {};
+      try { const r = await fetch('/api/tiers?what=bedposts', { signal: ac.signal }); if (r.ok) noc = (await r.json()).positions ?? {}; } catch { /* none */ }
+      const lp = usePersist.getState().layerPrefs;
+      const dem = (useLive.getState().feeds.demand.data as { airports?: Record<string, { ok: boolean; data?: DemandAirport }> } | null)?.airports;
+      const [a] = bedpostAirports([{ icao, ap }], dem, lp.fixPos ?? {}, noc, lp.bpLists ?? {}, !demo, Date.now());
+      bedposts = a ? a.points.flatMap(pt => pt.bedposts.map(b => ({ name: b.name, ...(b.dir ? { dir: b.dir } : {}), point: pt.point, lat: pt.lat, lon: pt.lon }))) : [];
+    }
+    if (ac.signal.aborted) return;
     const context = {
+      bedposts,
       name: ap?.name ?? undefined, lat: ap?.lat, lon: ap?.lon,
       runways: ap ? allEnds(ap).map(e => ({ id: e.end.id, hdg: e.end.hdgTrue })) : [],
       limits: (({ dry, wet, contam, tail }) => ({ dry, wet, contam, tail }))(view?.limits ?? limitsFor(icao, wl, wlAp)),
@@ -102,6 +119,9 @@ export function WxDiscussion({ v, views, now }: { v: AirportView; views: Airport
     if (/^[A-Z0-9]{4}$/.test(x)) set({ other: x });
   };
   const copyText = disc ? `${icao} — ${span}\n\n${disc.text.replace(/^## /gm, '')}` : '';
+  // the briefing, read aloud at the ops briefing: shown apart, in bold, with its own Copy button
+  const parts = disc?.text ? splitBriefing(disc.text) : null;
+  const briefText = parts?.briefing ? `${icao} — ${span}\n\n${parts.briefing}` : '';
 
   return (
     <section className="wd" data-wd aria-busy={st.loading}>
@@ -137,10 +157,19 @@ export function WxDiscussion({ v, views, now }: { v: AirportView; views: Airport
       {!disc && !st.loading && !st.error && <p className="small muted">{claudeOff ?? (demo ? t('wd.demo') : t('wd.how'))}</p>}
       {st.loading && !disc?.text && <p className="small muted cc-thinking">{t('wd.thinking')}</p>}
       {st.error && <p className="note warn" role="alert">{st.error}</p>}
-      {disc?.text && <div className="cc-brief"><BriefText text={disc.text} /></div>}
+      {parts?.briefing != null && (
+        <div className="wd-brief" data-wd-brief>
+          <div className="wd-brief-h">
+            <span>{t('wd.brief')}</span>
+            {disc?.done && parts.briefing && <button className="btn btn-sm" data-wd-brief-copy onClick={() => navigator.clipboard?.writeText(briefText).then(() => { setBriefCopied(true); setTimeout(() => setBriefCopied(false), 1500); }).catch(() => {})}><Icon.copy />{briefCopied ? t('gdp.copied') : t('cc.copy')}</button>}
+          </div>
+          {parts.briefing.split(/\n+/).filter(x => x.trim()).map((x, i) => <p key={i}>{x.trim()}</p>)}
+        </div>
+      )}
+      {parts?.rest && <div className="cc-brief"><BriefText text={parts.rest} /></div>}
       {disc?.done && (
         <p className="small muted cc-brief-foot" data-wd-foot>
-          {t('wd.by', { m: disc.model, t: `${f.time(disc.at, tz)} ${f.zone(disc.at, tz)}` })}
+          {t('wd.by', { m: disc.model, t: f.timeZ(disc.at, tz) })}
           {disc.sources.length > 0 && <> · {t('wd.sources')}: {disc.sources.map((s, i) => <span key={i} className={s.ok ? '' : 'muted'} title={s.note}>{i ? ', ' : ''}{s.ok ? s.label : `${s.label} ✗`}</span>)}</>}
         </p>
       )}

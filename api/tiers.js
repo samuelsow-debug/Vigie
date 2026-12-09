@@ -6043,7 +6043,7 @@ function faaNavaidsToWire(systems, components) {
 }
 
 // server/http.ts
-var VERSION = "1.55.1";
+var VERSION = "1.56.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -6638,6 +6638,23 @@ function rangeBearing(a, b) {
 }
 var POINTS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
 var compass = (brg) => POINTS[Math.round(brg / 22.5) % 16];
+function bedpostLines(ap, list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const NAME = /^[A-Z0-9]{2,8}$/;
+  for (const b of list.slice(0, 12)) {
+    if (!b || typeof b !== "object") continue;
+    const name = String(b.name ?? "").toUpperCase();
+    const lat = Number(b.lat), lon = Number(b.lon);
+    if (!NAME.test(name) || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
+    const point = String(b.point ?? "").toUpperCase();
+    const dir = String(b.dir ?? "");
+    const rb = rangeBearing(ap, { lat, lon });
+    if (rb.nm > 250) continue;
+    out.push(`- ${name}${NAME.test(point) && point !== name ? ` (at ${point})` : ""}${/^[NSEW/]{1,5}$/.test(dir) ? `, ${dir} arrivals` : ""}: ${Math.round(rb.nm)} NM ${compass(rb.brg)} of the airport (${lat.toFixed(2)}, ${lon.toFixed(2)})`);
+  }
+  return out;
+}
 function around(at, list, nm, max) {
   return list.filter((x) => x.id !== at.id && Number.isFinite(x.lat) && Number.isFinite(x.lon)).map((x) => {
     const rb = rangeBearing(at, x);
@@ -6713,6 +6730,8 @@ async function gatherWx(o) {
   if (ctx.rsc?.length) text.push(`Runway surface condition reports: ${ctx.rsc.slice(0, 6).join(" | ")}`);
   const L = ctx.limits;
   if (L && [L.dry, L.wet, L.contam, L.tail].every((x) => typeof x === "number")) text.push(`Runway wind limits used in Vigie: crosswind ${L.dry} kt dry, ${L.wet} kt wet, ${L.contam} kt contaminated; tailwind ${L.tail} kt.`);
+  const bp = st ? bedpostLines(st, ctx.bedposts) : [];
+  if (bp.length) text.push("", "Bedposts \u2014 the arrival fixes the NOC watches for this airport (weather at or near them affects the arrivals):", ...bp);
   const wx = wxR.status === "fulfilled" ? wxR.value.stations[icao] : null;
   if (wx?.metar) {
     text.push("", `METAR/SPECI, latest first (${SRC(wx.metarSource)}; older ones show the trend):`, ...wx.recent.map((r) => `- ${r.raw}`));
@@ -6810,14 +6829,15 @@ function wxDiscPrompt(lang) {
     "",
     'Write only what matters to the operation in this period. Leave out anything not expected or not relevant: do not list hazards that will not occur, do not write "none expected" lines, do not describe the data sources or say one is missing unless it changes your confidence. Do not echo these instructions or work through a checklist; no generic statements.',
     "",
-    'Format, each title on its own line starting with "## ":',
+    'Format, each title on its own line starting with "## ", in this order:',
+    '## Briefing \u2014 first, a short text for the operations briefing, read aloud to the stakeholders: 50 to 120 words in plain sentences, one paragraph, no list. Say what they need to know about the period: wind direction and speed, gusts, and the crosswind or tailwind on the runways in use where it matters; precipitation, its type and intensity (light, moderate, heavy); visibility and ceiling where they drop, with the flight category; thunderstorms, at the airport or near the bedposts; freezing precipitation; snow, with the accumulation in centimetres where a source gives an amount (never estimate one); runway surface conditions at the airport; weather at or near the bedposts that would affect the arrivals; any other phenomenon that could disrupt the operation (fog, blowing snow, low-level wind shear, icing, turbulence, strong winds). Only what is expected or possible in the period: leave out whatever will not occur, and never say that something will not happen or is not expected. Open with the most disruptive element and its timing, then the rest in time order; TEMPO and PROB as possibilities ("possible", "a risk of"). Times as HHMMZ, without local time. Units written out as they are said (knots, miles, feet, centimetres; in French n\u0153uds, milles, pieds, centim\xE8tres). If nothing disruptive is expected, one or two sentences: the flight category and the wind.',
     "## Summary \u2014 one to three sentences: the operational bottom line with times.",
     "## Discussion \u2014 short paragraphs in a forecaster's voice: the pattern and its timing, then how conditions and wind evolve at the airport, with categories and times; significant weather (thunderstorms, freezing precipitation, snow, fog, low-level wind shear, icing, turbulence) only where it is expected.",
     '## Timeline \u2014 "- " bullets only where something changes: time span, category, ceiling and visibility, weather, wind. TEMPO and PROB as risks.',
     "## Confidence \u2014 one or two sentences: the main uncertainty and what would change the forecast.",
-    lang === "fr" ? "Section titles in French: R\xE9sum\xE9, Discussion, Chronologie, Confiance." : "",
+    lang === "fr" ? "Section titles in French: Breffage, R\xE9sum\xE9, Discussion, Chronologie, Confiance." : "",
     "",
-    "Style: a professional aviation forecast discussion. Concise and precise: ceilings in ft AGL, visibility in SM, wind in degrees true and knots, standard terminology. Times as HHMMZ with the local time in parentheses the first time a time appears, e.g. 1800Z (1300 EST). Use the data as given and never invent values. No traffic management recommendations. No filler, no bold, no tables. About 200 to 300 words.",
+    "Style: a professional aviation forecast discussion. Concise and precise: ceilings in ft AGL, visibility in SM, wind in degrees true and knots, standard terminology. Times as HHMMZ with the local time in parentheses the first time a time appears after the briefing, e.g. 1800Z (1300 EST). Use the data as given and never invent values. No traffic management recommendations. No filler, no bold, no tables. About 200 to 300 words after the briefing.",
     `Language: ${lang === "fr" ? "French as written by Canadian aviation forecasters (keep the usual abbreviations: TAF, METAR, GFA, VFR, IFR, CB, TCU)" : "English"}.`
   ].filter(Boolean).join("\n");
 }

@@ -1,4 +1,4 @@
-# Validation report — Vigie 1.55.1 (2026-12-08)
+# Validation report — Vigie 1.56.0 (2026-12-09)
 
 Two kinds of evidence are kept apart below. **Live**: checked against real upstream responses today. **Simulated**: automated tests on parsers, server logic and UI that use fixtures or a mocked network.
 
@@ -127,7 +127,7 @@ Reported: on the map, runway closures and runways in use did not line up with th
 
 ## 2. Simulated tests (automated)
 
-### Unit and server tests — `npm test` → **450 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
+### Unit and server tests — `npm test` → **454 passed** (includes `tests/mail.test.ts`, 18 cases for the 1.21 email drafts, checked against the approved examples)
 | Area | Cases |
 |---|---|
 | METAR | real samples; SCT/FEW never a ceiling; multiple BKN; VV ceiling; fractions `1 1/2SM`, `M1/4SM`; calm; `VRB`; `dddVddd`; month-boundary day resolution; tokens that drive the category are flagged. |
@@ -166,6 +166,8 @@ Reported: on the map, runway closures and runways in use did not line up with th
 | EN/FR | every literal UI key exists; both languages filled; placeholders match; dynamic families (categories, attention codes, alert kinds, windows, periods, views, ATIS sources) complete. |
 
 ### Browser tests — demo fixtures, headless Chrome (1.0 interface)
+
+**1.56 Weather discussion: briefing to read aloud.** `tests/wxdisc.test.ts` (+4): the briefing section is taken apart from the others (English, French, while it streams in, absent), bold markers removed; the prompt asks for it first, lists what it must cover and says never to state that something will not happen, with French titles and spoken units; the bedposts sent by the browser become lines with range and bearing (invented fixes), entries without a name and a position, or over 250 NM away, are dropped, 12 at most. `e2e/wx_disc.py` (25 checks, +4; the answer is mocked, bedpost positions invented): the briefing is shown above the discussion under *For the ops briefing*, in bold, not repeated below; its Copy button copies it alone with the airport and the period, the other one the whole text, briefing first; the request carries the CYYZ bedposts with positions. **Not verified**: what the AI model actually writes with the new instructions (the model and the weather sources cannot be reached from this environment) — the first real briefings should be read with this in mind: what it covers, its length, and that it leaves out what will not happen.
 
 **1.55.1 Weather table columns.** Reported from an iPad Pro: in *Airport weather → Stack* the visibility ran into the ceiling. Cause: fixed column widths (visibility 62 px) that only fit with kilometres off; the 1.55 sweeps ran with the default settings (kilometres off) and the demonstration values, so they did not see it. `e2e/wx_table.py` (66 checks; invented METARs and TAFs with long values, served by the test): 1366×1024 (iPad Pro), 1440, 1300, 1920 and 1180 px, English and French, kilometres on and off — no text box of one cell over another cell's, nothing past the right edge of its row, no sideways scroll, the table kept at 1366 px with kilometres on their own line. With lettering made 15 % wider (to stand in for a wider font), the rows are stacked at 1366 px and the table is kept at 1920 px. Run against the 1.55.0 build, the same test fails at 1366, 1440 and 1920 px with kilometres on (the reported overlap) and at 1366 px without them (the TAF column cut by 6–7 px). Also run: `npm test` 450 passed; `wx_stack`, `wx_disc`, `interact`, `screens`, `layout_sweep`, `runway_rec`, `xw_criteria`, `feed_health` all passed. **Not verified**: on the iPad itself (Safari and its fonts are not available here; Chrome on Linux was used). The shared columns use CSS subgrid (Safari 16, Chrome and Edge 117 and later); older browsers get fixed, wider columns instead.
 

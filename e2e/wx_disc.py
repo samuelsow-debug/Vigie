@@ -1,6 +1,6 @@
 """Airport weather → Discussion: period presets and typed times, another airport, the streamed answer and its
 sources. /api/ocr?what=wxdisc is mocked (no Claude call). Usage: python3 e2e/wx_disc.py [base_url]"""
-import json, re, sys, time, urllib.parse
+import json, math, os, re, subprocess, sys, time, urllib.parse
 from datetime import datetime, timezone
 from playwright.sync_api import sync_playwright
 
@@ -12,7 +12,13 @@ def check(name, cond, detail=''):
 now = datetime(2026, 12, 4, 17, 14, tzinfo=timezone.utc)
 SOURCES = [{'k': 'metar', 'label': 'METAR 1700Z (NAV CANADA CFPS)', 'ok': True}, {'k': 'taf', 'label': 'TAF 1440Z (NAV CANADA CFPS)', 'ok': True},
            {'k': 'gfa', 'label': 'GFA GFACN33 1800Z, 0000Z', 'ok': True}, {'k': 'eccc', 'label': 'ECCC', 'ok': False, 'note': 'timeout'}]
-TEXT = '## Summary\nMVFR in light snow until 2100Z (1600 EST), then IFR as a warm front lifts across the terminal; runway change to the east likely after 0000Z.\n## Discussion\nA warm front over Lake Erie lifts north this evening.\nWest winds back easterly near 0000Z.\n## Timeline\n- 1700Z–2059Z MVFR, ceilings 1500 ft.\n- 2100Z–0459Z IFR in snow.\n## Confidence\nModerate: frontal timing could slip by 2 h.'
+BRIEF = 'IFR in snow from 2100Z, with visibility 1 to 2 miles and ceilings 700 feet; 4 to 6 centimetres by 0500Z. West winds 15 knots gusting 25 back easterly near 0000Z, runway change to the east likely. Snow showers near the southwest bedposts from 2200Z.'
+TEXT = '## Briefing\n' + BRIEF + '\n## Summary\nMVFR in light snow until 2100Z (1600 EST), then IFR as a warm front lifts across the terminal; runway change to the east likely after 0000Z.\n## Discussion\nA warm front over Lake Erie lifts north this evening.\nWest winds back easterly near 0000Z.\n## Timeline\n- 1700Z–2059Z MVFR, ceilings 1500 ft.\n- 2100Z–0459Z IFR in snow.\n## Confidence\nModerate: frontal timing could slip by 2 h.'
+
+# the CYYZ bedposts of the app (public list in shared/arrivalFixes.ts); their positions here are invented
+_names = json.loads(subprocess.run(['npx', 'tsx', '--eval', "import('./shared/arrivalFixes.ts').then(m => console.log(JSON.stringify([...new Set(m.NOC_BEDPOSTS.CYYZ.map(b => b.fix ?? b.name))])))"],
+                                   cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))), capture_output=True, text=True, check=True).stdout)
+BP_POS = {n: {'lat': 43.68 + 0.5 * math.cos(i * 1.3), 'lon': -79.63 + 0.7 * math.sin(i * 1.3)} for i, n in enumerate(_names)}
 
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
@@ -30,6 +36,9 @@ with sync_playwright() as p:
             else:
                 route.fulfill(status=200, content_type='text/plain; charset=utf-8', body=TEXT, headers={'x-vigie-model': 'claude-opus-5-5', 'x-vigie-at': '2026-12-04T17:14:30Z', 'x-vigie-cached': '0', 'x-vigie-sources': urllib.parse.quote(json.dumps(SOURCES), safe='')})
         page.route('**/api/ocr?what=wxdisc', handle)
+        # bedpost positions (served by Vigie behind the passcode): invented ones, around the airport
+        page.route('**/api/tiers?what=bedposts', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'configured': True, 'positions': BP_POS})))
+        page.add_init_script("window.__copied = []; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: t => { window.__copied.push(t); return Promise.resolve(); } } });")
         st = {'state': {'prefs': {'lang': lang, 'view': 'wx', 'demo': True, 'selected': 'CYYZ', 'timeMode': 'utc', 'wxTab': 'disc'}}, 'version': 2}
         page.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ localStorage.setItem('vigie.v1', {json.dumps(json.dumps(st))}); sessionStorage.setItem('seeded', '1'); }}")
         page.goto(BASE + '/', wait_until='networkidle'); time.sleep(1)
@@ -48,6 +57,19 @@ with sync_playwright() as p:
     check('The request carries the airport, period, language, zone and the runways/ATIS known here', s0.get('icao') == 'CYYZ' and s0.get('from') == '2026-12-04T17:00:00.000Z' and s0.get('to') == '2026-12-05T05:00:00.000Z' and s0.get('lang') == 'en' and s0.get('tz') == 'America/Toronto' and len(s0.get('context', {}).get('runways', [])) >= 6 and 'atis' in s0.get('context', {}) and s0.get('context', {}).get('limits', {}).get('tail') == 5, {k: s0.get(k) for k in ('icao', 'from', 'to', 'tz')})
     txt = page.locator('.wd .cc-brief-text').inner_text()
     check('The discussion is shown with its sections and bullets', page.locator('.wd .cc-brief-text h4').count() == 4 and page.locator('.wd .cc-brief-text li').count() == 2 and 'warm front' in txt)
+    br = page.locator('[data-wd-brief]')
+    brp = br.locator('p')
+    check('The briefing is shown apart, above the discussion, under "For the ops briefing"', br.count() == 1 and brp.count() == 1 and brp.inner_text() == BRIEF and 'FOR THE OPS BRIEFING' in br.inner_text().upper()
+          and page.evaluate("() => { const a = document.querySelector('[data-wd-brief]'), b = document.querySelector('.wd .cc-brief'); return a.getBoundingClientRect().bottom <= b.getBoundingClientRect().top; }"), br.inner_text()[:80].replace('\n', ' / '))
+    check('…in bold, and not repeated in the discussion', int(page.evaluate("() => getComputedStyle(document.querySelector('[data-wd-brief] p')).fontWeight")) >= 700 and 'centimetres' not in txt and 'briefing' not in txt.lower())
+    br.locator('[data-wd-brief-copy]').click(); time.sleep(.3)
+    cp = page.evaluate('window.__copied')
+    check('Its own Copy button copies the briefing alone, with the airport and the period', cp and cp[-1] == 'CYYZ — 1700Z–0459Z\n\n' + BRIEF, cp[-1:] if cp else cp)
+    page.locator('[data-wd-copy]').click(); time.sleep(.3)
+    cp = page.evaluate('window.__copied')
+    check('…while the other Copy button keeps the whole discussion, briefing first', cp and cp[-1].startswith('CYYZ — 1700Z–0459Z\n\nBriefing\n' + BRIEF + '\nSummary\n'), cp[-1][:120] if cp else cp)
+    bps = s0.get('context', {}).get('bedposts') or []
+    check('The request carries the CYYZ bedposts with their positions (for the weather near them)', len(bps) >= len(_names) and {b['point'] for b in bps} == set(_names) and all(isinstance(b['lat'], (int, float)) for b in bps), bps[:2])
     foot = page.locator('[data-wd-foot]').inner_text()
     check('Footer: AI-written with the time, no model or Claude name, and the sources (unavailable ones marked)', 'AI-written at' in foot and 'claude' not in foot.lower() and 'GFA GFACN33 1800Z, 0000Z' in foot and 'ECCC ✗' in foot, foot)
     check('Title names the airport and the period', 'terminal weather discussion cyyz — 1700z–0459z' in wd.locator('h4').first.inner_text().lower(), wd.locator('h4').first.inner_text())

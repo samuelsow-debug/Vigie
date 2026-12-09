@@ -4,14 +4,17 @@
 // hubs that have one), the browser adds what only it knows (ATIS, runways in use, runway headings), and Claude writes
 // the discussion. The answer streams back as plain text.
 import { awcAround, awcPireps, awcStation, awcWarnings, cfpsAirmet, cfpsGfa, cfpsImage, cfpsUpperWind, ECCC_CITY, ecccCity } from './sources';
-import { around, framesFor, hhmmZ, parseGfa, parseUpperWind, upperWindText, warningsNear, zSpan, type GfaFrame } from '../shared/wxdisc';
+import { around, bedpostLines, framesFor, hhmmZ, parseGfa, parseUpperWind, upperWindText, warningsNear, zSpan, type GfaFrame } from '../shared/wxdisc';
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export interface WxDiscBody {
   icao?: string; lang?: 'en' | 'fr'; from?: string; to?: string; tz?: string; fresh?: boolean;
   /** what only the browser has: ATIS, runways in use, runway headings, runway surface condition */
-  context?: { name?: string; lat?: number; lon?: number; atis?: string | null; arr?: string[]; dep?: string[]; runways?: Array<{ id: string; hdg: number | null }>; rsc?: string[]; limits?: { dry?: number; wet?: number; contam?: number; tail?: number } };
+  context?: { name?: string; lat?: number; lon?: number; atis?: string | null; arr?: string[]; dep?: string[]; runways?: Array<{ id: string; hdg: number | null }>; rsc?: string[];
+    /** the airport's bedposts as the map shows them (NOC list, the user's own, or the AADC fixes), with positions */
+    bedposts?: Array<{ name: string; dir?: string; point?: string; lat: number; lon: number }>;
+    limits?: { dry?: number; wet?: number; contam?: number; tail?: number } };
 }
 
 export interface SourceNote { k: string; label: string; ok: boolean; note?: string }
@@ -59,6 +62,9 @@ export async function gatherWx(o: { icao: string; from: number; to: number; now:
   if (ctx.rsc?.length) text.push(`Runway surface condition reports: ${ctx.rsc.slice(0, 6).join(' | ')}`);
   const L = ctx.limits;
   if (L && [L.dry, L.wet, L.contam, L.tail].every(x => typeof x === 'number')) text.push(`Runway wind limits used in Vigie: crosswind ${L.dry} kt dry, ${L.wet} kt wet, ${L.contam} kt contaminated; tailwind ${L.tail} kt.`);
+
+  const bp = st ? bedpostLines(st, ctx.bedposts) : [];
+  if (bp.length) text.push('', 'Bedposts — the arrival fixes the NOC watches for this airport (weather at or near them affects the arrivals):', ...bp);
 
   // METAR / TAF
   const wx = wxR.status === 'fulfilled' ? wxR.value.stations[icao] : null;
@@ -164,14 +170,15 @@ export function wxDiscPrompt(lang: 'en' | 'fr'): string {
     '',
     'Write only what matters to the operation in this period. Leave out anything not expected or not relevant: do not list hazards that will not occur, do not write "none expected" lines, do not describe the data sources or say one is missing unless it changes your confidence. Do not echo these instructions or work through a checklist; no generic statements.',
     '',
-    'Format, each title on its own line starting with "## ":',
+    'Format, each title on its own line starting with "## ", in this order:',
+    '## Briefing — first, a short text for the operations briefing, read aloud to the stakeholders: 50 to 120 words in plain sentences, one paragraph, no list. Say what they need to know about the period: wind direction and speed, gusts, and the crosswind or tailwind on the runways in use where it matters; precipitation, its type and intensity (light, moderate, heavy); visibility and ceiling where they drop, with the flight category; thunderstorms, at the airport or near the bedposts; freezing precipitation; snow, with the accumulation in centimetres where a source gives an amount (never estimate one); runway surface conditions at the airport; weather at or near the bedposts that would affect the arrivals; any other phenomenon that could disrupt the operation (fog, blowing snow, low-level wind shear, icing, turbulence, strong winds). Only what is expected or possible in the period: leave out whatever will not occur, and never say that something will not happen or is not expected. Open with the most disruptive element and its timing, then the rest in time order; TEMPO and PROB as possibilities ("possible", "a risk of"). Times as HHMMZ, without local time. Units written out as they are said (knots, miles, feet, centimetres; in French nœuds, milles, pieds, centimètres). If nothing disruptive is expected, one or two sentences: the flight category and the wind.',
     '## Summary — one to three sentences: the operational bottom line with times.',
     '## Discussion — short paragraphs in a forecaster\'s voice: the pattern and its timing, then how conditions and wind evolve at the airport, with categories and times; significant weather (thunderstorms, freezing precipitation, snow, fog, low-level wind shear, icing, turbulence) only where it is expected.',
     '## Timeline — "- " bullets only where something changes: time span, category, ceiling and visibility, weather, wind. TEMPO and PROB as risks.',
     '## Confidence — one or two sentences: the main uncertainty and what would change the forecast.',
-    lang === 'fr' ? 'Section titles in French: Résumé, Discussion, Chronologie, Confiance.' : '',
+    lang === 'fr' ? 'Section titles in French: Breffage, Résumé, Discussion, Chronologie, Confiance.' : '',
     '',
-    'Style: a professional aviation forecast discussion. Concise and precise: ceilings in ft AGL, visibility in SM, wind in degrees true and knots, standard terminology. Times as HHMMZ with the local time in parentheses the first time a time appears, e.g. 1800Z (1300 EST). Use the data as given and never invent values. No traffic management recommendations. No filler, no bold, no tables. About 200 to 300 words.',
+    'Style: a professional aviation forecast discussion. Concise and precise: ceilings in ft AGL, visibility in SM, wind in degrees true and knots, standard terminology. Times as HHMMZ with the local time in parentheses the first time a time appears after the briefing, e.g. 1800Z (1300 EST). Use the data as given and never invent values. No traffic management recommendations. No filler, no bold, no tables. About 200 to 300 words after the briefing.',
     `Language: ${lang === 'fr' ? 'French as written by Canadian aviation forecasters (keep the usual abbreviations: TAF, METAR, GFA, VFR, IFR, CB, TCU)' : 'English'}.`,
   ].filter(Boolean).join('\n');
 }

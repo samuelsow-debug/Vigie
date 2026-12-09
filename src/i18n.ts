@@ -880,6 +880,7 @@ export const DICT: Record<string, Entry> = {
   'wd.thinking': ['Reading the observations, forecasts and charts… (usually 20–60 s)', 'Lecture des observations, des prévisions et des cartes… (habituellement 20 à 60 s)'],
   'wd.by': ['AI-written at {t}', 'Rédigé par IA à {t}'],
   'wd.sources': ['Sources', 'Sources'],
+  'wd.brief': ['For the ops briefing', 'Pour le breffage des opérations'],
   'wx.observedAt': ['Observed {t}', 'Observé à {t}'],
   'wx.rawMetar': ['Original METAR / SPECI', 'METAR / SPECI original'],
   'wx.rawTaf': ['Original TAF — groups in force at the selected time are outlined', 'TAF original — les groupes en vigueur à l’heure choisie sont encadrés'],
