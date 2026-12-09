@@ -120,6 +120,16 @@ The operator did not find two taxiways in the Montréal diagram and sent a pictu
 | Partial closures on the extract as the map has it, released code against this version: each of its 38 taxiway names against every other (*N OF*, *E OF*) and against every pair of others (*BTN … AND …*) | 28,120 placements tried, **28,094 identical**, 26 different, all between four pairs of taxiways that the map draws across each other, or ending on each other, without a common point. Two measured independently: between the crossings with two others, 198 m along the taxiway (released code: 58 m; now 198 m); from the start of a taxiway to where two others end 4.3 m beside its line, 85 m (released: 24 m; now 85 m). |
 | The ten other default airports, the same automatic reading with only the first sheet of shapes named | **Not conclusive**: 60 to 392 words per airport left unread, and names of other things on the charts (hot spots, lighting, coordinates, approach categories) mixed in with the taxiways. No correction was made from it and none is claimed: those ten are marked "not yet checked" in the app. |
 
+#### 1.58.0 in production (2026-12-09 ~1740Z)
+
+| What | Result |
+|---|---|
+| Deployment of commit `5da57cd` | Ready in 21 s, serving `vigie-one-gamma.vercel.app`; `/` loads `assets/index-bwjssX1N.js`, the bundle built and tested locally. |
+| Build log | `[data-key] VIGIE_DATA_KEY opens data/admfix.sealed.json: CYUL` (the production key opens the sealed corrections); `adm-snapshot: 11/11 airports`, each *carried over from production*. |
+| Without the passcode | `/api/tiers?what=admfix` → 401, `private, no-store`. `/adm2/index.json` → the eleven airports, dated 2026-12-09. |
+| The corrections laid over the CYUL extract that production serves (`/adm2/CYUL.json`, a public file: fetched from OpenStreetMap at 1427Z, 917 features; the local copy used for the checks above was fetched at 1300Z and differs from it by the order of some features and by coordinates rewritten to the sixth decimal) | Same result as on the local copy: 917 → 918 features, the same 48 names, *no name* 18.9 km, and the 16 closure texts placed on the same stretches (lengths within 1 m). |
+| **Not verified in production** | The page itself asking for the corrections with the passcode and drawing them (no passcode on this side): what is verified is the same bundle, the same sealed file opened by the production key, and the same extract. Safari and the iPad. |
+
 ### Airport diagrams, the fuller form (1.57, 2026-12-09 ~1300–1400Z, from Vercel sandboxes in iad1, no secrets)
 
 | What | Result |
