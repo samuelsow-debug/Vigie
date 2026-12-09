@@ -5,10 +5,10 @@ import { readFileSync } from 'node:fs';
 import { alignedEnds, runwaysOf, type AdmData } from '../shared/aerodrome';
 const BASE = process.argv[2] ?? 'https://vigie-one-gamma.vercel.app';
 const db = JSON.parse(readFileSync('src/data/airports.json', 'utf8')) as { airports: Array<{ icao: string; runways: Array<{ ends: Array<{ id: string; lat: number | null; lon: number | null; hdgTrue: number | null }> }> }> };
-const idx = (await (await fetch(`${BASE}/adm/index.json`)).json()) as Record<string, string>;
+const idx = (await (await fetch(`${BASE}/adm2/index.json`)).json()) as Record<string, string>;
 const m = (lat0: number) => (a: { lat: number | null; lon: number | null }, b: { lat: number | null; lon: number | null }) => Math.hypot((a.lon! - b.lon!) * 111_320 * Math.cos(lat0 * Math.PI / 180), (a.lat! - b.lat!) * 110_540);
 for (const icao of Object.keys(idx)) {
-  const d = (await (await fetch(`${BASE}/adm/${icao}.json`)).json()) as AdmData;
+  const d = (await (await fetch(`${BASE}/adm2/${icao}.json`)).json()) as AdmData;
   const ap = db.airports.find(a => a.icao === icao)!;
   const rs = runwaysOf(d, ap.runways);
   const lines = [`== ${icao}: ${rs.length} runways as drawn (${rs.map(r => `${r.name || '(no ref)'}:${r.ways.length}`).join(' ')})`];

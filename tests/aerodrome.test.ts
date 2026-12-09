@@ -1,6 +1,6 @@
 // Airport diagram (1.43) — invented airport and NOTAMs: Overpass compaction, closures placed on the diagram.
 import { describe, expect, it } from 'vitest';
-import { admClosures, alignedEnds, bearingTo, runwayFor, runwayNamed, runwaysOf, admRadius, closedItems, compactOverpass, normRwy, overpassQuery, twyLabels, type AdmData } from '../shared/aerodrome';
+import { ADM_V, admClosures, admV1, alignedEnds, bearingTo, inRing, runwayFor, runwayNamed, runwaysOf, admRadius, closedItems, compactOverpass, normRwy, overpassQuery, type AdmData } from '../shared/aerodrome';
 import type { Notam } from '../shared/types';
 
 // a straight runway 06/24 and a parallel taxiway A at 45° N, crossed by taxiways B, C and D (shared nodes)
@@ -92,9 +92,80 @@ describe('airport diagram', () => {
   it('without map data, closures are still listed', () => {
     expect(admClosures(null, [notam('C1/26', 'TWY A BTN TWY B AND TWY C CLSD', 'TWY', T0 - H, T0 + H)], T0)).toMatchObject([{ ref: 'A', part: 'segment', lines: [] }]);
   });
-  it('one label per taxiway, halfway along its longest way', () => {
-    const l = twyLabels(D);
-    expect(l.map(x => x.ref).sort()).toEqual(['A', 'B', 'C', 'D']);
+  it('the query asks for everything tagged as part of an aerodrome: nodes, ways, relations and pavement areas', () => {
+    const q = overpassQuery(45, -75, 3500);
+    expect(q).toContain('nwr["aeroway"](around:3500,45.00000,-75.00000)');
+    expect(q).toContain('way["area:aeroway"](around:3500,45.00000,-75.00000)');
+    expect(q).toContain('out body geom');
+  });
+
+  it('the fuller diagram (1.57): names, areas with holes, stands, gates, holding bars, the airport\'s own boundary', () => {
+    // invented airport: the layout above, plus what the fuller extract reads
+    const g = (...p: Array<[number, number]>) => p.map(([x, y]) => ({ lat: lat(y), lon: lon(x) }));
+    const node = (id: number, x: number, y: number, tags: Record<string, string>) => ({ type: 'node', id, lat: lat(y), lon: lon(x), tags });
+    const w = (id: number, tags: Record<string, string>, pts: Array<[number, number]>, ids?: number[]) => ({ type: 'way', id, tags, geometry: g(...pts), ...(ids ? { nodes: ids } : {}) });
+    const box = (x0: number, y0: number, x1: number, y1: number): Array<[number, number]> => [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
+    const j = { elements: [
+      ...OVERPASS.elements,
+      w(200, { aeroway: 'taxiway', name: 'Q' }, [[3000, 200], [3000, 600]], [15, 50]),              // designator written as a name
+      w(201, { aeroway: 'taxiway', name: 'Taxiway B6L', ref: 'B6L' }, [[600, 400], [900, 400]]),     // name repeating the reference
+      w(202, { aeroway: 'taxilane', name: 'West Lane' }, [[0, 500], [400, 500]]),                    // a real name stays a name
+      w(203, { aeroway: 'hangar', building: 'yes', name: 'Invented Air' }, box(1000, 600, 1200, 700)),
+      w(204, { aeroway: 'aerodrome', icao: 'TEST' }, box(-500, -500, 3500, 1500)),
+      w(205, { aeroway: 'aerodrome', icao: 'XXXX' }, box(5000, 5000, 6000, 6000)),                   // a neighbour
+      w(206, { aeroway: 'apron' }, box(5200, 5200, 5400, 5400)),                                     // the neighbour's apron: dropped
+      w(207, { aeroway: 'taxiway', ref: 'Z' }, [[5000, 5100], [5600, 5100]]),                        // a taxiway is never dropped
+      w(208, { 'area:aeroway': 'runway', area: 'yes' }, box(0, -30, 3000, 30)),
+      w(209, { aeroway: 'parking_position', ref: '7' }, [[1500, 620], [1500, 660]]),
+      w(210, { aeroway: 'holding_position', 'holding_position:type': 'runway' }, [[1790, 100], [1810, 100]]),
+      { type: 'relation', id: 300, tags: { type: 'multipolygon', aeroway: 'apron', name: 'Apron One' }, members: [
+        { type: 'way', ref: 1, role: 'outer', geometry: g([2000, 600], [2600, 600], [2600, 1000]) },
+        { type: 'way', ref: 2, role: 'outer', geometry: g([2000, 600], [2000, 1000], [2600, 1000]) },  // drawn the other way round
+        { type: 'way', ref: 3, role: 'inner', geometry: g(...box(2200, 700, 2300, 800)) },
+      ] },
+      node(11, 600, 200, { aeroway: 'holding_position' }),                                           // on taxiway A (node 11)
+      node(60, 2100, 650, { aeroway: 'parking_position', ref: 'S3' }),
+      node(61, 2050, 600, { aeroway: 'gate', name: '12' }),
+      node(62, 1100, 720, { aeroway: 'tower' }),
+      node(63, 100, 100, { aeroway: 'windsock' }),                                                   // not drawn
+      node(64, 5300, 5300, { aeroway: 'gate', ref: '99' }),                                          // the neighbour's gate: dropped
+    ] };
+    const d = compactOverpass(j, 'TEST', '2026-12-09T00:00:00Z', [lon(1500), lat(0)]);
+    expect(d.v).toBe(ADM_V);
+    const of = (k: string) => d.ways.filter(x => x.k === k);
+    expect(of('twy').map(x => x.ref).sort()).toEqual(['A', 'A', 'B', 'B6L', 'C', 'D', 'Q', 'Z']);
+    expect(of('twy').find(x => x.ref === 'B6L')!.name).toBeUndefined();
+    expect(of('tl')).toMatchObject([{ ref: '', name: 'West Lane' }]);
+    expect(of('bldg')).toMatchObject([{ name: 'Invented Air', area: true }]);
+    expect(of('twr').map(x => x.c.length)).toEqual([2]);
+    // the boundary tagged with the airport's code, and nothing of the neighbour's but its taxiway
+    expect(of('bound').length).toBe(1);
+    expect(inRing(lon(1500), lat(0), of('bound')[0].c)).toBe(true);
+    expect(of('gate').map(x => x.ref)).toEqual(['12']);
+    expect(of('stand').map(x => [x.ref, x.c.length / 2]).sort()).toEqual([['7', 2], ['S3', 1]]);
+    // one apron from the two halves of the multipolygon, with its island; the plain apron of the layout is kept too
+    const one = of('apron').find(x => x.name === 'Apron One')!;
+    expect(one.h?.length).toBe(1);
+    expect(inRing(lon(2100), lat(900), one.c)).toBe(true);
+    expect(of('apron').length).toBe(2);
+    expect(of('rwy').filter(x => x.area).length).toBe(1);
+    // holding positions: the mapped line as it is; the point becomes a bar across taxiway A (23 m, north–south)
+    const holds = of('hold');
+    expect(holds.length).toBe(2);
+    expect(holds.find(x => x.t === 'r')).toBeTruthy();
+    const bar = holds.find(x => !x.t)!.c;
+    expect(Math.abs(bar[0] - bar[2])).toBeLessThan(1e-6);                       // same longitude: across an east–west taxiway
+    expect(Math.round(Math.abs(bar[1] - bar[3]) * 110_540)).toBe(23);
+    // what a page of an earlier version is given: the five kinds it knows, without holes
+    const old = admV1(d);
+    expect(old.v).toBeUndefined();
+    expect([...new Set(old.ways.map(x => x.k))].sort()).toEqual(['apron', 'rwy', 'tl', 'twy']);
+    expect(old.ways.every(x => !('h' in x) && !('t' in x) && x.c.length >= 4)).toBe(true);
+  });
+
+  it('a taxiway named with a letter after its number (B6L) is read from a NOTAM', () => {
+    expect(closedItems('TWY B6L CLSD', 'TWY')).toEqual([{ kind: 'twy', ref: 'B6L', restricted: false }]);
+    expect(closedItems('TWY B6 BTN TWY B6L AND RWY 06L/24R CLSD', 'TWY')).toEqual([{ kind: 'twy', ref: 'B6', between: ['TWY B6L', 'RWY 06L/24R'], restricted: false }]);
   });
 
   it('runways as drawn: untagged pieces in line with a runway belong to it; matched to the bundled ends', () => {

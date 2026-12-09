@@ -2,7 +2,7 @@
 // request de-duplication, JSON responses, and optional passcode protection.
 import type { SourceStatus } from '../shared/types';
 
-export const VERSION = '1.56.0';
+export const VERSION = '1.57.0';
 export const USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 
 const env = (k: string): string | undefined => {

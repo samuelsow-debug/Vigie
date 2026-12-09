@@ -3,7 +3,7 @@ import { parseAtis } from '../shared/atis';
 import { parseMetar } from '../shared/metar';
 import { extractRsc, parseNotam, resolveNotamSet } from '../shared/notam';
 import { parseTaf } from '../shared/taf';
-import { ADM_SOURCE } from '../shared/aerodrome';
+import { ADM_SOURCE, admV1 } from '../shared/aerodrome';
 import { parseTiers } from '../shared/gdp';
 import { parseUtcLoose } from '../shared/time';
 import { GANDER_SOURCE_LONG, withGander } from '../shared/ganderFir';
@@ -223,14 +223,17 @@ export const handleAirspace = wrap(async (_req, url) => {
     const r = await faaNavdata(url.searchParams.get('fresh') === '1');
     return json({ kind: 'navdata', fetchedAt: new Date(r.fetchedAt).toISOString(), stale: r.stale, ...(r.error ? { error: r.error } : {}), source: FAA_NAV_SOURCE, ...r.value }, { sMaxAge: 43200, swr: 86400 });
   }
-  // airport diagram (OpenStreetMap, ODbL): runways, taxiways, aprons, terminals around the airport
+  // airport diagram (OpenStreetMap, ODbL): runways, taxiways, aprons, buildings, stands around the airport;
+  // v=2 (1.57) asks for all of it, a page still open on an earlier version gets what it knows how to draw
   if (url.searchParams.get('kind') === 'aerodrome') {
     const icao = (url.searchParams.get('icao') ?? '').toUpperCase();
     const lat = Number(url.searchParams.get('lat')), lon = Number(url.searchParams.get('lon')), r = Number(url.searchParams.get('r') ?? 4000);
     if (!/^[A-Z0-9]{3,4}$/.test(icao) || !(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180) || !(r >= 500 && r <= 8000)) return json({ error: 'icao, lat, lon and r (500–8000 m) are required' }, { status: 400 });
     try {
-      const d = await aerodromeDiagram(icao, lat, lon, r);
-      return json({ ...d.value, stale: d.stale }, { sMaxAge: 7 * 86400, swr: 30 * 86400 });
+      // fresh (the hour, sent when the user asks for a refresh): OpenStreetMap is asked again, the answer kept an hour
+      const fresh = Math.abs(Number(url.searchParams.get('fresh') ?? NaN) - Date.now() / 3600_000) <= 1.5;
+      const d = await aerodromeDiagram(icao, lat, lon, r, fresh);
+      return json({ ...(url.searchParams.get('v') === '2' ? d.value : admV1(d.value)), stale: d.stale }, fresh ? { sMaxAge: 3600, swr: 0 } : { sMaxAge: 7 * 86400, swr: 30 * 86400 });
     } catch (e) {
       return json({ icao, fetchedAt: new Date().toISOString(), source: ADM_SOURCE, ways: [], error: e instanceof Error ? e.message : String(e) });
     }

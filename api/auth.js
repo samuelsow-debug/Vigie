@@ -1045,9 +1045,13 @@ function parseTaf(rawIn, ref = /* @__PURE__ */ new Date()) {
 }
 
 // shared/aerodrome.ts
+var ADM_V = 2;
 var ADM_SOURCE = "\xA9 OpenStreetMap contributors (ODbL), via the Overpass API";
-var overpassQuery = (lat, lon, r) => `[out:json][timeout:25];(way["aeroway"~"^(runway|taxiway|taxilane|apron|terminal)$"](around:${Math.round(r)},${lat.toFixed(5)},${lon.toFixed(5)}););out body geom;`;
-var KIND = { runway: "rwy", taxiway: "twy", taxilane: "tl", apron: "apron", terminal: "term" };
+var ADM_WIDTH = { rwy: 45, twy: 23, tl: 15 };
+var overpassQuery = (lat, lon, r) => {
+  const a = `(around:${Math.round(r)},${lat.toFixed(5)},${lon.toFixed(5)})`;
+  return `[out:json][timeout:25];(nwr["aeroway"]${a};way["area:aeroway"]${a};);out body geom;`;
+};
 var M_LAT = 110540;
 var mLon = (lat) => 111320 * Math.cos(lat * Math.PI / 180);
 function simplify(pts, keep, tolM) {
@@ -1086,32 +1090,183 @@ function simplify(pts, keep, tolM) {
   }
   return pts.filter((_, i) => out[i]);
 }
-function compactOverpass(j, icao, fetchedAt = (/* @__PURE__ */ new Date()).toISOString()) {
-  const els = (j?.elements ?? []).filter((e) => e.type === "way" && e.geometry?.length && e.tags?.aeroway && KIND[e.tags.aeroway]);
+var r6 = (v) => Math.round(v * 1e6) / 1e6;
+var flat = (pts) => pts.flatMap(([x, y]) => [r6(x), r6(y)]);
+var geo = (g) => (g ?? []).filter((p) => !!p).map((p) => [p.lon, p.lat]);
+var same = (a, b) => a[0] === b[0] && a[1] === b[1];
+var isRing = (p) => p.length >= 4 && same(p[0], p[p.length - 1]);
+var ring = (p, tolM) => {
+  const s = simplify(p, [], tolM);
+  return s.length >= 4 ? s : p;
+};
+function joinRings(parts) {
+  const left = parts.filter((p) => p.length >= 2).map((p) => [...p]);
+  const out = [];
+  while (left.length) {
+    const cur = left.shift();
+    for (let grew = true; grew && !isRing(cur); ) {
+      grew = false;
+      for (let i = 0; i < left.length; i++) {
+        const q = left[i], end = cur[cur.length - 1];
+        if (same(q[0], end)) cur.push(...q.slice(1));
+        else if (same(q[q.length - 1], end)) cur.push(...[...q].reverse().slice(1));
+        else continue;
+        left.splice(i, 1);
+        grew = true;
+        break;
+      }
+    }
+    if (!isRing(cur)) cur.push(cur[0]);
+    if (cur.length >= 4) out.push(cur);
+  }
+  return out;
+}
+function inRing(x, y, c) {
+  let inside = false;
+  for (let i = 0, j = c.length - 2; i < c.length; j = i, i += 2) {
+    const [xi, yi, xj, yj] = [c[i], c[i + 1], c[j], c[j + 1]];
+    if (yi > y !== yj > y && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function ringDist(x, y, c) {
+  const k = mLon(y);
+  let d = Infinity;
+  for (let i = 0; i + 3 < c.length; i += 2) {
+    const [ax, ay, bx, by] = [(c[i] - x) * k, (c[i + 1] - y) * M_LAT, (c[i + 2] - x) * k, (c[i + 3] - y) * M_LAT];
+    const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy, t = L ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L)) : 0;
+    d = Math.min(d, Math.hypot(ax + t * dx, ay + t * dy));
+  }
+  return d;
+}
+var DESIGNATOR = /^(?:(?:twy|taxiway|taxilane)\s+)?([a-z]{1,2}(?:\d{1,2}[a-z]?)?)$/i;
+function naming(t, k) {
+  let ref = (t.ref ?? "").trim(), name = (t.name ?? "").trim();
+  if (k === "twy" || k === "tl") {
+    const m = DESIGNATOR.exec(name);
+    if (m && (!ref || ref.toUpperCase() === m[1].toUpperCase())) {
+      ref ||= m[1].toUpperCase();
+      name = "";
+    }
+  } else if (k === "stand" || k === "gate") {
+    ref ||= name;
+    name = "";
+  } else if (name === ref) name = "";
+  return { ref, ...name ? { name: name.slice(0, 60) } : {} };
+}
+function wayKind(t, closed) {
+  const a = t.aeroway, aa = t["area:aeroway"];
+  if (a === "runway") return { k: "rwy", area: t.area === "yes" };
+  if (a === "taxiway") return closed && t.area === "yes" ? { k: "pave", area: true } : { k: "twy", area: false };
+  if (a === "taxilane") return { k: "tl", area: false };
+  if (a === "apron") return { k: "apron", area: true };
+  if (a === "terminal") return { k: "term", area: true };
+  if (a === "hangar" || a === "tower" || a === "control_tower" || a === "control_center") return closed ? { k: "bldg", area: true } : null;
+  if (a === "helipad") return closed ? { k: "heli", area: true } : null;
+  if (a === "stopway") return { k: "stop", area: closed };
+  if (a === "holding_position") return { k: "hold", area: false };
+  if (a === "parking_position") return { k: "stand", area: false };
+  if (a === "aerodrome") return closed ? { k: "bound", area: true } : null;
+  if (!a && aa) return aa === "runway" ? { k: "rwy", area: true } : closed ? { k: "pave", area: true } : null;
+  return null;
+}
+var holdType = (t) => {
+  const x = (t["holding_position:type"] ?? "").toLowerCase();
+  return x === "runway" || x === "ils" ? { t: "r" } : x === "intermediate" ? { t: "i" } : {};
+};
+var OUTSIDE = /* @__PURE__ */ new Set(["apron", "term", "bldg", "pave", "heli", "stand", "gate", "twr"]);
+function compactOverpass(j, icao, fetchedAt = (/* @__PURE__ */ new Date()).toISOString(), centre) {
+  const all = (j?.elements ?? []).filter((e) => e && e.tags && (e.tags.aeroway || e.tags["area:aeroway"]));
+  const lines = all.flatMap((e) => {
+    if (e.type !== "way") return [];
+    const pts = geo(e.geometry), kind = pts.length >= 2 ? wayKind(e.tags, isRing(pts)) : null;
+    return kind ? [{ e, pts, ...kind }] : [];
+  });
   const uses = /* @__PURE__ */ new Map();
-  for (const e of els) for (const n of new Set(e.nodes ?? [])) uses.set(n, (uses.get(n) ?? 0) + 1);
+  for (const { e } of lines) for (const n of new Set(e.nodes ?? [])) uses.set(n, (uses.get(n) ?? 0) + 1);
   const ways = [];
-  for (const e of els) {
-    const t = e.tags;
-    const pts = e.geometry.map((g) => [g.lon, g.lat]);
-    const keep = (e.nodes ?? []).map((n) => (uses.get(n) ?? 0) > 1);
-    const k = KIND[t.aeroway];
-    const area = k === "apron" || k === "term" || k === "rwy" && t.area === "yes";
-    const s = simplify(pts, keep.length === pts.length ? keep : pts.map(() => false), k === "apron" || k === "term" ? 3 : 1.5);
+  const bounds = [];
+  const width = (t) => {
     const w = Number.parseFloat(t.width ?? "");
-    ways.push({
-      k,
-      ref: (t.ref ?? "").trim(),
-      ...t.name ? { name: t.name } : {},
-      ...area ? { area: true } : {},
-      ...Number.isFinite(w) && w > 0 ? { w: Math.round(w) } : {},
-      c: s.flatMap(([x, y]) => [Math.round(x * 1e6) / 1e6, Math.round(y * 1e6) / 1e6])
+    return Number.isFinite(w) && w > 0 && w < 200 ? { w: Math.round(w) } : {};
+  };
+  for (const { e, pts, k, area } of lines) {
+    const t = e.tags;
+    if (k === "bound") {
+      bounds.push({ w: { k, ref: "", area: true, c: flat(ring(pts, 8)) }, icao: (t.icao ?? "").toUpperCase() });
+      continue;
+    }
+    const keep = (e.nodes ?? []).map((n) => (uses.get(n) ?? 0) > 1);
+    const s = area ? ring(pts, 3) : k === "hold" ? pts : simplify(pts, keep.length === pts.length ? keep : [], 1.5);
+    ways.push({ k, ...naming(t, k), ...area ? { area: true } : {}, ...k === "rwy" || k === "twy" || k === "tl" || k === "stop" ? width(t) : {}, ...k === "hold" ? holdType(t) : {}, c: flat(s) });
+  }
+  for (const e of all) {
+    if (e.type !== "relation") continue;
+    const t = e.tags, kind = wayKind(t, true);
+    if (!kind?.area) continue;
+    const part = (role) => joinRings((e.members ?? []).filter((m) => m.type === "way" && (m.role || "outer") === role).map((m) => geo(m.geometry)));
+    const tol = kind.k === "bound" ? 8 : 3;
+    const inner = part("inner").map((p) => flat(ring(p, tol)));
+    for (const o of part("outer")) {
+      const c = flat(ring(o, tol)), h = inner.filter((x) => inRing(x[0], x[1], c));
+      const w = { k: kind.k, ...naming(t, kind.k), area: true, c, ...h.length ? { h } : {} };
+      if (kind.k === "bound") bounds.push({ w: { ...w, ref: "" }, icao: (t.icao ?? "").toUpperCase() });
+      else ways.push(w);
+    }
+  }
+  const onTwy = /* @__PURE__ */ new Map();
+  for (const { e, pts, k } of lines) {
+    if (k !== "twy" && k !== "tl") continue;
+    const w = Number.parseFloat(e.tags.width ?? "");
+    (e.nodes ?? []).forEach((n, i) => {
+      if ((e.nodes ?? []).length === pts.length && !onTwy.has(n)) onTwy.set(n, { g: pts, i, half: (Number.isFinite(w) && w > 0 && w < 200 ? w : ADM_WIDTH[k]) / 2 });
     });
   }
-  return { icao, fetchedAt, source: ADM_SOURCE, ways };
+  for (const e of all) {
+    if (e.type !== "node" || e.lat == null || e.lon == null) continue;
+    const t = e.tags, a = t.aeroway, at = [r6(e.lon), r6(e.lat)];
+    if (a === "gate" || a === "parking_position") {
+      const k = a === "gate" ? "gate" : "stand", n = naming(t, k);
+      if (n.ref) ways.push({ k, ref: n.ref.slice(0, 8), c: at });
+    } else if (a === "tower" || a === "control_tower") ways.push({ k: "twr", ref: "", c: at });
+    else if (a === "helipad") ways.push({ k: "heli", ref: (t.ref ?? "").trim(), c: at });
+    else if (a === "holding_position") {
+      const on = onTwy.get(e.id);
+      if (!on) continue;
+      const p = on.g[Math.max(0, on.i - 1)], q = on.g[Math.min(on.g.length - 1, on.i + 1)], kx = mLon(e.lat);
+      const dx = (q[0] - p[0]) * kx, dy = (q[1] - p[1]) * M_LAT, L = Math.hypot(dx, dy);
+      if (L < 0.5) continue;
+      const nx = -dy / L * on.half / kx, ny = dx / L * on.half / M_LAT;
+      ways.push({ k: "hold", ref: "", ...holdType(t), c: [r6(e.lon + nx), r6(e.lat + ny), r6(e.lon - nx), r6(e.lat - ny)] });
+    }
+  }
+  const size = (c) => {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i + 1 < c.length; i += 2) {
+      x0 = Math.min(x0, c[i]);
+      x1 = Math.max(x1, c[i]);
+      y0 = Math.min(y0, c[i + 1]);
+      y1 = Math.max(y1, c[i + 1]);
+    }
+    return (x1 - x0) * (y1 - y0);
+  };
+  const main = bounds.find((b) => b.icao === icao.toUpperCase()) ?? (centre ? bounds.find((b) => inRing(centre[0], centre[1], b.w.c)) : void 0) ?? (centre ? void 0 : [...bounds].sort((a, b) => size(b.w.c) - size(a.w.c))[0]);
+  if (!main) return { v: ADM_V, icao, fetchedAt, source: ADM_SOURCE, ways };
+  const near = (w) => {
+    for (let i = 0; i + 1 < w.c.length; i += 2) if (inRing(w.c[i], w.c[i + 1], main.w.c)) return true;
+    return ringDist(w.c[0], w.c[1], main.w.c) <= 300;
+  };
+  return { v: ADM_V, icao, fetchedAt, source: ADM_SOURCE, ways: [main.w, ...ways.filter((w) => !OUTSIDE.has(w.k) || near(w))] };
 }
+var admV1 = (d) => ({
+  icao: d.icao,
+  fetchedAt: d.fetchedAt,
+  source: d.source,
+  ...d.error ? { error: d.error } : {},
+  ways: d.ways.filter((w) => (w.k === "rwy" || w.k === "twy" || w.k === "tl" || w.k === "apron" || w.k === "term") && w.c.length >= 4).map(({ h: _h, t: _t, ...w }) => w)
+});
 var rad = Math.PI / 180;
-var TWY_ID = "[A-Z]{1,2}\\d{0,2}";
+var TWY_ID = "[A-Z]{1,2}(?:\\d{1,2}[A-Z]?)?";
 var REF = `(?:(TWY|RWY)\\s+)?(\\d{2}[LRC]?(?:\\/\\d{2}[LRC]?)?|${TWY_ID})`;
 
 // shared/aadc.ts
@@ -1312,7 +1467,7 @@ function withGander(fc) {
 }
 
 // shared/arrivalFixes.ts
-var r6 = (x) => Math.round(x * 1e6) / 1e6;
+var r62 = (x) => Math.round(x * 1e6) / 1e6;
 function parseNocPositions(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("expected an object of NAME: { lat, lon }");
   const out = {};
@@ -1320,7 +1475,7 @@ function parseNocPositions(raw) {
     const name = k.toUpperCase();
     const o = v;
     if (!/^[A-Z]{2,5}$/.test(name) || typeof o?.lat !== "number" || typeof o?.lon !== "number" || Math.abs(o.lat) > 90 || Math.abs(o.lon) > 180) throw new Error(`bad entry ${k}`);
-    out[name] = { lat: r6(o.lat), lon: r6(o.lon) };
+    out[name] = { lat: r62(o.lat), lon: r62(o.lon) };
   }
   return out;
 }
@@ -2109,9 +2264,9 @@ var EntityDecoder = class {
       this._externalMap = mergeEntityMaps(map);
       return;
     }
-    const flat2 = mergeEntityMaps(map);
+    const flat3 = mergeEntityMaps(map);
     const filtered = /* @__PURE__ */ Object.create(null);
-    for (const [name, value] of Object.entries(flat2)) {
+    for (const [name, value] of Object.entries(flat3)) {
       if (this._applyRegistrationHook(this._onExternalEntity, name, value, "external")) {
         filtered[name] = value;
       }
@@ -2150,9 +2305,9 @@ var EntityDecoder = class {
       this._inputMap = mergeEntityMaps(map);
       return;
     }
-    const flat2 = mergeEntityMaps(map);
+    const flat3 = mergeEntityMaps(map);
     const filtered = /* @__PURE__ */ Object.create(null);
-    for (const [name, value] of Object.entries(flat2)) {
+    for (const [name, value] of Object.entries(flat3)) {
       if (this._applyRegistrationHook(this._onInputEntity, name, value, "input")) {
         filtered[name] = value;
       }
@@ -6043,7 +6198,7 @@ function faaNavaidsToWire(systems, components) {
 }
 
 // server/http.ts
-var VERSION = "1.56.0";
+var VERSION = "1.57.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -6554,8 +6709,13 @@ var OVERPASS = [
   ["https://maps.mail.ru/osm/tools/overpass/api/interpreter", 15e3],
   ["https://overpass-api.de/api/interpreter", 1e4]
 ];
+var lastFresh = /* @__PURE__ */ new Map();
 async function aerodromeDiagram(icao, lat, lon, r, force = false) {
-  return cached(`adm:${icao}:${lat.toFixed(4)},${lon.toFixed(4)},${Math.round(r)}`, 7 * 24 * 36e5, async () => {
+  if (force) {
+    if (Date.now() - (lastFresh.get(icao) ?? -Infinity) < 6e5) force = false;
+    else lastFresh.set(icao, Date.now());
+  }
+  return cached(`adm2:${icao}:${lat.toFixed(4)},${lon.toFixed(4)},${Math.round(r)}`, 7 * 24 * 36e5, async () => {
     const q = encodeURIComponent(overpassQuery(lat, lon, r));
     const errors = [];
     for (const [base, timeoutMs] of OVERPASS) {
@@ -6567,8 +6727,8 @@ async function aerodromeDiagram(icao, lat, lon, r, force = false) {
         } catch {
           throw new UpstreamError("not JSON (instance busy)");
         }
-        const d = compactOverpass(j, icao);
-        if (!d.ways.length) throw new UpstreamError("no runway or taxiway mapped here");
+        const d = compactOverpass(j, icao, void 0, [lon, lat]);
+        if (!d.ways.some((w) => w.k === "rwy" || w.k === "twy")) throw new UpstreamError("no runway or taxiway mapped here");
         return d;
       } catch (e) {
         errors.push(`${new URL(base).host}: ${e instanceof Error ? e.message : String(e)}`);
@@ -6644,9 +6804,9 @@ function nmToArea(at, coords, area) {
   const pts = coords.filter((c) => Number.isFinite(c.lat) && Number.isFinite(c.lon)).map((c) => ({ x: (c.lon - at.lon) * k * 60, y: (c.lat - at.lat) * 60 }));
   if (!pts.length) return Infinity;
   if (pts.length === 1) return Math.hypot(pts[0].x, pts[0].y);
-  const ring = Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < 1;
-  const closed = pts.length >= 3 && (area ?? ring);
-  if (closed && !ring) pts.push(pts[0]);
+  const ring2 = Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < 1;
+  const closed = pts.length >= 3 && (area ?? ring2);
+  if (closed && !ring2) pts.push(pts[0]);
   if (closed) {
     let inside = false;
     for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
@@ -7087,10 +7247,10 @@ var memo = /* @__PURE__ */ new Map();
 var inflight2 = /* @__PURE__ */ new Map();
 var describe = (f) => [f.callsign ?? f.flight ?? f.reg ?? "?", f.orig || f.dest ? `${f.orig ?? "?"}\u2013${f.dest ?? "?"}` : ""].filter(Boolean).join(" ");
 var otherError = (other) => `Flightradar24 answered with another flight (${other}); not shown`;
-var flat = (v) => (v ?? "").toUpperCase().replace(/[\s-]/g, "");
+var flat2 = (v) => (v ?? "").toUpperCase().replace(/[\s-]/g, "");
 function matchesQuery(f, q) {
-  if (q.callsigns) return flat(f.callsign) === flat(q.callsigns) || flat(f.flight) === flat(q.callsigns);
-  if (q.registrations) return flat(f.reg) === flat(q.registrations);
+  if (q.callsigns) return flat2(f.callsign) === flat2(q.callsigns) || flat2(f.flight) === flat2(q.callsigns);
+  if (q.registrations) return flat2(f.reg) === flat2(q.registrations);
   return false;
 }
 function fr24Flights(j) {
@@ -7416,8 +7576,9 @@ var handleAirspace = wrap(async (_req, url) => {
     const lat = Number(url.searchParams.get("lat")), lon = Number(url.searchParams.get("lon")), r2 = Number(url.searchParams.get("r") ?? 4e3);
     if (!/^[A-Z0-9]{3,4}$/.test(icao) || !(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180) || !(r2 >= 500 && r2 <= 8e3)) return json({ error: "icao, lat, lon and r (500\u20138000 m) are required" }, { status: 400 });
     try {
-      const d = await aerodromeDiagram(icao, lat, lon, r2);
-      return json({ ...d.value, stale: d.stale }, { sMaxAge: 7 * 86400, swr: 30 * 86400 });
+      const fresh = Math.abs(Number(url.searchParams.get("fresh") ?? NaN) - Date.now() / 36e5) <= 1.5;
+      const d = await aerodromeDiagram(icao, lat, lon, r2, fresh);
+      return json({ ...url.searchParams.get("v") === "2" ? d.value : admV1(d.value), stale: d.stale }, fresh ? { sMaxAge: 3600, swr: 0 } : { sMaxAge: 7 * 86400, swr: 30 * 86400 });
     } catch (e) {
       return json({ icao, fetchedAt: (/* @__PURE__ */ new Date()).toISOString(), source: ADM_SOURCE, ways: [], error: e instanceof Error ? e.message : String(e) });
     }

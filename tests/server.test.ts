@@ -105,6 +105,18 @@ function respond(url: string): Response {
     if (u.searchParams.get('returnCountOnly')) return Response.json({ count: all.length });
     return Response.json({ features: all });
   }
+  if (u.hostname === 'maps.mail.ru' || u.hostname === 'overpass-api.de') {
+    // an invented aerodrome around the point asked: a runway, a taxiway with a holding position on it, a stand, an apron
+    const m = /around:(\d+),(-?[\d.]+),(-?[\d.]+)/.exec(u.searchParams.get('data') ?? '')!, lat = Number(m[2]), lon = Number(m[3]);
+    const g = (...p: Array<[number, number]>) => p.map(([x, y]) => ({ lat: lat + y / 110_540, lon: lon + x / 78_000 }));
+    return Response.json({ elements: [
+      { type: 'way', id: 1, nodes: [1, 2], tags: { aeroway: 'runway', ref: '09/27', width: '45' }, geometry: g([-1000, 0], [1000, 0]) },
+      { type: 'way', id: 2, nodes: [3, 4, 5], tags: { aeroway: 'taxiway', ref: 'A' }, geometry: g([-1000, 200], [0, 200], [1000, 200]) },
+      { type: 'way', id: 3, nodes: [6, 7, 8, 9, 6], tags: { aeroway: 'apron' }, geometry: g([0, 300], [400, 300], [400, 500], [0, 500], [0, 300]) },
+      { type: 'node', id: 4, lat: lat + 200 / 110_540, lon, tags: { aeroway: 'holding_position' } },
+      { type: 'node', id: 20, lat: lat + 400 / 110_540, lon: lon + 200 / 78_000, tags: { aeroway: 'parking_position', ref: '7' } },
+    ] });
+  }
   if (u.hostname === 'services6.arcgis.com' && u.pathname.includes('/Boundary_Airspace/')) {
     const fir = /FIR/.test(u.searchParams.get('where') ?? '');
     return Response.json({ type: 'FeatureCollection', features: [fir
@@ -319,6 +331,41 @@ describe('Airspace endpoint (FAA Boundary_Airspace mocked + DAH Gander)', () => 
     expect(r.status).toBe(200);
     expect(r.body.data.features.map((f: any) => `${f.properties.IDENT} ${f.properties.NAME}`)).toEqual(['CZQM MONCTON FIR', 'CZQX GANDER OCEANIC FIR', 'CZQX GANDER DOMESTIC FIR']);
     expect(r.body.source).toMatch(/FAA .*Boundary_Airspace.*Gander CZQX: .*Designated Airspace Handbook/);
+  });
+  it('airport diagram (OpenStreetMap mocked): the fuller form when asked for (v=2), the five earlier kinds otherwise', async () => {
+    const { handleAirspace } = await import('../server/handlers');
+    const full = await get(handleAirspace, '/api/airspace?kind=aerodrome&v=2&icao=CXXA&lat=45&lon=-75&r=3000');
+    expect(full.status).toBe(200);
+    expect(full.body.v).toBe(2);
+    expect([...new Set(full.body.ways.map((w: any) => w.k))].sort()).toEqual(['apron', 'hold', 'rwy', 'stand', 'twy']);
+    expect(full.headers.get('cache-control')).toMatch(/s-maxage=604800/);
+    expect(calls.filter(c => c.includes('maps.mail.ru')).length).toBe(1);
+    expect(decodeURIComponent(calls.find(c => c.includes('maps.mail.ru'))!)).toContain('nwr["aeroway"](around:3000,45.00000,-75.00000)');
+    // a page of an earlier version (no v): same airport, served from the copy just made, without the new kinds
+    const old = await get(handleAirspace, '/api/airspace?kind=aerodrome&icao=CXXA&lat=45&lon=-75&r=3000');
+    expect(old.body.v).toBeUndefined();
+    expect([...new Set(old.body.ways.map((w: any) => w.k))].sort()).toEqual(['apron', 'rwy', 'twy']);
+    expect(calls.filter(c => c.includes('maps.mail.ru')).length).toBe(1);
+    expect((await get(handleAirspace, '/api/airspace?kind=aerodrome&icao=CXXA&lat=95&lon=-75')).status).toBe(400);
+  });
+  it('airport diagram: a refresh asks OpenStreetMap again, ten minutes apart at the least; a made-up "fresh" does not', async () => {
+    const { handleAirspace } = await import('../server/handlers');
+    const url = (extra = '') => `/api/airspace?kind=aerodrome&v=2&icao=CXXB&lat=46&lon=-76&r=3000${extra}`;
+    const asked = () => calls.filter(c => c.includes('maps.mail.ru')).length;
+    const hour = Math.floor(NOW.getTime() / 3600_000);
+    await get(handleAirspace, url());
+    expect(asked()).toBe(1);
+    vi.setSystemTime(new Date(NOW.getTime() + 60_000));
+    await get(handleAirspace, url('&fresh=12345'));                       // not the hour it is: the copy at hand
+    expect(asked()).toBe(1);
+    const fresh = await get(handleAirspace, url(`&fresh=${hour}`));
+    expect(asked()).toBe(2);
+    expect(fresh.headers.get('cache-control')).toMatch(/s-maxage=3600/);
+    await get(handleAirspace, url(`&fresh=${hour}&x=1`));                 // again at once: the copy just made
+    expect(asked()).toBe(2);
+    vi.setSystemTime(new Date(NOW.getTime() + 12 * 60_000));
+    await get(handleAirspace, url(`&fresh=${hour}`));
+    expect(asked()).toBe(3);
   });
   it('ARTCC layer is the FAA data alone', async () => {
     const { handleAirspace } = await import('../server/handlers');

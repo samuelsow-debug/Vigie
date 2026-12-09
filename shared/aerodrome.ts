@@ -1,23 +1,43 @@
-// Airport diagrams (1.43): runways, taxiways, aprons and terminals from OpenStreetMap (ODbL), with the runway and
-// taxiway closures of the NOTAMs laid on them — whole runways or taxiways, or the part of a taxiway between two
-// others ("TWY A BTN TWY B AND TWY C CLSD"), or on one side of another ("TWY A W OF TWY B CLSD").
+// Airport diagrams (1.43, redrawn in 1.57): runways, taxiways, taxilanes, aprons, buildings, stands and holding
+// positions from OpenStreetMap (ODbL), with the runway and taxiway closures of the NOTAMs laid on them — whole
+// runways or taxiways, or the part of a taxiway between two others ("TWY A BTN TWY B AND TWY C CLSD"), or on one
+// side of another ("TWY A W OF TWY B CLSD").
 import { isActiveAt } from './notam';
 import type { Notam } from './types';
 
-export type AdmKind = 'rwy' | 'twy' | 'tl' | 'apron' | 'term';
-/** One OSM way: coordinates flattened [lon, lat, lon, lat, …]; area = closed polygon (runway area, apron, terminal). */
-export interface AdmWay { k: AdmKind; ref: string; name?: string; area?: boolean; w?: number; c: number[] }
-export interface AdmData { icao: string; fetchedAt: string; source: string; ways: AdmWay[]; error?: string }
+/**
+ * rwy runway · twy taxiway · tl taxilane · apron · term terminal · bldg hangar, tower or other airport building ·
+ * pave pavement mapped as an area · stop stopway · heli helipad · hold holding position (a bar across the taxiway) ·
+ * stand parking position · gate · twr control tower (point) · bound aerodrome boundary.
+ */
+export type AdmKind = 'rwy' | 'twy' | 'tl' | 'apron' | 'term' | 'bldg' | 'pave' | 'stop' | 'heli' | 'hold' | 'stand' | 'gate' | 'twr' | 'bound';
+/**
+ * One feature: coordinates flattened [lon, lat, lon, lat, …]; a single pair is a point (stand, gate, tower);
+ * area = closed polygon, h = its holes; w = width in metres when OpenStreetMap gives one;
+ * t (holding position) = 'r' before a runway, 'i' intermediate.
+ */
+export interface AdmWay { k: AdmKind; ref: string; name?: string; area?: boolean; w?: number; c: number[]; h?: number[][]; t?: 'r' | 'i' }
+/** v: 2 from 1.57 (all the kinds above); absent in the copies made before, which hold rwy, twy, tl, apron and term only. */
+export interface AdmData { v?: number; icao: string; fetchedAt: string; source: string; ways: AdmWay[]; error?: string }
+export const ADM_V = 2;
 export const ADM_SOURCE = '© OpenStreetMap contributors (ODbL), via the Overpass API';
+/** Pavement widths (m) drawn where OpenStreetMap gives none. */
+export const ADM_WIDTH = { rwy: 45, twy: 23, tl: 15 } as const;
 
 // ---------------------------------------------------------------- Overpass query and compaction (server)
 
-/** Ways of the aerodrome within r metres of the reference point. */
-export const overpassQuery = (lat: number, lon: number, r: number) =>
-  `[out:json][timeout:25];(way["aeroway"~"^(runway|taxiway|taxilane|apron|terminal)$"](around:${Math.round(r)},${lat.toFixed(5)},${lon.toFixed(5)}););out body geom;`;
+/** Everything tagged as part of an aerodrome within r metres of the reference point. */
+export const overpassQuery = (lat: number, lon: number, r: number) => {
+  const a = `(around:${Math.round(r)},${lat.toFixed(5)},${lon.toFixed(5)})`;
+  return `[out:json][timeout:25];(nwr["aeroway"]${a};way["area:aeroway"]${a};);out body geom;`;
+};
 
-interface OsmWay { type: 'way'; id: number; nodes?: number[]; tags?: Record<string, string>; geometry?: Array<{ lat: number; lon: number }> }
-const KIND: Record<string, AdmKind> = { runway: 'rwy', taxiway: 'twy', taxilane: 'tl', apron: 'apron', terminal: 'term' };
+type Geo = Array<{ lat: number; lon: number } | null>;
+interface OsmEl {
+  type: 'node' | 'way' | 'relation'; id: number; tags?: Record<string, string>;
+  lat?: number; lon?: number; nodes?: number[]; geometry?: Geo;
+  members?: Array<{ type: string; ref?: number; role?: string; geometry?: Geo }>;
+}
 const M_LAT = 110_540;
 const mLon = (lat: number) => 111_320 * Math.cos((lat * Math.PI) / 180);
 
@@ -49,27 +69,166 @@ function simplify(pts: Array<[number, number]>, keep: boolean[], tolM: number): 
   return pts.filter((_, i) => out[i]);
 }
 
-/** Overpass JSON → compact diagram. Nodes shared by two ways are kept exactly, so junctions stay findable. */
-export function compactOverpass(j: unknown, icao: string, fetchedAt = new Date().toISOString()): AdmData {
-  const els = ((j as { elements?: OsmWay[] })?.elements ?? []).filter(e => e.type === 'way' && e.geometry?.length && e.tags?.aeroway && KIND[e.tags.aeroway]);
-  const uses = new Map<number, number>();
-  for (const e of els) for (const n of new Set(e.nodes ?? [])) uses.set(n, (uses.get(n) ?? 0) + 1);
-  const ways: AdmWay[] = [];
-  for (const e of els) {
-    const t = e.tags!;
-    const pts = e.geometry!.map(g => [g.lon, g.lat] as [number, number]);
-    const keep = (e.nodes ?? []).map(n => (uses.get(n) ?? 0) > 1);
-    const k = KIND[t.aeroway];
-    const area = k === 'apron' || k === 'term' || (k === 'rwy' && t.area === 'yes');
-    const s = simplify(pts, keep.length === pts.length ? keep : pts.map(() => false), k === 'apron' || k === 'term' ? 3 : 1.5);
-    const w = Number.parseFloat(t.width ?? '');
-    ways.push({
-      k, ref: (t.ref ?? '').trim(), ...(t.name ? { name: t.name } : {}), ...(area ? { area: true } : {}), ...(Number.isFinite(w) && w > 0 ? { w: Math.round(w) } : {}),
-      c: s.flatMap(([x, y]) => [Math.round(x * 1e6) / 1e6, Math.round(y * 1e6) / 1e6]),
-    });
+const r6 = (v: number) => Math.round(v * 1e6) / 1e6;
+const flat = (pts: Array<[number, number]>) => pts.flatMap(([x, y]) => [r6(x), r6(y)]);
+const geo = (g?: Geo) => (g ?? []).filter((p): p is { lat: number; lon: number } => !!p).map(p => [p.lon, p.lat] as [number, number]);
+const same = (a: [number, number], b: [number, number]) => a[0] === b[0] && a[1] === b[1];
+const isRing = (p: Array<[number, number]>) => p.length >= 4 && same(p[0], p[p.length - 1]);
+/** A ring simplified as a whole: the closing point stays, a ring never shrinks under a triangle. */
+const ring = (p: Array<[number, number]>, tolM: number) => { const s = simplify(p, [], tolM); return s.length >= 4 ? s : p; };
+
+/** Open ways of a multipolygon joined end to end into closed rings; a chain left open is closed as it is. */
+function joinRings(parts: Array<Array<[number, number]>>): Array<Array<[number, number]>> {
+  const left = parts.filter(p => p.length >= 2).map(p => [...p]);
+  const out: Array<Array<[number, number]>> = [];
+  while (left.length) {
+    const cur = left.shift()!;
+    for (let grew = true; grew && !isRing(cur);) {
+      grew = false;
+      for (let i = 0; i < left.length; i++) {
+        const q = left[i], end = cur[cur.length - 1];
+        if (same(q[0], end)) cur.push(...q.slice(1));
+        else if (same(q[q.length - 1], end)) cur.push(...[...q].reverse().slice(1));
+        else continue;
+        left.splice(i, 1); grew = true; break;
+      }
+    }
+    if (!isRing(cur)) cur.push(cur[0]);
+    if (cur.length >= 4) out.push(cur);
   }
-  return { icao, fetchedAt, source: ADM_SOURCE, ways };
+  return out;
 }
+/** Is the point inside the ring (flat lon,lat pairs)? */
+export function inRing(x: number, y: number, c: number[]): boolean {
+  let inside = false;
+  for (let i = 0, j = c.length - 2; i < c.length; j = i, i += 2) {
+    const [xi, yi, xj, yj] = [c[i], c[i + 1], c[j], c[j + 1]];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+/** Distance (m) from a point to the outline of a ring. */
+function ringDist(x: number, y: number, c: number[]): number {
+  const k = mLon(y);
+  let d = Infinity;
+  for (let i = 0; i + 3 < c.length; i += 2) {
+    const [ax, ay, bx, by] = [(c[i] - x) * k, (c[i + 1] - y) * M_LAT, (c[i + 2] - x) * k, (c[i + 3] - y) * M_LAT];
+    const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy, t = L ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L)) : 0;
+    d = Math.min(d, Math.hypot(ax + t * dx, ay + t * dy));
+  }
+  return d;
+}
+
+/** A designator written as a name ("Q", "Taxiway B6L") is the taxiway's reference; other names are kept as names. */
+const DESIGNATOR = /^(?:(?:twy|taxiway|taxilane)\s+)?([a-z]{1,2}(?:\d{1,2}[a-z]?)?)$/i;
+function naming(t: Record<string, string>, k: AdmKind): { ref: string; name?: string } {
+  let ref = (t.ref ?? '').trim(), name = (t.name ?? '').trim();
+  if (k === 'twy' || k === 'tl') {
+    const m = DESIGNATOR.exec(name);
+    if (m && (!ref || ref.toUpperCase() === m[1].toUpperCase())) { ref ||= m[1].toUpperCase(); name = ''; }
+  } else if (k === 'stand' || k === 'gate') { ref ||= name; name = ''; }
+  else if (name === ref) name = '';
+  return { ref, ...(name ? { name: name.slice(0, 60) } : {}) };
+}
+/** What a way is, from its tags; closed = its first and last points are the same. */
+function wayKind(t: Record<string, string>, closed: boolean): { k: AdmKind; area: boolean } | null {
+  const a = t.aeroway, aa = t['area:aeroway'];
+  if (a === 'runway') return { k: 'rwy', area: t.area === 'yes' };
+  if (a === 'taxiway') return closed && t.area === 'yes' ? { k: 'pave', area: true } : { k: 'twy', area: false };
+  if (a === 'taxilane') return { k: 'tl', area: false };
+  if (a === 'apron') return { k: 'apron', area: true };
+  if (a === 'terminal') return { k: 'term', area: true };
+  if (a === 'hangar' || a === 'tower' || a === 'control_tower' || a === 'control_center') return closed ? { k: 'bldg', area: true } : null;
+  if (a === 'helipad') return closed ? { k: 'heli', area: true } : null;
+  if (a === 'stopway') return { k: 'stop', area: closed };
+  if (a === 'holding_position') return { k: 'hold', area: false };
+  if (a === 'parking_position') return { k: 'stand', area: false };
+  if (a === 'aerodrome') return closed ? { k: 'bound', area: true } : null;
+  if (!a && aa) return aa === 'runway' ? { k: 'rwy', area: true } : closed ? { k: 'pave', area: true } : null;
+  return null;
+}
+const holdType = (t: Record<string, string>): { t?: 'r' | 'i' } => {
+  const x = (t['holding_position:type'] ?? '').toLowerCase();
+  return x === 'runway' || x === 'ils' ? { t: 'r' } : x === 'intermediate' ? { t: 'i' } : {};
+};
+/** Kinds dropped when they lie well outside the boundary of the aerodrome (a helipad or an apron of a neighbour). */
+const OUTSIDE = new Set<AdmKind>(['apron', 'term', 'bldg', 'pave', 'heli', 'stand', 'gate', 'twr']);
+
+/**
+ * Overpass JSON → compact diagram. Nodes shared by two ways are kept exactly, so junctions stay findable.
+ * centre: [lon, lat] of the airport, to tell its boundary from a neighbour's when the ICAO code is not tagged.
+ */
+export function compactOverpass(j: unknown, icao: string, fetchedAt = new Date().toISOString(), centre?: [number, number]): AdmData {
+  const all = ((j as { elements?: OsmEl[] })?.elements ?? []).filter(e => e && e.tags && (e.tags.aeroway || e.tags['area:aeroway']));
+  const lines = all.flatMap(e => {
+    if (e.type !== 'way') return [];
+    const pts = geo(e.geometry), kind = pts.length >= 2 ? wayKind(e.tags!, isRing(pts)) : null;
+    return kind ? [{ e, pts, ...kind }] : [];
+  });
+  const uses = new Map<number, number>();
+  for (const { e } of lines) for (const n of new Set(e.nodes ?? [])) uses.set(n, (uses.get(n) ?? 0) + 1);
+  const ways: AdmWay[] = [];
+  const bounds: Array<{ w: AdmWay; icao: string }> = [];
+  const width = (t: Record<string, string>) => { const w = Number.parseFloat(t.width ?? ''); return Number.isFinite(w) && w > 0 && w < 200 ? { w: Math.round(w) } : {}; };
+  for (const { e, pts, k, area } of lines) {
+    const t = e.tags!;
+    if (k === 'bound') { bounds.push({ w: { k, ref: '', area: true, c: flat(ring(pts, 8)) }, icao: (t.icao ?? '').toUpperCase() }); continue; }
+    const keep = (e.nodes ?? []).map(n => (uses.get(n) ?? 0) > 1);
+    const s = area ? ring(pts, 3) : k === 'hold' ? pts : simplify(pts, keep.length === pts.length ? keep : [], 1.5);
+    ways.push({ k, ...naming(t, k), ...(area ? { area: true } : {}), ...(k === 'rwy' || k === 'twy' || k === 'tl' || k === 'stop' ? width(t) : {}), ...(k === 'hold' ? holdType(t) : {}), c: flat(s) });
+  }
+  // multipolygons (a terminal in several parts, an apron with islands): one feature per outer ring, with its holes
+  for (const e of all) {
+    if (e.type !== 'relation') continue;
+    const t = e.tags!, kind = wayKind(t, true);
+    if (!kind?.area) continue;
+    const part = (role: string) => joinRings((e.members ?? []).filter(m => m.type === 'way' && (m.role || 'outer') === role).map(m => geo(m.geometry)));
+    const tol = kind.k === 'bound' ? 8 : 3;
+    const inner = part('inner').map(p => flat(ring(p, tol)));
+    for (const o of part('outer')) {
+      const c = flat(ring(o, tol)), h = inner.filter(x => inRing(x[0], x[1], c));
+      const w: AdmWay = { k: kind.k, ...naming(t, kind.k), area: true, c, ...(h.length ? { h } : {}) };
+      if (kind.k === 'bound') bounds.push({ w: { ...w, ref: '' }, icao: (t.icao ?? '').toUpperCase() }); else ways.push(w);
+    }
+  }
+  // points: stands and gates with their numbers, the tower, helipads; a holding position becomes a bar across its taxiway
+  const onTwy = new Map<number, { g: Array<[number, number]>; i: number; half: number }>();
+  for (const { e, pts, k } of lines) {
+    if (k !== 'twy' && k !== 'tl') continue;
+    const w = Number.parseFloat(e.tags!.width ?? '');
+    (e.nodes ?? []).forEach((n, i) => { if ((e.nodes ?? []).length === pts.length && !onTwy.has(n)) onTwy.set(n, { g: pts, i, half: (Number.isFinite(w) && w > 0 && w < 200 ? w : ADM_WIDTH[k]) / 2 }); });
+  }
+  for (const e of all) {
+    if (e.type !== 'node' || e.lat == null || e.lon == null) continue;
+    const t = e.tags!, a = t.aeroway, at = [r6(e.lon), r6(e.lat)];
+    if (a === 'gate' || a === 'parking_position') { const k = a === 'gate' ? 'gate' : 'stand', n = naming(t, k); if (n.ref) ways.push({ k, ref: n.ref.slice(0, 8), c: at }); }
+    else if (a === 'tower' || a === 'control_tower') ways.push({ k: 'twr', ref: '', c: at });
+    else if (a === 'helipad') ways.push({ k: 'heli', ref: (t.ref ?? '').trim(), c: at });
+    else if (a === 'holding_position') {
+      const on = onTwy.get(e.id);
+      if (!on) continue;
+      const p = on.g[Math.max(0, on.i - 1)], q = on.g[Math.min(on.g.length - 1, on.i + 1)], kx = mLon(e.lat);
+      const dx = (q[0] - p[0]) * kx, dy = (q[1] - p[1]) * M_LAT, L = Math.hypot(dx, dy);
+      if (L < 0.5) continue;
+      const nx = ((-dy / L) * on.half) / kx, ny = ((dx / L) * on.half) / M_LAT;
+      ways.push({ k: 'hold', ref: '', ...holdType(t), c: [r6(e.lon + nx), r6(e.lat + ny), r6(e.lon - nx), r6(e.lat - ny)] });
+    }
+  }
+  // the airport's own boundary: tagged with its ICAO code, else the one around the reference point, else the largest
+  const size = (c: number[]) => { let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (let i = 0; i + 1 < c.length; i += 2) { x0 = Math.min(x0, c[i]); x1 = Math.max(x1, c[i]); y0 = Math.min(y0, c[i + 1]); y1 = Math.max(y1, c[i + 1]); } return (x1 - x0) * (y1 - y0); };
+  const main = bounds.find(b => b.icao === icao.toUpperCase())
+    ?? (centre ? bounds.find(b => inRing(centre[0], centre[1], b.w.c)) : undefined)
+    ?? (centre ? undefined : [...bounds].sort((a, b) => size(b.w.c) - size(a.w.c))[0]);
+  if (!main) return { v: ADM_V, icao, fetchedAt, source: ADM_SOURCE, ways };
+  const near = (w: AdmWay) => { for (let i = 0; i + 1 < w.c.length; i += 2) if (inRing(w.c[i], w.c[i + 1], main.w.c)) return true; return ringDist(w.c[0], w.c[1], main.w.c) <= 300; };
+  return { v: ADM_V, icao, fetchedAt, source: ADM_SOURCE, ways: [main.w, ...ways.filter(w => !OUTSIDE.has(w.k) || near(w))] };
+}
+
+/** The same diagram as the copies made before 1.57 hold it, for pages still open on an older version of the app. */
+export const admV1 = (d: AdmData): AdmData => ({
+  icao: d.icao, fetchedAt: d.fetchedAt, source: d.source, ...(d.error ? { error: d.error } : {}),
+  ways: d.ways.filter(w => (w.k === 'rwy' || w.k === 'twy' || w.k === 'tl' || w.k === 'apron' || w.k === 'term') && w.c.length >= 4).map(({ h: _h, t: _t, ...w }) => w),
+});
 
 // ---------------------------------------------------------------- refs
 
@@ -288,7 +447,7 @@ function side(g: ReturnType<typeof graphOf>, at: string[], dir: string): number[
   return out;
 }
 
-const TWY_ID = '[A-Z]{1,2}\\d{0,2}';
+const TWY_ID = '[A-Z]{1,2}(?:\\d{1,2}[A-Z]?)?';
 const REF = `(?:(TWY|RWY)\\s+)?(\\d{2}[LRC]?(?:\\/\\d{2}[LRC]?)?|${TWY_ID})`;
 const restrictedText = (T: string) => /\bCLSD\s+(?:TO|FOR)\b|\bAVBL\s+(?:ONLY|FOR)\b|\bEXC\b|\bNOT AVBL TO\b/.test(T);
 
@@ -369,25 +528,6 @@ export function admClosures(d: AdmData | null, notams: Notam[], now: number, ahe
     }
   }
   return out;
-}
-
-/** Label point of each taxiway ref (middle of its longest way) for the diagram. */
-export function twyLabels(d: AdmData): Array<{ ref: string; at: P }> {
-  const best = new Map<string, { len: number; at: P }>();
-  for (const w of d.ways) {
-    if (w.k !== 'twy' || !w.ref) continue;
-    const p = ptsOf(w);
-    let len = 0;
-    for (let i = 1; i < p.length; i++) len += dist(p[i - 1], p[i]);
-    const ref = refsOf(w)[0];
-    if (len > (best.get(ref)?.len ?? 0)) {
-      // the point halfway along
-      let acc = 0, at: P = p[0];
-      for (let i = 1; i < p.length; i++) { const s = dist(p[i - 1], p[i]); if (acc + s >= len / 2) { const f = (len / 2 - acc) / (s || 1); at = [p[i - 1][0] + f * (p[i][0] - p[i - 1][0]), p[i - 1][1] + f * (p[i][1] - p[i - 1][1])]; break; } acc += s; }
-      best.set(ref, { len, at });
-    }
-  }
-  return [...best].map(([ref, v]) => ({ ref, at: v.at }));
 }
 
 /** Search radius around the airport reference point that covers its runways (m). */
