@@ -50,6 +50,15 @@ EXTRA = [
     {'k': 'twy', 'ref': '', 'c': line((1000, 0), (1200, 300))},
 ]
 ADM = {'v': 2, 'icao': 'CYUL', 'fetchedAt': '2026-12-05T00:00:00Z', 'source': '© OpenStreetMap contributors (ODbL), via the Overpass API', 'ways': WAYS + EXTRA}
+# CYYC (demonstration NOTAM: RWY 11/29 closed to aircraft over a wingspan — a restricted runway): an invented layout
+YYC = [a for a in json.load(open('src/data/airports.json'))['airports'] if a['icao'] == 'CYYC'][0]
+def yl(x, y): return [round(YYC['lon'] + x / (111320 * math.cos(math.radians(YYC['lat']))), 6), round(YYC['lat'] + y / 110540, 6)]
+def yline(*pts): return [v for p in pts for v in yl(*p)]
+ADM_YYC = {'v': 2, 'icao': 'CYYC', 'fetchedAt': '2026-12-05T00:00:00Z', 'source': ADM['source'], 'ways': [
+    {'k': 'rwy', 'ref': '11/29', 'w': 60, 'c': yline((-1200, 300), (1200, -300))},
+    {'k': 'rwy', 'ref': '17R/35L', 'w': 60, 'c': yline((-800, 1500), (-800, -1500))},
+    {'k': 'twy', 'ref': 'A', 'c': yline((-1200, 500), (1200, -100))},
+]}
 # a copy made before 1.57: the five kinds of then, no version
 OLD = {k: v for k, v in ADM.items() if k != 'v'} | {'ways': WAYS}
 # the build-time snapshot (public/adm2/index.json, CYUL.json): fresh by default; 'old' = 40 days; the server can fail;
@@ -60,7 +69,7 @@ def iso_days_ago(n): return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
     errs, calls, snaps = [], [], []
-    def page_for(view='ops', lang='en', w=1440, extra=None, h=1000):
+    def page_for(view='ops', lang='en', w=1440, extra=None, h=1000, base='light', zoom=13):
         ctx = b.new_context(viewport={'width': w, 'height': h}, has_touch=True)
         pg = ctx.new_page(); pg.on('pageerror', lambda e: errs.append(str(e)))
         def route(r):
@@ -70,7 +79,9 @@ with sync_playwright() as p:
         def snap(r):
             snaps.append(r.request.url)
             if '/adm2/index.json' in r.request.url:
-                r.fulfill(status=200, content_type='application/json', body=json.dumps({'CYUL': '2026-12-05'} if MODE['snap'] != 'none' else {})); return
+                r.fulfill(status=200, content_type='application/json', body=json.dumps({'CYUL': '2026-12-05', 'CYYC': '2026-12-05'} if MODE['snap'] != 'none' else {})); return
+            if '/adm2/CYYC.json' in r.request.url:
+                r.fulfill(status=200, content_type='application/json', body=json.dumps({**ADM_YYC, 'fetchedAt': iso_days_ago(2)})); return
             if '/adm2/CYUL.json' in r.request.url and MODE['snap'] != 'none':
                 r.fulfill(status=200, content_type='application/json', body=json.dumps({**MODE['data'], 'fetchedAt': iso_days_ago(40 if MODE['snap'] == 'old' else 2)}))
             else: r.fulfill(status=404, body='')
@@ -80,7 +91,7 @@ with sync_playwright() as p:
         prefs = {'demo': True, 'lang': lang, 'view': view, 'timeMode': 'utc', 'selected': 'CYUL', **(extra or {})}
         st = {'state': {'prefs': prefs}, 'version': 2}
         if view == 'map':
-            st['state']['layerPrefs'] = {'base': 'light', 'view': {'lat': LAT0, 'lon': LON0, 'zoom': 13}, 'on': {}, 'opacity': {}, 'saved': [], 'kmlOn': {}, 'kmlGroup': 'fir', 'kmlFirOn': [], 'kmlFirNodes': {}, 'panel': True}
+            st['state']['layerPrefs'] = {'base': base, 'view': {'lat': LAT0, 'lon': LON0, 'zoom': zoom}, 'on': {}, 'opacity': {}, 'saved': [], 'kmlOn': {}, 'kmlGroup': 'fir', 'kmlFirOn': [], 'kmlFirNodes': {}, 'panel': True}
         pg.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ localStorage.setItem('vigie.v1', {json.dumps(json.dumps(st))}); sessionStorage.setItem('seeded', '1'); }}")
         pg.goto(BASE + '/', wait_until='networkidle'); time.sleep(1.2)
         return ctx, pg
@@ -112,6 +123,8 @@ with sync_playwright() as p:
     lst = ' '.join(pg.locator('[data-adm-list]').inner_text().split())
     check('Closures listed with times and NOTAM numbers', 'TWY B between TWY A and TWY C' in lst and 'E7499/26' in lst and 'RWY 06R/24L' in lst and 'E7504/26' in lst, lst[:240])
     check('State colour classes: closed now / within 24 h', all(any(s in (c or '') for s in ['now', 'later']) for c in x.values()), x)
+    plain = panel.evaluate("""root => [[...root.querySelectorAll('[data-adm-closure]')].map(e => getComputedStyle(e).strokeDasharray), getComputedStyle(root.querySelector('.adm-legend .sw.later')).borderTopStyle, getComputedStyle(root.querySelector('.adm-legend .sw.restricted')).borderTopStyle]""")
+    check('Closures in plain colour: no striped marking on the diagram or in its legend', all(d == 'none' for d in plain[0]) and plain[1] == 'solid' and plain[2] == 'solid', plain)
     check('Signs: the closed taxiway named in its closure colour', 'B' in pg.locator('[data-adm="CYUL"] .adm-tlab.closed').evaluate_all('els => els.map(e => e.textContent)'))
     lg = panel.locator('.adm-legend').inner_text()
     check('Source line: OpenStreetMap, not an official chart; legend explains the sign and the holding bar', 'OpenStreetMap' in panel.inner_text() and 'not an official chart' in panel.inner_text() and 'taxiway name' in lg and 'holding position' in lg, lg)
@@ -187,6 +200,14 @@ with sync_playwright() as p:
     pg.keyboard.press('Escape'); time.sleep(.3)
     ctx.close()
 
+    # a restricted runway (CYYC, RWY 11/29 closed to wide wingspans): the pavement kept, amber edges, no stripes
+    ctx, pg = page_for(); pg.locator('[data-adm-toggle="CYYC"]').scroll_into_view_if_needed(); pg.click('[data-adm-toggle="CYYC"]'); pg.wait_for_timeout(1500)
+    r = pg.evaluate("""() => { const out = document.querySelector('[data-adm="CYYC"] [data-adm-closure="rwy 11/29"]'), inn = out && out.parentNode.querySelector('.adm-x-in'); if (!out || !inn) return null; const a = getComputedStyle(out), b = getComputedStyle(inn), rw = getComputedStyle(document.querySelector('[data-adm="CYYC"] .adm-rwy'));
+      return { cls: out.getAttribute('class'), dash: a.strokeDasharray, edge: a.stroke, w: [parseFloat(a.strokeWidth), parseFloat(b.strokeWidth)], inner: b.stroke, runway: rw.stroke, n: document.querySelectorAll('[data-adm="CYYC"] .adm-x-in').length }; }""")
+    lst = ' '.join(pg.locator('[data-adm="CYYC"] [data-adm-list]').inner_text().split())
+    check('Restricted runway: amber edges along the runway, its pavement kept between them, no stripes; listed as restricted', r is not None and 'restricted' in r['cls'] and r['dash'] == 'none' and r['edge'] == 'rgb(245, 158, 11)' and r['w'][0] > r['w'][1] and r['inner'] == r['runway'] and r['n'] == 1 and 'RWY 11/29 — restricted' in lst, (r, lst[:120]))
+    ctx.close()
+
     # a build-time copy of the earlier form (runways, taxiways, taxilanes, aprons, terminals only): drawn at once, the
     # fuller one asked for behind it; while the server is busy the copy stays and says what it is
     MODE.update(data=OLD, api='fail'); calls.clear()
@@ -239,6 +260,16 @@ with sync_playwright() as p:
     pg.locator('.leaflet-control-zoom-out').click(); time.sleep(.6); pg.locator('.leaflet-control-zoom-out').click(); time.sleep(.6); pg.locator('.leaflet-control-zoom-out').click(); time.sleep(1)
     check('Map: below zoom 11 the diagrams are hidden and the panel says to zoom in', pg.locator('.adm-maplab').count() == 0 and 'Zoom in' in pg.locator('[data-adm-panel]').inner_text())
     check('Map: …and the runway is drawn again, on the diagram’s geometry', pg.locator('path.rwb-CYUL-06L').count() == 1 and abs((cl_axis(pg, 'CYUL-06L') or 0) - 75.1) < 1.5)
+    ctx.close()
+    # zoomed in on the map (the aviation base map goes closer than zoom 12): the names become the signs of the diagram
+    ctx, pg = page_for('map', base='aviation')
+    layer_box(pg, 'adm').check(); pg.wait_for_timeout(2000)
+    for _ in range(3): pg.locator('.leaflet-control-zoom-in').click(); pg.wait_for_timeout(700)
+    pg.wait_for_timeout(1200)
+    signs = pg.locator('.adm-maplab span.sign').all_inner_texts()
+    dash = pg.evaluate("() => document.querySelectorAll('.leaflet-overlay-pane canvas').length")
+    check('Map zoomed in (zoom 15, aviation base): taxiway names as signs, the closed one in its colour', set(signs) >= {'A', 'B', 'C'} and pg.locator('.adm-maplab span.sign.closed').count() >= 1 and pg.locator('.adm-maplab span:not(.sign):not(.num)').count() == 0, signs)
+    pg.screenshot(path='/tmp/shots/adm_map_zoom15.png')
     ctx.close()
     # without the diagram the bundled thresholds are used, as before
     ctx, pg = page_for('map'); pg.wait_for_timeout(1500)

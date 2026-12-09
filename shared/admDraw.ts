@@ -198,11 +198,12 @@ function runwayEnds(prep: Prep, u: number, small: boolean): Array<AdmLabel & { d
  * for every named taxiway (the shortest first: they have the fewest places to go), taxilanes, then the signs again
  * along the long taxiways (every `repeat` pixels), stand and gate numbers when close enough, and the names of
  * terminals and aprons where they fit. The same taxiway keeps its first sign at the same spot as the scale changes.
- * opt.small: the sizes of plain small names (the map layer); opt.ends: false leaves the runway ends out;
+ * opt.small: the sizes of plain small names (the map layer from afar); opt.ends: false leaves the runway ends out;
+ * opt.leaders: false keeps every sign on or right beside its taxiway (the map layer draws no leader lines);
  * opt.apron: the word put before an apron known by its designator only ("Apron 5").
  */
-export function admLabels(d: AdmData, p: AdmProj, u: number, rws: AdmRunway[], opt: { repeat?: number; small?: boolean; ends?: boolean; apron?: string } = {}): AdmLabel[] {
-  const prep = prepare(d, p, rws), repeat = opt.repeat ?? 230, small = !!opt.small;
+export function admLabels(d: AdmData, p: AdmProj, u: number, rws: AdmRunway[], opt: { repeat?: number; small?: boolean; ends?: boolean; leaders?: boolean; apron?: string } = {}): AdmLabel[] {
+  const prep = prepare(d, p, rws), repeat = opt.repeat ?? 230, small = !!opt.small, leaders = opt.leaders ?? !small;
   const out: AdmLabel[] = [], PAD = 2, CELL = 80;
   const grid = new Map<string, AdmLabel[]>(), byText = new Map<string, AdmLabel[]>();
   const cellsOf = (x: number, y: number, w: number, h: number) => {
@@ -255,7 +256,7 @@ export function admLabels(d: AdmData, p: AdmProj, u: number, rws: AdmRunway[], o
         if (clear(at) && tryPut(kind, t.ref, at, 0, m)) return true;
       }
     }
-    if (small) return false; // the map layer draws no leader lines
+    if (!leaders) return false; // the map layer draws no leader lines
     for (const r of [26, 38, 52, 68]) for (const s of t.stretches.slice(0, 2)) {
       const m = along(s.pts, s.len / 2);
       for (let i = 0; i < 12; i++) {

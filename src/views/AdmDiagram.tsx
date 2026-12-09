@@ -1,9 +1,9 @@
 // Airport diagram (1.43, redrawn in 1.57): pavement to scale — runways, every taxiway and taxilane, aprons,
 // buildings, stands and holding positions (OpenStreetMap) — with a sign on every named taxiway, the NOTAM closures
-// in red (in force now), amber dashed (starting within 24 h) or amber dotted (restricted), and the runways in use
-// in blue. Pinch, scroll or use the buttons to zoom; drag to move.
+// in plain colour (no stripes): red in force now, amber starting within 24 h, amber edges only for a restricted
+// stretch; the runways in use in blue. Pinch, scroll or use the buttons to zoom; drag to move.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
-import { ADM_WIDTH, admClosures, inRing, refsOf, runwayIn, runwaysOf, type AdmClosure, type AdmData, type AdmRunway, type AdmWay, type BundledRunway } from '../../shared/aerodrome';
+import { ADM_WIDTH, admClosures, inRing, refsOf, runwayIn, runwayNamed, runwaysOf, type AdmClosure, type AdmData, type AdmRunway, type AdmWay, type BundledRunway } from '../../shared/aerodrome';
 import { ADM_TEXT, admBox, admExtent, admLabels, admNaming, admProj, admTaxiways, admWaysOf, type AdmLabel, type AdmProj } from '../../shared/admDraw';
 import { useAdm } from '../adm';
 import type { AirportView } from '../derive';
@@ -48,6 +48,8 @@ function geometry(d: AdmData, p: AdmProj) {
 }
 
 type View = { cx: number; cy: number; u: number };
+/** Drawing order of the closures: the ones in force now last, on top. */
+const RANK = { restricted: 0, later: 1, now: 2 } as const;
 /** Margin (px) kept around the airport when it is shown whole: room for the runway-end names. */
 const EDGE = 26;
 /** Scale steps for the names: a quarter of an octave, so the names are set again only now and then while zooming. */
@@ -196,6 +198,22 @@ export function AdmSvg({ d, lat0, lon0, closures, inUse, zoomable = false, heigh
   }, [d, rws, inUse]);
   const m = 60 * u, seen = (l: AdmLabel) => l.x > vb[0] - m && l.x < vb[0] + vb[2] + m && l.y > vb[1] - m && l.y < vb[1] + vb[3] + m;
   const widthOf = (c: AdmClosure) => (c.kind === 'rwy' ? Math.max(ADM_WIDTH.rwy, 8 * u) : Math.max(ADM_WIDTH.twy, 4.5 * u));
+  // closures in plain colour, no stripes: red closed now, amber closing within 24 h, drawn over the pavement (the
+  // red last, on top); a restricted stretch keeps its pavement and gets amber edges, drawn under the centrelines
+  const marks = useMemo(() => closures.map((c, i) => ({ c, i })).filter(x => x.c.lines.length).sort((a, b) => RANK[a.c.state] - RANK[b.c.state]), [closures]);
+  const mark = ({ c, i }: { c: AdmClosure; i: number }) => c.lines.map((ln, j) => {
+    const d = pathOf(ln, p), w = widthOf(c), cls = `adm-x ${c.state}${c.kind === 'rwy' ? ' rwy' : ''}${c.part === 'unplaced' ? ' unplaced' : ''}`;
+    const title = <title>{`${admWhat(c, t)} — ${c.notam}\n${c.text}`}</title>;
+    if (c.state !== 'restricted') return <path key={`x${i}-${j}`} className={cls} d={d} style={{ strokeWidth: w }} data-adm-closure={`${c.kind} ${c.ref}`}>{title}</path>;
+    const used = c.kind === 'rwy' && !!runwayNamed(rws, c.ref) && runwayIn(runwayNamed(rws, c.ref)!, inUse);
+    return (
+      <g key={`x${i}-${j}`}>
+        <path className={cls} d={d} style={{ strokeWidth: w + 2 * Math.max(c.kind === 'rwy' ? 9 : 6, 2.4 * u) }} data-adm-closure={`${c.kind} ${c.ref}`}>{title}</path>
+        <path className={`adm-x-in${c.kind === 'rwy' ? ` rwy${used ? ' inuse' : ''}` : ''}`} d={d} style={{ strokeWidth: w }} />
+      </g>
+    );
+  });
+  const edged = (kind: AdmClosure['kind']) => marks.filter(x => x.c.state === 'restricted' && x.c.kind === kind).map(mark);
   const shown = labels.filter(seen);
   const svg = (
     <svg ref={ref} className={`adm-svg${zoomable ? ' zoomable' : onOpen ? ' opens' : ''}`} viewBox={vb.map(n1).join(' ')} preserveAspectRatio="xMidYMid meet" style={height ? { height } : undefined}
@@ -204,19 +222,17 @@ export function AdmSvg({ d, lat0, lon0, closures, inUse, zoomable = false, heigh
       onClick={onOpen} role="img" aria-label={`${d.icao} ${t('adm.title')}`}
       data-adm-scale={u.toFixed(2)} data-adm-twy={g.count.twy} data-adm-tl={g.count.tl} data-adm-aprons={g.count.apron} data-adm-holds={g.count.hold} data-adm-stands={g.count.stand}>
       <Ground g={g} u={uq} />
+      {edged('twy')}
       {[true, false].map(area => d.ways.map((w, i) => w.k !== 'rwy' || !!w.area !== area || w.c.length < 4 ? null : (
         <path key={`r${i}`} className={`adm-rwy${w.area ? ' area' : ''}${usedWay.has(i) || (w.area && refsOf(w).some(r => r.split('/').some(e => inUseN.includes(e.replace(/^0(?=\d)/, ''))))) ? ' inuse' : ''}`} d={w.area ? areaOf(w, p) : pathOf(w.c, p)} style={w.area ? undefined : { strokeWidth: Math.max(w.w ?? ADM_WIDTH.rwy, 5 * u) }}>
           <title>{`RWY ${w.ref || rws.find(r => r.ways.includes(i))?.name || ''}`}</title>
         </path>
       )))}
+      {edged('rwy')}
       {u <= 7 && rws.map((r, i) => <path key={`c${i}`} className="adm-rcl" d={`M${n1(p.x(r.ends[0][0]))} ${n1(p.y(r.ends[0][1]))}L${n1(p.x(r.ends[1][0]))} ${n1(p.y(r.ends[1][1]))}`} style={{ strokeWidth: Math.max(1.2, 1.1 * u) }} />)}
       {lit && <path className="adm-focus" d={lit} style={{ strokeWidth: Math.max(ADM_WIDTH.twy * 0.8, 5 * u) }} data-adm-focus={focus} />}
       <Detail g={g} u={uq} />
-      {closures.filter(c => c.lines.length).map((c, i) => c.lines.map((ln, j) => (
-        <path key={`x${i}-${j}`} className={`adm-x ${c.state}${c.kind === 'rwy' ? ' rwy' : ''}${c.part === 'unplaced' ? ' unplaced' : ''}`} d={pathOf(ln, p)} style={{ strokeWidth: widthOf(c), strokeDasharray: c.state === 'later' ? (c.kind === 'rwy' ? `${26 * u} ${12 * u}` : `${12 * u} ${8 * u}`) : c.state === 'restricted' ? `${3 * u} ${6 * u}` : undefined }} data-adm-closure={`${c.kind} ${c.ref}`}>
-          <title>{`${admWhat(c, t)} — ${c.notam}\n${c.text}`}</title>
-        </path>
-      )))}
+      {marks.filter(x => x.c.state !== 'restricted').map(mark)}
       {shown.map((l, i) => (l.ax == null || l.ay == null ? null : (
         <g key={`ld${l.text}${i}`} className="adm-lead" transform={`translate(${n1(l.x)} ${n1(l.y)}) scale(${u.toFixed(4)})`}>
           <line className="case" x2={n1((l.ax - l.x) / u)} y2={n1((l.ay - l.y) / u)} /><line x2={n1((l.ax - l.x) / u)} y2={n1((l.ay - l.y) / u)} /><circle cx={n1((l.ax - l.x) / u)} cy={n1((l.ay - l.y) / u)} r={2} />

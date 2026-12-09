@@ -1598,11 +1598,17 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .adm-heli { fill: var(--adm-lane); stroke: var(--adm-cl); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .adm-heli-h { fill: var(--adm-ink); font: 700 9px var(--mono); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
 .adm-twr { fill: var(--adm-ink); stroke: var(--adm-bg); stroke-width: 1px; vector-effect: non-scaling-stroke; }
-.adm-x { fill: none; stroke-linecap: round; stroke-linejoin: round; opacity: .88; }
+/* closures: plain colour, no stripes — red now, amber within 24 h; restricted: the pavement kept, amber edges */
+.adm-x { fill: none; stroke-linecap: round; stroke-linejoin: round; opacity: .9; }
 .adm-x.rwy { stroke-linecap: butt; }
 .adm-x.now { stroke: #dc2626; }
-.adm-x.later, .adm-x.restricted { stroke: #f59e0b; stroke-linecap: butt; }
+.adm-x.later, .adm-x.restricted { stroke: #f59e0b; }
+.adm-x.restricted { opacity: 1; }
 .adm-x.unplaced { opacity: .55; }
+.adm-x-in { fill: none; stroke: var(--adm-pave); stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.adm-x-in.rwy { stroke: var(--adm-rwy); stroke-linecap: butt; }
+.adm-x-in.rwy.inuse { stroke: #3b82f6; }
+:root[data-theme='light'] .adm-x-in.rwy.inuse { stroke: #2563eb; }
 /* names: taxiway signs (yellow on black, as on the airfield), runway ends, places */
 .adm-tlab, .adm-rlab, .adm-nlab { pointer-events: none; }
 .adm-tlab text, .adm-rlab text, .adm-nlab text { font-family: var(--mono); font-weight: 700; text-anchor: middle; dominant-baseline: central; }
@@ -1629,7 +1635,8 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .adm-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted); }
 .adm-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .adm .sw, .adm-list .sw, .adm-legend .sw { border-radius: 0; border-left: 0; border-right: 0; border-bottom: 0; display: inline-block; width: 18px; height: 0; border-top: 4px solid; vertical-align: middle; margin-right: 6px; }
-.sw.now { border-color: #dc2626; } .sw.later { border-color: #f59e0b; border-top-style: dashed; } .sw.restricted { border-color: #f59e0b; border-top-style: dotted; } .sw.inuse { border-color: #2563eb; }
+.sw.now { border-color: #dc2626; } .sw.later { border-color: #f59e0b; } .sw.inuse { border-color: #2563eb; }
+.adm .sw.restricted, .adm-list .sw.restricted, .adm-legend .sw.restricted { height: 9px; border-top: 2.5px solid #f59e0b; border-bottom: 2.5px solid #f59e0b; }
 .adm-legend .sg { display: inline-grid; place-items: center; width: 16px; height: 14px; border-radius: 3px; background: #10191c; border: 1px solid rgba(255, 216, 74, .55); margin-right: 6px; }
 .adm-legend .sg::before { content: 'A'; font: 700 10px/1 var(--mono); color: #ffd84a; }
 .adm-legend .hb { display: inline-block; width: 16px; height: 0; border-top: 2px solid #ffd84a; outline: 1.5px solid #10191c; margin-right: 6px; }
@@ -1659,7 +1666,11 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .adm-maplab span { position: absolute; transform: translate(-50%, -50%); font: 700 11px var(--mono); color: #92400e; text-shadow: 0 0 3px #fff, 0 0 3px #fff; white-space: nowrap; }
 .adm-maplab span.closed { color: #b45309; }
 .adm-maplab span.closed.now { color: #dc2626; }
-.adm-maplab span.num { color: #1f2937; font-weight: 600; font-size: 9.5px; }
+/* zoomed in on the map: the signs of the diagram */
+.adm-maplab span.sign { font: 700 10.5px/1 var(--mono); color: #ffd84a; background: #10191c; border: 1px solid rgba(255, 216, 74, .55); border-radius: 3px; padding: 1.5px 3.5px; text-shadow: none; }
+.adm-maplab span.sign.closed { color: #1d1300; background: #f59e0b; border-color: #1d1300; }
+.adm-maplab span.sign.closed.now { color: #fff; background: #dc2626; border-color: #fff; }
+.adm-maplab span.num { color: #f1f5f9; font: 600 9.5px/1 var(--mono); text-shadow: 0 0 2px #0b1220, 0 0 2px #0b1220, 0 0 3px #0b1220; }
 .adm-tip { max-width: 360px; white-space: normal; }
 
 /* 1.44 ILS and CAT II/III on the runway card */

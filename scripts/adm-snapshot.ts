@@ -5,7 +5,10 @@
 //   npx tsx scripts/adm-snapshot.ts --build   during the Vercel build: best effort, four minutes at most.
 //     Copies are kept in node_modules/.cache/vigie-adm2, which Vercel's build cache carries from one deployment to
 //     the next: a copy under 7 days old is reused as is, an older one is refreshed, and kept if Overpass is busy;
-//     an airport never fetched yet in the fuller form gets the lighter copy of the earlier versions if the build
+//     the copies the app is serving in production carry over too (VIGIE_ADM_FROM, else the project's production
+//     address on Vercel): Vercel sometimes builds with no cache at all, and OpenStreetMap is busy more often than
+//     not — an airport fetched once stays published from one deployment to the next whatever happens to either.
+//     An airport never fetched yet in the fuller form gets the lighter copy of the earlier versions if the build
 //     cache still has it (node_modules/.cache/vigie-adm), else is left to the app server until a later build gets it.
 //   npx tsx scripts/adm-snapshot.ts CYQB …    by hand, for given airports
 // Data © OpenStreetMap contributors, ODbL 1.0 — see public/adm2/LICENSE.md. Never fails the build.
@@ -29,6 +32,18 @@ const cached = (icao: string): AdmData | null => {
   try { const d = JSON.parse(readFileSync(`${CACHE}/${icao}.json`, 'utf8')) as AdmData; return d.ways?.length && d.v === ADM_V ? d : null; } catch { return null; }
 };
 const age = (d: AdmData) => (Date.now() - Date.parse(d.fetchedAt)) / 86400_000;
+/** Where the app is in production (its static copies are public): on Vercel the project's production address. */
+const LIVE = (process.env.VIGIE_ADM_FROM ?? (process.env.VERCEL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL || 'vigie-one-gamma.vercel.app'}` : '')).replace(/\/$/, '');
+/** The copy production is serving for an airport, or null (not there, or the address answers something else). */
+async function live(icao: string): Promise<AdmData | null> {
+  if (!LIVE) return null;
+  try {
+    const res = await fetch(`${LIVE}/adm2/${icao}.json`, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return null;
+    const d = (await res.json()) as AdmData;
+    return d?.icao === icao && Array.isArray(d.ways) && d.ways.length && Number.isFinite(Date.parse(d.fetchedAt)) ? d : null;
+  } catch { return null; }
+}
 
 async function fetchOne(icao: string, lane: number): Promise<AdmData> {
   const ap = db.airports.find(a => a.icao === icao);
@@ -64,6 +79,18 @@ for (const icao of todo) {
   const c = cached(icao);
   if (c && age(c) < REUSE_DAYS) { keep(icao, c); console.log(`adm-snapshot ${icao}: copy of ${c.fetchedAt.slice(0, 10)} reused`); } else queue.push(icao);
 }
+// no recent copy in the build cache (Vercel built without it, or a first build): what production is serving
+// carries over when it is recent and in the fuller form, and stays at hand in case OpenStreetMap does not answer
+const serving = new Map<string, AdmData>();
+await Promise.all(queue.map(async icao => { const d = await live(icao); if (d) serving.set(icao, d); }));
+for (const icao of [...queue]) {
+  const d = serving.get(icao);
+  if (!d || d.v !== ADM_V || age(d) >= REUSE_DAYS) continue;
+  writeFileSync(`${CACHE}/${icao}.json`, JSON.stringify(d));
+  keep(icao, d);
+  queue.splice(queue.indexOf(icao), 1);
+  console.log(`adm-snapshot ${icao}: copy of ${d.fetchedAt.slice(0, 10)} carried over from production`);
+}
 queue.sort((a, b) => (cached(a) ? Date.parse(cached(a)!.fetchedAt) : 0) - (cached(b) ? Date.parse(cached(b)!.fetchedAt) : 0));
 // two lanes, one per Overpass instance to start with (each instance allows a couple of queries at a time)
 await Promise.all([0, 1].map(async lane => {
@@ -74,9 +101,10 @@ await Promise.all([0, 1].map(async lane => {
       keep(icao, d);
       console.log(`adm-snapshot ${icao}: ${d.ways.length} ways, ${JSON.stringify(d).length} bytes`);
     } catch (e) {
-      const c = cached(icao);
+      // the copy of the build cache, else the one production is serving (older than a week, or of the earlier form)
+      const c = cached(icao) ?? serving.get(icao) ?? null;
       if (c) keep(icao, c);
-      console.log(`adm-snapshot ${icao}: ${c ? `kept the copy of ${c.fetchedAt.slice(0, 10)}` : 'skipped'} (${e instanceof Error ? e.message : String(e)})`);
+      console.log(`adm-snapshot ${icao}: ${c ? `kept the copy of ${c.fetchedAt.slice(0, 10)}${c.v === ADM_V ? '' : ' (earlier form)'}` : 'skipped'} (${e instanceof Error ? e.message : String(e)})`);
     }
   }
 }));
