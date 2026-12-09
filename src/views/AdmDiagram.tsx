@@ -185,7 +185,8 @@ export function AdmSvg({ d, lat0, lon0, closures, inUse, zoomable = false, heigh
     for (const c of closures) if (c.kind === 'twy' && (!m.has(c.ref) || rank[c.state] > rank[m.get(c.ref)!])) m.set(c.ref, c.state);
     return m;
   }, [closures]);
-  const labels = useMemo(() => admLabels(d, p, uq, rws), [d, p, uq, rws]);
+  const apron = t('adm.apron');
+  const labels = useMemo(() => admLabels(d, p, uq, rws, { apron }), [d, p, uq, rws, apron]);
   // a way is in use when the runway it belongs to (untagged extensions included) is
   const usedWay = useMemo(() => {
     const used = rws.filter(r => runwayIn(r, inUse)), s = new Set(used.flatMap(r => r.ways));
@@ -340,7 +341,7 @@ export function AdmPanel({ v }: { v: AirportView }) {
           {closures.length > 0 && <ul className="adm-list small">{closures.map((c, i) => <li key={i} className={`st-${c.state}`}><i className={`sw ${c.state}`} />{closureLine(c, t, time)} <span className="muted mono">{c.notam}</span><br /><span className="muted mono adm-ntext">{c.text}</span></li>)}</ul>}
           <p className="small muted adm-src" data-adm-naming>
             {t('adm.src', { d: d.fetchedAt.slice(0, 10) })}{d.error ? ` · ${t('adm.stale')}` : ''}
-            {naming && naming.named > 0 ? ` ${t(naming.unnamedM >= 100 ? 'adm.named.some' : 'adm.named.all', { n: naming.named, km: km(naming.unnamedM) })}` : ''}
+            {naming && names.length > 0 ? ` ${t(naming.unnamedM >= 100 ? 'adm.named.some' : 'adm.named.all', { n: names.length, km: km(naming.unnamedM) })}` : ''}
             {d.v == null ? ` ${t('adm.oldCopy')}` : ''}
             {' '}<button className="linkish" onClick={reload} disabled={state === 'loading'} data-adm-refresh>{state === 'loading' ? t('adm.refreshing') : t('adm.refresh')}</button>
           </p>

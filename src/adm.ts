@@ -4,7 +4,7 @@
 // is several hundred kB); the last copy is kept if the source is busy.
 import { del, get, set } from 'idb-keyval';
 import { useEffect, useState } from 'react';
-import { admRadius, type AdmData } from '../shared/aerodrome';
+import { ADM_V, admRadius, type AdmData } from '../shared/aerodrome';
 import type { Airport } from './airports';
 
 const TTL = 7 * 24 * 3600_000;
@@ -48,6 +48,31 @@ async function snapshot(icao: string): Promise<AdmData | null> {
 const ageDays = (d: AdmData) => (Date.now() - Date.parse(d.fetchedAt)) / 86400_000;
 const newest = (...ds: Array<AdmData | null | undefined>) => ds.filter((d): d is AdmData => !!d?.ways.length).sort((a, b) => Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt))[0] ?? null;
 
+/** Asks the app server (OpenStreetMap through Overpass, often busy); fresh: past the copies kept on the way. */
+async function fromServer(ap: Airport, fresh: boolean): Promise<{ d?: AdmData; err: string; src: string }> {
+  const q = new URLSearchParams({ kind: 'aerodrome', v: '2', icao: ap.icao, lat: ap.lat.toFixed(5), lon: ap.lon.toFixed(5), r: String(Math.round(admRadius(ap))) });
+  // asked for by the user ("Refresh from OpenStreetMap"): OpenStreetMap is asked again, once an hour at most
+  if (fresh) q.set('fresh', String(Math.floor(Date.now() / 3600_000)));
+  try {
+    const d = (await (await fetch(`/api/airspace?${q}`)).json()) as AdmData;
+    return d.ways?.length ? { d, err: '', src: d.source } : { err: d.error ?? 'no data', src: d.source ?? '' };
+  } catch (e) { return { err: String(e), src: '' }; }
+}
+
+/** Told when a fuller copy replaces the one a diagram is showing. */
+const watchers = new Map<string, Set<(d: AdmData) => void>>();
+export function onAdm(icao: string, fn: (d: AdmData) => void): () => void {
+  (watchers.get(icao) ?? watchers.set(icao, new Set()).get(icao)!).add(fn);
+  return () => { watchers.get(icao)?.delete(fn); };
+}
+/** A build-time copy of the earlier, lighter form is shown at once; the fuller one is asked for behind it, once a visit. */
+const upgrading = new Set<string>();
+function upgrade(ap: Airport) {
+  if (upgrading.has(ap.icao)) return;
+  upgrading.add(ap.icao);
+  void fromServer(ap, false).then(({ d }) => { if (d) { mem.set(ap.icao, d); write(ap.icao, d); watchers.get(ap.icao)?.forEach(fn => fn(d)); } });
+}
+
 /**
  * The diagram of an airport: memory, then this browser (a week), then the build-time snapshot for the
  * monitored airports (used while under 30 days old), then the server (OpenStreetMap through Overpass, which is
@@ -65,20 +90,14 @@ export function loadAdm(ap: Airport, force = false): Promise<AdmData> {
     if (!force && snap && ageDays(snap) < SNAP_MAX_DAYS) {
       const d = newest(snap, st?.d)!;
       mem.set(icao, d);
+      if (d.v !== ADM_V) upgrade(ap);
       return d;
     }
-    const q = new URLSearchParams({ kind: 'aerodrome', v: '2', icao, lat: ap.lat.toFixed(5), lon: ap.lon.toFixed(5), r: String(Math.round(admRadius(ap))) });
-    // asked for by the user ("Refresh from OpenStreetMap"): past the copies kept on the way, once an hour at most
-    if (force) q.set('fresh', String(Math.floor(Date.now() / 3600_000)));
-    let err = 'no data', src = '';
-    try {
-      const d = (await (await fetch(`/api/airspace?${q}`)).json()) as AdmData;
-      if (d.ways?.length) { mem.set(icao, d); write(icao, d); return d; }
-      err = d.error ?? err; src = d.source ?? '';
-    } catch (e) { err = String(e); }
+    const got = await fromServer(ap, force);
+    if (got.d) { mem.set(icao, got.d); write(icao, got.d); return got.d; }
     const old = newest(st?.d, snap) ?? readOld(icao);
-    if (old?.ways?.length) { mem.set(icao, old); return { ...old, error: err }; }
-    return { icao, fetchedAt: new Date().toISOString(), source: src, ways: [], error: err };
+    if (old?.ways?.length) { mem.set(icao, old); return { ...old, error: got.err }; }
+    return { icao, fetchedAt: new Date().toISOString(), source: got.src, ways: [], error: got.err };
   })().finally(() => inflight.delete(icao));
   inflight.set(icao, p);
   return p;
@@ -95,5 +114,7 @@ export function useAdm(ap: Airport | null, on: boolean): { state: 'idle' | 'load
     loadAdm(ap, tick > 0).then(x => { if (!gone) { setD(x); setState(x.ways.length ? 'ok' : 'empty'); } });
     return () => { gone = true; };
   }, [ap?.icao, on, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  // a fuller copy arriving behind an earlier one takes its place
+  useEffect(() => (ap && on ? onAdm(ap.icao, x => { setD(x); setState('ok'); }) : undefined), [ap?.icao, on]); // eslint-disable-line react-hooks/exhaustive-deps
   return { state, d, reload: () => setTick(x => x + 1) };
 }

@@ -180,20 +180,28 @@ with sync_playwright() as p:
     pg.click('[data-adm-chip=""]'); pg.wait_for_timeout(200)
     check('List: touching again lets go', big.locator('.adm-focus').count() == 0)
     note = pg.locator('[data-adm-naming]').inner_text()
-    check('Large view says how the taxiways are named in the source', '4 taxiways named; 0.4 km of taxiway has no name in OpenStreetMap' in note and 'Older copy' not in note, note)
+    check('Large view says how the taxiways are named in the source', '4 taxiways and taxilanes carry a name; 0.4 km of taxiway has none in OpenStreetMap' in note and 'Older copy' not in note, note)
     calls.clear(); pg.click('[data-adm-refresh]'); pg.wait_for_timeout(1200)
     fresh = [c for c in calls if 'icao=CYUL' in c]
     check('"Refresh from OpenStreetMap" asks the server for a fresh copy of the fuller form', len(fresh) == 1 and 'fresh=' in fresh[0] and 'v=2' in fresh[0] and iso_days_ago(0)[:10] in pg.locator('[data-adm-naming]').inner_text(), fresh)
     pg.keyboard.press('Escape'); time.sleep(.3)
     ctx.close()
 
-    # a copy made before 1.57 (runways, taxiways, taxilanes, aprons, terminals only) is still drawn, and says so
-    MODE.update(data=OLD)
+    # a build-time copy of the earlier form (runways, taxiways, taxilanes, aprons, terminals only): drawn at once, the
+    # fuller one asked for behind it; while the server is busy the copy stays and says what it is
+    MODE.update(data=OLD, api='fail'); calls.clear()
     ctx, pg = page_for(); pg.click('[data-adm-toggle="CYUL"]'); pg.wait_for_timeout(1500)
-    panel = pg.locator('[data-adm="CYUL"]')
     pg.click('[data-adm-big]'); pg.wait_for_timeout(400)
     old = pg.locator('.drawer')
-    check('A copy of the earlier form: drawn the new way, noted as an older copy', old.locator('.adm-rwy').count() == 2 and old.locator('.adm-bound').count() == 0 and set(old.locator('.adm-tlab').evaluate_all('els => els.map(e => e.textContent)')) == {'A', 'B', 'C', 'D'} and 'Older copy' in pg.locator('[data-adm-naming]').inner_text(), pg.locator('[data-adm-naming]').inner_text())
+    asked = [c for c in calls if 'icao=CYUL' in c]
+    check('A copy of the earlier form: drawn the new way, noted as an older copy; the fuller one asked for once (server busy)', old.locator('.adm-rwy').count() == 2 and old.locator('.adm-bound').count() == 0 and set(old.locator('.adm-tlab').evaluate_all('els => els.map(e => e.textContent)')) == {'A', 'B', 'C', 'D'}
+          and 'Older copy' in pg.locator('[data-adm-naming]').inner_text() and len(asked) == 1 and 'v=2' in asked[0] and 'fresh=' not in asked[0], (pg.locator('[data-adm-naming]').inner_text(), asked))
+    ctx.close()
+    MODE.update(api='ok'); calls.clear()
+    ctx, pg = page_for(); pg.click('[data-adm-toggle="CYUL"]'); pg.wait_for_timeout(1800)
+    pg.click('[data-adm-big]'); pg.wait_for_timeout(400)
+    old = pg.locator('.drawer')
+    check('…server answering: the fuller diagram takes its place without a reload', old.locator('.adm-bound').count() == 1 and old.locator('.adm-bldg').count() == 1 and 'Older copy' not in pg.locator('[data-adm-naming]').inner_text() and len([c for c in calls if 'icao=CYUL' in c]) == 1, pg.locator('[data-adm-naming]').inner_text())
     ctx.close()
     MODE.update(data=ADM)
 

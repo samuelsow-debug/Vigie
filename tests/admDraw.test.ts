@@ -62,6 +62,20 @@ describe('airport diagram — drawing', () => {
     expect(ls.find(l => l.text === '27')!.x).toBeGreaterThan(3000);
   });
 
+  it('two runways ending side by side: both ends named, the names apart', () => {
+    // runways 09/27 and 12/30 meeting at their east ends (a V): the names of 27 and 30 would sit on one another
+    const d: AdmData = { v: 2, icao: 'TEST', fetchedAt: '', source: 'invented', ways: [
+      { k: 'rwy', ref: '09/27', w: 45, c: line([0, 0], [3000, 0]) },
+      { k: 'rwy', ref: '12/30', w: 45, c: line([500, 1500], [3000, 40]) },
+    ] };
+    const rws = runwaysOf(d);
+    for (const u of [12, 6, 3]) {
+      const ls = admLabels(d, P, u, rws);
+      expect(ls.map(l => l.text).sort()).toEqual(['09', '12', '27', '30']);
+      expect(overlaps(ls, u)).toBe(0);
+    }
+  });
+
   it('zooming in repeats the sign along a long taxiway and brings the stand and gate numbers', () => {
     const far = admLabels(D, P, 5, RWS), near = admLabels(D, P, 1, RWS);
     expect(of(near, 'twy', 'A').length).toBeGreaterThan(of(far, 'twy', 'A').length);
@@ -75,6 +89,10 @@ describe('airport diagram — drawing', () => {
     expect(of(near, 'area').map(l => l.text)).toEqual(['Invented Apron']);
     expect(of(near, 'lane').map(l => l.text)).toEqual(['North Lane']);
     expect(of(admLabels(D, P, 20, RWS), 'area').length).toBe(0);            // 50 px of apron for an 84 px name
+    // an apron known by a designator only is named with the word for it, in the language asked
+    const five: AdmData = { ...D, ways: [...WAYS.filter(w => w.k !== 'apron'), { k: 'apron', ref: '5', area: true, c: line([700, 400], [1700, 400], [1700, 800], [700, 800], [700, 400]) }] };
+    expect(of(admLabels(five, P, 1, runwaysOf(five)), 'area').map(l => l.text)).toEqual(['Apron 5']);
+    expect(of(admLabels(five, P, 1, runwaysOf(five), { apron: 'Aire' }), 'area').map(l => l.text)).toEqual(['Aire 5']);
   });
 
   it('a sign keeps its place from one scale to the next', () => {

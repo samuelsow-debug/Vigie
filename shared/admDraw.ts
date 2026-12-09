@@ -55,7 +55,8 @@ interface Stretch { pts: Pt[]; len: number }
 interface Named { ref: string; len: number; stretches: Stretch[]; /** a taxilane that carries on from the taxiway of the same name */ joined?: boolean }
 interface Prep {
   twy: Named[]; tl: Named[];
-  areas: Array<{ text: string; at: Pt[]; w: number; h: number }>;
+  /** apron: one known by a designator only ("5"), named "Apron 5" when drawn */
+  areas: Array<{ text: string; apron?: boolean; at: Pt[]; w: number; h: number }>;
   lanes: Array<{ text: string; at: Pt; len: number }>;
   stands: Array<{ text: string; at: Pt }>; gates: Array<{ text: string; at: Pt }>;
   rwys: Array<{ a: Pt; b: Pt; half: number; name: string }>;
@@ -150,7 +151,7 @@ function prepare(d: AdmData, p: AdmProj, rws: AdmRunway[]): Prep {
     const text = (w.name ?? (w.k === 'apron' ? w.ref : '')).trim();
     if (!text || text.length > 46) continue;
     const g = inside(ptsOf(w, p));
-    areas.push({ text, ...g });
+    areas.push({ text, ...(w.k === 'apron' && !w.name && text.length <= 3 ? { apron: true } : {}), ...g });
   }
   areas.sort((a, b) => b.w * b.h - a.w * a.h);
   const lanes: Prep['lanes'] = [];
@@ -175,8 +176,8 @@ function prepare(d: AdmData, p: AdmProj, rws: AdmRunway[]): Prep {
 }
 
 /** Runway end designators just beyond the two ends of each runway as drawn (the "06" end is the south-west one). */
-function runwayEnds(prep: Prep, u: number, small: boolean): AdmLabel[] {
-  const out: AdmLabel[] = [];
+function runwayEnds(prep: Prep, u: number, small: boolean): Array<AdmLabel & { dx: number; dy: number }> {
+  const out: Array<AdmLabel & { dx: number; dy: number }> = [];
   for (const r of prep.rwys) {
     const ends = r.name.split(/[;/]/).map(s => s.trim()).filter(Boolean);
     const n = Number.parseInt(ends[0] ?? '', 10);
@@ -186,7 +187,7 @@ function runwayEnds(prep: Prep, u: number, small: boolean): AdmLabel[] {
     const L = Math.hypot(hi[0] - lo[0], hi[1] - lo[1]) || 1, ax = (hi[0] - lo[0]) / L, ay = (hi[1] - lo[1]) / L;
     ends.slice(0, 2).forEach((text, i) => {
       const s = sizeOf('rwy', text, small), off = (Math.abs(ax) * s.w + Math.abs(ay) * s.h) / 2 * u + 5 * u, e = i ? hi : lo, sg = i ? 1 : -1;
-      out.push({ kind: 'rwy', text, x: e[0] + sg * ax * off, y: e[1] + sg * ay * off, ...s });
+      out.push({ kind: 'rwy', text, x: e[0] + sg * ax * off, y: e[1] + sg * ay * off, ...s, dx: sg * ax, dy: sg * ay });
     });
   }
   return out;
@@ -197,9 +198,10 @@ function runwayEnds(prep: Prep, u: number, small: boolean): AdmLabel[] {
  * for every named taxiway (the shortest first: they have the fewest places to go), taxilanes, then the signs again
  * along the long taxiways (every `repeat` pixels), stand and gate numbers when close enough, and the names of
  * terminals and aprons where they fit. The same taxiway keeps its first sign at the same spot as the scale changes.
- * opt.small: the sizes of plain small names (the map layer); opt.ends: false leaves the runway ends out.
+ * opt.small: the sizes of plain small names (the map layer); opt.ends: false leaves the runway ends out;
+ * opt.apron: the word put before an apron known by its designator only ("Apron 5").
  */
-export function admLabels(d: AdmData, p: AdmProj, u: number, rws: AdmRunway[], opt: { repeat?: number; small?: boolean; ends?: boolean } = {}): AdmLabel[] {
+export function admLabels(d: AdmData, p: AdmProj, u: number, rws: AdmRunway[], opt: { repeat?: number; small?: boolean; ends?: boolean; apron?: string } = {}): AdmLabel[] {
   const prep = prepare(d, p, rws), repeat = opt.repeat ?? 230, small = !!opt.small;
   const out: AdmLabel[] = [], PAD = 2, CELL = 80;
   const grid = new Map<string, AdmLabel[]>(), byText = new Map<string, AdmLabel[]>();
@@ -228,7 +230,12 @@ export function admLabels(d: AdmData, p: AdmProj, u: number, rws: AdmRunway[], o
     put({ kind, text, x: at[0], y: at[1], ...s, ...(anchor ? { ax: anchor[0], ay: anchor[1] } : {}) });
     return true;
   };
-  if (opt.ends !== false) for (const l of runwayEnds(prep, u, small)) put(l);
+  // runway ends: just beyond the end; where two runways end side by side, the second a little further out, or to one side
+  if (opt.ends !== false) for (const { dx, dy, ...l } of runwayEnds(prep, u, small)) {
+    const spots: Pt[] = [...[0, 10, 20, 32].map(k => [l.x + dx * k * u, l.y + dy * k * u] as Pt), ...[1, -1].map(sd => [l.x - dy * sd * (l.h + 3) * u, l.y + dx * sd * (l.h + 3) * u] as Pt)];
+    const at = spots.find(q => free(q[0], q[1], l.w, l.h)) ?? spots[0];
+    put({ ...l, x: at[0], y: at[1] });
+  }
   // one sign per taxiway: the middle of a stretch between two junctions (the longest first), else off the middle
   const FRACTIONS = [0.5, 0.36, 0.64, 0.24, 0.76];
   // no room on a short taxiway itself: just beside the middle of it, else a little further out at the end of a
@@ -283,7 +290,10 @@ export function admLabels(d: AdmData, p: AdmProj, u: number, rws: AdmRunway[], o
     for (const s of prep.stands) tryPut('stand', s.text, s.at, 30);
     for (const g of prep.gates) tryPut('gate', g.text, g.at, 60);
   }
-  for (const a of prep.areas) { const s = sizeOf('area', a.text, small); if (a.w / u >= s.w * 0.8 && a.h / u >= s.h * 1.2) a.at.some(q => tryPut('area', a.text, q, 400)); }
+  for (const a of prep.areas) {
+    const text = a.apron ? `${opt.apron ?? 'Apron'} ${a.text}` : a.text, s = sizeOf('area', text, small);
+    if (a.w / u >= s.w * 0.8 && a.h / u >= s.h * 1.2) a.at.some(q => tryPut('area', text, q, 400));
+  }
   for (const l of prep.lanes) if (l.len / u >= sizeOf('lane', l.text, small).w * 0.8) tryPut('lane', l.text, l.at, 400);
   return out;
 }

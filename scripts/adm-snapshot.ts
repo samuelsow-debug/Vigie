@@ -2,10 +2,11 @@
 // runways, taxiways, aprons, buildings, stands and holding positions from OpenStreetMap through the public Overpass
 // service, with the same extent and compaction as the app server, so the diagrams open at once even when Overpass
 // is busy. (public/adm, the lighter copies of the earlier versions, is no longer written.)
-//   npx tsx scripts/adm-snapshot.ts --build   during the Vercel build: best effort, two and a half minutes at most.
+//   npx tsx scripts/adm-snapshot.ts --build   during the Vercel build: best effort, four minutes at most.
 //     Copies are kept in node_modules/.cache/vigie-adm2, which Vercel's build cache carries from one deployment to
 //     the next: a copy under 7 days old is reused as is, an older one is refreshed, and kept if Overpass is busy;
-//     an airport never fetched yet is left to the app server until a later build gets it.
+//     an airport never fetched yet in the fuller form gets the lighter copy of the earlier versions if the build
+//     cache still has it (node_modules/.cache/vigie-adm), else is left to the app server until a later build gets it.
 //   npx tsx scripts/adm-snapshot.ts CYQB …    by hand, for given airports
 // Data © OpenStreetMap contributors, ODbL 1.0 — see public/adm2/LICENSE.md. Never fails the build.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -15,13 +16,14 @@ const INSTANCES = ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'h
 const UA = 'Vigie (NOC operational awareness; airport diagram snapshot at build time)';
 const args = process.argv.slice(2);
 const build = args.includes('--build');
-const deadline = Date.now() + (build ? 150_000 : 30 * 60_000);
+const deadline = Date.now() + (build ? 240_000 : 30 * 60_000);
 const defaults = [...readFileSync('src/store.ts', 'utf8').matchAll(/DEFAULT_AIRPORTS = \[([^\]]*)\]/g)][0]?.[1].match(/[A-Z0-9]{4}/g) ?? [];
 const list = args.filter(a => !a.startsWith('--')).map(s => s.toUpperCase());
 const todo = list.length ? list : defaults;
 const db = JSON.parse(readFileSync('src/data/airports.json', 'utf8')) as { airports: Array<{ icao: string; lat: number; lon: number; runways: Array<{ ends: Array<{ lat: number | null; lon: number | null }> }> }> };
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const CACHE = 'node_modules/.cache/vigie-adm2';
+const OLD_CACHE = 'node_modules/.cache/vigie-adm';
 const REUSE_DAYS = 7;
 const cached = (icao: string): AdmData | null => {
   try { const d = JSON.parse(readFileSync(`${CACHE}/${icao}.json`, 'utf8')) as AdmData; return d.ways?.length && d.v === ADM_V ? d : null; } catch { return null; }
@@ -78,5 +80,14 @@ await Promise.all([0, 1].map(async lane => {
     }
   }
 }));
+// an airport OpenStreetMap has not answered for since the fuller form (1.57): the lighter copy of the earlier
+// versions, still in the build cache, is published meanwhile — the app draws it and asks its server for the fuller one
+for (const icao of todo) {
+  if (done[icao]) continue;
+  try {
+    const d = JSON.parse(readFileSync(`${OLD_CACHE}/${icao}.json`, 'utf8')) as AdmData;
+    if (d.ways?.length) { keep(icao, d); console.log(`adm-snapshot ${icao}: earlier form of ${d.fetchedAt.slice(0, 10)} published meanwhile`); }
+  } catch { /* never fetched before either */ }
+}
 writeFileSync('public/adm2/index.json', JSON.stringify(done));
 console.log(`adm-snapshot: ${Object.keys(done).length}/${todo.length} airports`);
