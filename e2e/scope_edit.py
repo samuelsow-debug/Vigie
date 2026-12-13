@@ -1,6 +1,6 @@
 """Side menu: removing airports from the monitoring scope (Edit mode, Undo, last airport kept). Demo data.
 Usage: python3 e2e/scope_edit.py [base_url]"""
-import json, sys, time
+import os, json, sys, time
 from playwright.sync_api import sync_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8787'
@@ -9,7 +9,7 @@ def check(name, cond, detail=''):
     res.append((name, bool(cond))); print(('PASS' if cond else 'FAIL'), name, ('— ' + str(detail)) if detail else '')
 
 with sync_playwright() as p:
-    b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+    b = p.chromium.launch(executable_path=os.getenv('CHROME_BIN', '/usr/bin/google-chrome'), args=['--no-sandbox'])
     errs = []
     for lang in ['en']:
         ctx = b.new_context(viewport={'width': 1440, 'height': 1000})

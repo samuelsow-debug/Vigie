@@ -65,11 +65,23 @@ function RefreshStatus() {
         <span className="refresh-label" role="status">{feed.label}</span>
         <span className="refresh-mode">{refreshSec ? t('refresh.every', { n: Math.round(refreshSec / 60) }) : t('refresh.manual')}</span>
       </span>
-      <button className={`btn btn-sm${loading ? ' spin' : ''}`} onClick={() => { refreshAll(true); if (view === 'outlook') refreshOutlook(true); if (view === 'demand') refreshDemand(true); }} disabled={loading} title={feed.state === 'failed' ? `${feed.title} — ${t('refresh')}` : t('refresh')}>
+      <button className={`btn btn-sm${loading ? ' spin' : ''}`} onClick={() => { refreshAll(true); if (view === 'outlook') refreshOutlook(true); if (view === 'demand') refreshDemand(true); }} disabled={loading} aria-label={t('refresh')} title={feed.state === 'failed' ? `${feed.title} — ${t('refresh')}` : t('refresh')}>
         <Icon.refresh /><span className="hide-sm">{t('refresh')}</span>
       </button>
     </div>
   );
+}
+
+function useMedia(query: string) {
+  const [match, setMatch] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const sync = () => setMatch(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, [query]);
+  return match;
 }
 
 export function TopBar() {
@@ -79,17 +91,21 @@ export function TopBar() {
   const alerts = usePersist(s => s.alerts.length);
   const setUi = useLive(s => s.setUi);
   const menuOpen = useLive(s => s.ui.menuOpen);
-  const dark = prefs.theme === 'dark' || (prefs.theme === 'auto' && typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches);
+  const compact = useMedia('(max-width: 1100px)');
+  const systemDark = useMedia('(prefers-color-scheme: dark)');
+  const dark = prefs.theme === 'dark' || (prefs.theme === 'auto' && systemDark);
   const ap = getAirport(prefs.selected);
   const toggleMenu = () => {
-    if (matchMedia('(max-width: 1100px)').matches) setUi({ menuOpen: !menuOpen });
+    if (compact) setUi({ menuOpen: !menuOpen });
     else patch({ sidebar: !prefs.sidebar });
   };
   return (
     <header className="topbar">
-      <button className="icon-btn ghost" onClick={toggleMenu} aria-label={t('side.menu')} title={t('side.menu')} aria-expanded={menuOpen || prefs.sidebar}><Icon.menu /></button>
+      <button className="icon-btn ghost" onClick={toggleMenu} aria-label={t('side.menu')} title={t('side.menu')} aria-controls="sidebar" aria-expanded={compact ? menuOpen : prefs.sidebar}><Icon.menu /></button>
       <div className="crumb">
-        <span className="eyebrow">Vigie</span>
+        {prefs.demo
+          ? <span className="eyebrow demo-flag" title={t('demo.banner')}>{t('src.fixture')}</span>
+          : <span className="eyebrow">Vigie</span>}
         <span className="muted hide-sm">/</span>
         <b>{t(`nav.${prefs.view}`)}</b>
         {prefs.view === 'wx' && ap && <span className="muted hide-sm">· {prefs.selected} {ap.city ?? ''}</span>}

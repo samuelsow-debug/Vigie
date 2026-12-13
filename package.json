@@ -6,11 +6,11 @@
   "description": "Vigie — calm operational situational awareness for Canadian airports (runways in use, NOTAM timeline, weather, outlook, map).",
   "scripts": {
     "dev": "vite",
-    "dev:api": "tsx server/dev-server.ts",
+    "dev:api": "node --import tsx server/dev-server.ts",
     "build": "node scripts/build-api.mjs && vite build",
     "build:data": "node scripts/build-airports.mjs",
-    "start": "tsx server/dev-server.ts",
-    "test": "vitest run",
+    "start": "node --import tsx server/dev-server.ts",
+    "test": "vitest run --maxWorkers=3",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build:api": "node scripts/build-api.mjs"
   },

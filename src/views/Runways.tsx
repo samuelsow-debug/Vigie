@@ -9,7 +9,8 @@ import type { RscReport } from '../../shared/types';
 import { isActiveAt } from '../../shared/notam';
 import { rvrMetresAfter, rvrText, type Rvr } from '../../shared/rvr';
 import { reasonKey, useT } from '../i18n';
-import { detectConfigChanges } from '../api';
+import { detectConfigChanges, manualAtisFor } from '../api';
+import { SOURCES_DOWN } from '../feedHealth';
 import { useLive, usePersist } from '../store';
 import { CatBadge, Fresh, Kv, Panel, Seg, SourceTag, useFmt } from '../ui';
 import { CrosswindDetail, limitPills, maxTail, XwSummary } from '../components/Wind';
@@ -158,10 +159,10 @@ function SideInfo({ v }: { v: AirportView }) {
 function Evidence({ v }: { v: AirportView }) {
   const t = useT();
   const f = useFmt();
-  const manual = usePersist(s => s.manualAtis.find(m => m.icao === v.icao));
+  const manual = usePersist(s => manualAtisFor(v.icao, s.manualAtis, s.prefs.demo));
   const addManual = usePersist(s => s.addManualAtis);
   const removeManual = usePersist(s => s.removeManualAtis);
-  const [text, setText] = useState(manual?.text ?? '');
+  const [text, setText] = useState(manual?.unverified ? '' : manual?.text ?? '');
   const nowIso = new Date().toISOString();
   return (
     <div className="rowdetail">
@@ -208,11 +209,12 @@ function Evidence({ v }: { v: AirportView }) {
         {v.atis && v.atis.rsc.length > 0 && <p className="small">ATIS: {v.atis.rsc.join(' · ')}</p>}
         <h4>{t('rw.paste')}</h4>
         <p className="small muted">{t('rw.pasteHelp')}</p>
-        <textarea className="paste" rows={4} value={text} onChange={e => setText(e.target.value)} placeholder={`${v.icao} ARR ATIS K 1200Z … LDG RWY …`} spellCheck={false} />
+        {manual?.unverified && <details><summary className="small warn">{t('rw.unverified')}</summary><pre className="raw">{manual.text}</pre></details>}
+        <textarea className="paste" aria-label={t('rw.paste')} rows={4} value={text} onChange={e => setText(e.target.value)} placeholder={`${v.icao} ARR ATIS K 1200Z … LDG RWY …`} spellCheck={false} />
         <div className="row-btns">
-          <button className="btn btn-sm" disabled={!text.trim()} onClick={() => { addManual({ icao: v.icao, text: text.trim(), pastedAt: new Date().toISOString() }); setTimeout(detectConfigChanges, 0); }}>{t('rw.pasteSave')}</button>
+          <button className="btn btn-sm" disabled={!text.trim()} onClick={() => { addManual({ icao: v.icao, text: text.trim(), pastedAt: new Date().toISOString() }); detectConfigChanges(); }}>{t('rw.pasteSave')}</button>
           {manual && <button className="btn btn-sm btn-quiet" onClick={() => { removeManual(v.icao); setText(''); }}>{t('rw.pasteClear')}</button>}
-          {manual && <span className="small muted">{t('rw.pasted', { t: f.timeDay(manual.pastedAt, v.tz, nowIso) })}</span>}
+          {manual && Number.isFinite(Date.parse(manual.pastedAt)) && <span className="small muted">{t('rw.pasted', { t: f.timeDay(manual.pastedAt, v.tz, nowIso) })}</span>}
         </div>
       </div>
     </div>
@@ -245,6 +247,7 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
   const toggle = useLive(s => s.toggleExpanded);
   const setPref = usePersist(s => s.setPref);
   const ackAll = usePersist(s => s.ackAll);
+  const demo = usePersist(s => s.prefs.demo);
   const xwOpen = Boolean(expanded[`xw:${v.icao}`]);
   const detOpen = Boolean(expanded[`rw:${v.icao}`]);
   const admOpen = Boolean(expanded[`adm:${v.icao}`]);
@@ -257,7 +260,7 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
   return (
     <article id={`rw-${v.icao}`} className={`rwcard${selected ? ' sel' : ''}${cfg ? ' changed' : ''}${compact ? ' compact' : ''}`} aria-label={`${v.icao} ${v.ap?.name ?? ''}`}>
       <div className="rwc-top">
-        <div className="rwc-id" onClick={() => setPref('selected', v.icao)}>
+        <button type="button" className="rwc-id" aria-pressed={selected} onClick={() => setPref('selected', v.icao)}>
           <span className="rwc-code"><i className={`dot ${dot}`} aria-hidden /><b>{v.icao}</b><CatBadge cat={v.metar?.cat.cat} partial={v.metar?.cat.partial} small /></span>
           <span className="rwc-city">{v.ap?.city ?? v.ap?.name ?? ''}</span>
           {v.atis ? (
@@ -266,7 +269,7 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
               <SourceTag s={v.atis.source} />
             </span>
           ) : <span className="rwc-atis stale">{t('rw.noAtis')}</span>}
-        </div>
+        </button>
         <div className="rwc-field">
           <span className="eyebrow">{t('rw.col.arr')}{v.atis?.arrInferred ? ' *' : ''}</span>
           {v.arr.length ? <RwyList list={v.arr} qual={v.atis?.qualifiers} unknown={v.unknownRunways} /> : <span className="rwc-rwys none">—</span>}
@@ -310,25 +313,33 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
       )}
       {ilsOpen && <div className="rwc-panel"><IlsPanel v={v} /></div>}
       {admOpen && <div className="rwc-panel"><AdmPanel v={v} /></div>}
-      {detOpen && <div className="rwc-panel"><Evidence v={v} /></div>}
+      {detOpen && <div className="rwc-panel"><Evidence key={demo ? 'demo' : 'live'} v={v} /></div>}
     </article>
   );
 }
 
 function AttentionStrip({ views }: { views: AirportView[] }) {
   const t = useT();
+  const { wx, atis, notam } = useLive(s => s.feeds);
+  if (!views.length) return null;
   const items = views.flatMap(v => v.attention.filter(a => a.level !== 'info').map(a => ({ v, a })));
-  if (!items.length) return <p className="att-strip calm">{t('rw.allClear')}</p>;
+  if (!items.length) {
+    // A previous good observation or an empty feed cannot rule out a new hazard.
+    if ([wx, atis, notam].some(f => !f.data || f.error || f.loading)) return null;
+    if (views.some(v => !v.metar?.cat.cat || v.metar.cat.partial || !v.atis ||
+      !notam.data.perSite?.[v.icao]?.ok || wx.data.stations?.[v.icao]?.carried?.includes('metar'))) return null;
+    return <p className="att-strip calm">{t('rw.allClear')}</p>;
+  }
   const go = (icao: string) => {
     usePersist.getState().patchPrefs({ selected: icao });
     document.getElementById(`rw-${icao}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
   const order = { crit: 0, warn: 1, info: 2 } as const;
   return (
-    <div className="att-strip" role="list" aria-label={t('rw.attention')}>
+    <div className="att-strip" role="group" aria-label={t('rw.attention')}>
       <span className="eyebrow">{t('rw.attention')}</span>
       {items.sort((x, y) => order[x.a.level] - order[y.a.level]).map(({ v, a }) => (
-        <button key={v.icao + a.code} role="listitem" className={`att-chip ${a.level}`} onClick={() => go(v.icao)} title={a.detail}>
+        <button key={v.icao + a.code} className={`att-chip ${a.level}`} onClick={() => go(v.icao)} title={a.detail}>
           <b>{v.icao}</b> {t(`att.${a.code}`)}
         </button>
       ))}
@@ -347,9 +358,9 @@ export function RunwaysPanel({ views }: { views: AirportView[] }) {
     <Panel id="runways" title={t('rw.title')} actions={
       <>
         {changed > 0 && <span className="tag tag-warn">{t('rw.changedN', { n: changed })}</span>}
-        {feed.error && <span className="tag tag-warn" title={feed.error}>ATIS: {feed.error}</span>}
+        {feed.error && <span className="tag tag-warn">ATIS: {feed.error === SOURCES_DOWN ? t('feed.down') : feed.error}</span>}
         <Seg label={t('rw.density')} small value={density} onChange={d => setPref('rwDensity', d)} options={[{ v: 'cards', label: t('rw.cards') }, { v: 'compact', label: t('rw.compact') }]} />
-        <button className="btn btn-sm btn-quiet hide-sm" onClick={() => document.getElementById('notams')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>{t('rw.toNotams')} ↓</button>
+        <button className="btn btn-sm btn-quiet hide-sm rw-to-notams" onClick={() => document.getElementById('notams')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>{t('rw.toNotams')} ↓</button>
       </>
     }>
       <AttentionStrip views={views} />

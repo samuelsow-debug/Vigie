@@ -92,14 +92,18 @@ a { color: var(--accent); }
 .side-foot .side-link svg { width: 18px; height: 18px; }
 
 /* ---------- top bar */
+/* Airport and timeline jumps must land below the sticky toolbar. */
+html { scroll-padding-top: calc(56px + max(10px, env(safe-area-inset-top))); }
 .topbar { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 12px; padding: 10px 22px; padding-top: max(10px, env(safe-area-inset-top)); background: var(--bg); border-bottom: 1px solid var(--line); }
 .crumb { display: flex; align-items: center; gap: 10px; white-space: nowrap; overflow: hidden; min-width: 0; }
 .crumb > * { flex: none; }
 .crumb > b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .crumb > b + span { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* the selected airport gives way before the page title */
 .crumb .eyebrow { font-size: 11px; }
+/* The full demo notice scrolls away, but the data source must stay visible. */
+.crumb .eyebrow.demo-flag { display: inline-flex; background: #fcd34d; color: #1a1300; letter-spacing: .06em; font-weight: 700; padding: 2px 6px; border-radius: 5px; }
 .crumb b { font-weight: 500; }
-.topbar-r { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.topbar-r { margin-left: auto; display: flex; flex: none; align-items: center; gap: 10px; }
 .clock { font: 500 15px var(--mono); font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; gap: 7px; }
 .clock i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; }
 /* the dot is the state of the data, not decoration: green = last refresh worked, amber = it failed, grey = nothing yet */
@@ -116,7 +120,7 @@ a { color: var(--accent); }
 /* a failed refresh, in words, under the top bar on every screen width (the top bar label is hidden at 1180 px and below) */
 .feed-banner { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; justify-content: center; padding: 7px 14px; font-size: 13px; line-height: 1.35; color: var(--ink); background: color-mix(in srgb, var(--stale) 13%, var(--bg)); border-bottom: 1px solid color-mix(in srgb, var(--stale) 45%, transparent); }
 .feed-banner b { color: var(--stale); }
-.feed-banner .why { color: var(--ink-2); }
+.feed-banner .why { color: var(--ink-2); overflow-wrap: anywhere; }
 .feed-banner .btn { min-height: 30px; flex: none; }
 .demo-banner .btn { background: rgba(255, 255, 255, .75); color: #1a1300; border-color: rgba(0, 0, 0, .2); min-height: 30px; }
 
@@ -157,6 +161,7 @@ a { color: var(--accent); }
 .panel-h h2 { margin: 0; font-size: 19px; font-weight: 600; display: flex; align-items: center; gap: 10px; }
 .panel-sub { font-size: 13px; color: var(--muted); margin-top: 3px; }
 .panel-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.panel-actions > .tag { white-space: normal; overflow-wrap: anywhere; }
 .panel-b { padding: 0 18px 18px; }
 .panel:fullscreen, .panel.is-max { border-radius: 0; overflow: auto; background: var(--bg); }
 .panel.is-max { position: fixed; inset: 0; z-index: 60; padding-top: env(safe-area-inset-top); }
@@ -196,7 +201,8 @@ a { color: var(--accent); }
 .rwcard.sel { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .rwcard.changed { border-color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); }
 .rwc-top { display: grid; grid-template-columns: minmax(150px, 1.05fr) minmax(140px, 1fr) minmax(140px, 1fr) minmax(150px, 1.3fr) auto; gap: 14px; padding: 16px 18px 14px; align-items: center; }
-.rwc-id { display: grid; gap: 4px; cursor: pointer; }
+.rwc-id { display: grid; gap: 4px; cursor: pointer; padding: 0; border: 0; background: none; text-align: left; border-radius: 6px; }
+.rwc-id:hover .rwc-code b { color: var(--accent); }
 .rwc-code { display: flex; align-items: center; gap: 9px; }
 .rwc-code b { font: 600 24px/1 var(--mono); letter-spacing: .02em; }
 .rwc-code .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); }
@@ -380,6 +386,15 @@ textarea.paste { width: 100%; font: 13px var(--mono); border: 1px solid var(--li
 }
 
 /* ---------- drawer / overlay */
+dialog.overlay { margin: 0; border: 0; padding: 0; width: 100%; max-width: none; height: 100%; max-height: none; color: inherit; }
+dialog.overlay:not([open]) { display: none; }
+dialog.overlay::backdrop { background: transparent; }
+html:has(dialog.overlay[open], .shell.menu-open, .panel.is-max) { overflow: hidden; }
+.drawer-b { overscroll-behavior: contain; }
+.drawer.auth { max-height: 100%; }
+.panel.is-full .rw-to-notams { display: none; }
+.panel-notice { position: sticky; top: 0; z-index: 25; flex: none; }
+.scope button:disabled { cursor: default; }
 .overlay { position: fixed; inset: 0; z-index: 80; background: rgba(3, 10, 12, .55); display: flex; justify-content: flex-end; }
 .drawer { width: min(540px, 100vw); height: 100%; background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; outline: none; box-shadow: -14px 0 34px rgba(0, 0, 0, .3); }
 .drawer.wide { width: min(780px, 100vw); }
@@ -929,6 +944,9 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
   .xw-wrap { grid-template-columns: 1fr; }
 }
 @container (max-width: 460px) {
+  .wxd .pill-tabs { flex-wrap: wrap; }
+  .wxd .pill-tabs button { flex: 1 1 68px; padding: 7px 4px; font-size: 14px; overflow-wrap: anywhere; }
+  .wxd-h .big { flex-wrap: wrap; }
   .cond-wind { grid-template-columns: 1fr; justify-items: center; }
   .cond-wind .rwdiag, .cond-wind > :not(.rwdiag) { grid-column: 1; grid-row: auto; }
   .wind-sub { text-align: center; }
@@ -989,6 +1007,9 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
   .shell.menu-off:not(.menu-open) .sidebar { display: none; }
   .scrim { position: fixed; inset: 0; background: rgba(3, 10, 12, .5); z-index: 85; }
 }
+@media (max-width: 780px) {
+  .topbar .refresh .hide-sm { display: none; }
+}
 @media (max-width: 700px) {
   .nav-key, .scope-hint.keys { display: none; }
   .d-minis { flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x proximity; padding-bottom: 4px; margin-left: -4px; margin-right: -4px; padding-left: 4px; }
@@ -999,7 +1020,8 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
   .d-mini { min-width: 160px; flex: none; }
   body { font-size: 15px; }
   .main { padding: 12px 10px 28px; }
-  .topbar { padding: 8px 10px; gap: 8px; flex-wrap: wrap; }
+  html { scroll-padding-top: calc(110px + max(8px, env(safe-area-inset-top))); }
+  .topbar { padding: max(8px, env(safe-area-inset-top)) 10px 8px; gap: 8px; flex-wrap: wrap; }
   .crumb .eyebrow { display: none; }
   .hide-sm { display: none; }
   .vc-tiles { grid-template-columns: 1fr; }
@@ -1010,6 +1032,24 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
   .map-ext-menu { left: auto; right: 0; }   /* opens towards the inside of the screen (it used to stick out on a phone) */
   .tb-label { min-width: 0; font-size: 12px; }
   .wxd-h .big { font-size: 28px; }
+}
+/* Leave the UTC clock next to the title so neither the time nor the selectors are squeezed. */
+@media (max-width: 450px) {
+  .topbar .crumb { max-width: calc(100% - 158px); }
+  .crumb:has(.demo-flag) { flex-direction: column; align-items: flex-start; gap: 1px; }
+  .crumb:has(.demo-flag) b { max-width: 100%; }
+  .topbar-r { width: 100%; gap: 6px; justify-content: space-between; }
+  .topbar-r .clock { position: absolute; right: 12px; top: calc(20px + max(8px, env(safe-area-inset-top))); transform: translateY(-50%); }
+  .topbar-r .refresh .btn { width: 40px; height: 40px; padding: 0; }
+  .topbar-r .seg.sm button { min-height: 34px; padding-inline: clamp(6px, 2.6vw, 10px); }
+}
+/* On a short landscape screen the six sections can consume the entire height.
+   Scroll the whole menu instead of leaving a zero-height airport list. */
+@media (max-height: 640px) {
+  .sidebar { overflow-y: auto; overscroll-behavior: contain; }
+  .side-scroll { flex: none; overflow: visible; }
+  .sidebar .nav button { min-height: 40px; padding-block: 8px; }
+  .side-sep { margin-block: 6px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 @media print { .sidebar, .topbar, .panel-actions, .demo-banner .btn, .feed-banner .btn { display: none; } .shell { display: block; } }

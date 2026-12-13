@@ -32,11 +32,26 @@ export function displayHeading(hdgTrue: number, ap: Airport | null, magnetic: bo
 
 export const fmtHdg = (h: number) => String(h).padStart(3, '0');
 
+// Fold French accents, punctuation and hyphens identically for typing and for the directory.
+const searchText = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toUpperCase()
+  .replace(/['’]/g, '').replace(/[^A-Z0-9]+/g, ' ').trim();
+
 export function searchAirports(q: string, limit = 12): Airport[] {
-  const s = q.trim().toUpperCase();
+  const s = searchText(q);
   if (!s) return [];
-  const exact = byIcao.get(s);
-  const res = DB.airports.filter(a => a !== exact && (a.icao.startsWith(s) || (a.iata ?? '').startsWith(s) || a.name.toUpperCase().includes(s) || (a.city ?? '').toUpperCase().includes(s)));
-  res.sort((a, b) => Number(b.sched) - Number(a.sched) || a.icao.localeCompare(b.icao));
-  return (exact ? [exact, ...res] : res).slice(0, limit);
+  // Codes outrank substrings. For a city, prefer the main scheduled airport over nearby fields.
+  const rank = (a: Airport) => {
+    if (a.icao === s) return 0;
+    if (a.iata === s) return 1;
+    if (a.icao.startsWith(s) || a.iata?.startsWith(s)) return 2;
+    const city = searchText(a.city ?? '');
+    if (city === s) return 3;
+    if (city.startsWith(s)) return 4;
+    if (city.includes(s) || searchText(a.name).includes(s)) return 5;
+    return -1;
+  };
+  return DB.airports.map(a => ({ a, rank: rank(a) })).filter(x => x.rank >= 0)
+    .sort((x, y) => x.rank - y.rank || Number(y.a.sched) - Number(x.a.sched)
+      || Number(y.a.type === 'large_airport') - Number(x.a.type === 'large_airport') || x.a.icao.localeCompare(y.a.icao))
+    .slice(0, limit).map(x => x.a);
 }
