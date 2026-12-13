@@ -1,5 +1,6 @@
 // Runways in use: one card per monitored airport, driven by the selected arrival ATIS.
 // Large runway numbers first; crosswind and the evidence (bulletin, selection, diagnostics) one tap away.
+import { AeroViewLink } from '../components/AtisSources';
 import { AdmPanel } from './AdmDiagram';
 import { IlsLine, IlsPanel, useIlsTodayCount } from './IlsPanel';
 import { useState } from 'react';
@@ -169,6 +170,7 @@ function Evidence({ v }: { v: AirportView }) {
       <div>
         <h4 style={{ marginTop: 0 }}>{t('rw.rawAtis')} {v.atis && <SourceTag s={v.atis.source} />}</h4>
         {v.atis ? <pre className="raw">{v.atis.raw}</pre> : <p className="muted">{t('rw.noAtis')}</p>}
+        <AeroViewLink icao={v.icao} />
         {v.atis && (
           <div className="kvs">
             <Kv k={t('rw.selection')}>{t(reasonKey(v.atisReason))}</Kv>
@@ -291,6 +293,9 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
           <button className={`btn btn-sm${detOpen ? '' : ' btn-quiet'}`} aria-expanded={detOpen} onClick={() => toggle(`rw:${v.icao}`)} aria-label={t('rw.evidence')} title={t('rw.evidence')}><span className="lbl-long">{t('rw.evidence')}</span><span className="lbl-short" aria-hidden>{t('rw.evidenceShort')}</span></button>
         </div>
       </div>
+      {!demo && !detOpen && (!v.atis || v.atisStale) && /^C[A-Z]{3}$/.test(v.icao) && (
+        <div style={{ padding: '0 14px 10px' }}><AeroViewLink icao={v.icao} /></div>
+      )}
       {cfg && (
         <div className="cfg-banner" role="status">
           <b>{t('al.config')}</b>
