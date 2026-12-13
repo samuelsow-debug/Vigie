@@ -3,9 +3,10 @@ import { useMemo, useState } from 'react';
 import { tzdataOutdated } from '../../shared/tz';
 import { AIRPORT_META, getAirport, searchAirports } from '../airports';
 import { useT } from '../i18n';
-import { defaultPrefs, useLive, usePersist, type AtisSourceKey } from '../store';
+import { defaultPrefs, useLive, usePersist } from '../store';
 import { DEFAULT_LIMITS, type WindLimits } from '../../shared/wind';
 import { Drawer, Kv, ModalLayer, Seg, useFmt } from '../ui';
+import { AtisSettings } from './AtisSources';
 import { useXwRules } from '../xwRules';
 
 export function SettingsModal({ onClose }: { onClose: () => void }) {
@@ -15,7 +16,6 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const reset = usePersist(s => s.resetAll);
   const health = useLive(s => s.feeds.health.data) as { atis?: Record<string, boolean>; warnings?: string[]; auth?: boolean; version?: string } | null;
   const setUi = useLive(s => s.setUi);
-  const srcs: AtisSourceKey[] = ['arinc', 'aeroview', 'custom', 'atisguru', 'manual'];
   return (
     <Drawer title={t('settings')} onClose={onClose}>
       {tzdataOutdated() && <p className="note warn">{t('set.tzWarn')}</p>}
@@ -42,19 +42,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         <AgeSetting label={t('set.staleMetar')} value={prefs.staleMetarMin} save={n => patch({ staleMetarMin: n })} />
         <AgeSetting label={t('set.staleAtis')} value={prefs.staleAtisMin} save={n => patch({ staleAtisMin: n })} />
       </section>
-      <section className="set">
-        <h4>{t('set.atis')}</h4>
-        {srcs.map(s => {
-          const configured = s === 'manual' ? true : health?.atis?.[s];
-          return (
-            <label key={s} className="lyr">
-              <input type="checkbox" checked={prefs.atisSources[s]} onChange={e => { patch({ atisSources: { ...prefs.atisSources, [s]: e.target.checked } }); }} />
-              {t(`set.atis.${s}`)}{' '}
-              {s !== 'manual' && <span className={`tag ${configured ? 'tag-ok' : 'tag-info'}`}>{configured == null ? '…' : configured ? t('set.configured') : t('set.notConfigured')}</span>}
-            </label>
-          );
-        })}
-      </section>
+      <AtisSettings />
       <section className="set">
         <h4>{t('set.demo')}</h4>
         <label className="lyr"><input type="checkbox" checked={prefs.demo} onChange={e => { patch({ demo: e.target.checked }); }} /> {t('set.demoHelp')}</label>
