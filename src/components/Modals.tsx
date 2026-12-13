@@ -2,11 +2,10 @@
 import { useMemo, useState } from 'react';
 import { tzdataOutdated } from '../../shared/tz';
 import { AIRPORT_META, getAirport, searchAirports } from '../airports';
-import { refreshAll } from '../api';
 import { useT } from '../i18n';
 import { defaultPrefs, useLive, usePersist, type AtisSourceKey } from '../store';
 import { DEFAULT_LIMITS, type WindLimits } from '../../shared/wind';
-import { Drawer, Kv, Seg, useFmt } from '../ui';
+import { Drawer, Kv, ModalLayer, Seg, useFmt } from '../ui';
 import { useXwRules } from '../xwRules';
 
 export function SettingsModal({ onClose }: { onClose: () => void }) {
@@ -40,8 +39,8 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         <h4>{t('set.refresh')}</h4>
         <Seg label={t('set.refresh')} value={prefs.refreshSec} onChange={v => patch({ refreshSec: v })} options={[{ v: 60, label: '1 min' }, { v: 120, label: '2 min' }, { v: 300, label: '5 min' }, { v: 600, label: '10 min' }, { v: 0, label: t('set.refresh.off') }]} />
         <h4>{t('set.stale')}</h4>
-        <Kv k={t('set.staleMetar')}><input type="number" min={20} max={240} value={prefs.staleMetarMin} onChange={e => patch({ staleMetarMin: Math.max(20, Number(e.target.value) || 70) })} /></Kv>
-        <Kv k={t('set.staleAtis')}><input type="number" min={20} max={240} value={prefs.staleAtisMin} onChange={e => patch({ staleAtisMin: Math.max(20, Number(e.target.value) || 75) })} /></Kv>
+        <AgeSetting label={t('set.staleMetar')} value={prefs.staleMetarMin} save={n => patch({ staleMetarMin: n })} />
+        <AgeSetting label={t('set.staleAtis')} value={prefs.staleAtisMin} save={n => patch({ staleAtisMin: n })} />
       </section>
       <section className="set">
         <h4>{t('set.atis')}</h4>
@@ -49,7 +48,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           const configured = s === 'manual' ? true : health?.atis?.[s];
           return (
             <label key={s} className="lyr">
-              <input type="checkbox" checked={prefs.atisSources[s]} onChange={e => { patch({ atisSources: { ...prefs.atisSources, [s]: e.target.checked } }); setTimeout(() => refreshAll(), 0); }} />
+              <input type="checkbox" checked={prefs.atisSources[s]} onChange={e => { patch({ atisSources: { ...prefs.atisSources, [s]: e.target.checked } }); }} />
               {t(`set.atis.${s}`)}{' '}
               {s !== 'manual' && <span className={`tag ${configured ? 'tag-ok' : 'tag-info'}`}>{configured == null ? '…' : configured ? t('set.configured') : t('set.notConfigured')}</span>}
             </label>
@@ -62,11 +61,30 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
       </section>
       <section className="set">
         <button className="btn btn-quiet" onClick={() => { setUi({ modal: 'about' }); }}>{t('set.about')}</button>{' '}
-        <button className="btn btn-quiet danger" onClick={() => { reset(); onClose(); }}>{t('set.reset')}</button>
+        <button className="btn btn-quiet danger" onClick={() => { if (window.confirm(t('set.resetConfirm'))) { reset(); onClose(); } }}>{t('set.reset')}</button>
         <p className="small muted">{t('side.keys')}</p>
         {health?.version && <p className="small muted">Vigie {health.version}</p>}
       </section>
     </Drawer>
+  );
+}
+
+// Keep intermediate keystrokes local: e.g. typing 90 must not turn the first 9 into 20.
+function AgeSetting({ label, value, save }: { label: string; value: number; save: (n: number) => void }) {
+  const t = useT();
+  const [draft, setDraft] = useState<string | null>(null);
+  const valid = draft === null || (Number.isInteger(Number(draft)) && Number(draft) >= 20 && Number(draft) <= 240);
+  return (
+    <Kv k={label}>
+      <input type="number" inputMode="numeric" min={20} max={240} aria-label={label} aria-invalid={!valid}
+        value={draft ?? value} onChange={e => setDraft(e.currentTarget.value)}
+        onKeyDown={e => {
+          if (e.key === 'Escape') { e.preventDefault(); setDraft(null); }
+          if (e.key === 'Enter' && valid) { e.preventDefault(); e.currentTarget.blur(); }
+        }}
+        onBlur={() => { if (draft !== null && valid && Number(draft) !== value) save(Number(draft)); setDraft(null); }} />
+      {!valid && <span className="small muted" role="status"> {t('set.minutesRange')}</span>}
+    </Kv>
   );
 }
 
@@ -203,18 +221,30 @@ export function AddAirportModal({ onClose }: { onClose: () => void }) {
   const res = useMemo(() => searchAirports(q), [q]);
   const raw = q.trim().toUpperCase();
   const unknown = /^[A-Z]{4}$/.test(raw) && !getAirport(raw);
+  const first = res[0]?.icao ?? (unknown ? raw : null);
+  const choose = (icao: string) => {
+    if (airports.includes(icao)) return;
+    add(icao);
+    onClose();
+  };
   return (
     <Drawer title={t('add')} onClose={onClose}>
-      <input className="search" autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder={t('search.placeholder')} aria-label={t('search.placeholder')}
-        onKeyDown={e => { if (e.key === 'Enter') { const pick = res[0]?.icao ?? (unknown ? raw : null); if (pick) { add(pick); onClose(); } } }} />
-      {!q.trim() && <p className="small muted">{t('search.hint')}</p>}
+      <input className="search" data-initial-focus value={q} onChange={e => setQ(e.target.value)} placeholder={t('search.placeholder')} aria-label={t('search.placeholder')}
+        autoComplete="off" spellCheck={false}
+        onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && first) {
+          e.preventDefault(); // do not click the Add button when focus returns there
+          choose(first);
+        } }} />
+      {!q.trim() && <p className="small muted">{t('search.hint', { n: AIRPORT_META.count })}</p>}
+      {q.trim() && !first && <p role="status" className="small muted">{t('search.none')}</p>}
       <ul className="results">
         {res.map(a => (
-          <li key={a.icao}><button className="res" disabled={airports.includes(a.icao)} onClick={() => { add(a.icao); onClose(); }}>
+          <li key={a.icao}><button className="res" disabled={airports.includes(a.icao)} onClick={() => choose(a.icao)}>
             <b className="mono">{a.icao}</b> {a.iata && <span className="muted">{a.iata}</span>} {a.name} <span className="muted">{a.city}</span>
+            {airports.includes(a.icao) && <span className="small">{t('search.inList')}</span>}
           </button></li>
         ))}
-        {unknown && <li><button className="res" onClick={() => { add(raw); onClose(); }}><b className="mono">{raw}</b> <span className="muted">{t('search.unknown', { x: raw })}</span></button></li>}
+        {unknown && <li><button className="res" disabled={airports.includes(raw)} onClick={() => choose(raw)}><b className="mono">{raw}</b> <span className="muted">{airports.includes(raw) ? t('search.inList') : t('search.unknown', { x: raw })}</span></button></li>}
       </ul>
     </Drawer>
   );
@@ -255,25 +285,28 @@ export function AuthGate() {
   const [busy, setBusy] = useState(false);
   const setUi = useLive(s => s.setUi);
   const submit = async () => {
+    if (!pass || busy) return;
     setBusy(true);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20_000);
     try {
-      const r = await fetch('/api/auth', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ passcode: pass }), credentials: 'same-origin' });
-      if (r.ok) { setUi({ authRequired: false }); refreshAll(true); }
+      const r = await fetch('/api/auth', { signal: controller.signal, method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ passcode: pass }), credentials: 'same-origin' });
+      if (r.ok && (await r.json()).ok === true) { setUi({ authRequired: false }); }
       else if (r.status === 429) { const j = await r.json().catch(() => ({})); setWaitMin(Math.max(1, Math.ceil((j.retryAfterSec ?? 600) / 60))); setErr('wait'); }
-      else setErr('bad');
-    } catch { setErr('net'); } finally { setBusy(false); }
+      else setErr(r.status === 401 || r.status === 403 ? 'bad' : 'net');
+    } catch { setErr('net'); } finally { clearTimeout(timeout); setBusy(false); }
   };
   return (
-    <div className="overlay">
+    <ModalLayer labelledBy="auth-title">
       <form className="drawer auth" onSubmit={e => { e.preventDefault(); submit(); }}>
-        <header className="drawer-h"><h2>{t('auth.title')}</h2></header>
+        <header className="drawer-h"><h2 id="auth-title">{t('auth.title')}</h2></header>
         <div className="drawer-b">
           <p className="small muted">{t('auth.hint')}</p>
-          <input type="password" autoFocus value={pass} onChange={e => { setPass(e.target.value); setErr(false); }} aria-label={t('auth.title')} placeholder={t('auth.ph')} autoComplete="current-password" />
+          <input type="password" data-initial-focus value={pass} onChange={e => { setPass(e.target.value); setErr(false); }} aria-label={t('auth.title')} placeholder={t('auth.ph')} autoComplete="current-password" />
           {err && <p className="note warn" role="alert" data-auth-err={err}>{err === 'wait' ? t('auth.wait', { n: waitMin }) : err === 'net' ? t('auth.net') : t('auth.bad')}</p>}
           <button className="btn mail-pri" type="submit" disabled={!pass || busy}>{t('auth.submit')}</button>
         </div>
       </form>
-    </div>
+    </ModalLayer>
   );
 }

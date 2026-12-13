@@ -1,42 +1,82 @@
 // Data access: polling scheduler, request de-duplication, failure handling, and change detection.
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { configSignature, parseAtis, selectArrivalBulletin, arrivalRunways, departureRunways } from '../shared/atis';
 import { notamSignature } from '../shared/notam';
 import { procNotams, procSummary } from '../shared/procNotam';
 import { loadCapIls } from './ils';
 import type { AtisBulletin, Notam } from '../shared/types';
-import { activeAirports, demandAirports, HUBS, useLive, usePersist, type Alert, type FeedKey } from './store';
-import { demoFeed } from './fixtures';
+import { activeAirports, demandAirports, HUBS, useLive, usePersist, type Alert, type FeedKey, type ManualAtis } from './store';
+import { fetchScope } from './feedScope';
 import { carryOver, sourcesDown, SOURCES_DOWN, type SiteStatus } from './feedHealth';
 import { recordReading } from './etaStore';
 import type { DemandAirport } from '../shared/aadc';
 
-const inflight = new Map<string, Promise<unknown>>();
+// Pin a request to its feed and mode, not just its URL. An aborted request can
+// still resolve (for example, while parsing): only the current one may commit.
+interface Pending { path: string; demo: boolean; controller: AbortController; response: Promise<unknown> }
+const inflight = new Map<FeedKey, Pending>();
+const AUTH_REQUIRED = 'authentication required';
+const TIMEOUT_MS = 35_000; // the deployed feed functions have a 30 s budget
 
-async function getJson<T>(path: string): Promise<T> {
-  let p = inflight.get(path) as Promise<T> | undefined;
-  if (p) return p;
-  p = (async () => {
-    const res = await fetch(path, { credentials: 'same-origin', headers: { accept: 'application/json' } });
-    if (res.status === 401) { useLive.getState().setUi({ authRequired: true }); throw new Error('authentication required'); }
-    const text = await res.text();
-    let body: any;
-    try { body = JSON.parse(text); } catch { throw new Error(`HTTP ${res.status}: non-JSON response`); }
-    if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
-    return body as T;
-  })();
-  inflight.set(path, p);
-  try { return await p; } finally { inflight.delete(path); }
+function cancel(key: FeedKey) {
+  const old = inflight.get(key);
+  if (!old) return;
+  inflight.delete(key);
+  old.controller.abort();
 }
 
-async function load(key: FeedKey, path: string, demoArgs?: unknown) {
-  const { setFeed } = useLive.getState();
+async function getJson(key: FeedKey, path: string, signal: AbortSignal, ids: string[]): Promise<unknown> {
+  const res = await fetch(path, { signal, credentials: 'same-origin', headers: { accept: 'application/json' } });
+  if (res.status === 401) throw new Error(AUTH_REQUIRED);
+  const text = await res.text();
+  let body: any;
+  try { body = JSON.parse(text); } catch { throw new Error(`HTTP ${res.status}: non-JSON response`); }
+  if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
+  // Some gateways return an HTTP 200 page or JSON error. Reject incomplete
+  // envelopes here, before the previous data is replaced or alerts are computed.
+  const record = (v: unknown) => v != null && typeof v === 'object' && !Array.isArray(v);
+  const valid = record(body) && (
+    key === 'wx' || key === 'atis' ? record(body.stations) && Array.isArray(body.sources)
+    : key === 'demand' ? record(body.airports)
+    : key === 'outlook' ? record(body.wx) && record(body.city)
+    : key === 'notam' ? record(body.perSite) && record(body.rsc) && Array.isArray(body.notams)
+      && ['expired', 'cancelled', 'replaced'].every(k => Array.isArray(body.removed?.[k]))
+    : true);
+  const fr = usePersist.getState().prefs.lang === 'fr';
+  if (!valid) throw new Error(fr ? 'réponse de données invalide' : 'invalid feed response');
+  if (key === 'notam') {
+    for (const id of ids) if (typeof body.perSite[id]?.ok !== 'boolean') {
+      body.perSite[id] = { ok: false, error: fr ? 'réponse absente' : 'missing site response' };
+    }
+  }
+  return body;
+}
+
+async function load(key: FeedKey, path: string, demoArgs?: { ids: string[] }) {
+  const { setFeed, ui } = useLive.getState();
+  if (ui.authRequired) return null;
   const demo = usePersist.getState().prefs.demo;
+  const old = inflight.get(key);
+  // A scheduled poll can join a forced refresh of the same scope. Only the
+  // original caller performs change detection and writes to the ETA log.
+  if (old && old.demo === demo && (old.path === path || old.path === path + '&fresh=1')) {
+    await old.response.catch(() => null);
+    return null;
+  }
+  cancel(key);
+  const controller = new AbortController();
+  const response = demo
+    ? import('./fixtures').then(m => m.demoFeed(key, demoArgs))
+    : fetchScope(key, path, demoArgs?.ids ?? [], (url, ids) => getJson(key, url, controller.signal, ids));
+  const pending = { path, demo, controller, response };
+  inflight.set(key, pending);
+  const current = () => inflight.get(key) === pending && usePersist.getState().prefs.demo === demo;
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   setFeed(key, { loading: true, lastAttempt: Date.now() });
   try {
-    const raw = demo ? await demoFeed(key, demoArgs) : await getJson(path);
-    // the mode changed while this was loading: the answer belongs to the other mode and is not shown
-    if (usePersist.getState().prefs.demo !== demo) { setFeed(key, { loading: false }); return null; }
+    const raw = await response;
+    if (!current()) return null;
+    if (controller.signal.aborted) throw new Error('request timed out');
     // Keep panels stable: replace data in one step, keep previous data on failure. A feed that answers while the
     // sources behind it failed is a failure too (src/feedHealth.ts): what could not be refreshed keeps the last
     // data received, and the refresh is reported as failed.
@@ -45,9 +85,15 @@ async function load(key: FeedKey, path: string, demoArgs?: unknown) {
     else setFeed(key, { data, error: null, lastOk: Date.now(), loading: false });
     return data;
   } catch (e) {
-    if (usePersist.getState().prefs.demo !== demo) { setFeed(key, { loading: false }); return null; }
-    setFeed(key, { error: e instanceof Error ? e.message : String(e), loading: false });
+    if (!current()) return null;
+    const error = controller.signal.aborted ? (usePersist.getState().prefs.lang === 'fr' ? 'délai d’attente dépassé' : 'request timed out')
+      : e instanceof Error ? e.message : String(e);
+    if (error === AUTH_REQUIRED) useLive.getState().setUi({ authRequired: true });
+    setFeed(key, { error, loading: false });
     return null;
+  } finally {
+    clearTimeout(timer);
+    if (inflight.get(key) === pending) inflight.delete(key);
   }
 }
 
@@ -60,16 +106,28 @@ export async function refreshAll(force = false) {
   const { prefs } = usePersist.getState();
   const list = activeAirports(prefs);
   const ids = list.join(',');
-  if (!ids) return;
+  if (!ids) {
+    for (const key of ['wx', 'atis', 'notam'] as const) {
+      cancel(key);
+      useLive.getState().setFeed(key, { loading: false, error: null, data: null, lastOk: null, lastAttempt: null });
+    }
+    return;
+  }
   const f = force ? '&fresh=1' : '';
-  const [, atis, notam] = await Promise.all([
+  // Run comparisons as each feed arrives. Waiting for the slowest sibling
+  // would let an older NOTAM baseline be installed after a newer refresh.
+  await Promise.all([
     load('wx', `/api/wx?ids=${ids}${f}`, { ids: list }),
-    load('atis', `/api/atis?ids=${ids}&src=${atisSourcesParam()}${f}`, { ids: list }),
-    load('notam', `/api/notam?ids=${ids}${f}`, { ids: list }),
+    load('atis', `/api/atis?ids=${ids}&src=${atisSourcesParam()}${f}`, { ids: list }).then(data => {
+      if (data && data === useLive.getState().feeds.atis.data) detectConfigChanges();
+    }),
+    load('notam', `/api/notam?ids=${ids}${f}`, { ids: list }).then(data => {
+      if (!data || data !== useLive.getState().feeds.notam.data) return;
+      detectNotamChanges(data as NotamFeed);
+      detectProcChanges(data as NotamFeed);
+    }),
   ]);
-  if (atis) detectConfigChanges();
-  if (notam) { detectNotamChanges(notam as NotamFeed); detectProcChanges(notam as NotamFeed); }
-  void detectCycle();
+  if (!useLive.getState().ui.authRequired && prefs.demo === usePersist.getState().prefs.demo) void detectCycle();
 }
 
 export async function refreshOutlook(force = false) {
@@ -81,11 +139,18 @@ export async function refreshDemand(force = false) {
   // the monitored airports (map, GDP tabs, ETA log) and the Demand page's own graphs
   const prefs = usePersist.getState().prefs;
   const list = [...new Set([...activeAirports(prefs), ...demandAirports(prefs)])];
-  if (!list.length) return;
-  const feed = await load('demand', `/api/demand?ids=${list.join(',')}${force ? '&fresh=1' : ''}`, { ids: list }) as { airports?: Record<string, { ok: boolean; data?: DemandAirport; fetchedAt?: string }> } | null;
+  if (!list.length) {
+    cancel('demand');
+    useLive.getState().setFeed('demand', { loading: false, error: null, data: null, lastOk: null, lastAttempt: null });
+    return;
+  }
+  const feed = await load('demand', `/api/demand?ids=${list.join(',')}${force ? '&fresh=1' : ''}`, { ids: list }) as { airports?: Record<string, { ok: boolean; stale?: boolean; data?: DemandAirport; fetchedAt?: string }> } | null;
   // live readings feed the ETA log used to measure program delays (demo data never does)
-  if (feed?.airports && !usePersist.getState().prefs.demo) {
-    for (const [icao, e] of Object.entries(feed.airports)) if (e.ok && e.data) await recordReading(icao, e.data, e.fetchedAt ? Date.parse(e.fetchedAt) : Date.now());
+  if (!prefs.demo && feed?.airports) {
+    for (const [icao, e] of Object.entries(feed.airports)) {
+      if (usePersist.getState().prefs.demo || useLive.getState().feeds.demand.data !== feed) break;
+      if (e.ok && !e.stale && e.data) await recordReading(icao, e.data, e.fetchedAt ? Date.parse(e.fetchedAt) : Date.now());
+    }
   }
 }
 
@@ -96,6 +161,7 @@ export async function loadHealth() {
 
 /** Polls while the page is visible; pauses in background tabs and catches up on return. */
 export function useLiveData() {
+  const locked = useLive(s => s.ui.authRequired);
   const airports = usePersist(s => activeAirports(s.prefs).join(','));
   const refreshSec = usePersist(s => s.prefs.refreshSec);
   const demo = usePersist(s => s.prefs.demo);
@@ -106,11 +172,18 @@ export function useLiveData() {
   // before anything is loaded (a failed live refresh would otherwise leave demonstration data on screen as if it
   // were live), and so are the alerts and the baselines changes are detected against.
   const mode = useRef(demo);
-  useEffect(() => {
+  useLayoutEffect(() => {
     usePersist.getState().startTracking(demo ? 'demo' : 'live');
-    if (mode.current !== demo) { mode.current = demo; useLive.getState().resetFeeds(); }
-  }, [demo]);
+    // Clear before paint, including on a 401. Unlocking restarts all schedulers
+    // immediately, even in manual mode and on the Outlook or Demand page.
+    if (locked || mode.current !== demo) {
+      mode.current = demo;
+      for (const key of inflight.keys()) cancel(key);
+      useLive.getState().resetFeeds();
+    }
+  }, [demo, locked]);
   useEffect(() => {
+    if (locked) return;
     refreshAll();
     loadHealth();
     if (!refreshSec) return;
@@ -123,24 +196,31 @@ export function useLiveData() {
     };
     document.addEventListener('visibilitychange', onVis);
     return () => { window.clearInterval(id); document.removeEventListener('visibilitychange', onVis); };
-  }, [airports, refreshSec, demo, srcKey]);
+  }, [airports, refreshSec, demo, srcKey, locked]);
   // AADC: every 2 min on the Demand page; every 5 min elsewhere, even in a background tab, so the ETA log
   // (used to measure program delays) keeps up while Vigie stays open.
   useEffect(() => {
+    if (locked) return;
     const onDemand = view === 'demand';
     const last = useLive.getState().feeds.demand.lastOk ?? 0;
-    if (Date.now() - last > (onDemand ? 90_000 : 240_000)) refreshDemand();
+    const loaded = useLive.getState().feeds.demand.data?.airports;
+    const missing = [...airports.split(','), ...demandKey.split(',')].some(id => id && !loaded?.[id]);
+    if (missing || (!airports && !demandKey) || Date.now() - last > (onDemand ? 90_000 : 240_000)) refreshDemand();
     const every = onDemand ? Math.max(120, refreshSec || 120) * 1000 : 300_000;
     const id = window.setInterval(() => refreshDemand(), every);
     return () => window.clearInterval(id);
-  }, [view, demo, airports, demandKey, refreshSec]);
+  }, [view, demo, airports, demandKey, refreshSec, locked]);
   useEffect(() => {
-    if (view !== 'outlook') return;
-    const last = useLive.getState().feeds.outlook.lastOk ?? 0;
-    if (Date.now() - last > 10 * 60_000) refreshOutlook();
-    const id = window.setInterval(() => { if (!document.hidden) refreshOutlook(); }, 15 * 60_000);
-    return () => window.clearInterval(id);
-  }, [view, demo]);
+    if (locked || view !== 'outlook') return;
+    const catchUp = () => {
+      const last = useLive.getState().feeds.outlook.lastOk ?? 0;
+      if (!document.hidden && Date.now() - last > 10 * 60_000) refreshOutlook();
+    };
+    catchUp();
+    const id = window.setInterval(catchUp, 15 * 60_000);
+    document.addEventListener('visibilitychange', catchUp);
+    return () => { window.clearInterval(id); document.removeEventListener('visibilitychange', catchUp); };
+  }, [view, demo, locked]);
 }
 
 // ---------------------------------------------------------------- ATIS helpers
@@ -151,13 +231,21 @@ export interface AtisFeed {
   sources: Array<{ source: string; configured: boolean; requested: boolean }>;
 }
 
+export function manualAtisFor(icao: string, entries: ManualAtis[], demo: boolean) {
+  return entries.find(m => m.icao === icao && !!m.demo === demo);
+}
+
 /** All bulletins for an airport, including a manually pasted one when enabled. */
 export function bulletinsFor(icao: string, feed: AtisFeed | null): AtisBulletin[] {
   const { prefs, manualAtis } = usePersist.getState();
   const list = (feed?.stations[icao]?.bulletins ?? []).filter(b => prefs.atisSources[b.source as keyof typeof prefs.atisSources] !== false);
   if (prefs.atisSources.manual) {
-    const m = manualAtis.find(x => x.icao === icao);
-    if (m) list.push(parseAtis(m.text, { station: icao, source: 'manual', retrievedAt: m.pastedAt }));
+    const m = manualAtisFor(icao, manualAtis, prefs.demo);
+    // HHMMZ has no date. Resolve it once against the paste time so yesterday's
+    // saved ATIS cannot become current again at the same hour today.
+    if (m && !m.unverified && Number.isFinite(Date.parse(m.pastedAt))) {
+      list.push(parseAtis(m.text, { station: icao, source: 'manual', retrievedAt: m.pastedAt, ref: new Date(m.pastedAt) }));
+    }
   }
   return list;
 }
@@ -176,14 +264,17 @@ export function detectConfigChanges() {
     if (!sel) continue;
     const sig = configSignature(sel);
     const prev = st.lastConfig[icao];
+    // A fallback source can return an older bulletin. Never roll back the
+    // comparison time, even across successive letters with identical runways.
+    if (prev?.time && (!sel.broadcastTime || sel.broadcastTime < prev.time)) continue;
     const arr = arrivalRunways(sel), dep = departureRunways(sel);
-    if (prev && prev.sig !== sig && sel.broadcastTime && (!prev.time || sel.broadcastTime >= prev.time)) {
+    if (prev && prev.sig !== sig && sel.broadcastTime) {
       alerts.push({
         id: `config:${icao}:${sel.broadcastTime}:${sig}`, kind: 'config', icao, at: new Date().toISOString(), title: '',
         from: fmtCfg(prev.arr, prev.dep), to: fmtCfg(arr, dep), letter: sel.letter, broadcastTime: sel.broadcastTime,
       });
     }
-    if (!prev || prev.sig !== sig) st.setLastConfig(icao, { sig, letter: sel.letter, time: sel.broadcastTime, arr, dep });
+    if (!prev || prev.sig !== sig || prev.time !== sel.broadcastTime || prev.letter !== sel.letter) st.setLastConfig(icao, { sig, letter: sel.letter, time: sel.broadcastTime, arr, dep });
   }
   if (alerts.length) st.pushAlerts(alerts);
 }
@@ -207,7 +298,7 @@ export function detectNotamChanges(feed: NotamFeed) {
   const alerts: Alert[] = [];
   const now = new Date().toISOString();
   for (const icao of activeAirports(st.prefs)) {
-    if (feed.perSite[icao] && !feed.perSite[icao].ok) continue; // failed refresh: never treat as removals
+    if (!feed.perSite[icao]?.ok) continue; // failed refresh: never treat as removals
     const current = feed.notams.filter(n => RUNWAY_CATS.has(n.category) && (n.locations.includes(icao) || n.queriedFor === icao) && n.relation === 'AD');
     const map: Record<string, string> = Object.fromEntries(current.map(n => [n.id, notamSignature(n)]));
     const base = st.notamBaseline[icao];
@@ -248,7 +339,7 @@ export function detectProcChanges(feed: NotamFeed) {
   const alerts: Alert[] = [];
   const now = new Date().toISOString();
   for (const icao of activeAirports(st.prefs)) {
-    if (feed.perSite[icao] && !feed.perSite[icao].ok) continue;
+    if (!feed.perSite[icao]?.ok) continue;
     const current = procNotams(feed.notams.filter(n => (n.locations.includes(icao) || n.queriedFor === icao)));
     const map: Record<string, string> = Object.fromEntries(current.map(p => [p.notam.id, `${notamSignature(p.notam)}§${procSummary(p)}§${p.effect}`]));
     const base = st.procBaseline?.[icao];

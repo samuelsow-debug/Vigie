@@ -1,11 +1,11 @@
 // Application state: persisted preferences + acknowledgements, and non-persisted live data / UI state.
 import type { IlsLevel } from '../shared/ils';
 import { create } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
+import { persist, type PersistStorage, type StorageValue } from 'zustand/middleware';
 import type { NotamCategory } from '../shared/types';
 import type { TimeMode } from '../shared/tz';
 import { DEFAULT_LIMITS, type LimitSettings, type SurfaceCond, type WindLimits } from '../shared/wind';
-import type { TimelineRange } from '../shared/notamTimeline';
+import { RANGES, type TimelineRange } from '../shared/notamTimeline';
 import type { EmerMail, GdpMail, Greeting, HubMail } from '../shared/mail';
 import type { AarPeriod, AarPlan } from '../shared/aadc';
 
@@ -237,7 +237,7 @@ export interface Alert {
   until?: string;
 }
 
-export interface ManualAtis { icao: string; text: string; pastedAt: string; }
+export interface ManualAtis { icao: string; text: string; pastedAt: string; demo?: boolean; unverified?: boolean; }
 
 interface PersistedState {
   prefs: Prefs;
@@ -314,6 +314,98 @@ interface Actions {
   resetAll: () => void;
 }
 
+/** A paused or removed airport cannot be the subject of the weather detail or the selected NOTAMs. */
+function withActiveSelection(p: Prefs): Prefs {
+  if (p.airports.includes(p.selected) && !p.paused.includes(p.selected)) return p;
+  return { ...p, selected: activeAirports(p)[0] ?? '' };
+}
+
+const isRecord = (x: unknown) => !!x && typeof x === 'object' && !Array.isArray(x);
+const codes = (v: unknown): string[] => Array.isArray(v)
+  ? [...new Set(v.filter(x => typeof x === 'string').map(x => x.trim().toUpperCase()).filter(x => /^[A-Z]{4}$/.test(x)))]
+  : [];
+
+/** Recover a single broken field without discarding the other preferences. */
+function restoreFields<T extends object>(defaults: T, saved?: Partial<T>): T {
+  const result = { ...defaults, ...saved };
+  for (const key of Object.keys(defaults) as (keyof T)[]) {
+    const base = defaults[key], value = result[key];
+    if (base == null) continue;
+    const valid = Array.isArray(base) ? Array.isArray(value)
+      : isRecord(base) ? isRecord(value) : typeof base === typeof value;
+    if (!valid) result[key] = base;
+  }
+  return result;
+}
+
+/** Retain valid fields from older/partial snapshots, especially custom stations and user-entered forms. */
+function restorePrefs(saved: Partial<Prefs> = {}): Prefs {
+  const p = restoreFields(defaultPrefs, saved);
+  const airports = codes(p.airports);
+  p.airports = airports.length ? airports : DEFAULT_AIRPORTS;
+  p.paused = codes(p.paused).filter(a => p.airports.includes(a));
+  p.selected = codes([p.selected])[0] ?? '';
+  p.demandAirports = Array.isArray(p.demandAirports) ? codes(p.demandAirports) : undefined;
+  if (!['ops', 'wx', 'outlook', 'demand', 'map', 'mail'].includes(p.view)) p.view = defaultPrefs.view;
+  if (!['en', 'fr'].includes(p.lang)) p.lang = defaultPrefs.lang;
+  if (!['utc', 'local'].includes(p.timeMode)) p.timeMode = defaultPrefs.timeMode;
+  if (!Number.isInteger(p.refreshSec) || p.refreshSec < 0 || p.refreshSec * 1000 > 2 ** 31 - 1) p.refreshSec = defaultPrefs.refreshSec;
+  if (p.demandCustom.length !== 2 || !p.demandCustom.every(Number.isFinite)) p.demandCustom = defaultPrefs.demandCustom;
+  if (![15, 30, 60].includes(p.demandGran)) p.demandGran = defaultPrefs.demandGran;
+  if (!RANGES.includes(p.notamWindow)) p.notamWindow = defaultPrefs.notamWindow;
+  try { new Intl.DateTimeFormat('en-CA', { timeZone: p.homeTz }); }
+  catch { p.homeTz = defaultPrefs.homeTz; }
+  p.windLimits = restoreFields(DEFAULT_LIMITS, p.windLimits);
+  p.notamFilters = restoreFields(defaultFilters, p.notamFilters);
+  p.notamRelations = restoreFields(defaultPrefs.notamRelations, p.notamRelations);
+  p.atisSources = restoreFields(defaultPrefs.atisSources, p.atisSources);
+  p.wxDisc = restoreFields(defaultPrefs.wxDisc, p.wxDisc);
+  p.popupPct = restoreFields(defaultPrefs.popupPct, p.popupPct);
+  return withActiveSelection(p);
+}
+
+// Reads can still succeed when the storage quota is full. Retry each write, retaining the last good
+// snapshot on disk and the latest changes in this tab. Never overwrite an unreadable or newer snapshot.
+export const useStorageIssue = create(() => ({ issue: false }));
+const STORE_VERSION = 2;
+let pending: StorageValue<PersistedState> | null | undefined;
+let readOnly = false;
+const preferencesStorage: PersistStorage<PersistedState> = {
+  getItem(key) {
+    if (pending !== undefined) return pending;
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw === null) return null;
+      const value = JSON.parse(raw);
+      if (!isRecord(value?.state) || value.version > STORE_VERSION) throw new Error('Unreadable preferences');
+      return value;
+    } catch {
+      readOnly = true;
+      useStorageIssue.setState({ issue: true });
+      return null;
+    }
+  },
+  setItem(key, value) {
+    pending = value;
+    if (readOnly) return;
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+      pending = undefined;
+      if (useStorageIssue.getState().issue) useStorageIssue.setState({ issue: false });
+    } catch {
+      if (!useStorageIssue.getState().issue) useStorageIssue.setState({ issue: true });
+    }
+  },
+  removeItem(key) {
+    try {
+      localStorage.removeItem(key);
+      pending = undefined;
+      readOnly = false;
+      useStorageIssue.setState({ issue: false });
+    } catch { pending = null; useStorageIssue.setState({ issue: true }); }
+  },
+};
+
 export const usePersist = create<PersistedState & Actions>()(
   persist(
     set => ({
@@ -325,15 +417,25 @@ export const usePersist = create<PersistedState & Actions>()(
       cycleSeen: [],
       manualAtis: [],
       layerPrefs: { base: 'auto', on: { radar: true, airports: true }, opacity: {}, saved: [], kmlOn: {}, kmlGroup: 'fir', kmlFirOn: [], kmlFirNodes: {} },
-      setPref: (k, v) => set(s => ({ prefs: { ...s.prefs, [k]: v } })),
-      patchPrefs: p => set(s => ({ prefs: { ...s.prefs, ...p } })),
-      addAirport: icao => set(s => (s.prefs.airports.includes(icao) ? s : { prefs: { ...s.prefs, airports: [...s.prefs.airports, icao] } })),
-      removeAirport: icao => set(s => {
-        const airports = s.prefs.airports.filter(a => a !== icao);
-        return { prefs: { ...s.prefs, airports, paused: s.prefs.paused.filter(a => a !== icao), selected: s.prefs.selected === icao ? airports[0] ?? '' : s.prefs.selected } };
+      setPref: (k, v) => set(s => ({ prefs: withActiveSelection({ ...s.prefs, [k]: v }) })),
+      patchPrefs: p => set(s => ({ prefs: withActiveSelection({ ...s.prefs, ...p }) })),
+      addAirport: input => set(s => {
+        const [icao] = codes([input]);
+        if (!icao || s.prefs.airports.includes(icao)) return s;
+        return { prefs: withActiveSelection({ ...s.prefs, airports: [...s.prefs.airports, icao] }) };
       }),
-      togglePaused: icao => set(s => ({ prefs: { ...s.prefs, paused: s.prefs.paused.includes(icao) ? s.prefs.paused.filter(a => a !== icao) : [...s.prefs.paused, icao] } })),
+      removeAirport: icao => set(s => {
+        if (s.prefs.airports.length <= 1 || !s.prefs.airports.includes(icao)) return s;
+        const airports = s.prefs.airports.filter(a => a !== icao);
+        return { prefs: withActiveSelection({ ...s.prefs, airports, paused: s.prefs.paused.filter(a => a !== icao) }) };
+      }),
+      togglePaused: icao => set(s => {
+        if (!s.prefs.airports.includes(icao)) return s;
+        const paused = s.prefs.paused.includes(icao) ? s.prefs.paused.filter(a => a !== icao) : [...s.prefs.paused, icao];
+        return { prefs: withActiveSelection({ ...s.prefs, paused }) };
+      }),
       moveAirport: (from, to) => set(s => {
+        if (from === to || [from, to].some(i => !Number.isInteger(i) || i < 0 || i >= s.prefs.airports.length)) return s;
         const a = s.prefs.airports.slice();
         const [x] = a.splice(from, 1);
         a.splice(to, 0, x);
@@ -349,28 +451,44 @@ export const usePersist = create<PersistedState & Actions>()(
       setBaseline: (icao, v) => set(s => ({ notamBaseline: { ...s.notamBaseline, [icao]: v } })),
       setProcBaseline: (icao, v) => set(s => ({ procBaseline: { ...(s.procBaseline ?? {}), [icao]: v } })),
       markCycle: k => set(s => ({ cycleSeen: [...new Set([...(s.cycleSeen ?? []), k])].slice(-50) })),
-      addManualAtis: m => set(s => ({ manualAtis: [...s.manualAtis.filter(x => x.icao !== m.icao), m] })),
-      removeManualAtis: icao => set(s => ({ manualAtis: s.manualAtis.filter(x => x.icao !== icao) })),
+      addManualAtis: m => set(s => ({
+        manualAtis: [...s.manualAtis.filter(x => x.icao !== m.icao || !!x.demo !== s.prefs.demo), { ...m, demo: s.prefs.demo }],
+      })),
+      removeManualAtis: icao => set(s => ({
+        manualAtis: s.manualAtis.filter(x => x.icao !== icao || !!x.demo !== s.prefs.demo),
+      })),
       setLayer: (key, on) => set(s => ({ layerPrefs: { ...s.layerPrefs, on: { ...s.layerPrefs.on, [key]: on } } })),
       setLayerPrefs: p => set(s => ({ layerPrefs: { ...s.layerPrefs, ...p } })),
       resetAll: () => set({ prefs: defaultPrefs, alerts: [], lastConfig: {}, notamBaseline: {}, procBaseline: {}, cycleSeen: [], manualAtis: [] }),
     }),
     {
       name: 'vigie.v1',
-      version: 2,
+      version: STORE_VERSION,
       // v2 (night-ops redesign): dark is the default theme; earlier "follow system" choices move to dark once.
       migrate: (persisted, from) => {
         const p = (persisted ?? {}) as Partial<PersistedState>;
         if (from < 2 && p.prefs && p.prefs.theme === 'auto') p.prefs = { ...p.prefs, theme: 'dark' };
         return p as PersistedState & Actions;
       },
-      storage: createJSONStorage(() => {
-        try { localStorage.setItem('vigie.probe', '1'); localStorage.removeItem('vigie.probe'); return localStorage; }
-        catch { const m = new Map<string, string>(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), removeItem: k => void m.delete(k) }; }
-      }),
+      storage: preferencesStorage,
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<PersistedState>;
-        return { ...current, ...p, prefs: { ...defaultPrefs, ...(p.prefs ?? {}), windLimits: { ...DEFAULT_LIMITS, ...(p.prefs?.windLimits ?? {}) }, notamFilters: { ...defaultFilters, ...(p.prefs?.notamFilters ?? {}) }, atisSources: { ...defaultPrefs.atisSources, ...(p.prefs?.atisSources ?? {}) } }, layerPrefs: { ...current.layerPrefs, ...(p.layerPrefs ?? {}) } };
+        // Older bulletins have no reliable origin. Keep an inactive copy in the last
+        // workspace so the user can review it. Never let it determine runways.
+        const legacyDemo = p.trackMode == null ? p.prefs?.demo === true : p.trackMode === 'demo';
+        return {
+          ...current,
+          prefs: restorePrefs(p.prefs ?? {}),
+          layerPrefs: restoreFields(current.layerPrefs, p.layerPrefs),
+          alerts: Array.isArray(p.alerts) ? p.alerts.filter(a => a?.id && a?.icao) : [],
+          manualAtis: Array.isArray(p.manualAtis) ? p.manualAtis.filter(m => m?.icao && typeof m.text === 'string')
+            .map(m => typeof m.demo === 'boolean' ? m : { ...m, demo: legacyDemo, unverified: true }) : [],
+          cycleSeen: Array.isArray(p.cycleSeen) ? p.cycleSeen : [],
+          lastConfig: p.lastConfig ?? {},
+          notamBaseline: p.notamBaseline ?? {},
+          procBaseline: p.procBaseline ?? {},
+          trackMode: p.trackMode,
+        };
       },
     },
   ),

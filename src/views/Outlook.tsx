@@ -36,7 +36,7 @@ export function OutlookView() {
         <span className="small muted">{t('ol.localTimes')}</span>
       </div>
       {feedState.error && <p className="note warn">{feedState.error}</p>}
-      {!feed && <p className="empty">{t('loading')}</p>}
+      {!feed && !feedState.error && <p className="empty">{t('loading')}</p>}
       {feed && (
         <div className="ol-grid">
           {HUBS.map(icao => {

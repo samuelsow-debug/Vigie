@@ -346,7 +346,7 @@ export function NotamDrawer({ id, onClose }: { id: string; onClose: () => void }
       {n.category === 'RWY_CLOSURE' && n.end && <p className="note">{t('nt.ends')}: {t('nt.notConfirmed')}.</p>}
       <div className="raw-h">
         <h4>{t('nt.original')}</h4>
-        {n.textFr && <Seg label="Language" small value={fr ? 'fr' : 'en'} onChange={v => setFr(v === 'fr')} options={[{ v: 'en', label: t('nt.english') }, { v: 'fr', label: t('nt.french') }]} />}
+        {n.textFr && <Seg label={t('set.lang')} small value={fr ? 'fr' : 'en'} onChange={v => setFr(v === 'fr')} options={[{ v: 'en', label: t('nt.english') }, { v: 'fr', label: t('nt.french') }]} />}
       </div>
       <pre className="raw">{fr && n.textFr ? `${n.raw.split(/\n\s*FR:/)[0]}\n\nFR:\n${n.textFr}` : n.raw}</pre>
       {n.errors.length > 0 && <p className="small muted">{t('diagnostics')}: {n.errors.join('; ')}</p>}
@@ -519,7 +519,11 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
       startRef.current = s;
       useTlView.setState({ start: s });
       window.clearTimeout(settleT.current);
-      settleT.current = window.setTimeout(() => setSettled(startRef.current), 180);
+      const left = sc.scrollLeft;
+      settleT.current = window.setTimeout(() => {
+        // A delayed animation frame must not rebuild the chart midway through a swipe.
+        if (!raf.current && sc.scrollLeft === left) setSettled(startRef.current);
+      }, 180);
     });
   }, [c0, pxh]);
   useEffect(() => () => { cancelAnimationFrame(raf.current); window.clearTimeout(settleT.current); }, []);
@@ -556,7 +560,7 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
   };
 
   // ---- data
-  const scopeAirports = prefs.notamScope === 'selected' ? [prefs.selected] : activeAirports(prefs);
+  const scopeAirports = prefs.notamScope === 'selected' && prefs.selected ? [prefs.selected] : activeAirports(prefs);
   const scopeKey = scopeAirports.join();
   const vEnd = settled + span * H;
   const { filtered, inView, hidden, counts } = useMemo(() => {
@@ -681,9 +685,9 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
         {feed ? (
           <div className="tl-wrap">
             <Chart groups={groups} c0={c0} c1={c1} pxh={pxh} lw={lw} vx={((settled - c0) / H) * pxh} vw={trackW} mode={mode} axisTz={axisTz} lang={prefs.lang} onOpen={openNotam}
-              collapsed={collapsed} onToggle={onToggle} cats={cats} rows={rows} now={now} emptyMsg={t('nt.emptyView')} />
+              collapsed={collapsed} onToggle={onToggle} cats={cats} rows={rows} now={now} emptyMsg={t(feedState.error || scopeAirports.some(a => !feed.perSite[a]?.ok) ? 'nt.incomplete' : 'nt.emptyView')} />
           </div>
-        ) : <p className="empty">{t('loading')}</p>}
+        ) : <p className="empty">{t(!scopeAirports.length ? 'side.noneMonitored' : feedState.error ? 'nt.incomplete' : 'loading')}</p>}
       </div>
       {feed && (() => {
         const empty = scopeAirports.filter(a => !groups.some(g => g.key === a) && feed.perSite[a]?.ok !== false);

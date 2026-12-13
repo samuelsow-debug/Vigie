@@ -1,7 +1,7 @@
 // Airport weather: decoded list + selected-airport detail.
 // Detail = Latest METAR | TAF forecast (time slider, elements in force at the chosen time, decoded wind,
 // weather, cloud bases, visibility and ceiling). The original message is always on the same screen.
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
 import { CAT_ORDER } from '../../shared/flightcat';
 import { overlaysAt, prevailingAt } from '../../shared/taf';
 import type { CatResult, CloudLayer, Conditions, Taf, TafGroup, Token, Wind } from '../../shared/types';
@@ -397,7 +397,7 @@ function TafPanel({ v }: { v: AirportView }) {
 const fmtRel = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${String(min % 60).padStart(2, '0')}` : ''}`);
 
 // ---------------------------------------------------------------- detail
-function WxDetail({ v, views }: { v: AirportView; views: AirportView[] }) {
+function WxDetail({ v, views, onBack }: { v: AirportView; views: AirportView[]; onBack?: () => void }) {
   const visM = usePersist(s => s.prefs.visMetres);
   const t = useT();
   const f = useFmt();
@@ -405,7 +405,15 @@ function WxDetail({ v, views }: { v: AirportView; views: AirportView[] }) {
   const lang = usePersist(s => s.prefs.lang);
   const rvrM = usePersist(s => s.prefs.rvrMetres);
   const setPref = usePersist(s => s.setPref);
-  const setUi = useLive(s => s.setUi);
+  const back = useRef<HTMLButtonElement>(null);
+  const active = !!onBack;
+  // On small screens a tapped card can be several screens down the list. Bring the
+  // station header into view on selection only, never on a regular feed refresh.
+  useLayoutEffect(() => {
+    if (!active || !back.current?.offsetWidth) return;
+    back.current.focus({ preventScroll: true });
+    back.current.scrollIntoView({ block: 'start' });
+  }, [active, v.icao]);
   const xwOpen = useLive(s => Boolean(s.ui.expanded[`wxw:${v.icao}`]));
   const toggle = useLive(s => s.toggleExpanded);
   const tafAt = useLive(s => s.ui.tafAt[v.icao]) ?? null;
@@ -428,7 +436,7 @@ function WxDetail({ v, views }: { v: AirportView; views: AirportView[] }) {
     <div className="wxd">
       <header className="wxd-h">
         <div>
-          <button className="btn btn-sm btn-quiet back-btn" onClick={() => setUi({ mobileDetail: false })}><Icon.back />{t('wx.allAirports')}</button>
+          <button ref={back} className="btn btn-sm btn-quiet back-btn" onClick={onBack}><Icon.back />{t('wx.allAirports')}</button>
           <div className="name">{v.ap?.name ?? v.icao}</div>
           <div className="big">{v.icao}<CatBadge cat={m?.cat.cat} partial={m?.cat.partial} large />{m?.type === 'SPECI' && <span className="tag tag-info">SPECI</span>}</div>
         </div>
@@ -487,6 +495,14 @@ function WxDetail({ v, views }: { v: AirportView; views: AirportView[] }) {
 
 // ---------------------------------------------------------------- stack: every airport full width, one under the other
 const CAT_RANK: Record<string, number> = { LIFR: 0, IFR: 1, MVFR: 2, VFR: 3 };
+
+function returnToAirport(selector: string) {
+  requestAnimationFrame(() => {
+    const trigger = document.querySelector<HTMLButtonElement>(selector);
+    trigger?.focus({ preventScroll: true });
+    trigger?.scrollIntoView({ block: 'center' });
+  });
+}
 
 function WxStack({ views }: { views: AirportView[] }) {
   const visM = usePersist(s => s.prefs.visMetres);
@@ -579,7 +595,10 @@ function WxStack({ views }: { views: AirportView[] }) {
                 )}
               </details>
             )}
-            {isOpen && <div className="wxs-detail wxd-panel"><WxDetail v={v} views={views} /></div>}
+            {isOpen && <div className="wxs-detail wxd-panel"><WxDetail v={v} views={views} onBack={() => {
+              setOpen(null);
+              returnToAirport(`#wxs-${v.icao} .wxs-main`);
+            }} /></div>}
           </div>
         );
       })}
@@ -607,7 +626,7 @@ export function WeatherView({ views }: { views: AirportView[] }) {
     );
   }
   return (
-    <div className={`wx-layout${mobileDetail ? ' has-detail' : ''}`}>
+    <div className={`wx-layout${mobileDetail && v ? ' has-detail' : ''}`}>
       <Panel id="wxlist" className="wxlist-panel" title={t('wx.title')} sub={<span className="tags">{counts.map(([c, n]) => <span key={c} className={`cat cat-${c} sm`}>{c} {n}</span>)}</span>} actions={layoutSeg}>
         <div className="wx-list">
           {views.map(x => <WxCard key={x.icao} v={x} on={x.icao === v?.icao} onSelect={() => { setPref('selected', x.icao); setUi({ mobileDetail: true }); }} />)}
@@ -616,7 +635,10 @@ export function WeatherView({ views }: { views: AirportView[] }) {
       </Panel>
       {v && (
         <section className="panel wxd-panel" aria-label={`${v.icao} ${t('wx.title')}`}>
-          <div className="panel-b" style={{ paddingTop: 18 }}><WxDetail v={v} views={views} /></div>
+          <div className="panel-b" style={{ paddingTop: 18 }}><WxDetail v={v} views={views} onBack={mobileDetail ? () => {
+            setUi({ mobileDetail: false });
+            returnToAirport('#wxlist .wxcard.on');
+          } : undefined} /></div>
         </section>
       )}
     </div>

@@ -390,8 +390,10 @@ export function DemandView({ views }: { views: AirportView[] }) {
   const shown = demandAirports(prefs);
   const covered = shown.filter(i => feed?.airports[i]?.ok);
   const notCovered = shown.filter(i => feed?.airports[i] && feed.airports[i].covered === false);
-  const failed = shown.filter(i => feed?.airports[i] && !feed.airports[i].ok && feed.airports[i].covered !== false);
-  const pending = shown.filter(i => feed && !feed.airports[i]);
+  const failed = shown.filter(i => feed && (feed.airports[i]
+    ? !feed.airports[i].ok && feed.airports[i].covered !== false
+    : !feedState.loading));
+  const pending = shown.filter(i => feedState.loading && feed && !feed.airports[i]);
   // shown from the last list received, because the last retrieval failed (1.55)
   const kept = shown.filter(i => feed?.airports[i]?.ok && feed.airports[i].stale);
   const sel = covered.find(i => i === prefs.demandSel) ?? covered[0] ?? null;
@@ -426,11 +428,12 @@ export function DemandView({ views }: { views: AirportView[] }) {
         <button className={`btn btn-sm${feedState.loading ? ' spin' : ''}`} onClick={() => refreshDemand(true)} disabled={feedState.loading}><Icon.refresh />{t('ol.retrieve')}</button>
       </>
     }>
-      {feedState.error && <p className="note warn">{feedState.error}</p>}
-      {!feed && <p className="empty">{t('loading')}</p>}
-      {feed && (
+      {feedState.error && <p className="note warn" role="alert">{feedState.error}</p>}
+      {editing && <DemandAirportsEditor shown={shown} coverage={feed?.coverage ?? null} uncovered={notCovered} onDone={() => setEditing(false)} />}
+      {!shown.length && !editing && <p className="empty">{t('dc.noneShown')}</p>}
+      {!!shown.length && !feed && feedState.loading && <p className="empty" role="status">{t('loading')}</p>}
+      {!!shown.length && feed && (
         <>
-          {editing && <DemandAirportsEditor shown={shown} coverage={feed.coverage} uncovered={notCovered} onDone={() => setEditing(false)} />}
           {/* on the working tabs the charts shrink to a row of airport chips, so the work starts higher on the page */}
           <div className={`d-minis${prefs.demandMode !== 'demand' ? ' slim' : ''}`} data-minis={prefs.demandMode !== 'demand' ? 'slim' : 'full'}>
             {covered.map(x => <Mini key={x} icao={x} d={feed.airports[x].data!} now={now} on={x === sel} spec={aarSpecOf(prefs, x)} onClick={() => patch({ demandSel: x })} />)}
@@ -439,7 +442,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
             <p className="small muted d-cover">
               {kept.length > 0 && <span className="src-warn" data-dc-kept>{t('dc.kept', { x: kept.map(x => `${x} (${feed.airports[x].fetchedAt ? f.time(feed.airports[x].fetchedAt!, 'UTC') : '—'})`).join(', ') })} </span>}
               {notCovered.length > 0 && t('dc.notCovered', { x: notCovered.join(', ') })}
-              {failed.length > 0 && <span className="src-warn"> {t('dc.failed', { x: failed.map(x => `${x} (${feed.airports[x].error})`).join(', ') })}</span>}
+              {failed.length > 0 && <span className="src-warn"> {t('dc.failed', { x: failed.map(x => feed.airports[x]?.error ? `${x} (${feed.airports[x].error})` : x).join(', ') })}</span>}
               {pending.length > 0 && <span> {t('dc.fetching', { x: pending.join(', ') })}</span>}
             </p>
           )}

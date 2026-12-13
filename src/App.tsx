@@ -1,19 +1,26 @@
-import { lazy, Suspense, useEffect } from 'react';
+import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { useLiveData } from './api';
 import { useAirportViews } from './derive';
 import { useT } from './i18n';
-import { useLive, usePersist } from './store';
+import { useLive, usePersist, useStorageIssue } from './store';
 import { Sidebar } from './components/Sidebar';
 import { FeedBanner, TopBar } from './components/TopBar';
 import { AboutModal, AddAirportModal, AlertsModal, AuthGate, SettingsModal } from './components/Modals';
 import { RunwaysPanel } from './views/Runways';
 import { NotamDrawer, NotamPanel } from './views/NotamTimeline';
-import { WeatherView } from './views/Weather';
-import { OutlookView } from './views/Outlook';
-import { DemandView } from './views/Demand';
-import { MailView } from './views/Mail';
 import { refreshAll, refreshDemand, refreshOutlook } from './api';
+const WeatherView = lazy(() => import('./views/Weather').then(m => ({ default: m.WeatherView })));
+const OutlookView = lazy(() => import('./views/Outlook').then(m => ({ default: m.OutlookView })));
+const DemandView = lazy(() => import('./views/Demand').then(m => ({ default: m.DemandView })));
+const MailView = lazy(() => import('./views/Mail').then(m => ({ default: m.MailView })));
 const MapView = lazy(() => import('./views/MapView').then(m => ({ default: m.MapView })));
+
+// A failed import (e.g. after a deployment) must not take the menu and other sections down.
+class ViewBoundary extends Component<{ children: ReactNode; fallback: ReactNode }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? this.props.fallback : this.props.children; }
+}
 
 function useTheme() {
   const theme = usePersist(s => s.prefs.theme);
@@ -22,6 +29,7 @@ function useTheme() {
     const apply = () => {
       const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
       document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0e1b20' : '#e9efef');
     };
     apply();
     const mq = matchMedia('(prefers-color-scheme: dark)');
@@ -42,10 +50,14 @@ export default function App() {
   const ui = useLive(s => s.ui);
   const setUi = useLive(s => s.setUi);
   const views = useAirportViews();
+  const storageIssue = useStorageIssue(s => s.issue);
+  const title = t(`nav.${view}`);
+  useEffect(() => { document.title = `Vigie — ${title}`; }, [title]);
   // Keyboard shortcuts (ignored while typing): 1–6 sections, R refresh, U UTC/local.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.defaultPrevented || e.repeat) return;
+      if (document.querySelector('dialog[open]') || useLive.getState().ui.menuOpen) return;
       const el = e.target as HTMLElement | null;
       if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
       const views = ['ops', 'wx', 'outlook', 'demand', 'map', 'mail'] as const;
@@ -63,15 +75,25 @@ export default function App() {
   }, [patch]);
   useEffect(() => {
     if (!ui.menuOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setUi({ menuOpen: false }); };
+    const media = matchMedia('(max-width: 1100px)');
+    const close = () => setUi({ menuOpen: false });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open]')) close();
+    };
+    media.addEventListener('change', close);
+    document.querySelector<HTMLElement>('.sidebar .nav .on')?.focus({ preventScroll: true });
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      media.removeEventListener('change', close);
+      window.removeEventListener('keydown', onKey);
+      if (!document.querySelector('dialog[open]')) document.querySelector<HTMLElement>('[aria-controls="sidebar"]')?.focus({ preventScroll: true });
+    };
   }, [ui.menuOpen, setUi]);
   return (
     <div className={`shell view-${view}${sidebar ? '' : ' menu-off'}${ui.menuOpen ? ' menu-open' : ''}`}
       onClick={e => { if (ui.menuOpen && (e.target as HTMLElement).classList.contains('shell')) setUi({ menuOpen: false }); }}>
       <Sidebar views={views} />
-      <div className="workspace">
+      <div className="workspace" inert={ui.menuOpen}>
         {demo && (
           <div className="demo-banner" role="alert">
             <span>{t('demo.banner')}</span>
@@ -79,14 +101,24 @@ export default function App() {
           </div>
         )}
         <TopBar />
+        {storageIssue && <div className="feed-banner" role="alert" data-storage-issue>{t('storage.issue')}</div>}
         <FeedBanner />
         <main className="main">
-          {view === 'ops' && (<><RunwaysPanel views={views} /><NotamPanel views={views} /></>)}
-          {view === 'wx' && <WeatherView views={views} />}
-          {view === 'outlook' && <OutlookView />}
-          {view === 'demand' && <DemandView views={views} />}
-          {view === 'map' && <Suspense fallback={<p className="empty">{t('loading')}</p>}><MapView views={views} /></Suspense>}
-          {view === 'mail' && <MailView views={views} />}
+          <ViewBoundary key={view} fallback={
+            <section className="panel panel-b" role="alert" data-view-error>
+              <p>{t('view.error')}</p>
+              <button className="btn" onClick={() => window.location.reload()}>{t('view.reload')}</button>
+            </section>
+          }>
+            <Suspense fallback={<p className="empty" role="status">{t('loading')}</p>}>
+              {view === 'ops' && (<><RunwaysPanel views={views} /><NotamPanel views={views} /></>)}
+              {view === 'wx' && <WeatherView views={views} />}
+              {view === 'outlook' && <OutlookView />}
+              {view === 'demand' && <DemandView views={views} />}
+              {view === 'map' && !ui.authRequired && <MapView views={views} />}
+              {view === 'mail' && <MailView views={views} />}
+            </Suspense>
+          </ViewBoundary>
         </main>
       </div>
       {ui.menuOpen && <div className="scrim" onClick={() => setUi({ menuOpen: false })} aria-hidden />}

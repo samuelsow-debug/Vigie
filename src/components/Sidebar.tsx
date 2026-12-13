@@ -29,10 +29,10 @@ function ScopeItem({ icao, v, selected, editing, canRemove, onRemove }: { icao: 
     <li ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} className={`${selected ? 'on' : ''}${isDragging ? ' dragging' : ''}${paused ? ' off' : ''}${editing ? ' editing' : ''}`}>
       <input type="checkbox" checked={!paused} onChange={() => toggle(icao)} aria-label={t('side.monitor', { x: icao })} title={paused ? t('side.paused') : t('side.monitored')} />
       <span className={`sc-dot ${paused ? '' : cat}`} aria-hidden />
-      <button className="sc-code" onClick={select} aria-pressed={selected} title={title}>
+      <button className="sc-code" disabled={paused} onClick={select} aria-pressed={selected} title={title}>
         {icao}{level && !paused && <span className={`att ${level}`} aria-label={level} />}
       </button>
-      <button className="sc-city" onClick={select} tabIndex={-1} title={title}>{paused ? t('side.paused') : ap?.city ?? ap?.name ?? ''}</button>
+      <button className="sc-city" disabled={paused} onClick={select} tabIndex={-1} title={title}>{paused ? t('side.paused') : ap?.city ?? ap?.name ?? ''}</button>
       {editing
         ? <button className="sc-remove" onClick={onRemove} disabled={!canRemove} aria-label={t('side.remove', { x: icao })} title={canRemove ? t('side.remove', { x: icao }) : t('side.lastOne')}><Icon.x /></button>
         : <button className="sc-grip" ref={setActivatorNodeRef} {...attributes} {...listeners} aria-label={t('side.reorder', { x: icao })} title={t('reorderHint')}><Icon.grip /></button>}
@@ -85,7 +85,7 @@ export function Sidebar({ views }: { views: AirportView[] }) {
     setUndo(null);
   };
   return (
-    <aside className="sidebar" aria-label={t('side.menu')}>
+    <aside id="sidebar" className="sidebar" aria-label={t('side.menu')}>
       <div className="brand">
         <BrandMark />
         <div>

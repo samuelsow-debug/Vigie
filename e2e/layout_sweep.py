@@ -3,7 +3,7 @@ overlap or stick out. It looks for a page wider than its screen, two controls on
 Diagram buttons of the compact runway cards once were), a control cut off by its container, and a control without a
 name. Demonstration data.
 Usage: python3 e2e/layout_sweep.py [base_url] [outdir]"""
-import json, sys, time
+import os, json, sys, time
 from playwright.sync_api import sync_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8787'
@@ -56,7 +56,7 @@ found = {'overflow': {}, 'overlap': {}, 'cut': {}, 'noName': {}}
 def add(kind, item, tag): found[kind].setdefault(item, []).append(tag)
 
 with sync_playwright() as p:
-    b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+    b = p.chromium.launch(executable_path=os.getenv('CHROME_BIN', '/usr/bin/google-chrome'), args=['--no-sandbox'])
     errors, scans = [], 0
     for touch in (False, True):
         # with a finger (tablet and phone widths) the controls are larger: the same checks again

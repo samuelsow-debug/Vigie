@@ -1,9 +1,9 @@
 // Small shared UI building blocks.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { FlightCat } from '../shared/types';
 import { ageLabel, dayKey, shortTime, timeWithDayIfNeeded, tzAbbrev } from '../shared/tz';
 import { useT } from './i18n';
-import { usePersist } from './store';
+import { useLive, usePersist } from './store';
 
 // ---------------------------------------------------------------- icons (inline, 16px)
 const P = { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
@@ -76,9 +76,10 @@ export function useFmt() {
 
 // ---------------------------------------------------------------- badges
 export function CatBadge({ cat, partial, small, large }: { cat: FlightCat | null | undefined; partial?: boolean; small?: boolean; large?: boolean }) {
+  const t = useT();
   const size = small ? ' sm' : large ? ' xl' : '';
-  if (!cat) return <span className={`cat cat-none${size}`} title="no category">—</span>;
-  return <span className={`cat cat-${cat}${size}`} title={partial ? `${cat} (partial: visibility or ceiling unknown)` : cat}>{cat}{partial ? '?' : ''}</span>;
+  if (!cat) return <span className={`cat cat-none${size}`} title={t('cat.none')}>—</span>;
+  return <span className={`cat cat-${cat}${size}`} title={partial ? `${cat} (${t('cat.partial')})` : cat}>{cat}{partial ? '?' : ''}</span>;
 }
 
 export function Fresh({ stale, missing, label, title }: { stale: boolean; missing?: boolean; label: ReactNode; title?: string }) {
@@ -119,7 +120,7 @@ export function Panel({ id, title, sub, actions, children, className = '' }: { i
   }, []);
   useEffect(() => {
     if (!fallback) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setFallback(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) setFallback(false); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [fallback]);
@@ -138,6 +139,7 @@ export function Panel({ id, title, sub, actions, children, className = '' }: { i
   const active = fs || fallback;
   return (
     <section ref={ref} className={`panel ${className}${active ? ' is-full' : ''}${fallback ? ' is-max' : ''}`} id={id} aria-label={typeof title === 'string' ? title : undefined}>
+      {active && <PanelNotice />}
       <header className="panel-h">
         <div>
           <h2>{title}</h2>
@@ -155,39 +157,84 @@ export function Panel({ id, title, sub, actions, children, className = '' }: { i
   );
 }
 
+// A native full-screen element hides the global demo and feed banners.
+function PanelNotice() {
+  const t = useT();
+  const demo = usePersist(s => s.prefs.demo);
+  const failed = useLive(s => [s.feeds.wx, s.feeds.atis, s.feeds.notam].some(f => f.error && f.error !== 'authentication required'));
+  if (demo) return <div className="demo-banner panel-notice" role="status">{t('demo.banner')}</div>;
+  if (failed) return <div className="feed-banner panel-notice" role="alert"><b>{t('feed.failure')}</b></div>;
+  return null;
+}
+
 // ---------------------------------------------------------------- segmented control
 export function Seg<T extends string | number>({ value, options, onChange, label, small }: { value: T; options: Array<{ v: T; label: ReactNode; title?: string }>; onChange: (v: T) => void; label: string; small?: boolean }) {
   return (
     <div className={`seg${small ? ' sm' : ''}`} role="radiogroup" aria-label={label}>
-      {options.map(o => (
-        <button key={String(o.v)} role="radio" aria-checked={o.v === value} className={o.v === value ? 'on' : ''} onClick={() => onChange(o.v)} title={o.title}>{o.label}</button>
+      {options.map((o, i) => (
+        <button type="button" key={String(o.v)} role="radio" aria-checked={o.v === value}
+          tabIndex={o.v === value || (i === 0 && !options.some(x => x.v === value)) ? 0 : -1}
+          className={o.v === value ? 'on' : ''} onClick={() => onChange(o.v)} title={o.title}
+          onKeyDown={e => {
+            const step = ['ArrowRight', 'ArrowDown'].includes(e.key) ? 1 : ['ArrowLeft', 'ArrowUp'].includes(e.key) ? -1 : 0;
+            if (!step || e.altKey || e.metaKey || e.ctrlKey) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const next = (i + step + options.length) % options.length;
+            (e.currentTarget.parentElement?.children[next] as HTMLButtonElement)?.focus();
+            onChange(options[next].v);
+          }}>{o.label}</button>
       ))}
     </div>
   );
 }
 
 // ---------------------------------------------------------------- overlay containers
+// showModal keeps the dialog above a full-screen panel, makes the background inert and restores
+// focus on close. Only mount/unmount should move focus, never a new callback after a feed update.
+export function ModalLayer({ labelledBy, onClose, children }: {
+  labelledBy: string; onClose?: () => void; children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const opener = document.activeElement as HTMLElement | null;
+    el.showModal();
+    el.querySelector<HTMLElement>('[data-initial-focus]')?.focus({ preventScroll: true });
+    return () => {
+      el.close();
+      // React may reconcile the opener and remove the dialog in the same commit.
+      queueMicrotask(() => {
+        if (document.querySelector('dialog[open]')) return;
+        const target = opener?.isConnected && opener.getClientRects().length ? opener
+          : document.querySelector<HTMLElement>('[aria-controls="sidebar"]');
+        target?.focus({ preventScroll: true });
+      });
+    };
+  }, []);
+  return (
+    <dialog className="overlay" role="dialog" aria-modal="true" aria-labelledby={labelledBy} ref={ref}
+      onCancel={e => { e.preventDefault(); onClose?.(); }}
+      onClick={e => { if (e.target === e.currentTarget) onClose?.(); }}>
+      {children}
+    </dialog>
+  );
+}
+
 /** wide: 780 px; full: the whole screen up to 1,500 px (a diagram, a map). */
 export function Drawer({ title, onClose, children, wide, full }: { title: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean; full?: boolean }) {
   const t = useT();
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    ref.current?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => { window.removeEventListener('keydown', onKey); prev?.focus?.(); };
-  }, [onClose]);
+  const id = useId();
   return (
-    <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={`drawer${wide ? ' wide' : ''}${full ? ' full' : ''}`} role="dialog" aria-modal="true" tabIndex={-1} ref={ref}>
+    <ModalLayer labelledBy={id} onClose={onClose}>
+      <div className={`drawer${wide ? ' wide' : ''}${full ? ' full' : ''}`}>
         <header className="drawer-h">
-          <h2>{title}</h2>
-          <button className="icon-btn" onClick={onClose} aria-label={t('close')} title={t('close')}><Icon.x /></button>
+          <h2 id={id}>{title}</h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label={t('close')} title={t('close')}><Icon.x /></button>
         </header>
         <div className="drawer-b">{children}</div>
       </div>
-    </div>
+    </ModalLayer>
   );
 }
 

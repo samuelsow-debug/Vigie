@@ -232,6 +232,6 @@ export function useAirportViews(): AirportView[] {
       limits: limitsFor(icao, prefs.windLimits, prefs.windLimitsAp, xwRules), condOverride: rwyCond[icao] ?? null,
     })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [wx, atis, notam, alerts, manual, prefs.airports, prefs.paused, prefs.staleMetarMin, prefs.staleAtisMin, prefs.atisSources, prefs.atisOrder, prefs.windLimits, prefs.windLimitsAp, xwRules, rwyCond, now],
+    [wx, atis, notam, alerts, manual, prefs.demo, prefs.airports, prefs.paused, prefs.staleMetarMin, prefs.staleAtisMin, prefs.atisSources, prefs.atisOrder, prefs.windLimits, prefs.windLimitsAp, xwRules, rwyCond, now],
   );
 }

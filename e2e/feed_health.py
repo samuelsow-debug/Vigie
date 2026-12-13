@@ -9,7 +9,7 @@ BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8787'
 OUT = sys.argv[2] if len(sys.argv) > 2 else '/tmp/shots'
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IDS = ['CYUL', 'CYYZ']
-FX = json.loads(subprocess.run(['npx', 'tsx', 'e2e/feed_fixture.ts', ','.join(IDS)], cwd=ROOT, capture_output=True, text=True, check=True).stdout)
+FX = json.loads(subprocess.run(['node', '--import', 'tsx', 'e2e/feed_fixture.ts', ','.join(IDS)], cwd=ROOT, capture_output=True, text=True, check=True).stdout)
 results = []
 
 def check(name, cond, detail=''):
@@ -65,7 +65,7 @@ shown = lambda loc: loc.count() > 0 and loc.first.is_visible()
 overflow = lambda page: page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
 
 with sync_playwright() as p:
-    b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+    b = p.chromium.launch(executable_path=os.getenv('CHROME_BIN', '/usr/bin/google-chrome'), args=['--no-sandbox'])
     errors = []
     closure = [n for n in FX['notam']['notams'] if n['category'] == 'RWY_CLOSURE' and n.get('queriedFor') == 'CYYZ']
     check('The fixture has a runway closure NOTAM at CYYZ to follow', len(closure) >= 1, [n['id'] for n in closure])
