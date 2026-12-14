@@ -3,7 +3,7 @@
 // canvas: swiping / scrolling pans it, ‹ › step by one range, and the header, range label and count follow what is
 // on screen. The chart is memoised and re-renders only when data, filters, size or the settled range change —
 // never during a scroll gesture (the range label and count update through a tiny store of their own).
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { isActiveAt } from '../../shared/notam';
 import {
@@ -19,8 +19,10 @@ import { translate, useT } from '../i18n';
 import { activeAirports, NOTAM_CATS, useLive, usePersist, type Lang } from '../store';
 import { CatBadge, Drawer, Icon, Kv, Panel, Seg, SourceTag, useFmt } from '../ui';
 import { SOURCES_DOWN } from '../feedHealth';
+import { AdmAtTime } from './AdmDiagram';
 
 const H = 3600_000;
+const MINUTE = 60_000;
 const ROW_C = 30; // compact row
 const ROW_N = 58; // one-NOTAM row (id + tags, two lines of text)
 const GROUP_H = 54;
@@ -28,8 +30,24 @@ const CAT_ORDER: NotamCategory[] = ['RWY_CLOSURE', 'RWY', 'TWY', 'APRON', 'NAV',
 const catIdx = (c: NotamCategory) => CAT_ORDER.indexOf(c);
 type RowsMode = 'notam' | 'compact';
 
-/** Live view position (start of the visible range), updated every animation frame while panning. */
-const useTlView = create<{ start: number; span: number }>(() => ({ start: 0, span: 48 }));
+/** View position and inspection time. Only the small controls, cursor and diagram subscribe while panning;
+ * the expensive timeline rows stay still until the scroll settles. A null time follows the real clock. */
+const useTlView = create<{ start: number; span: number; at: number | null }>(() => ({ start: 0, span: 48, at: null }));
+
+function inspectAt(at: number) {
+  if (!Number.isFinite(at)) return;
+  useTlView.setState({ at: at > Date.now() ? at : null });
+}
+
+/** Panning moves the inspection column with the visible window. Never imply an archive of expired NOTAMs. */
+function moveView(start: number, span: number, moveInspection: boolean) {
+  useTlView.setState(v => {
+    if (!moveInspection || !usePersist.getState().prefs.notamDiagram || Math.abs(start - v.start) < 1 && span === v.span) return { start, span };
+    const now = Date.now();
+    const at = Math.min(start + span * H, Math.max(start, Math.max(now, v.at ?? now) + start - v.start));
+    return { start, span, at: at > now ? at : null };
+  });
+}
 
 interface Band { n: Notam; iv: NotamInterval; x0: number; x1: number; clipL: boolean; clipR: boolean; tz: string; }
 interface NRow { kind: 'n'; key: string; n: Notam; cat: NotamCategory; bands: Band[]; tz: string; active: boolean; }
@@ -132,16 +150,158 @@ function NowLine({ c0, c1, pxh, lw }: { c0: number; c1: number; pxh: number; lw:
   if (now < c0 || now > c1) return null;
   return <i className="tl-now" style={{ left: lw + ((now - c0) / H) * pxh }} aria-hidden />;
 }
+
+/** Keep labels beside their exact time column when that column is at the viewport edge. */
+function timeLabelAnchor(at: number, start: number, span: number, pxh: number, width: number): string {
+  const x = ((at - start) / H) * pxh, visible = span * pxh;
+  if (x >= 0 && x < width / 2 + 2) return `translateX(${2 - x}px)`;
+  if (x <= visible && x > visible - width / 2 - 2) return `translateX(calc(-100% + ${visible - x - 2}px))`;
+  return 'translateX(-50%)';
+}
+
 function NowTag({ c0, c1, pxh, lw }: { c0: number; c1: number; pxh: number; lw: number }) {
   const t = useT();
   const now = useNow(30_000);
+  const { start, span } = useTlView();
   if (now < c0 || now > c1) return null;
-  return <span className="tl-nowtag" style={{ left: lw + ((now - c0) / H) * pxh }}>{t('nt.nowTag')}</span>;
+  const text = t('nt.nowTag');
+  return <span className="tl-nowtag" style={{ left: lw + ((now - c0) / H) * pxh, transform: timeLabelAnchor(now, start, span, pxh, text.length * 7 + 14) }}>{text}</span>;
 }
 
-const Chart = memo(function Chart({ groups, c0, c1, pxh, lw, vx, vw, mode, axisTz, lang, onOpen, collapsed, onToggle, cats, rows, now, emptyMsg }: {
+function useInspectionTime() {
+  const selected = useTlView(s => s.at);
+  const now = useNow(30_000);
+  const live = selected == null || selected <= now;
+  return { at: live ? now : selected, now, live };
+}
+
+const inspectionClock = (at: number, now: number, mode: TimeMode, tz: string, lang: Lang) =>
+  `${relClock(at, now, mode, tz, lang)}${mode === 'local' ? ` ${tzAbbrev(at, tz, lang === 'fr' ? 'fr-CA' : 'en-CA')}` : ''}`;
+
+/** A draggable inspection column, independent of the real NOW marker. The scale handle is also a keyboard slider. */
+function InspectionMarker({ c0, c1, pxh, lw, mode, tz, lang, handle = false }: {
+  c0: number; c1: number; pxh: number; lw: number; mode: TimeMode; tz: string; lang: Lang; handle?: boolean;
+}) {
+  const t = useT();
+  const { at, now, live } = useInspectionTime();
+  const { start, span } = useTlView();
+  const drag = useRef<{ id: number; offset: number } | null>(null);
+  const min = Math.max(now, start), max = Math.max(min, start + span * H);
+  const choose = (value: number) => inspectAt(Math.max(Date.now(), Math.min(max, Math.max(start, value))));
+  const pointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if (!e.isPrimary || e.button !== 0) return;
+    const sc = e.currentTarget.closest<HTMLElement>('.tl-scroll');
+    if (!sc) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const lineX = sc.getBoundingClientRect().left + sc.clientLeft + lw + ((at - c0) / H) * pxh - sc.scrollLeft;
+    drag.current = { id: e.pointerId, offset: e.clientX - lineX };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    if (handle) e.currentTarget.focus({ preventScroll: true });
+  };
+  const pointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    const d = drag.current;
+    if (!d || e.pointerId !== d.id) return;
+    const sc = e.currentTarget.closest<HTMLElement>('.tl-scroll');
+    if (!sc) return;
+    e.stopPropagation();
+    const x = e.clientX - d.offset - sc.getBoundingClientRect().left - sc.clientLeft;
+    const target = c0 + ((sc.scrollLeft + Math.min(sc.clientWidth, Math.max(lw, x)) - lw) / pxh) * H;
+    choose(Math.round(target / MINUTE) * MINUTE);
+  };
+  const pointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    if (drag.current?.id !== e.pointerId) return;
+    drag.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+  };
+  const keyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    let value: number;
+    const step = (e.shiftKey ? 15 : 1) * MINUTE;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') value = Math.floor(at / MINUTE) * MINUTE + step;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') value = Math.ceil(at / MINUTE) * MINUTE - step;
+    else if (e.key === 'PageUp') value = at + 15 * MINUTE;
+    else if (e.key === 'PageDown') value = at - 15 * MINUTE;
+    else if (e.key === 'Home') value = min;
+    else if (e.key === 'End') value = max;
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+    choose(value);
+  };
+  if (at < c0 || at > c1) return null;
+  const props = {
+    style: { left: lw + ((at - c0) / H) * pxh },
+    onPointerDown: pointerDown, onPointerMove: pointerMove, onPointerUp: pointerUp, onPointerCancel: pointerUp,
+    onLostPointerCapture: () => { drag.current = null; },
+  };
+  if (!handle) return <div {...props} className={`tl-selection${live ? ' live' : ''}`} data-nt-selected-time={new Date(at).toISOString()} aria-hidden />;
+  return (
+    <div {...props} style={{ ...props.style, transform: timeLabelAnchor(at, start, span, pxh, 76) }} className={`tl-selection-handle${live ? ' live' : ''}`} role="slider" tabIndex={0} aria-orientation="horizontal"
+      aria-label={t('nt.diagram.scrub')} aria-valuemin={Math.round(min)} aria-valuemax={Math.round(max)} aria-valuenow={Math.round(Math.max(min, Math.min(max, at)))}
+      aria-valuetext={inspectionClock(at, now, mode, tz, lang)} title={t('nt.diagram.drag')} onKeyDown={keyDown} data-nt-time-handle>
+      <span aria-hidden>↔</span> {clock(at, mode, tz)}
+    </div>
+  );
+}
+
+/** Native range works with touch, mouse and keyboards. Its endpoints follow the visible timeline window. */
+function TimelineScrubber({ mode, tz, lang, onNow }: { mode: TimeMode; tz: string; lang: Lang; onNow: () => void }) {
+  const t = useT();
+  const hintId = useId();
+  const { start, span } = useTlView();
+  const { at, now, live } = useInspectionTime();
+  const end = start + span * H;
+  const min = Math.max(Math.ceil(start / MINUTE) * MINUTE, Math.floor(now / MINUTE) * MINUTE);
+  const max = Math.max(min, Math.floor(end / MINUTE) * MINUTE);
+  const past = end <= now;
+  const value = Math.min(max, Math.max(min, Math.round(at / MINUTE) * MINUTE));
+  return (
+    <div className="tl-timebar">
+      <div className="tl-time-main">
+        <span className="tl-time-readout">
+          <span className={`tag ${live ? 'tag-ok' : 'tag-info'}`}>{t(live ? 'nt.diagram.live' : 'nt.diagram.at')}</span>
+          <output className="mono" data-nt-inspection-time={new Date(at).toISOString()}>{inspectionClock(at, now, mode, tz, lang)}</output>
+        </span>
+        <button type="button" className="btn btn-sm" onClick={onNow} data-nt-time-now>{t('nt.diagram.now')}</button>
+      </div>
+      <input className="tl-time-slider" type="range" min={min} max={max} step={MINUTE} value={value} disabled={past || max <= min}
+        aria-label={t('nt.diagram.scrub')} aria-valuetext={inspectionClock(at, now, mode, tz, lang)} aria-describedby={hintId}
+        onChange={e => inspectAt(Number(e.target.value))} data-nt-time-slider />
+      {!past && <div className="tl-time-extents"><span>{inspectionClock(min, now, mode, tz, lang)}</span><span>{inspectionClock(max, now, mode, tz, lang)}</span></div>}
+      <p id={hintId} className="small muted">{t(past ? 'nt.diagram.past' : 'nt.diagram.hint')}</p>
+    </div>
+  );
+}
+
+function TimelineDiagram({ views, feed, mode, tz, lang, onOpenNotam }: {
+  views: AirportView[]; feed: NotamFeed | null; mode: TimeMode; tz: string; lang: Lang; onOpenNotam: (id: string) => void;
+}) {
+  const t = useT();
+  const selected = usePersist(s => s.prefs.selected);
+  const [airport, setAirport] = useState(selected);
+  useEffect(() => setAirport(selected), [selected]);
+  const v = views.find(x => x.icao === airport) ?? views.find(x => x.icao === selected) ?? views[0];
+  const { at, now, live } = useInspectionTime();
+  return (
+    <aside id="notam-diagram-view" className="tl-diagram" data-nt-diagram={v?.icao ?? ''} aria-label={t('nt.diagram.toggle')}>
+      <div className="tl-diagram-head">
+        <label className="tl-diagram-airport">
+          <span className="sr">{t('nt.diagram.airport')}</span>
+          <select value={v?.icao ?? ''} onChange={e => setAirport(e.target.value)} disabled={!views.length} data-nt-diagram-airport>
+            {views.map(x => <option key={x.icao} value={x.icao}>{x.icao} · {x.ap?.city || x.ap?.name}</option>)}
+          </select>
+        </label>
+        {v && <span className="tl-time-readout"><span className={`tag ${live ? 'tag-ok' : 'tag-info'}`}>{t(live ? 'nt.diagram.live' : 'nt.diagram.at')}</span> <span className="mono">{inspectionClock(at, now, mode, tz, lang)}</span></span>}
+      </div>
+      {!v ? <p className="empty">{t('nt.diagram.empty')}</p> : !feed?.perSite[v.icao] ? <p className="empty">{t(feed ? 'nt.incomplete' : 'loading')}</p>
+        : <AdmAtTime key={v.icao} v={v} at={at} now={now} onOpenNotam={onOpenNotam} />}
+    </aside>
+  );
+}
+
+const Chart = memo(function Chart({ groups, c0, c1, pxh, lw, vx, vw, mode, axisTz, lang, onOpen, collapsed, onToggle, cats, rows, now, emptyMsg, inspect }: {
   groups: Group[]; c0: number; c1: number; pxh: number; lw: number; vx: number; vw: number; mode: TimeMode; axisTz: string; lang: Lang; onOpen: (id: string) => void;
-  collapsed: string[]; onToggle: (key: string) => void; cats: Record<string, FlightCat | null>; rows: RowsMode; now: number; emptyMsg: string;
+  collapsed: string[]; onToggle: (key: string) => void; cats: Record<string, FlightCat | null>; rows: RowsMode; now: number; emptyMsg: string; inspect: boolean;
 }) {
   const t = useT();
   const x = (ms: number) => ((ms - c0) / H) * pxh;
@@ -190,6 +350,7 @@ const Chart = memo(function Chart({ groups, c0, c1, pxh, lw, vx, vw, mode, axisT
           {ticks.map(k => <span key={k.h} className={k.mid ? 'mid' : ''} style={{ left: x(k.h) }}>{k.lbl}</span>)}
         </div>
         <NowTag c0={c0} c1={c1} pxh={pxh} lw={lw} />
+        {inspect && <InspectionMarker c0={c0} c1={c1} pxh={pxh} lw={lw} mode={mode} tz={axisTz} lang={lang} handle />}
       </div>
       <div className="tl-body">
         <div className="tl-grid" style={{ left: lw, width: W }} aria-hidden>
@@ -198,6 +359,7 @@ const Chart = memo(function Chart({ groups, c0, c1, pxh, lw, vx, vw, mode, axisT
           {days.slice(1).filter(d => !ticks.some(k => k.h === d.s)).map(d => <i key={d.s} className="mid" style={{ left: x(d.s) }} />)}
         </div>
         <NowLine c0={c0} c1={c1} pxh={pxh} lw={lw} />
+        {inspect && <InspectionMarker c0={c0} c1={c1} pxh={pxh} lw={lw} mode={mode} tz={axisTz} lang={lang} />}
         {groups.length === 0 && <div className="tl-none" style={{ width: lw + W }}><span>{emptyMsg}</span></div>}
         {groups.map(g => {
           const isCollapsed = collapsed.includes(g.key);
@@ -469,7 +631,7 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
     return () => ro.disconnect();
   }, []);
   const lw = boxW > 0 && boxW < 720 ? 172 : rows === 'compact' ? 196 : 264;
-  const trackW = Math.max(200, (boxW || 1100) - lw);
+  const trackW = Math.max(80, (boxW || 1100) - lw);
   const pxh = trackW / span;
 
   // ---- position
@@ -477,10 +639,11 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
   const [settled, setSettled] = useState(startRef.current);
   const [pos, setPos] = useState(0);
   const expectLeft = useRef<number | null>(null);
-  const goTo = useCallback((s: number, spanH: number) => {
+  useLayoutEffect(() => { useTlView.setState({ at: null }); }, []);
+  const goTo = useCallback((s: number, spanH: number, moveInspection = true) => {
     const c = clampStart(s, spanH, c0, c1);
     startRef.current = c;
-    useTlView.setState({ start: c, span: spanH });
+    moveView(c, spanH, moveInspection);
     setSettled(c);
     setPos(p => p + 1);
   }, [c0, c1]);
@@ -489,7 +652,7 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
     const sc = scroller.current;
     const s = clampStart(startRef.current, span, c0, c1);
     startRef.current = s;
-    useTlView.setState({ start: s, span });
+    moveView(s, span, false);
     setSettled(s);
     if (!sc) return;
     const left = ((s - c0) / H) * pxh;
@@ -502,7 +665,7 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
   useEffect(() => {
     const prev = lastPreset.current;
     lastPreset.current = preset;
-    if (prev !== preset && range !== 'custom' && Math.abs(startRef.current - prev) <= viewTol(pxh)) goTo(preset, span);
+    if (prev !== preset && range !== 'custom' && Math.abs(startRef.current - prev) <= viewTol(pxh)) goTo(preset, span, false);
   }, [preset, range, pxh, span, goTo]);
 
   const raf = useRef(0);
@@ -515,9 +678,9 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
       if (!sc) return;
       if (expectLeft.current != null && Math.abs(sc.scrollLeft - expectLeft.current) <= 1) return; // our own positioning
       expectLeft.current = null;
-      const s = c0 + (sc.scrollLeft / pxh) * H;
+      const s = clampStart(c0 + (sc.scrollLeft / pxh) * H, span, c0, c1);
       startRef.current = s;
-      useTlView.setState({ start: s });
+      moveView(s, span, true);
       window.clearTimeout(settleT.current);
       const left = sc.scrollLeft;
       settleT.current = window.setTimeout(() => {
@@ -525,14 +688,14 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
         if (!raf.current && sc.scrollLeft === left) setSettled(startRef.current);
       }, 180);
     });
-  }, [c0, pxh]);
+  }, [c0, c1, pxh, span]);
   useEffect(() => () => { cancelAnimationFrame(raf.current); window.clearTimeout(settleT.current); }, []);
 
   // mouse drag to pan (touch and trackpads pan natively)
   const drag = useRef<{ x: number; y: number; sl: number; st: number; moved: boolean } | null>(null);
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.pointerType !== 'mouse' || e.button !== 0 || !scroller.current) return;
-    if ((e.target as HTMLElement).closest('.tl-glabel, .tl-label')) return;
+    if ((e.target as HTMLElement).closest('.tl-glabel, .tl-label, .tl-selection, .tl-selection-handle')) return;
     drag.current = { x: e.clientX, y: e.clientY, sl: scroller.current.scrollLeft, st: scroller.current.scrollTop, moved: false };
     const move = (ev: PointerEvent) => {
       const d = drag.current, sc = scroller.current;
@@ -562,6 +725,7 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
   // ---- data
   const scopeAirports = prefs.notamScope === 'selected' && prefs.selected ? [prefs.selected] : activeAirports(prefs);
   const scopeKey = scopeAirports.join();
+  const diagramViews = views.filter(v => v.ap && scopeAirports.includes(v.icao));
   const vEnd = settled + span * H;
   const { filtered, inView, hidden, counts } = useMemo(() => {
     const scoped = (feed?.notams ?? []).filter(n => scopeAirports.includes(n.queriedFor) && liveIntervals(n, now).length > 0);
@@ -624,6 +788,14 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
   };
   const stepBy = (dir: number) => goTo(startRef.current + dir * span * H, span);
   const toToday = () => goTo(presetOf(range, Date.now()), span);
+  const toNow = () => {
+    useTlView.setState({ at: null });
+    goTo(presetOf(range, Date.now()), span, false);
+  };
+  const toggleDiagram = () => {
+    if (!prefs.notamDiagram) inspectAt(Math.max(Date.now(), startRef.current));
+    patch({ notamDiagram: !prefs.notamDiagram });
+  };
   const zone = mode === 'utc' ? 'UTC' : tzAbbrev(now, axisTz, prefs.lang === 'fr' ? 'fr-CA' : 'en-CA');
 
   return (
@@ -639,6 +811,8 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
             <RangeSelect range={range} preset={preset} pxh={pxh} onPick={pickRange} />
             <button className={`icon-btn tl-cal${customOpen ? ' on' : ''}`} onClick={() => setCustomOpen(o => !o)} aria-pressed={customOpen} title={t('nt.pick')} aria-label={t('nt.pick')}><Icon.calendar /></button>
           </div>
+          <button type="button" className={`btn btn-sm${prefs.notamDiagram ? ' on' : ''}`} aria-pressed={prefs.notamDiagram} aria-expanded={prefs.notamDiagram}
+            aria-controls="notam-diagram-view" onClick={toggleDiagram} data-nt-diagram-toggle>{t('nt.diagram.toggle')}</button>
           <Seg label={t('nt.rows')} small value={rows} onChange={v => patch({ notamRows: v })} options={[{ v: 'notam', label: t('nt.rows.notam') }, { v: 'compact', label: t('nt.rows.compact') }]} />
           <Seg label="scope" small value={prefs.notamScope} onChange={v => patch({ notamScope: v })} options={[{ v: 'all', label: t('nt.scope.all') }, { v: 'selected', label: `${t('nt.scope.sel')} (${prefs.selected})` }]} />
         </>
@@ -680,29 +854,35 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
           <button className="btn btn-sm btn-quiet" onClick={() => patch({ notamCollapsed: groups.map(g => g.key) })}>{t('nt.collapseAll')}</button>
         </div>
       )}
-      <div className="tl-scroll" ref={scroller} tabIndex={0} aria-label={t('nt.title')} onScroll={onScroll} onPointerDown={onPointerDown}
-        style={{ ['--lw' as string]: `${lw}px`, ['--trackw' as string]: `${trackW}px` }}>
-        {feed ? (
-          <div className="tl-wrap">
-            <Chart groups={groups} c0={c0} c1={c1} pxh={pxh} lw={lw} vx={((settled - c0) / H) * pxh} vw={trackW} mode={mode} axisTz={axisTz} lang={prefs.lang} onOpen={openNotam}
-              collapsed={collapsed} onToggle={onToggle} cats={cats} rows={rows} now={now} emptyMsg={t(feedState.error || scopeAirports.some(a => !feed.perSite[a]?.ok) ? 'nt.incomplete' : 'nt.emptyView')} />
+      <div className={`tl-workspace${prefs.notamDiagram ? ' has-diagram' : ''}`}>
+        {prefs.notamDiagram && <TimelineScrubber mode={mode} tz={axisTz} lang={prefs.lang} onNow={toNow} />}
+        {prefs.notamDiagram && <TimelineDiagram views={diagramViews} feed={feed} mode={mode} tz={axisTz} lang={prefs.lang} onOpenNotam={openNotam} />}
+        <div className="tl-chart-pane">
+          <div className="tl-scroll" ref={scroller} tabIndex={0} aria-label={t('nt.title')} onScroll={onScroll} onPointerDown={onPointerDown}
+            style={{ ['--lw' as string]: `${lw}px`, ['--trackw' as string]: `${trackW}px` }}>
+            {feed ? (
+              <div className="tl-wrap">
+                <Chart groups={groups} c0={c0} c1={c1} pxh={pxh} lw={lw} vx={((settled - c0) / H) * pxh} vw={trackW} mode={mode} axisTz={axisTz} lang={prefs.lang} onOpen={openNotam}
+                  collapsed={collapsed} onToggle={onToggle} cats={cats} rows={rows} now={now} inspect={prefs.notamDiagram} emptyMsg={t(feedState.error || scopeAirports.some(a => !feed.perSite[a]?.ok) ? 'nt.incomplete' : 'nt.emptyView')} />
+              </div>
+            ) : <p className="empty">{t(!scopeAirports.length ? 'side.noneMonitored' : feedState.error ? 'nt.incomplete' : 'loading')}</p>}
           </div>
-        ) : <p className="empty">{t(!scopeAirports.length ? 'side.noneMonitored' : feedState.error ? 'nt.incomplete' : 'loading')}</p>}
-      </div>
-      {feed && (() => {
-        const empty = scopeAirports.filter(a => !groups.some(g => g.key === a) && feed.perSite[a]?.ok !== false);
-        return empty.length > 0 && groups.length > 0 ? <p className="tl-empty small">{t('nt.noneFor', { x: empty.join(' · ') })}</p> : null;
-      })()}
-      <div className="tl-foot small muted">
-        <span className="lgi"><i className="lg now" aria-hidden /> {t('nt.lg.now')}</span>
-        <span>{zone} · {t('nt.lg.mid')}</span>
-        <span className="lgi"><i className="lg est" aria-hidden /> {t('nt.lg.est')}</span>
-        <span className="lgi"><i className="lg unparsed" aria-hidden /> {t('nt.lg.unparsed')}</span>
-        {activeRwyClosures > 0 && <span>{t('nt.cat.RWY_CLOSURE')}: {activeRwyClosures}</span>}
-        <span className="jsp" />
-        <span>{t('nt.lg.past')} · {t('nt.lg.tap')}</span>
-        <span className="lg-swipe">⇔ {t('nt.lg.swipe')}</span>
-        {mode === 'local' && <span>{t('nt.localNote', { tz: prefs.homeTz })}</span>}
+          {feed && (() => {
+            const empty = scopeAirports.filter(a => !groups.some(g => g.key === a) && feed.perSite[a]?.ok !== false);
+            return empty.length > 0 && groups.length > 0 ? <p className="tl-empty small">{t('nt.noneFor', { x: empty.join(' · ') })}</p> : null;
+          })()}
+          <div className="tl-foot small muted">
+            <span className="lgi"><i className="lg now" aria-hidden /> {t('nt.lg.now')}</span>
+            <span>{zone} · {t('nt.lg.mid')}</span>
+            <span className="lgi"><i className="lg est" aria-hidden /> {t('nt.lg.est')}</span>
+            <span className="lgi"><i className="lg unparsed" aria-hidden /> {t('nt.lg.unparsed')}</span>
+            {activeRwyClosures > 0 && <span>{t('nt.cat.RWY_CLOSURE')}: {activeRwyClosures}</span>}
+            <span className="jsp" />
+            <span>{t('nt.lg.past')} · {t('nt.lg.tap')}</span>
+            <span className="lg-swipe">⇔ {t('nt.lg.swipe')}</span>
+            {mode === 'local' && <span>{t('nt.localNote', { tz: prefs.homeTz })}</span>}
+          </div>
+        </div>
       </div>
       <details className="disc" open={prefs.showTransitions} onToggle={e => patch({ showTransitions: (e.currentTarget as HTMLDetailsElement).open })}>
         <summary><Icon.chevron />{t('nt.transitions')} <span className="muted">({transitions.length})</span></summary>

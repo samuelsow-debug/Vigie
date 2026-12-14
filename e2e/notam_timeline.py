@@ -1,7 +1,7 @@
 """NOTAM restriction timeline (AeroBrief-style): one row per notice, pannable range, ‹ Today ›, range select,
 custom dates, source banner, legend. Demo data; the browser clock is fixed at 2026-12-01 02:54Z.
 Usage: python3 e2e/notam_timeline.py [base_url]"""
-import json, re, sys, time
+import json, os, re, sys, time
 from playwright.sync_api import sync_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8787'
@@ -38,7 +38,7 @@ SCROLLER_X = """(sel) => { const sc = document.querySelector('.tl-scroll'); cons
   const el = document.querySelector(sel); return el ? el.getBoundingClientRect().left - sc.getBoundingClientRect().left - lw : null; }"""
 
 with sync_playwright() as p:
-    b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+    b = p.chromium.launch(executable_path=os.getenv('CHROME_BIN', '/usr/bin/google-chrome'), args=['--no-sandbox'])
     page, errs = open_page(b)
 
     # ---- header
@@ -149,8 +149,12 @@ with sync_playwright() as p:
     page.keyboard.press('Escape'); time.sleep(.2)
 
     # ---- mouse drag pans and does not open a notice
+    page.locator('.tl-scroll').scroll_into_view_if_needed()
     box = row(page, 'E7441/26').locator('.band').bounding_box()
-    page.mouse.move(box['x'] + 600, box['y'] + 10); page.mouse.down(); page.mouse.move(box['x'] + 400, box['y'] + 10, steps=6); page.mouse.move(box['x'] + 250, box['y'] + 10, steps=6); page.mouse.up(); time.sleep(.6)
+    sc = page.locator('.tl-scroll').bounding_box()
+    # A long band starts outside the visible range; use its visible track, not a fixed offset from that start.
+    drag_x = sc['x'] + sc['width'] - 50
+    page.mouse.move(drag_x, box['y'] + 10); page.mouse.down(); page.mouse.move(drag_x - 200, box['y'] + 10, steps=6); page.mouse.move(drag_x - 350, box['y'] + 10, steps=6); page.mouse.up(); time.sleep(.6)
     check('Mouse drag pans the timeline without opening a notice', 'Custom' in label(page) and page.locator('.drawer').count() == 0, label(page))
     page.locator('.tl-nav button:has-text("Today")').click(); time.sleep(.4)
 

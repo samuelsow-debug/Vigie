@@ -374,6 +374,8 @@ export function alignedEnds<E extends End>(rs: AdmRunway[], a: E, b: E): [E, E] 
 export type ClosureState = 'now' | 'later' | 'restricted';
 export interface AdmClosure {
   notam: string; kind: 'rwy' | 'twy'; ref: string; state: ClosureState;
+  /** A D) schedule could not be expanded: its validity covers this time, but closure activity is uncertain. */
+  scheduleUnknown?: boolean;
   /** whole runway / taxiway, a part of it, or a part we could not place (shown as the whole, marked) */
   part: 'whole' | 'segment' | 'unplaced';
   /** e.g. "BTN TWY B AND TWY C", "W OF TWY B" */
@@ -518,6 +520,13 @@ function side(g: ReturnType<typeof graphOf>, at: string[], dir: string): number[
 
 const TWY_ID = '[A-Z]{1,2}(?:\\d{1,2}[A-Z]?)?';
 const REF = `(?:(TWY|RWY)\\s+)?(\\d{2}[LRC]?(?:\\/\\d{2}[LRC]?)?|${TWY_ID})`;
+const simpleRef = (s: string) => new RegExp(`^${REF}$`).exec(s);
+/** Only a complete runway/taxiway reference can be a junction. Keep other boundaries as written, including
+ * aprons, holding bays and distance offsets: e.g. 1035FT must never become runway 10. */
+const closureRef = (s: string) => {
+  const value = s.trim(), m = simpleRef(value);
+  return m ? `${m[1] ?? (/^\d/.test(m[2]) ? 'RWY' : 'TWY')} ${m[2]}` : value;
+};
 const restrictedText = (T: string) => /\bCLSD\s+(?:TO|FOR)\b|\bAVBL\s+(?:ONLY|FOR)\b|\bEXC\b|\bNOT AVBL TO\b/.test(T);
 
 /** What a NOTAM closes: taxiways (whole, between two features, or on one side), runways. */
@@ -535,17 +544,23 @@ export function closedItems(text: string, category: string): Array<{ kind: 'rwy'
   if (category !== 'TWY' && !/\bTWY\b/.test(T)) return out;
   // the phrases placing a part are taken out before looking for whole taxiways ("… AND TWY C CLSD")
   let rest = T;
+  // Consume complete boundary expressions, not just a recognizable prefix. A comma, closure statement or a
+  // further "AND TWY ..." separates subjects; the AND between the two boundaries is consumed by btn itself.
+  // This preserves unsupported boundary text so the diagram can explicitly mark its extent unplaced.
+  const boundary = '((?:(?![,;]|\\.(?:\\s|$)|\\b(?:CLSD|CLOSED)\\b).)+?)';
+  const endPart = `(?=\\s*(?:[,;]|\\.(?:\\s|$)|(?:CLSD|CLOSED)\\b|AND\\s+TWY\\s+${TWY_ID}(?![A-Z0-9])|$))`;
+  const mask = (s: string) => { rest = rest.replace(s, /\b(?:CLSD|CLOSED)\b/.test(s) ? ' CLSD ' : ' '); };
   // TWY A BTN TWY B AND TWY C / TWY A FM TWY B TO RWY 06L — before or after CLSD
-  const btn = new RegExp(`\\bTWY\\s+(${TWY_ID})\\s+(?:CLSD\\s+)?(?:BTN|BETWEEN|FM|FROM)\\s+${REF}\\s+(?:AND|TO)\\s+${REF}`, 'g');
+  const btn = new RegExp(`\\bTWY\\s+(${TWY_ID})(?![A-Z0-9])\\s+(?:(?:CLSD|CLOSED)\\s+)?(?:BTN|BETWEEN|FM|FROM)\\s+${boundary}\\s+(?:AND|TO)\\s+${boundary}${endPart}`, 'g');
   for (const m of T.matchAll(btn)) {
-    rest = rest.replace(m[0], ' ');
-    add({ kind: 'twy', ref: m[1], between: [`${m[2] === 'RWY' || /^\d/.test(m[3]) ? 'RWY' : 'TWY'} ${m[3]}`, `${m[4] === 'RWY' || /^\d/.test(m[5]) ? 'RWY' : 'TWY'} ${m[5]}`], restricted });
+    mask(m[0]);
+    add({ kind: 'twy', ref: m[1], between: [closureRef(m[2]), closureRef(m[3])], restricted });
   }
   // TWY A W OF TWY B
-  const of = new RegExp(`\\bTWY\\s+(${TWY_ID})\\s+(?:CLSD\\s+)?(N|S|E|W|NORTH|SOUTH|EAST|WEST)\\s+OF\\s+${REF}`, 'g');
-  for (const m of T.matchAll(of)) {
-    rest = rest.replace(m[0], ' ');
-    add({ kind: 'twy', ref: m[1], side: [m[2][0], `${m[3] === 'RWY' || /^\d/.test(m[4]) ? 'RWY' : 'TWY'} ${m[4]}`], restricted });
+  const of = new RegExp(`\\bTWY\\s+(${TWY_ID})(?![A-Z0-9])\\s+(?:(?:CLSD|CLOSED)\\s+)?(N|S|E|W|NORTH|SOUTH|EAST|WEST)\\s+OF\\s+${boundary}${endPart}`, 'g');
+  for (const m of [...rest.matchAll(of)]) {
+    mask(m[0]);
+    add({ kind: 'twy', ref: m[1], side: [m[2][0], closureRef(m[3])], restricted });
   }
   // TWY A, B AND TWY C CLSD (whole); a list left dangling by a phrase taken out above still counts
   // ("TWY F1, TWY F BTN TWY T AND TWY FA CLSD" → F1 whole, F between T and FA)
@@ -566,7 +581,8 @@ export function admClosures(d: AdmData | null, notams: Notam[], now: number, ahe
     const cur = n.intervals.find(i => Date.parse(i.start) <= (next ?? now) && (!i.end || Date.parse(i.end) > (next ?? now)));
     for (const it of closedItems(n.text, n.category)) {
       const state: ClosureState = it.restricted ? 'restricted' : active ? 'now' : 'later';
-      const base = { notam: n.id, kind: it.kind, ref: it.ref, state, start: cur?.start ?? null, end: cur?.end ?? null, text: n.text };
+      const where = it.between ? `BTN ${it.between[0]} AND ${it.between[1]}` : it.side ? `${it.side[0]} OF ${it.side[1]}` : undefined;
+      const base = { notam: n.id, kind: it.kind, ref: it.ref, state, start: cur?.start ?? null, end: cur?.end ?? null, text: n.text, ...(where ? { where } : {}) };
       if (!d) { out.push({ ...base, part: it.between || it.side ? 'segment' : 'whole', lines: [] }); continue; }
       if (it.kind === 'rwy') {
         // the whole runway as drawn (its untagged extensions included), as one straight line
@@ -576,11 +592,15 @@ export function admClosures(d: AdmData | null, notams: Notam[], now: number, ahe
       }
       const ws = d.ways.filter(w => (w.k === 'twy' || w.k === 'tl') && refsOf(w).includes(it.ref));
       if (!ws.length) {
-        const where = it.between ? `BTN ${it.between[0]} AND ${it.between[1]}` : it.side ? `${it.side[0]} OF ${it.side[1]}` : undefined;
-        out.push({ ...base, part: where ? 'segment' : 'whole', ...(where ? { where } : {}), lines: [] });
+        out.push({ ...base, part: where ? 'segment' : 'whole', lines: [] });
         continue;
       }
-      const feature = (f: string) => { const [k, r] = f.split(' '); return k === 'RWY' ? d.ways.filter(w => w.k === 'rwy' && rwyMatch(w, r)) : d.ways.filter(w => (w.k === 'twy' || w.k === 'tl') && refsOf(w).includes(r)); };
+      const feature = (f: string): AdmWay[] => {
+        const m = simpleRef(f);
+        if (!m?.[1]) return []; // an offset or unnamed boundary cannot be located as a simple junction
+        const [, k, r] = m;
+        return k === 'RWY' ? d.ways.filter(w => w.k === 'rwy' && rwyMatch(w, r)) : d.ways.filter(w => (w.k === 'twy' || w.k === 'tl') && refsOf(w).includes(r));
+      };
       if (it.between) {
         const g = graphOf(ws);
         const a = junctions(g, feature(it.between[0])), b = junctions(g, feature(it.between[1]));
@@ -597,6 +617,18 @@ export function admClosures(d: AdmData | null, notams: Notam[], now: number, ahe
     }
   }
   return out;
+}
+
+/**
+ * The airport's available NOTAM closures at one selected instant. The caller scopes the notices to the airport;
+ * this deliberately includes no look-ahead and preserves the inclusive start / exclusive end of each period.
+ * An unparsed D) schedule is a possible restriction within its validity, never a confirmed red closure.
+ */
+export function admClosuresAtTime(d: AdmData | null, notams: Notam[], at: number, bundled?: BundledRunway[]): AdmClosure[] {
+  const uncertain = new Set(notams.filter(n => n.scheduleParsed === false).map(n => n.id));
+  return admClosures(d, notams, at, 0, bundled).map(c => uncertain.has(c.notam)
+    ? { ...c, state: 'restricted', scheduleUnknown: true }
+    : c);
 }
 
 /** Search radius around the airport reference point that covers its runways (m). */
