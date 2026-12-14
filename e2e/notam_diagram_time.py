@@ -16,6 +16,10 @@ NOW = '2026-12-01T02:54:00Z'
 AIRPORTS = ['CYUL', 'CYYZ', 'CYYC']
 DB = json.loads((Path(__file__).resolve().parents[1] / 'src/data/airports.json').read_text())['airports']
 RESULTS = []
+MULTIPART_TEXT = ('TWY BM1, TWY BM2 AND TWY B4,\n'
+                  ' TWY MT BTN APN AND TWY BM2,\n'
+                  ' TWY B BTN HOLDING BAY 06L AND TWY I ,\n'
+                  ' TWY C BTN TWY MT AND 1035FT WEST TWY E CLSD.')
 
 
 def check(name, value, detail=''):
@@ -27,7 +31,7 @@ def epoch(iso):
     return round(datetime.fromisoformat(iso.replace('Z', '+00:00')).timestamp() * 1000)
 
 
-def geometry(icao):
+def geometry(icao, multipart=False):
     ap = next(a for a in DB if a['icao'] == icao)
 
     def line(*points):
@@ -44,10 +48,14 @@ def geometry(icao):
         {'k': 'twy', 'ref': 'A', 'c': line((-400, -300), (-400, 400), (-400, 900))},
         {'k': 'twy', 'ref': 'C', 'c': line((400, -100), (400, 600), (400, 1200))},
     ]
+    if multipart and icao == 'CYUL':
+        # Include the boundary taxiways too: the renderer must leave I and E unmarked.
+        ways += [{'k': 'twy', 'ref': ref, 'c': line((-1200, -900 + i * 200), (-700, -900 + i * 200))}
+                 for i, ref in enumerate(['BM1', 'BM2', 'B4', 'MT', 'I', 'E'])]
     return {'v': 2, 'icao': icao, 'fetchedAt': '2026-11-30T00:00:00Z', 'source': 'invented test geometry', 'ways': ways}
 
 
-def open_page(browser, width=1440, lang='en', time_mode='utc', show=False):
+def open_page(browser, width=1440, lang='en', time_mode='utc', show=False, multipart=False):
     context = browser.new_context(viewport={'width': width, 'height': 1000}, has_touch=True)
     page = context.new_page()
     errors = []
@@ -59,7 +67,7 @@ def open_page(browser, width=1440, lang='en', time_mode='utc', show=False):
         if name == 'index.json':
             route.fulfill(json={icao: '2026-11-30' for icao in AIRPORTS})
         elif name[:-5] in AIRPORTS:
-            route.fulfill(json=geometry(name[:-5]))
+            route.fulfill(json=geometry(name[:-5], multipart))
         else:
             route.fulfill(status=404, body='')
 
@@ -67,8 +75,33 @@ def open_page(browser, width=1440, lang='en', time_mode='utc', show=False):
     page.route('**/api/airspace?kind=aerodrome*', lambda route: route.fulfill(status=503, json={'error': 'test forbids external data'}))
     page.route('**/api/tiers?what=admfix*', lambda route: route.fulfill(json={'configured': False}))
     page.route('**/api/wms-times**', lambda route: route.fulfill(json={'layers': []}))
+    if multipart:
+        # The text reproduces a parser regression; its identity, validity, schedule and geometry are invented.
+        notice = {
+            'id': 'X9901/26', 'kind': 'N', 'fir': 'CZUL', 'qcode': 'MXLC', 'scope': 'A',
+            'locations': ['CYUL'], 'queriedFor': 'CYUL', 'relation': 'AD', 'source': 'fixture',
+            'start': '2026-12-01T05:00:00Z', 'end': '2026-12-02T07:00:00Z', 'endEst': False, 'perm': False,
+            'schedule': 'DLY 0500-0700', 'scheduleParsed': True,
+            'intervals': [{'start': f'2026-12-{day:02d}T05:00:00Z', 'end': f'2026-12-{day:02d}T07:00:00Z'} for day in [1, 2]],
+            'text': MULTIPART_TEXT, 'textFr': None, 'raw': MULTIPART_TEXT, 'category': 'TWY',
+            'subjects': [f'TWY {ref}' for ref in ['BM1', 'BM2', 'B4', 'MT', 'B', 'C']],
+            'issued': NOW, 'lower': None, 'upper': None, 'errors': [],
+        }
+        source = [{'source': 'fixture', 'ok': True, 'fetchedAt': NOW}]
+        feeds = {
+            'health': {'auth': False, 'atis': {}, 'warnings': [], 'version': 'test'},
+            'wx': {'stations': {}, 'sources': source},
+            'atis': {'stations': {icao: {'bulletins': [], 'errors': {}, 'notes': {}} for icao in AIRPORTS}, 'sources': source},
+            'notam': {'generatedAt': NOW, 'notams': [notice], 'removed': {'expired': [], 'cancelled': [], 'replaced': []},
+                      'rsc': {}, 'perSite': {icao: {'ok': True, 'fetchedAt': NOW} for icao in AIRPORTS}, 'parseErrors': [], 'fixture': True},
+            'outlook': {'wx': {}, 'city': {}, 'sources': source},
+            'demand': {'airports': {}, 'coverage': []},
+            'tiers': {'configured': False},
+            'airspace': {'error': 'test forbids external data', 'ways': []},
+        }
+        page.route('**/api/**', lambda route: route.fulfill(json=feeds.get(route.request.url.split('/api/')[1].split('?')[0], {})))
     state = {'version': 2, 'state': {'prefs': {
-        'demo': True, 'lang': lang, 'theme': 'dark', 'view': 'ops', 'timeMode': time_mode,
+        'demo': not multipart, 'lang': lang, 'theme': 'dark', 'view': 'ops', 'timeMode': time_mode,
         'homeTz': 'America/Toronto', 'airports': AIRPORTS, 'selected': 'CYUL',
         'notamDiagram': show, 'notamWindow': 'tt', 'refreshSec': 0,
     }}}
@@ -238,6 +271,26 @@ with sync_playwright() as playwright:
         screenshot(page, f'notam-diagram-{width}')
         check(f'{width}px has no JavaScript errors', not errors, errors)
         ctx.close()
+
+    ctx, page, errors = open_page(browser, show=True, multipart=True)
+    check('Multipart fixture is not shown as closed before its start', closures(page) == set())
+    seek(page, '2026-12-01T05:00:00Z')
+    check('Multipart text identifies exactly the six closed subjects', closures(page) == {f'twy {ref}' for ref in ['BM1', 'BM2', 'B4', 'MT', 'B', 'C']}, closures(page))
+    full = set(page.locator('[data-adm-at] .adm-x.now:not(.unplaced)').evaluate_all('es => es.map(e => e.dataset.admClosure)'))
+    check('Only the three whole taxiways get full closure markings', full == {'twy BM1', 'twy BM2', 'twy B4'}, full)
+    partial = page.locator('[data-adm-at] .adm-x.unplaced')
+    rendered = partial.evaluate_all("es => es.map(e => ({ref: e.dataset.admClosure, stroke: getComputedStyle(e).stroke, dash: getComputedStyle(e).strokeDasharray}))")
+    check('Unsupported partial boundaries use dashed amber outlines', {e['ref'] for e in rendered} == {'twy MT', 'twy B', 'twy C'} and all(e['stroke'] == 'rgb(245, 158, 11)' and e['dash'] != 'none' for e in rendered), rendered)
+    check('Unlocated partial markings retain the pavement underneath', page.locator('[data-adm-at] .adm-x-in').count() == 3)
+    panel_text = page.locator('[data-adm-at]').inner_text()
+    check('Partial list retains apron, holding-bay and distance qualifiers', all(part in panel_text for part in ['APN', 'HOLDING BAY 06L', '1035FT WEST TWY E']))
+    check('Legend explains that partial closure extents are unresolved', 'partial closure not located' in page.locator('[data-adm-at] .adm-legend').inner_text())
+    boundary_signs = page.locator('[data-adm-at] .adm-tlab[data-adm-twy="I"], [data-adm-at] .adm-tlab[data-adm-twy="E"]')
+    check('Boundary taxiways I and E stay unmarked', boundary_signs.count() == 2 and boundary_signs.evaluate_all('es => es.every(e => !e.classList.contains("closed"))'))
+    seek(page, '2026-12-01T07:00:00Z')
+    check('Whole and unresolved partial closures end together at the scheduled boundary', closures(page) == set())
+    check('Multipart fixture has no JavaScript errors', not errors, errors)
+    ctx.close()
     browser.close()
 
 failed = [name for name, passed in RESULTS if not passed]

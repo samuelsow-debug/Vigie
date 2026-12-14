@@ -185,7 +185,10 @@ export function AdmSvg({ d, lat0, lon0, closures, inUse, zoomable = false, heigh
   // sign state of a taxiway: closed now beats within 24 h beats restricted
   const closedRefs = useMemo(() => {
     const rank = { now: 3, later: 2, restricted: 1 } as const, m = new Map<string, AdmClosure['state']>();
-    for (const c of closures) if (c.kind === 'twy' && (!m.has(c.ref) || rank[c.state] > rank[m.get(c.ref)!])) m.set(c.ref, c.state);
+    for (const c of closures) {
+      const state = c.part === 'unplaced' ? 'restricted' : c.state;
+      if (c.kind === 'twy' && (!m.has(c.ref) || rank[state] > rank[m.get(c.ref)!])) m.set(c.ref, state);
+    }
     return m;
   }, [closures]);
   const apron = t('adm.apron');
@@ -200,21 +203,21 @@ export function AdmSvg({ d, lat0, lon0, closures, inUse, zoomable = false, heigh
   const m = 60 * u, seen = (l: AdmLabel) => l.x > vb[0] - m && l.x < vb[0] + vb[2] + m && l.y > vb[1] - m && l.y < vb[1] + vb[3] + m;
   const widthOf = (c: AdmClosure) => (c.kind === 'rwy' ? Math.max(ADM_WIDTH.rwy, 8 * u) : Math.max(ADM_WIDTH.twy, 4.5 * u));
   // closures in plain colour, no stripes: red closed now, amber closing within 24 h, drawn over the pavement (the
-  // red last, on top); a restricted stretch keeps its pavement and gets amber edges, drawn under the centrelines
+  // red last, on top); restricted or unlocated partial stretches keep their pavement and get amber edges
   const marks = useMemo(() => closures.map((c, i) => ({ c, i })).filter(x => x.c.lines.length).sort((a, b) => RANK[a.c.state] - RANK[b.c.state]), [closures]);
   const mark = ({ c, i }: { c: AdmClosure; i: number }) => c.lines.map((ln, j) => {
     const d = pathOf(ln, p), w = widthOf(c), cls = `adm-x ${c.state}${c.kind === 'rwy' ? ' rwy' : ''}${c.part === 'unplaced' ? ' unplaced' : ''}`;
-    const title = <title>{`${admWhat(c, t)} — ${c.notam}${c.scheduleUnknown ? `\n${t('adm.scheduleUnknown')}` : ''}\n${c.text}`}</title>;
-    if (c.state !== 'restricted') return <path key={`x${i}-${j}`} className={cls} d={d} style={{ strokeWidth: w }} data-adm-closure={`${c.kind} ${c.ref}`}>{title}</path>;
+    const title = <title>{`${admWhat(c, t)} — ${c.notam}${c.scheduleUnknown ? `\n${t('adm.scheduleUnknown')}` : ''}${c.part === 'unplaced' ? `\n${t('adm.unplaced')}` : ''}\n${c.text}`}</title>;
+    if (c.state !== 'restricted' && c.part !== 'unplaced') return <path key={`x${i}-${j}`} className={cls} d={d} style={{ strokeWidth: w }} data-adm-closure={`${c.kind} ${c.ref}`}>{title}</path>;
     const used = c.kind === 'rwy' && !!runwayNamed(rws, c.ref) && runwayIn(runwayNamed(rws, c.ref)!, inUse);
     return (
       <g key={`x${i}-${j}`}>
-        <path className={cls} d={d} style={{ strokeWidth: w + 2 * Math.max(c.kind === 'rwy' ? 9 : 6, 2.4 * u) }} data-adm-closure={`${c.kind} ${c.ref}`}>{title}</path>
+        <path className={cls} d={d} style={{ strokeWidth: w + 2 * Math.max(c.kind === 'rwy' ? 9 : 6, 2.4 * u), ...(c.part === 'unplaced' ? { strokeDasharray: `${6 * u} ${4 * u}` } : {}) }} data-adm-closure={`${c.kind} ${c.ref}`}>{title}</path>
         <path className={`adm-x-in${c.kind === 'rwy' ? ` rwy${used ? ' inuse' : ''}` : ''}`} d={d} style={{ strokeWidth: w }} />
       </g>
     );
   });
-  const edged = (kind: AdmClosure['kind']) => marks.filter(x => x.c.state === 'restricted' && x.c.kind === kind).map(mark);
+  const edged = (kind: AdmClosure['kind']) => marks.filter(x => (x.c.state === 'restricted' || x.c.part === 'unplaced') && x.c.kind === kind).map(mark);
   const shown = labels.filter(seen);
   const svg = (
     <svg ref={ref} className={`adm-svg${zoomable ? ' zoomable' : onOpen ? ' opens' : ''}`} viewBox={vb.map(n1).join(' ')} preserveAspectRatio="xMidYMid meet" style={height ? { height } : undefined}
@@ -233,7 +236,7 @@ export function AdmSvg({ d, lat0, lon0, closures, inUse, zoomable = false, heigh
       {u <= 7 && rws.map((r, i) => <path key={`c${i}`} className="adm-rcl" d={`M${n1(p.x(r.ends[0][0]))} ${n1(p.y(r.ends[0][1]))}L${n1(p.x(r.ends[1][0]))} ${n1(p.y(r.ends[1][1]))}`} style={{ strokeWidth: Math.max(1.2, 1.1 * u) }} />)}
       {lit && <path className="adm-focus" d={lit} style={{ strokeWidth: Math.max(ADM_WIDTH.twy * 0.8, 5 * u) }} data-adm-focus={focus} />}
       <Detail g={g} u={uq} />
-      {marks.filter(x => x.c.state !== 'restricted').map(mark)}
+      {marks.filter(x => x.c.state !== 'restricted' && x.c.part !== 'unplaced').map(mark)}
       {shown.map((l, i) => (l.ax == null || l.ay == null ? null : (
         <g key={`ld${l.text}${i}`} className="adm-lead" transform={`translate(${n1(l.x)} ${n1(l.y)}) scale(${u.toFixed(4)})`}>
           <line className="case" x2={n1((l.ax - l.x) / u)} y2={n1((l.ay - l.y) / u)} /><line x2={n1((l.ax - l.x) / u)} y2={n1((l.ay - l.y) / u)} /><circle cx={n1((l.ax - l.x) / u)} cy={n1((l.ay - l.y) / u)} r={2} />
@@ -315,11 +318,12 @@ export function AdmAtTime({ v, at, now, onOpenNotam }: {
           <span><i className="sw now" />{t('adm.lg.at')}</span>
           <span><i className="sw restricted" />{t('adm.lg.restricted')}</span>
           {closures.some(c => c.scheduleUnknown) && <span><i className="sw restricted" />{t('adm.lg.uncertain')}</span>}
+          {closures.some(c => c.part === 'unplaced') && <span><i className="sw unplaced" />{t('adm.lg.unplaced')}</span>}
         </div>
       </>}
       {closures.length > 0 ? <ul className="adm-list adm-at-list small" data-adm-list>
         {closures.map((c, i) => <li key={`${c.notam}-${c.kind}-${c.ref}-${i}`} className={`st-${c.state}`} title={c.text} data-adm-schedule-unknown={c.scheduleUnknown ? 'true' : undefined}>
-          <i className={`sw ${c.state}`} />{closureLine(c, t, time, true)}{' '}
+          <i className={`sw ${c.part === 'unplaced' ? 'unplaced' : c.state}`} />{closureLine(c, t, time, true)}{' '}
           {onOpenNotam ? <button className="linkish mono" onClick={() => onOpenNotam(c.notam)}>{c.notam}</button> : <span className="muted mono">{c.notam}</span>}
         </li>)}
       </ul> : d && !noNotams && <p className="small muted" data-adm-none>{t('adm.noClosureAt')}</p>}
@@ -374,7 +378,7 @@ export function AdmPanel({ v }: { v: AirportView }) {
   const newer = newerChart(d?.fix?.chart, Date.now());
   const { holder, room } = useRoom([big, names.length]);
   // a taxiway in the list takes the colour of its closure
-  const stateOf = (ref: string) => { const st = closures.filter(c => c.kind === 'twy' && c.ref === ref).map(c => c.state); return st.includes('now') ? ' now' : st.includes('later') ? ' later' : st.length ? ' restricted' : ''; };
+  const stateOf = (ref: string) => { const st = closures.filter(c => c.kind === 'twy' && c.ref === ref).map(c => c.part === 'unplaced' ? 'restricted' : c.state); return st.includes('now') ? ' now' : st.includes('later') ? ' later' : st.length ? ' restricted' : ''; };
   const open = () => { setFocus(null); setBig(true); };
   const time = (iso: string) => f.time(iso, v.tz);
   if (!v.ap) return null;
@@ -383,6 +387,7 @@ export function AdmPanel({ v }: { v: AirportView }) {
       <span><i className="sw now" />{t('adm.lg.now')}</span><span><i className="sw later" />{t('adm.lg.later')}</span>
       <span><i className="sw restricted" />{t('adm.lg.restricted')}</span><span><i className="sw inuse" />{t('adm.lg.inuse')}</span>
       <span><i className="sg" />{t('adm.lg.twy')}</span><span><i className="hb" />{t('adm.lg.hold')}</span>
+      {closures.some(c => c.part === 'unplaced') && <span><i className="sw unplaced" />{t('adm.lg.unplaced')}</span>}
     </div>
   );
   const km = (m: number) => (m / 1000).toFixed(1).replace('.', f.lang === 'fr' ? ',' : '.');
@@ -398,7 +403,7 @@ export function AdmPanel({ v }: { v: AirportView }) {
       {d && d.ways.length > 0 && legend}
       {closures.length > 0 ? (
         <ul className="adm-list small" data-adm-list>
-          {closures.map((c, i) => <li key={i} className={`st-${c.state}`} title={c.text}><i className={`sw ${c.state}`} />{closureLine(c, t, time)} <span className="muted mono">{c.notam}</span></li>)}
+          {closures.map((c, i) => <li key={i} className={`st-${c.state}`} title={c.text}><i className={`sw ${c.part === 'unplaced' ? 'unplaced' : c.state}`} />{closureLine(c, t, time)} <span className="muted mono">{c.notam}</span></li>)}
         </ul>
       ) : d && <p className="small muted" data-adm-none>{t('adm.noClosure')}</p>}
       {d && <p className="small muted adm-src">{t('adm.src', { d: d.fetchedAt.slice(0, 10) })}{d.error ? ` · ${t('adm.stale')}` : ''}</p>}
@@ -418,7 +423,7 @@ export function AdmPanel({ v }: { v: AirportView }) {
           </div>
           {legend}
           <p className="small muted adm-hint">{t('adm.zoomHint')}</p>
-          {closures.length > 0 && <ul className="adm-list small">{closures.map((c, i) => <li key={i} className={`st-${c.state}`}><i className={`sw ${c.state}`} />{closureLine(c, t, time)} <span className="muted mono">{c.notam}</span><br /><span className="muted mono adm-ntext">{c.text}</span></li>)}</ul>}
+          {closures.length > 0 && <ul className="adm-list small">{closures.map((c, i) => <li key={i} className={`st-${c.state}`}><i className={`sw ${c.part === 'unplaced' ? 'unplaced' : c.state}`} />{closureLine(c, t, time)} <span className="muted mono">{c.notam}</span><br /><span className="muted mono adm-ntext">{c.text}</span></li>)}</ul>}
           <p className="small muted adm-src" data-adm-naming>
             {t('adm.src', { d: d.fetchedAt.slice(0, 10) })}{d.error ? ` · ${t('adm.stale')}` : ''}
             {naming && names.length > 0 ? ` ${t(bare >= 100 ? 'adm.named.some' : 'adm.named.all', { n: names.length, km: km(naming.unnamedM), lkm: km(naming.laneUnnamedM) })}` : ''}
