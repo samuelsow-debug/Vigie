@@ -374,6 +374,8 @@ export function alignedEnds<E extends End>(rs: AdmRunway[], a: E, b: E): [E, E] 
 export type ClosureState = 'now' | 'later' | 'restricted';
 export interface AdmClosure {
   notam: string; kind: 'rwy' | 'twy'; ref: string; state: ClosureState;
+  /** A D) schedule could not be expanded: its validity covers this time, but closure activity is uncertain. */
+  scheduleUnknown?: boolean;
   /** whole runway / taxiway, a part of it, or a part we could not place (shown as the whole, marked) */
   part: 'whole' | 'segment' | 'unplaced';
   /** e.g. "BTN TWY B AND TWY C", "W OF TWY B" */
@@ -597,6 +599,18 @@ export function admClosures(d: AdmData | null, notams: Notam[], now: number, ahe
     }
   }
   return out;
+}
+
+/**
+ * The airport's available NOTAM closures at one selected instant. The caller scopes the notices to the airport;
+ * this deliberately includes no look-ahead and preserves the inclusive start / exclusive end of each period.
+ * An unparsed D) schedule is a possible restriction within its validity, never a confirmed red closure.
+ */
+export function admClosuresAtTime(d: AdmData | null, notams: Notam[], at: number, bundled?: BundledRunway[]): AdmClosure[] {
+  const uncertain = new Set(notams.filter(n => n.scheduleParsed === false).map(n => n.id));
+  return admClosures(d, notams, at, 0, bundled).map(c => uncertain.has(c.notam)
+    ? { ...c, state: 'restricted', scheduleUnknown: true }
+    : c);
 }
 
 /** Search radius around the airport reference point that covers its runways (m). */

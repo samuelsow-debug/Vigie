@@ -3,7 +3,7 @@
 // in plain colour (no stripes): red in force now, amber starting within 24 h, amber edges only for a restricted
 // stretch; the runways in use in blue. Pinch, scroll or use the buttons to zoom; drag to move.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
-import { ADM_WIDTH, admClosures, inRing, refsOf, runwayIn, runwayNamed, runwaysOf, type AdmClosure, type AdmData, type AdmRunway, type AdmWay, type BundledRunway } from '../../shared/aerodrome';
+import { ADM_WIDTH, admClosures, admClosuresAtTime, inRing, refsOf, runwayIn, runwayNamed, runwaysOf, type AdmClosure, type AdmData, type AdmRunway, type AdmWay, type BundledRunway } from '../../shared/aerodrome';
 import { ADM_TEXT, admBox, admExtent, admLabels, admNaming, admProj, admTaxiways, admWaysOf, type AdmLabel, type AdmProj } from '../../shared/admDraw';
 import { nextChartDay } from '../../shared/admFix';
 import { useAdm } from '../adm';
@@ -204,7 +204,7 @@ export function AdmSvg({ d, lat0, lon0, closures, inUse, zoomable = false, heigh
   const marks = useMemo(() => closures.map((c, i) => ({ c, i })).filter(x => x.c.lines.length).sort((a, b) => RANK[a.c.state] - RANK[b.c.state]), [closures]);
   const mark = ({ c, i }: { c: AdmClosure; i: number }) => c.lines.map((ln, j) => {
     const d = pathOf(ln, p), w = widthOf(c), cls = `adm-x ${c.state}${c.kind === 'rwy' ? ' rwy' : ''}${c.part === 'unplaced' ? ' unplaced' : ''}`;
-    const title = <title>{`${admWhat(c, t)} — ${c.notam}\n${c.text}`}</title>;
+    const title = <title>{`${admWhat(c, t)} — ${c.notam}${c.scheduleUnknown ? `\n${t('adm.scheduleUnknown')}` : ''}\n${c.text}`}</title>;
     if (c.state !== 'restricted') return <path key={`x${i}-${j}`} className={cls} d={d} style={{ strokeWidth: w }} data-adm-closure={`${c.kind} ${c.ref}`}>{title}</path>;
     const used = c.kind === 'rwy' && !!runwayNamed(rws, c.ref) && runwayIn(runwayNamed(rws, c.ref)!, inUse);
     return (
@@ -263,7 +263,7 @@ function Name({ l, u, state, inUse, lit }: { l: AdmLabel; u: number; state?: Adm
   const font = l.kind === 'rwy' ? ADM_TEXT.rwy.font : sign ? ADM_TEXT.twy.font : l.kind === 'area' || l.kind === 'lane' ? ADM_TEXT.name.font : ADM_TEXT.stand.font;
   return (
     <g className={cls} transform={`translate(${n1(l.x)} ${n1(l.y)}) scale(${u.toFixed(4)})`} {...(l.kind === 'twy' || l.kind === 'tl' ? { 'data-adm-twy': l.text } : {})}>
-      {sign && <rect x={-l.w / 2} y={-l.h / 2} width={l.w} height={l.h} rx={3} />}
+      {sign && <rect x={-l.w / 2} y={-l.h / 2} width={l.w} height={l.h} rx={l.kind === 'rwy' ? 3 : 2} />}
       <text style={{ fontSize: font }} y={0.5}>{l.text}</text>
     </g>
   );
@@ -275,13 +275,57 @@ export function admWhat(c: AdmClosure, t: ReturnType<typeof useT>): string {
   return `${c.kind === 'rwy' ? 'RWY' : 'TWY'} ${c.ref}${w}`;
 }
 
-function closureLine(c: AdmClosure, t: ReturnType<typeof useT>, time: (iso: string) => string): string {
+function closureLine(c: AdmClosure, t: ReturnType<typeof useT>, time: (iso: string) => string, atTime = false): string {
   const what = admWhat(c, t);
-  const when = c.state === 'now' ? t('adm.st.now', { u: c.end ? time(c.end) : t('adm.untilFurther') })
+  const when = c.scheduleUnknown ? t('adm.scheduleUnknown')
+    : c.state === 'now' ? t(atTime ? 'adm.st.at' : 'adm.st.now', { u: c.end ? time(c.end) : t('adm.untilFurther') })
     : c.state === 'later' ? t('adm.st.later', { s: c.start ? time(c.start) : '?', u: c.end ? time(c.end) : '…' })
     : t('adm.st.restricted');
   const where = !c.lines.length ? ` · ${t('adm.notMapped')}` : c.part === 'unplaced' ? ` · ${t('adm.unplaced')}` : '';
   return `${what} — ${when}${where}`;
+}
+
+/**
+ * Optional diagram beside the NOTAM timeline. Only the closures at `at` are drawn, from the airport's full
+ * movement notices (not the timeline's display filters). The same SVG stays mounted while scrubbing, keeping
+ * the user's zoom and position. ATIS runway usage is deliberately omitted: it is not a forecast or an archive.
+ */
+export function AdmAtTime({ v, at, now, onOpenNotam }: {
+  v: AirportView; at: number; now: number; onOpenNotam?: (id: string) => void;
+}) {
+  const t = useT();
+  const f = useFmt();
+  const { state, d: loaded, reload } = useAdm(v.ap, true);
+  // useAdm can still hold the previous airport while another loads. Never place this airport's closures on it.
+  const d = loaded?.icao === v.icao ? loaded : null;
+  const closures = useMemo(() => admClosuresAtTime(d?.ways.length ? d : null, v.movement, at, v.ap?.runways), [d, v.movement, at, v.ap?.runways]);
+  const time = (iso: string) => `${f.timeDay(iso, v.tz, new Date(at).toISOString())}${f.mode === 'local' ? ` ${f.zone(iso, v.tz)}` : ''}`;
+  const noNotams = v.notamIssue && !v.notamIssue.since;
+  if (!v.ap) return null;
+  return (
+    <div className="adm adm-at-time" data-adm-at={v.icao} data-adm-time={at} data-adm-live={at === now ? 'true' : 'false'}>
+      {v.notamIssue && <p className="small note warn" role="status" title={v.notamIssue.error} data-adm-notam-issue={noNotams ? 'none' : 'kept'}>
+        {v.notamIssue.since ? t('rw.notamKept', { t: f.timeZ(v.notamIssue.since, v.tz) }) : t('rw.notamNone')}
+      </p>}
+      {!d?.ways.length && state !== 'empty' && <p className="small muted">{t('adm.loading')}</p>}
+      {state === 'empty' && <p className="small note warn" data-adm-err>{t('adm.none', { e: d?.error ?? '' })} <button className="linkish" onClick={reload}>{t('adm.retry')}</button></p>}
+      {!!d?.ways.length && <>
+        <AdmSvg d={d} lat0={v.ap.lat} lon0={v.ap.lon} closures={closures} inUse={[]} bundled={v.ap.runways} zoomable />
+        <div className="adm-legend small">
+          <span><i className="sw now" />{t('adm.lg.at')}</span>
+          <span><i className="sw restricted" />{t('adm.lg.restricted')}</span>
+          {closures.some(c => c.scheduleUnknown) && <span><i className="sw restricted" />{t('adm.lg.uncertain')}</span>}
+        </div>
+      </>}
+      {closures.length > 0 ? <ul className="adm-list adm-at-list small" data-adm-list>
+        {closures.map((c, i) => <li key={`${c.notam}-${c.kind}-${c.ref}-${i}`} className={`st-${c.state}`} title={c.text} data-adm-schedule-unknown={c.scheduleUnknown ? 'true' : undefined}>
+          <i className={`sw ${c.state}`} />{closureLine(c, t, time, true)}{' '}
+          {onOpenNotam ? <button className="linkish mono" onClick={() => onOpenNotam(c.notam)}>{c.notam}</button> : <span className="muted mono">{c.notam}</span>}
+        </li>)}
+      </ul> : d && !noNotams && <p className="small muted" data-adm-none>{t('adm.noClosureAt')}</p>}
+      {d && <p className="small muted adm-src">{t('adm.src', { d: d.fetchedAt.slice(0, 10) })}{d.error ? ` · ${t('adm.stale')}` : ''}</p>}
+    </div>
+  );
 }
 
 /** Height left for the large diagram between what is above it in the drawer and the legend under it. */

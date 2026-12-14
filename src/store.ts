@@ -85,6 +85,8 @@ export interface Prefs {
   notamSpanH: number;
   /** NOTAM timeline rows: one per notice (restriction timeline) or packed by category */
   notamRows: 'notam' | 'compact';
+  /** Show the airport diagram and selected-time cursor beside the NOTAM timeline. */
+  notamDiagram: boolean;
   notamFilters: Record<NotamCategory, boolean>;
   notamRelations: { AD: boolean; FIR: boolean; AREA: boolean };
   notamScope: 'all' | 'selected';
@@ -168,6 +170,7 @@ export const defaultPrefs: Prefs = {
   notamWindow: 'tt',
   notamSpanH: 48,
   notamRows: 'notam',
+  notamDiagram: false,
   notamFilters: defaultFilters,
   notamRelations: { AD: true, FIR: true, AREA: true },
   notamScope: 'all',
