@@ -1864,3 +1864,29 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 @container rwcard (max-width: 1040px) { .rwcard.compact .rwc-actions .lbl-long { display: none; } .rwcard.compact .rwc-actions .lbl-short { display: inline; } }
 /* a select without its own style looks like the others */
 :where(select) { font: inherit; color: var(--ink); background-color: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 5px 8px; min-height: 34px; max-width: 100%; }
+
+/* NOTAM diagram and inspection cursor: real NOW remains red; the selected time is teal. */
+.nt-visual { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
+.nt-visual > .tl-scroll { min-width: 0; }
+@media (min-width: 1350px) {
+  .nt-visual.with-diagram { grid-template-columns: minmax(310px, 2fr) minmax(0, 3fr); }
+}
+@media (min-width: 1000px) {
+  .panel.is-full .nt-visual.with-diagram { grid-template-columns: minmax(310px, 2fr) minmax(0, 3fr); }
+}
+.nt-inspect { display: grid; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); }
+.nt-inspect-head, .nt-inspect-readout { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; }
+.nt-inspect-head select { min-width: 0; max-width: 100%; }
+.nt-inspect-time { display: grid; gap: 2px; }
+.nt-inspect-readout b { color: var(--accent); }
+.nt-inspect-readout .btn { min-height: 34px; }
+.nt-inspect-range { width: 100%; min-width: 0; height: 34px; accent-color: var(--accent); cursor: ew-resize; }
+.nt-inspect-range:disabled { cursor: default; }
+.nt-inspect-ends { display: flex; justify-content: space-between; gap: 6px; }
+.nt-inspect-map { display: grid; gap: 6px; min-width: 0; }
+.nt-inspect-map p { margin: 0; }
+.nt-inspect-map .adm-svg { height: clamp(280px, 40vh, 440px); }
+.nt-inspect-list { max-height: 180px; overflow: auto; overflow-wrap: anywhere; }
+.nt-inspect-other { border-left: 3px solid var(--warn); padding-left: 8px; overflow-wrap: anywhere; }
+.tl-inspect-tag { position: absolute; top: 3px; z-index: 2; transform: translateX(-50%); background: var(--accent); color: var(--accent-ink); border-radius: 4px; padding: 2px 5px; font: 700 10px var(--font); pointer-events: none; white-space: nowrap; }
+.tl-inspect-line { position: absolute; top: 0; bottom: 0; border-left: 2px dashed var(--accent); z-index: 2; pointer-events: none; }

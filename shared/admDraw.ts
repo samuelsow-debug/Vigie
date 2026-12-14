@@ -38,7 +38,7 @@ export interface AdmLabel { kind: AdmLabelKind; text: string; x: number; y: numb
 /** Character width, padding, height and font size (px) of each kind of name. */
 export const ADM_TEXT = {
   rwy: { cw: 7.4, pad: 9, h: 17, font: 12 },
-  twy: { cw: 6.5, pad: 7, h: 14, font: 10.5 },
+  twy: { cw: 5, pad: 5, h: 11, font: 8 },
   name: { cw: 5.7, pad: 4, h: 12, font: 10 },
   stand: { cw: 5.3, pad: 2, h: 11, font: 9 },
 } as const;
