@@ -1,6 +1,7 @@
 // Layer panel for live traffic: what is shown, how fresh, filters, refresh interval and the source's terms.
 import { FR24_AIRPORT_LIMIT, FR24_CREDITS_LIGHT, TRACE_MAX, filterTraffic, type Flow, type TrafficAc } from '../../shared/traffic';
-import { Seg } from '../ui';
+import { getAirport } from '../airports';
+import { Icon, Seg } from '../ui';
 import type { TrafficState } from './MapTraffic';
 import { ALL_MONITORED, type RoleSide, type RolesState } from './TrafficFlow';
 import { ROLE_COL } from './MapTraffic';
@@ -12,6 +13,27 @@ export const DEFAULT_TRAIL: TrailMin = 5;
 /** past trails filled in at opening (adsb.lol recent traces) */
 export interface TrailPre { n: number; asked: number; none: number; loading: boolean; error?: string; retryAt?: string; configured?: boolean }
 export interface FlowProps { st: RolesState; ap: string; choices: string[]; shown: TrafficAc[]; demo: boolean; counts: { arr: number; dep: number }; coloured: boolean }
+
+/** Airport arrivals pages remain available when the live traffic layer is off. */
+export function FlightAwareArrivals({ t }: { t: T }) {
+  return (
+    <section className="tf-flightaware" aria-labelledby="tf-flightaware-title">
+      <h3 id="tf-flightaware-title">{t('tf.fa.title')}</h3>
+      <p className="small muted">{t('tf.fa.hint')}</p>
+      <div className="tf-flightaware-links">
+        {(['CYUL', 'CYYZ', 'CYYC', 'CYVR'] as const).map(icao => {
+          const city = getAirport(icao)?.city ?? '';
+          return (
+            <a key={icao} className="btn btn-sm" href={`https://www.flightaware.com/live/airport/${icao}`}
+              target="_blank" rel="noopener noreferrer" aria-label={t('tf.fa.open', { ap: city ? `${icao} · ${city}` : icao })}>
+              <strong>{icao}</strong><Icon.ext /><span>{city}</span>
+            </a>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
 
 export function TrafficPanel({ st, prefs, set, t, now, flow: fl, pre }: { st: TrafficState; prefs: TrafficPrefs; set: (p: TrafficPrefs) => void; t: T; now: number; flow?: FlowProps; pre?: TrailPre | null }) {
   const alt = prefs.alt ?? 'all', ground = prefs.ground ?? false, every = prefs.every ?? 30;

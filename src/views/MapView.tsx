@@ -30,7 +30,7 @@ import { drawTraffic, useTraffic } from './MapTraffic';
 import { openAircraftCard } from './Fr24Card';
 import { ALL_MONITORED, useRoles } from './TrafficFlow';
 import { TRACE_MAX, TrailStore, demoPast, roleAirport, roleOf, showFilter, traceCandidates, type TraceResult, type TrafficAc } from '../../shared/traffic';
-import { DEFAULT_TRAIL, TrafficPanel, type TrailPre } from './TrafficPanel';
+import { DEFAULT_TRAIL, FlightAwareArrivals, TrafficPanel, type TrailPre } from './TrafficPanel';
 import { drawTracks, parsePasted, trackKey, TracksPanel, useTrackText, visibleSets, type DirFilter, type TracksFeed } from './MapTracks';
 
 const GEOMET = 'https://geo.weather.gc.ca/geomet';
@@ -936,6 +936,7 @@ export function MapView({ views }: { views: AirportView[] }) {
               </div>
               {base === 'aviation' && <p className={`small ${baseErr ? 'note warn' : 'muted'}`}>{baseErr ? t('map.base.err') : t('map.base.aviationNote')}</p>}
               {GROUPS.map(g => group(g, t(`map.grp.${g}`), nOn(g), <>
+                  {g === 'live' && <FlightAwareArrivals t={t} />}
                   {LAYERS.filter(l => l.group === g).map(row)}
                   {g === 'wx' && LAYERS.some(l => l.group === 'wx' && lp.on[l.key] && lp.opacity?.[l.key] != null) && <button className="btn btn-sm btn-quiet" onClick={() => { const o = { ...(lp.opacity ?? {}) }; for (const l of LAYERS) if (l.group === 'wx') delete o[l.key]; setLayerPrefs({ opacity: o }); }}>{t('map.opacityReset')}</button>}
                   {g === 'live' && (

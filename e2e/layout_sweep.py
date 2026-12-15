@@ -7,7 +7,7 @@ import os, json, sys, time
 from playwright.sync_api import sync_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8787'
-VIEWS = ['ops:compact', 'ops:cards', 'wx:metar', 'wx:taf', 'wx:disc', 'outlook', 'demand:demand', 'demand:gdp', 'demand:eval', 'demand:check', 'map', 'mail:gdp', 'mail:emer', 'mail:hub']
+VIEWS = ['ops:compact', 'ops:cards', 'wx:metar', 'wx:taf', 'wx:disc', 'outlook', 'demand:demand', 'demand:gdp', 'demand:eval', 'demand:check', 'map', 'mail:gdp', 'mail:emer', 'mail:hub', 'liveatc', 'flightaware']
 WIDTHS = [360, 390, 768, 820, 1024, 1180, 1366, 1920]
 results = []
 
@@ -61,7 +61,7 @@ with sync_playwright() as p:
     for touch in (False, True):
         # with a finger (tablet and phone widths) the controls are larger: the same checks again
         for lang in ('en', 'fr'):
-            for view in (VIEWS if not touch else ['ops:compact', 'ops:cards', 'wx:metar', 'demand:eval', 'demand:gdp', 'mail:gdp']):
+            for view in (VIEWS if not touch else ['ops:compact', 'ops:cards', 'wx:metar', 'demand:eval', 'demand:gdp', 'mail:gdp', 'liveatc', 'flightaware']):
                 ctx = b.new_context(viewport={'width': 1440, 'height': 1000}, has_touch=touch); page = ctx.new_page()
                 page.on('pageerror', lambda e: errors.append(f'{view}/{lang}: {str(e)[:140]}'))
                 page.add_init_script(f"localStorage.setItem('vigie.v1', {json.dumps(json.dumps({'state': {'prefs': prefs_for(view, lang)}, 'version': 2}))});")

@@ -246,6 +246,8 @@ export function AboutModal({ onClose }: { onClose: () => void }) {
     ['METAR/SPECI, TAF', 'NAV CANADA CFPS (plan.navcanada.ca) + NOAA Aviation Weather Center API', fr ? 'Les deux sont interrogés ; l’heure d’observation/émission décide, jamais l’heure de récupération.' : 'Both are queried; observation/issue time decides, never retrieval time.'],
     ['NOTAM', 'NAV CANADA CFPS', fr ? 'Format OACI bilingue ; NOTAMR/NOTAMC appliqués ; avis expirés exclus.' : 'Bilingual ICAO format; NOTAMR/NOTAMC applied; expired notices excluded.'],
     ['ATIS', 'ARINC Web D-ATIS · AeroView · atis.guru · ' + (fr ? 'collé' : 'pasted'), fr ? 'ATIS d’arrivée seulement ; bulletin combiné si aucun bulletin d’arrivée distinct.' : 'Arrival ATIS only; combined bulletin only when no separate arrival bulletin exists.'],
+    [t('nav.liveatc'), 'LiveATC.net', t('latc.source')],
+    [t('nav.flightaware'), 'FlightAware.com', t('fa.source')],
     [fr ? 'Prévisions urbaines' : 'City forecasts', 'ECCC MSC Datamart (citypage_weather)', fr ? 'Prévision régionale — jamais présentée comme une prévision d’aérodrome.' : 'Regional forecast — never presented as an aerodrome forecast.'],
     ['Radar / HRDPS', 'ECCC MSC GeoMet (WMS)', fr ? 'Radar observé seulement ; champs du modèle étiquetés « prévision modèle ».' : 'Radar is observed only; model fields labelled “model forecast”.'],
     [fr ? 'Fronts' : 'Fronts', 'NOAA/NWS WPC National Forecast Chart', fr ? 'Prévision officielle (jour 1), non interpolée.' : 'Official forecast (day 1), not interpolated.'],

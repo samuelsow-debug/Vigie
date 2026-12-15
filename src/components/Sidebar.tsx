@@ -63,6 +63,8 @@ export function Sidebar({ views }: { views: AirportView[] }) {
     { v: 'demand', on: prefs.view === 'demand', icon: 'demand', label: t('nav.demand') },
     { v: 'map', on: prefs.view === 'map', icon: 'map', label: t('nav.map') },
     { v: 'mail', on: prefs.view === 'mail', icon: 'mail', label: t('nav.mail') },
+    { v: 'liveatc', on: prefs.view === 'liveatc', icon: 'liveatc', label: t('nav.liveatc') },
+    { v: 'flightaware', on: prefs.view === 'flightaware', icon: 'flightaware', label: t('nav.flightaware') },
   ];
   const monitored = prefs.airports.length - prefs.paused.filter(p => prefs.airports.includes(p)).length;
   // remove airports: an Edit mode shows a remove button per airport; the last removal can be undone

@@ -35,6 +35,8 @@ export const NavIcon = {
   outlook: () => <svg {...N}><rect x="2.5" y="4" width="15" height="13" rx="2" /><path d="M2.5 8h15M6.5 2.5v3M13.5 2.5v3M6 11.5h2M6 14h2M11 11.5h2" /></svg>,
   map: () => <svg {...N}><path d="m2.5 5 5-2 5 2 5-2v12l-5 2-5-2-5 2V5Z" /><path d="M7.5 3v12M12.5 5v12" /></svg>,
   mail: () => <svg {...N}><rect x="2.5" y="4.5" width="15" height="11" rx="2" /><path d="m3.2 5.6 6.8 5.4 6.8-5.4" /></svg>,
+  liveatc: () => <svg {...N}><path d="M3.5 11V9a6.5 6.5 0 0 1 13 0v2" /><rect x="2.5" y="10" width="4" height="6" rx="1.5" /><rect x="13.5" y="10" width="4" height="6" rx="1.5" /></svg>,
+  flightaware: () => <svg {...N}><path d="M10 2.5 11.2 8l5.8 3v2l-5.8-1.5V16l2 1.5H6.8L8.8 16v-4.5L3 13v-2l5.8-3L10 2.5Z" /></svg>,
   demand: () => <svg {...N}><path d="M3 17.5h14" /><path d="M5 15V9.5M8.5 15V6M12 15V8M15.5 15V11" strokeWidth={2.4} /><path d="M3 7.5h14" strokeDasharray="2 2" /></svg>,
   bell: () => <svg {...N}><path d="M5 13.5V9a5 5 0 0 1 10 0v4.5l1.3 1.5H3.7L5 13.5Z" /><path d="M8.2 17.5h3.6" /></svg>,
   gear: () => <svg {...N}><circle cx="10" cy="10" r="2.6" /><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4" /></svg>,
