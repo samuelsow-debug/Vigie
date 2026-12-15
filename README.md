@@ -17,7 +17,7 @@ In **Runways & NOTAMs**, turn on **Airport diagram** in the NOTAM timeline and c
 
 The diagram uses all available movement-area NOTAMs for that airport, including categories hidden by the timeline filters. Daily periods and supported partial taxiway segments retain their time and geometry. Red means a closure at the selected time; amber edges mean a conditional restriction or an undecoded schedule that needs the original NOTAM. When a partial closure cannot be located precisely, a dashed amber outline identifies the affected taxiway and the list retains the NOTAM's exact boundary description; it does not paint the entire taxiway as closed. Click a NOTAM number below the diagram to read it. The inspector covers current and future times from the latest received notices, rather than historical records or predicted ATIS runway usage. A scheduled end removes the marking; it does not confirm reopening.
 
-Taxiway signs are smaller throughout the diagrams, with runway-end labels unchanged. Diagram visibility is remembered in the browser. The timeline and diagram sit alongside one another when space permits, with a stacked layout on smaller screens. All controls support English and French and the existing UTC/local-time setting.
+Taxiway signs are smaller throughout the diagrams, with runway-end labels unchanged. Diagram visibility is remembered in the browser. When open, the diagram fills the right half of the panel alongside the timeline and its time slider. Close **Airport diagram** to restore the full-width timeline. On narrow screens, the diagram sits between the slider and the timeline. All controls support English and French and the existing UTC/local-time setting.
 
 ## Interface (1.0 — night-ops console)
 

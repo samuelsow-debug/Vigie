@@ -582,13 +582,27 @@ html:has(dialog.overlay[open], .shell.menu-open, .panel.is-max) { overflow: hidd
 .adm-at-time .adm-src { margin: 0; font-size: 11px; }
 .adm-at-time .adm-legend { font-size: 11.5px; gap: 4px 10px; }
 .adm-at-time p { margin: 0; }
-@container notam-panel (min-width: 900px) {
-  .tl-workspace.has-diagram { grid-template-columns: minmax(0, 1.45fr) minmax(280px, 1fr); grid-template-rows: auto 1fr; }
+@container notam-panel (min-width: 800px) {
+  /* Share the space below the NOTAM controls, even when only a few rows are visible. */
+  .tl-workspace.has-diagram {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto 1fr;
+    align-items: stretch;
+    min-height: 75dvh;
+  }
   .tl-workspace.has-diagram > .tl-timebar { grid-column: 1; grid-row: 1; }
   .tl-workspace.has-diagram > .tl-chart-pane { grid-column: 1; grid-row: 2; }
   .tl-workspace.has-diagram > .tl-diagram { grid-column: 2; grid-row: 1 / span 2; }
-  .tl-workspace.has-diagram .tl-scroll { max-height: 66vh; }
-  .adm-at-time .adm-svg { height: 360px; }
+  .tl-workspace.has-diagram > .tl-chart-pane, .tl-diagram, .tl-diagram .adm-at-time {
+    display: flex;
+    flex-direction: column;
+  }
+  .tl-workspace.has-diagram .tl-scroll { height: max(300px, 50dvh); flex-grow: 1; max-height: none; }
+  .tl-diagram-airport { flex: 1 1 180px; min-width: 0; }
+  .tl-diagram .adm-at-time { flex-grow: 1; }
+  /* Fit the SVG to the space left by the time, legend and scrollable closures. */
+  .adm-at-time .adm-view { min-height: 320px; flex-grow: 1; }
+  .adm-at-time .adm-svg { position: absolute; inset: 0; height: 100%; }
 }
 .tl-foot { padding: 10px 2px 0; display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; }
 .tl-foot .lgi { display: inline-flex; align-items: center; gap: 6px; }

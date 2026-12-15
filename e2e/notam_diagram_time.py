@@ -136,6 +136,20 @@ def closures(page):
     return set(page.locator('[data-adm-at] [data-adm-closure]').evaluate_all('es => es.map(e => e.dataset.admClosure)'))
 
 
+def check_split(page, name):
+    workspace = page.locator('.tl-workspace').bounding_box()
+    chart = page.locator('.tl-chart-pane').bounding_box()
+    diagram = page.locator('.tl-diagram').bounding_box()
+    svg = page.locator('.tl-diagram .adm-svg').bounding_box()
+    check(f'{name} timeline and diagram occupy equal halves',
+          abs(chart['width'] - diagram['width']) < 1 and chart['width'] >= workspace['width'] * .48
+          and chart['x'] + chart['width'] < diagram['x'])
+    check(f'{name} diagram matches the full height of the timeline and slider',
+          abs(diagram['y'] - workspace['y']) < 1 and abs(diagram['height'] - workspace['height']) < 1
+          and abs(chart['y'] + chart['height'] - diagram['y'] - diagram['height']) < 1)
+    check(f'{name} map expands inside the pane', svg['height'] > 360 and svg['width'] > diagram['width'] - 32, svg)
+
+
 def screenshot(page, name):
     folder = os.getenv('VIGIE_TEST_SCREENSHOTS')
     if folder:
@@ -150,6 +164,7 @@ with sync_playwright() as playwright:
     check('Actual NOW column remains available', page.locator('.tl-now').count() == 1 and page.locator('.tl-nowtag').inner_text() == 'NOW')
     page.locator('[data-nt-diagram-toggle]').click()
     expect(page.locator('[data-adm-at="CYUL"] .adm-svg')).to_be_visible(timeout=15000)
+    check_split(page, 'Desktop')
     check('Opening the diagram inspects real now', at(page) == epoch(NOW) and closures(page) == set())
     check('Selection is persisted', page.evaluate("JSON.parse(localStorage.getItem('vigie.v1')).state.prefs.notamDiagram") is True)
     font = page.locator('[data-adm-at] .adm-tlab text').first.evaluate('e => parseFloat(getComputedStyle(e).fontSize)')
@@ -235,6 +250,8 @@ with sync_playwright() as playwright:
     expect(page.locator('[data-nt-time-slider]')).to_be_enabled()
     page.locator('[data-nt-diagram-toggle]').click()
     check('Closing the diagram leaves the existing timeline available', page.locator('[data-nt-diagram]').count() == 0 and page.locator('.tl-now').count() == 1)
+    check('Closing the diagram restores the full timeline width',
+          abs(page.locator('.tl-scroll').bounding_box()['width'] - page.locator('.tl-workspace').bounding_box()['width']) < 1)
     page.reload()
     expect(page.locator('[data-nt-diagram-toggle]')).to_be_visible()
     check('Hidden diagram preference survives reload', page.locator('[data-nt-diagram]').count() == 0)
@@ -248,6 +265,13 @@ with sync_playwright() as playwright:
         seek(page, '2026-12-02T05:00:00Z')
         check(f'{width}px French/local time uses the same UTC instant', closures(page) == {'twy B', 'rwy 06R/24L'} and '00:00' in page.locator('[data-nt-inspection-time]').inner_text())
         check(f'{width}px controls and diagram fit the viewport', page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'))
+        if width == 1024:
+            check_split(page, 'Tablet')
+        else:
+            diagram = page.locator('.tl-diagram').bounding_box()
+            chart = page.locator('.tl-chart-pane').bounding_box()
+            check('Phone stacks the full-width diagram above the timeline',
+                  abs(diagram['width'] - chart['width']) < 1 and diagram['y'] + diagram['height'] <= chart['y'])
         missing = page.locator('#notams').inner_text()
         check(f'{width}px translated controls have no missing i18n keys', not any(key in missing for key in ['nt.diagram.', 'nt.inspect.', 'adm.at.']))
         slider = page.locator('[data-nt-time-slider]')
@@ -276,6 +300,7 @@ with sync_playwright() as playwright:
     check('Multipart fixture is not shown as closed before its start', closures(page) == set())
     seek(page, '2026-12-01T05:00:00Z')
     check('Multipart text identifies exactly the six closed subjects', closures(page) == {f'twy {ref}' for ref in ['BM1', 'BM2', 'B4', 'MT', 'B', 'C']}, closures(page))
+    check_split(page, 'Multiple simultaneous closures')
     full = set(page.locator('[data-adm-at] .adm-x.now:not(.unplaced)').evaluate_all('es => es.map(e => e.dataset.admClosure)'))
     check('Only the three whole taxiways get full closure markings', full == {'twy BM1', 'twy BM2', 'twy B4'}, full)
     partial = page.locator('[data-adm-at] .adm-x.unplaced')
