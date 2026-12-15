@@ -171,8 +171,9 @@ function NowTag({ c0, c1, pxh, lw }: { c0: number; c1: number; pxh: number; lw: 
 function useInspectionTime() {
   const selected = useTlView(s => s.at);
   const now = useNow(30_000);
-  const live = selected == null || selected <= now;
-  return { at: live ? now : selected, now, live };
+  // Panning can yield fractional milliseconds. Match the precision of the ISO time on the marker.
+  const at = selected == null ? now : Math.max(now, Math.trunc(selected));
+  return { at, now, live: at === now };
 }
 
 const inspectionClock = (at: number, now: number, mode: TimeMode, tz: string, lang: Lang) =>
