@@ -34,6 +34,7 @@ with sync_playwright() as p:
     ctx = b.new_context(viewport={'width': 1440, 'height': 1000}, device_scale_factor=1)
     page = ctx.new_page(); page.on('pageerror', lambda e: errors.append(str(e)))
     setup(page); page.goto(BASE); page.wait_for_selector('#rw-CYYZ')
+    page.wait_for_selector('#rw-CYYZ .rwc-atis .age')   # the card exists before its data: wait for the ATIS itself
     card = open_calc(page, 'CYYZ')
     chips = card.locator('.rwy-chip')
     check('every runway end is selectable', chips.count() >= 6, f'{chips.count()} chips')

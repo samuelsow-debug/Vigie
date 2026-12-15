@@ -152,12 +152,18 @@ export interface Prefs {
   mailHub: HubDraft | null;
 }
 
+/** The language of a first visit: French on a device set to French, English otherwise. A saved choice always wins. */
+export const deviceLang = (preferred?: string | null): Lang => (/^fr\b/i.test(preferred ?? '') ? 'fr' : 'en');
+const firstLang = (): Lang => {
+  try { return deviceLang(typeof navigator === 'undefined' ? null : navigator.languages?.[0] ?? navigator.language); } catch { return 'en'; }
+};
+
 export const defaultPrefs: Prefs = {
   airports: DEFAULT_AIRPORTS,
   selected: 'CYUL',
   view: 'ops',
   timeMode: 'utc',
-  lang: 'en',
+  lang: firstLang(),
   theme: 'dark',
   refreshSec: 120,
   staleMetarMin: 70,

@@ -61,6 +61,8 @@ export interface AirportView {
   notamIssue: { error: string; since: string | null } | null;
   restrictions: number;
   attention: Attention[];
+  /** the first answer has not come yet: an empty card is being loaded, it is not out of date */
+  pending: boolean;
   unknownRunways: string[];
   alerts: Alert[];
   atisErrors: Record<string, string>;
@@ -118,6 +120,8 @@ export function buildAirportView(icao: string, opts: {
   wx: Record<string, StationWxView> | null; atis: AtisFeed | null; notam: NotamFeed | null; alerts: Alert[];
   staleMetarMin: number; staleAtisMin: number; now: number;
   limits: LimitSettings; condOverride?: SurfaceCond | null;
+  /** nothing has come yet from the weather and ATIS feeds, and nothing has failed: the first load, or a locked session */
+  pending?: boolean;
 }): AirportView {
   const ap = getAirport(icao);
   const tz = ap?.tz ?? 'UTC';
@@ -191,7 +195,8 @@ export function buildAirportView(icao: string, opts: {
       }
     }
   }
-  if (metarStale || (atis && atisStale)) attention.push({ code: 'STALE', level: 'warn' });
+  // (before the first answer nothing is out of date yet: it has not been received)
+  if (!opts.pending && (metarStale || (atis && atisStale))) attention.push({ code: 'STALE', level: 'warn' });
   // NOTAMs not retrieved: "no closure shown" would otherwise read as "no closure"
   const site = opts.notam?.perSite?.[icao];
   // (a failed airport with a time has NOTAMs from then: the server's last good copy, or the ones Vigie kept)
@@ -202,7 +207,7 @@ export function buildAirportView(icao: string, opts: {
     icao, ap, tz, wx, metar, metarAge, metarStale, taf, tafExpired, atis, atisReason: sel.reason, atisConsidered: sel.considered, atisAge, atisStale,
     arr, dep, inUse, rvr, unknownRunways, rsc, winds, windsInUse: inUse.length > 0, worstXw, tail, closuresNow, closures, movement: notams.filter(n => ['RWY_CLOSURE', 'RWY', 'TWY'].includes(n.category)), ils, procNotams: procN, nextClosure, notamIssue, restrictions, attention, alerts,
     atisErrors: opts.atis?.stations[icao]?.errors ?? {}, atisNotes: opts.atis?.stations[icao]?.notes ?? {},
-    limits: opts.limits, condOverride, assess, windStatus,
+    limits: opts.limits, condOverride, assess, windStatus, pending: Boolean(opts.pending),
   };
 }
 
@@ -217,6 +222,7 @@ export function useAirportViews(): AirportView[] {
   const wx = useLive(s => s.feeds.wx.data) as { stations: Record<string, StationWxView> } | null;
   const atis = useLive(s => s.feeds.atis.data) as AtisFeed | null;
   const notam = useLive(s => s.feeds.notam.data) as NotamFeed | null;
+  const pending = useLive(s => !s.feeds.wx.data && !s.feeds.wx.error && !s.feeds.atis.data && !s.feeds.atis.error);
   const alerts = usePersist(s => s.alerts);
   const manual = usePersist(s => s.manualAtis);
   const prefs = usePersist(s => s.prefs);
@@ -229,9 +235,9 @@ export function useAirportViews(): AirportView[] {
   return useMemo(
     () => activeAirports(prefs).map(icao => buildAirportView(icao, {
       wx: wx?.stations ?? null, atis, notam, alerts, staleMetarMin: prefs.staleMetarMin, staleAtisMin: prefs.staleAtisMin, now,
-      limits: limitsFor(icao, prefs.windLimits, prefs.windLimitsAp, xwRules), condOverride: rwyCond[icao] ?? null,
+      limits: limitsFor(icao, prefs.windLimits, prefs.windLimitsAp, xwRules), condOverride: rwyCond[icao] ?? null, pending,
     })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [wx, atis, notam, alerts, manual, prefs.demo, prefs.airports, prefs.paused, prefs.staleMetarMin, prefs.staleAtisMin, prefs.atisSources, prefs.atisOrder, prefs.windLimits, prefs.windLimitsAp, xwRules, rwyCond, now],
+    [wx, atis, notam, pending, alerts, manual, prefs.demo, prefs.airports, prefs.paused, prefs.staleMetarMin, prefs.staleAtisMin, prefs.atisSources, prefs.atisOrder, prefs.windLimits, prefs.windLimitsAp, xwRules, rwyCond, now],
   );
 }

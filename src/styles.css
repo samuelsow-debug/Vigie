@@ -1953,3 +1953,22 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 @container rwcard (max-width: 1040px) { .rwcard.compact .rwc-actions .lbl-long { display: none; } .rwcard.compact .rwc-actions .lbl-short { display: inline; } }
 /* a select without its own style looks like the others */
 :where(select) { font: inherit; color: var(--ink); background-color: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 5px 8px; min-height: 34px; max-width: 100%; }
+
+/* ---- first visit (1.61) ---- */
+/* a touch-only screen has no keyboard: the shortcut numbers of the menu would read as counters */
+@media (hover: none) and (pointer: coarse) { .nav-key, .scope-hint.keys { display: none; } }
+.touch-only { display: none; }
+@media (hover: none) and (pointer: coarse) { .touch-only { display: block; } }
+/* an explanation shown by touching and holding (touchTips.ts) */
+.touch-tip { position: fixed; z-index: 5000; left: 8px; top: 8px; max-width: min(300px, calc(100vw - 16px)); padding: 8px 11px; border-radius: 9px;
+  background: #0b1418; color: #f1f5f9; border: 1px solid rgba(255, 255, 255, .22); box-shadow: 0 8px 28px rgba(0, 0, 0, .5);
+  font: 500 13px/1.4 var(--font); white-space: pre-line; pointer-events: none; }
+/* what the dots of the airport list mean */
+.side-legend { flex: none; padding: 6px 12px 4px; border-top: 1px solid var(--line); }
+.side-legend .scope-hint { padding: 4px 0 0; font-size: 11px; }
+.scope-legend { display: flex; flex-wrap: wrap; gap: 3px 10px; margin: 0; font-size: 11px; color: var(--muted); }
+.scope-legend span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.scope-legend .att { display: inline-block; width: 7px; height: 7px; border-radius: 50%; }
+/* one chip for a data problem shared by many airports */
+.att-chip.group { border-style: dashed; }
+.rwc-atis.muted { color: var(--muted); }
