@@ -13,6 +13,7 @@ import { reasonKey, useT } from '../i18n';
 import { detectConfigChanges, manualAtisFor } from '../api';
 import { SOURCES_DOWN } from '../feedHealth';
 import { useLive, usePersist } from '../store';
+import { groupAttention } from '../attention';
 import { CatBadge, Fresh, Kv, Panel, Seg, SourceTag, useFmt } from '../ui';
 import { CrosswindDetail, limitPills, maxTail, XwSummary } from '../components/Wind';
 
@@ -270,7 +271,8 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
               <Fresh stale={v.atisStale} label={<>ATIS {v.atis.letter ?? '?'} · {f.time(v.atis.broadcastTime, v.tz)} <span className="age">{f.age(v.atisAge)}</span></>} />
               <SourceTag s={v.atis.source} />
             </span>
-          ) : <span className="rwc-atis stale">{t('rw.noAtis')}</span>}
+          ) : v.pending ? <span className="rwc-atis muted" data-rw-pending>{t('rw.loading')}</span>
+            : <span className="rwc-atis stale">{t('rw.noAtis')}</span>}
         </button>
         <div className="rwc-field">
           <span className="eyebrow">{t('rw.col.arr')}{v.atis?.arrInferred ? ' *' : ''}</span>
@@ -326,6 +328,7 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
 function AttentionStrip({ views }: { views: AirportView[] }) {
   const t = useT();
   const { wx, atis, notam } = useLive(s => s.feeds);
+  const [open, setOpen] = useState<string[]>([]);
   if (!views.length) return null;
   const items = views.flatMap(v => v.attention.filter(a => a.level !== 'info').map(a => ({ v, a })));
   if (!items.length) {
@@ -340,14 +343,27 @@ function AttentionStrip({ views }: { views: AirportView[] }) {
     document.getElementById(`rw-${icao}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
   const order = { crit: 0, warn: 1, info: 2 } as const;
+  const chip = ({ v, a }: (typeof items)[number]) => (
+    <button key={v.icao + a.code} className={`att-chip ${a.level}`} onClick={() => go(v.icao)} title={a.detail}>
+      <b>{v.icao}</b> {t(`att.${a.code}`)}
+    </button>
+  );
+  const sorted = items.sort((x, y) => order[x.a.level] - order[y.a.level]).map(it => ({ ...it, code: it.a.code }));
   return (
     <div className="att-strip" role="group" aria-label={t('rw.attention')}>
       <span className="eyebrow">{t('rw.attention')}</span>
-      {items.sort((x, y) => order[x.a.level] - order[y.a.level]).map(({ v, a }) => (
-        <button key={v.icao + a.code} className={`att-chip ${a.level}`} onClick={() => go(v.icao)} title={a.detail}>
-          <b>{v.icao}</b> {t(`att.${a.code}`)}
-        </button>
-      ))}
+      {groupAttention(sorted).map(e => {
+        if (e.kind === 'one') return chip(e.item);
+        // the same data problem at many airports (a source is down): one chip for all, opened on demand
+        const on = open.includes(e.code), level = e.items.some(i => i.a.level === 'crit') ? 'crit' : 'warn';
+        return [
+          <button key={`g-${e.code}`} className={`att-chip ${level} group`} data-att-group={e.code} aria-expanded={on}
+            onClick={() => setOpen(on ? open.filter(c => c !== e.code) : [...open, e.code])} title={e.items.map(i => i.v.icao).join(' ')}>
+            <b>{t('att.group', { n: e.items.length })}</b> {t(`att.${e.code}`)} <span aria-hidden>{on ? '▾' : '▸'}</span>
+          </button>,
+          ...(on ? e.items.map(chip) : []),
+        ];
+      })}
     </div>
   );
 }

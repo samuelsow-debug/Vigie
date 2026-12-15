@@ -11,6 +11,18 @@ Name: *vigie* is the lookout, the tower cab in Canadian French aviation usage. T
 
 ---
 
+## 1.61 — a first visit that reads right
+
+Five things a new user met on the first screen, on a tablet above all.
+
+- **Language.** A first visit opens in French on a device set to French, in English otherwise. A language chosen with **EN / FR** or in Settings is kept afterwards, whatever the device says.
+- **Loading is not stale.** Until the weather and ATIS feeds have answered for the first time (while the passcode is being typed, or during the first seconds), an airport card says *loading…* and nothing is flagged **STALE**. Once a feed has answered or failed, a missing or old observation is stale as before.
+- **One chip for a source that is down.** When the same data problem (**STALE**, **NOTAM NOT UPDATED**, **NO ATIS**) touches four airports or more, *Needs attention* shows one chip for all of them — *11 airports STALE* — which opens into the per-airport chips when touched. Weather, closure and wind flags are never gathered: each is about one airport.
+- **Explanations under a finger.** About seventy explanations were tooltips, which only appear under a mouse. On a touch screen, **touch and hold** a label or a button to read its explanation in a bubble; lifting the finger does not press the button, a plain tap still does. The reorder grip, which is dragged by touching and holding, is left alone. Under the airport list, a legend now says what its dots mean (flight category; *to watch*, *critical*).
+- **Shortcut numbers.** The **1–8** next to the menu entries are keyboard shortcuts. On a touch-only screen they are hidden, where they read as counters; with a keyboard or a mouse they show as before.
+
+Not verified on a real iPad: the touch-and-hold bubble was tested in headless Chrome with touch events, not in Safari, where holding a finger on text can also start a selection.
+
 ## 1.60 — Live ATC and FlightAware arrivals for the four hubs
 
 Open **Live ATC** in the side menu, or press **7**, for **CYUL**, **CYYZ**, **CYYC** and **CYVR**, arranged from east to west. Each **Listen on LiveATC** button opens the airport page in a new tab, where you choose a feed and start playback. Vigie stays open. The section supports English and French, both themes and phone/tablet layouts. Its four airport links remain available independently of the monitoring scope.

@@ -3,6 +3,7 @@ import { useLiveData } from './api';
 import { useAirportViews } from './derive';
 import { useT } from './i18n';
 import { useLive, usePersist, useStorageIssue } from './store';
+import { installTouchTips } from './touchTips';
 import { Sidebar } from './components/Sidebar';
 import { FeedBanner, TopBar } from './components/TopBar';
 import { AboutModal, AddAirportModal, AlertsModal, AuthGate, SettingsModal } from './components/Modals';
@@ -39,6 +40,8 @@ function useTheme() {
     return () => mq.removeEventListener('change', apply);
   }, [theme]);
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
+  // explanations given as tooltips, for a finger: touch and hold
+  useEffect(() => installTouchTips(), []);
 }
 
 export default function App() {

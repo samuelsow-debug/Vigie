@@ -129,6 +129,15 @@ export function Sidebar({ views }: { views: AirportView[] }) {
       )}
       {editing && <p className="scope-hint">{t('side.editHint')} {t('side.hint')}</p>}
       </div>
+      {/* always in view, under the list: what its dots mean, and how to read an explanation with a finger */}
+      <div className="side-legend">
+        <p className="scope-legend" data-scope-legend aria-label={t('side.legend')}>
+          {(['VFR', 'MVFR', 'IFR', 'LIFR'] as const).map(c => <span key={c}><i className={`sc-dot ${c}`} aria-hidden />{c}</span>)}
+          <span><i className="att warn" aria-hidden />{t('side.legend.warn')}</span>
+          <span><i className="att crit" aria-hidden />{t('side.legend.crit')}</span>
+        </p>
+        <p className="scope-hint touch-only" data-touch-hint>{t('tip.touch')}</p>
+      </div>
       <div className="side-foot">
         <button className="side-link" onClick={() => setUi({ modal: 'settings', menuOpen: false })} title={t('settings')}><NavIcon.gear /><span>{t('settings')}</span></button>
         <button className="side-link" onClick={() => setUi({ modal: 'about', menuOpen: false })} title={t('side.sources')}><NavIcon.info /><span>{t('side.sourcesShort')}</span></button>
