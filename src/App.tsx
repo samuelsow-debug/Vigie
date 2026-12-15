@@ -14,6 +14,8 @@ const OutlookView = lazy(() => import('./views/Outlook').then(m => ({ default: m
 const DemandView = lazy(() => import('./views/Demand').then(m => ({ default: m.DemandView })));
 const MailView = lazy(() => import('./views/Mail').then(m => ({ default: m.MailView })));
 const MapView = lazy(() => import('./views/MapView').then(m => ({ default: m.MapView })));
+const LiveAtcView = lazy(() => import('./views/LiveAtc').then(m => ({ default: m.LiveAtcView })));
+const FlightAwareView = lazy(() => import('./views/FlightAware').then(m => ({ default: m.FlightAwareView })));
 
 // A failed import (e.g. after a deployment) must not take the menu and other sections down.
 class ViewBoundary extends Component<{ children: ReactNode; fallback: ReactNode }> {
@@ -53,15 +55,15 @@ export default function App() {
   const storageIssue = useStorageIssue(s => s.issue);
   const title = t(`nav.${view}`);
   useEffect(() => { document.title = `Vigie — ${title}`; }, [title]);
-  // Keyboard shortcuts (ignored while typing): 1–6 sections, R refresh, U UTC/local.
+  // Keyboard shortcuts (ignored while typing): 1–8 sections, R refresh, U UTC/local.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.defaultPrevented || e.repeat) return;
       if (document.querySelector('dialog[open]') || useLive.getState().ui.menuOpen) return;
       const el = e.target as HTMLElement | null;
       if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
-      const views = ['ops', 'wx', 'outlook', 'demand', 'map', 'mail'] as const;
-      if (/^[1-6]$/.test(e.key)) { patch({ view: views[Number(e.key) - 1] }); return; }
+      const views = ['ops', 'wx', 'outlook', 'demand', 'map', 'mail', 'liveatc', 'flightaware'] as const;
+      if (/^[1-8]$/.test(e.key)) { patch({ view: views[Number(e.key) - 1] }); return; }
       if (e.key === 'r' || e.key === 'R') {
         refreshAll(true);
         const v = usePersist.getState().prefs.view;
@@ -117,6 +119,8 @@ export default function App() {
               {view === 'demand' && <DemandView views={views} />}
               {view === 'map' && !ui.authRequired && <MapView views={views} />}
               {view === 'mail' && <MailView views={views} />}
+              {view === 'liveatc' && <LiveAtcView />}
+              {view === 'flightaware' && <FlightAwareView />}
             </Suspense>
           </ViewBoundary>
         </main>

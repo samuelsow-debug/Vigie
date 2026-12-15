@@ -103,7 +103,7 @@ with sync_playwright() as playwright:
     print('PASS menu on rotation, focus and keyboard language switch')
 
     page.route('**/assets/Mail-*.js', lambda route: route.abort())
-    page.locator('.nav button').last.click()
+    page.locator('.nav').get_by_role('button', name='Emails', exact=True).click()
     expect(page.locator('[data-view-error]')).to_be_visible()
     page.locator('.nav button').first.click()
     expect(page.locator('#rw-CYUL')).to_be_visible()

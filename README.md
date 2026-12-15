@@ -11,6 +11,16 @@ Name: *vigie* is the lookout, the tower cab in Canadian French aviation usage. T
 
 ---
 
+## 1.60 — Live ATC and FlightAware arrivals for the four hubs
+
+Open **Live ATC** in the side menu, or press **7**, for **CYUL**, **CYYZ**, **CYYC** and **CYVR**, arranged from east to west. Each **Listen on LiveATC** button opens the airport page in a new tab, where you choose a feed and start playback. Vigie stays open. The section supports English and French, both themes and phone/tablet layouts. Its four airport links remain available independently of the monitoring scope.
+
+Open **FlightAware traffic** in the side menu, or press **8**, for arrival information at **CYUL**, **CYYZ**, **CYYC** and **CYVR**. Each **Open arrivals** button opens the supplied airport page on FlightAware in a new tab. Vigie stays open, and its monitoring scope does not change.
+
+The same airport links are also available in **Map → Layers → Traffic and tracks**, under **FlightAware arrivals**, including when the live-traffic layer is switched off. FlightAware displays the flight lists, arrival details and updates.
+
+Listening is hosted on LiveATC. Its [terms of use](https://www.liveatc.net/legal/) require consultation or permission for stream integration into other apps and describe the service as being for training and entertainment. This section links to the airport pages supplied by the user. It does not retrieve audio, publish feed-status claims or embed the streams.
+
 ## 1.59 — airport diagram on the NOTAM timeline
 
 In **Runways & NOTAMs**, turn on **Airport diagram** in the NOTAM timeline and choose an airport. Move the time slider, drag the time marker, or pan the timeline to inspect the runway and taxiway closures scheduled for that instant. **Back to now** restores the live view. The red **NOW** marker always represents the real clock, while a separate highlighted column marks the inspected time. Keyboard arrows move the marker by one minute; Shift + arrow and Page Up / Down move it by fifteen minutes.
@@ -89,7 +99,7 @@ Dark by default (a matching day theme is one tap away). Colour is reserved for m
 - **Map — layer opacity (1.4)**: every weather layer (and the FAA charts) has its own opacity slider, shown under the layer when it is on; settings are kept in the browser and "Reset weather opacity" restores the defaults.
 - **Map — oceanic tracks (1.4)**: **NAT tracks** from the FAA NOTAM Management Service public feed (the Gander and Shanwick messages as issued). Each set shows its unit, validity, TMI and whether it is in force now or next; next sets are dashed; eastbound orange, westbound blue; PBCS tracks marked; click a track letter for the route, levels, NAR and remarks. Only the coordinates written in the message are drawn — the named entry/exit fixes have no position in the message and are listed, never placed. A missing message part, a feed outage (last copy shown, marked) and a feed with no current tracks are all stated. **PACOTS** has no public feed (the FAA's NMS-API needs FAA-issued credentials), so you can **paste a NAT or PACOTS message** and it is drawn the same way (kept in this browser; a named fix between two coordinates gives a dotted segment).
 
-Keyboard: **1–6** switch sections, **R** refreshes, **U** toggles UTC/local. The map stays where you leave it (also after a reload); it only moves to an airport you pick in the side menu if you tick "Fly to the airport I pick" in Layers.
+Keyboard shortcuts **1–8** switch sections, **R** refreshes, **U** toggles UTC/local. The map stays where you leave it (also after a reload); it only moves to an airport you pick in the side menu if you tick "Fly to the airport I pick" in Layers.
 
 Change notifications (runway configuration, NOTAM changes) show on the card and on the bell, and stay until you **Acknowledge** them. Order, paused airports, filters, theme, language, tabs and acknowledgements are remembered in the browser.
 

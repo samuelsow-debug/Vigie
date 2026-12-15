@@ -622,6 +622,43 @@ html:has(dialog.overlay[open], .shell.menu-open, .panel.is-max) { overflow: hidd
 .transitions .when { min-width: 66px; }
 .ev-start { color: var(--crit); } .ev-end { color: var(--muted); }
 
+/* ---------- airport links: Live ATC and FlightAware */
+.airport-links-intro { display: flex; align-items: center; gap: 16px; padding: 18px; margin-bottom: 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); }
+.airport-links-symbol { display: grid; place-items: center; flex: none; width: 52px; height: 52px; border-radius: 14px; background: var(--accent-soft); color: var(--accent); }
+.airport-links-symbol svg { width: 28px; height: 28px; }
+.airport-links-intro h3 { font-size: 18px; font-weight: 600; margin: 0 0 5px; }
+.airport-links-intro p { margin: 0; color: var(--ink-2); }
+.airport-links-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.airport-link-card { min-width: 0; display: flex; flex-direction: column; gap: 14px; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-2); }
+.airport-link-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.airport-link-code { font: 600 24px/1.2 var(--mono); letter-spacing: .03em; color: var(--accent); }
+.airport-link-provider { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px; }
+.airport-link-name h3 { font-size: 20px; font-weight: 600; margin: 0 0 3px; }
+.airport-link-name p { margin: 0; color: var(--ink-2); }
+.airport-link-open { margin-top: auto; min-height: 46px; background: var(--accent); border-color: var(--accent); color: var(--accent-ink); text-decoration: none; }
+.airport-link-open:hover { filter: brightness(1.05); text-decoration: none; }
+.airport-link-open svg { flex: none; }
+.airport-links-new-tab { text-align: center; margin-top: -7px; }
+.airport-links-foot { display: grid; gap: 5px; margin-top: 18px; }
+.airport-links-foot p { margin: 0; }
+.airport-links-foot a { display: inline-flex; align-items: center; gap: 5px; }
+.tf-flightaware { padding: 10px 0 4px; margin-top: 8px; border-top: 1px solid var(--line); }
+.tf-flightaware h3 { margin: 0 0 5px; font-size: 14px; font-weight: 600; letter-spacing: 0; color: var(--ink); }
+.tf-flightaware p { margin: 0 0 10px; }
+.tf-flightaware-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.tf-flightaware-links a { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 5px; align-items: center; min-height: 58px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: var(--panel-2); text-decoration: none; }
+.tf-flightaware-links a:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
+.tf-flightaware-links strong { font: 600 14px/1.2 var(--mono); }
+.tf-flightaware-links span { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+.tf-flightaware-links svg { grid-column: 2; grid-row: 1; width: 14px; height: 14px; }
+@media (max-width: 700px) {
+  .airport-links-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .airport-links-intro { align-items: flex-start; gap: 12px; padding: 14px; }
+  .airport-links-symbol { width: 38px; height: 38px; border-radius: 10px; }
+  .airport-links-symbol svg { width: 22px; height: 22px; }
+  .airport-link-card { padding: 16px; }
+}
+
 /* ---------- weather */
 .wx-layout { display: grid; grid-template-columns: minmax(330px, 400px) minmax(0, 1fr); gap: 18px; align-items: start; }
 .wx-list { display: grid; gap: 10px; max-height: calc(100dvh - 170px); overflow-y: auto; padding-right: 2px; }
@@ -1094,9 +1131,9 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
   .topbar-r .refresh .btn { width: 40px; height: 40px; padding: 0; }
   .topbar-r .seg.sm button { min-height: 34px; padding-inline: clamp(6px, 2.6vw, 10px); }
 }
-/* On a short landscape screen the six sections can consume the entire height.
+/* On a short landscape screen the section buttons can consume the entire height.
    Scroll the whole menu instead of leaving a zero-height airport list. */
-@media (max-height: 640px) {
+@media (max-height: 760px) {
   .sidebar { overflow-y: auto; overscroll-behavior: contain; }
   .side-scroll { flex: none; overflow: visible; }
   .sidebar .nav button { min-height: 40px; padding-block: 8px; }
