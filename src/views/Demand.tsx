@@ -13,7 +13,7 @@ import { CatBadge, Disclosure, Fresh, Icon, Panel, Seg, useFmt } from '../ui';
 import { GdpModel, useTiers } from './GdpModel';
 import { activeUpdate, distanceTrial } from '../../shared/gdpPolicy';
 import { GdpEval } from './GdpEval';
-import { TmiPanel } from '../components/Tmi';
+import { TmiPanel, useTmi } from '../components/Tmi';
 import { CapacityCheck } from './CapacityCheck';
 import { AarPeriods, AarPeriodsToggle, AarSingle, useOwnRateLabel } from './AarRates';
 import { TimeField } from './TimeField';
@@ -407,6 +407,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
   const scopes = useTiers();
   const policy = activeUpdate(scopes?.update, sel ?? '', now);
   const d = entry?.data ?? null;
+  const tmi = useTmi(sel ?? '', d?.control);
   const tz = f.mode === 'utc' ? 'UTC' : getAirport(sel ?? '')?.tz ?? 'UTC';
   // the user's rates for this airport: one for all hours and/or by period (1.39)
   const spec = useMemo(() => aarSpecOf(prefs, sel), [sel, prefs.aarOverride, prefs.aarPlan]);
@@ -463,7 +464,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
                 <div className="d-title">
                   <b>{sel}</b><span>{getAirport(sel)?.name ?? ''}</span>
                   {v?.metar && <CatBadge cat={v.metar.cat.cat} small />}
-                  <span className={`tag ${/no gdp|none/i.test(d.control ?? '') ? 'tag-ok' : 'tag-warn'}`}>{d.control ?? '—'}</span>
+                  <span className={`tag ${!tmi.conflict && /no gdp|none/i.test(d.control ?? '') ? 'tag-ok' : 'tag-warn'}`}>AADC · {d.control ?? '—'}</span>
                   {prefs.demandMode === 'demand' && policy && (sel === 'CYYZ' || distanceTrial(policy)) && (
                     <button type="button" className="btn btn-sm" data-open-scope onClick={() => patch({ demandMode: 'gdp' })}>
                       {sel === 'CYYZ' ? t('sc.openYz') : t('sc.openUl', { n: policy.ul.north })} →

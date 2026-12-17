@@ -43,7 +43,7 @@ export function readIndex(html: string, date: string): Ref[] {
     const url = 'https://www.fly.faa.gov/adv/adv_otherdis?adv_date=' + dayId(date) + '&advn=' + id;
     result.push({ number, icao, kind, action, sent: date + 'T' + sent.slice(-5) + ':00.000Z', url });
   }
-  if (!recognized && !/NO (?:CANADIAN )?ADVISORIES (?:FOUND|FOR|WERE|HAVE)/i.test(oneLine(html))) throw Error('No usable advisory table');
+  if (!recognized && !/NO (?:CANADIAN )?ADVISORIES (?:FOUND|FOR|WERE|HAVE|MATCH YOUR SELECTION CRITERIA)/i.test(oneLine(html))) throw Error('No usable advisory table');
   return result;
 }
 
@@ -124,7 +124,12 @@ export function readReport(html: string, ref: Ref): NocReport {
     const kind = m[2].replace(/^\d+\s+/, '').replace(/APREQS/, 'APREQ') as Restriction['kind'];
     const timed = rangeRe.test(s);
     const conditional = /\b(?:AS RQD|AS REQ\w*|AS NEEDED|IF|MAY|POSS\w*|EXPECT\w*|PROPOS\w*|ANTICIPATED|PLANNED|POTENTIAL|LIKELY|TBC|TBD)\b/.test(s);
-    const span = timed ? period(s, win.start, false) : win;
+    let span = timed ? period(s, win.start, false) : win;
+    // An overnight outlook may give only HHMM for a restriction starting after 0000Z.
+    if (timed && !rangeRe.exec(s)?.[1] && utcDay(Date.parse(win.until)) !== win.start.slice(0, 10)
+      && span.until <= win.start && Date.parse(span.start) + DAY < Date.parse(win.until)) {
+      span = { start: iso(Date.parse(span.start) + DAY), until: iso(Date.parse(span.until) + DAY) };
+    }
     entries.push({ ...span, timed, conditional, location: m[1], kind, text: s.slice(0,145) });
   }
   return { number: ref.number, sent: ref.sent, url: ref.url, ...win, entries };
@@ -148,7 +153,8 @@ export async function canadianFeed(now = Date.now(), force = false): Promise<Can
   const feed: CanadianFeed = { date, health: 'ok', checked: null, notices: [], reports: [], gaps: [] };
   const lists = await Promise.all([date, utcDay(now - DAY)].map(async day => {
     try {
-      return await cached('tmi:index:' + day, day === date ? 75_000 : 1800_000,
+      // At 0000Z fetch the closed day again in case a late cancellation followed the last poll.
+      return await cached((day === date ? 'tmi:index:' : 'tmi:previous:') + day, day === date ? 75_000 : 1800_000,
         async () => readIndex((await fetchUpstream(canadianListUrl(day), { timeoutMs: 4800, accept: 'text/html' })).text, day),
         { force: day === date && force, staleMaxMs: 15 * 60_000 });
     } catch { return null; }

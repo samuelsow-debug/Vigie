@@ -121,7 +121,7 @@ export function TmiPanel({ icao, control }: { icao: string; control?: string | n
       <NoticeDetails ctx={ctx} />
       <div className="tm-links">{source(canadianListUrl(utcDay(now)), t('tm.today'))}
         {source(canadianListUrl(utcDay(now - 86400_000)), t('tm.previous'))}
-        {ctx.report && source(ctx.report.url, 'NOC #' + ctx.report.number)}</div>
+        {ctx.report && !ctx.restrictions.length && source(ctx.report.url, 'NOC #' + ctx.report.number)}</div>
     </details>
   </div>;
 }

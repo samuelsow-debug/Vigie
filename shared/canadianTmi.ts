@@ -61,7 +61,7 @@ export function tmiContext(feed: CanadianFeed | null, icao: string, now: number,
     notices.push({ ...n, phase });
   }
   const hasGdp = notices.some(n => n.kind === 'GDP' && n.phase === 'active');
-  const saysNone = /^no gdp\b/i.test(control ?? '');
+  const saysNone = /^(?:no gdp\b|none$)/i.test(control ?? '');
   const saysGdp = /^(?:GDP|ground delay program)\b/i.test(control ?? '');
   const conflict = (hasGdp && saysNone) || (saysGdp && !notices.some(n => n.kind === 'GDP' && inForce(n)));
   const reportGap = feed.gaps.includes('NOC');

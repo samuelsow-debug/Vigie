@@ -1,6 +1,6 @@
 // Fictional programs following the public FAA table layout.
 import { describe, expect, it, vi } from 'vitest';
-import { readIndex, readReport, readProgram, selectLatest, canadianFeed } from '../server/canadianTmi';
+import { readIndex, readReport, readProgram, selectLatest } from '../server/canadianTmi';
 import { briefingTmi, canadianListUrl, programsInHour, tmiContext, type CanadianFeed, type NoticeRef } from '../shared/canadianTmi';
 
 const day = '2026-12-31';
@@ -98,7 +98,37 @@ describe('Canadian advisories', () => {
     expect(tmiContext({ ...data, gaps:['CYUL'] },'CYUL',now,null,false).health).toBe('incomplete');
     expect(tmiContext({ ...data, gaps:['NOC'] },'CYUL',now,null,false).restrictions).toEqual([]);
   });
+  it('retains yesterday’s controls until expiry when the new UTC day has no rows, and checks for late cancellations', async () => {
+    vi.resetModules();
+    const { canadianFeed } = await import('../server/canadianTmi');
+    vi.useFakeTimers();
+    const after = Date.parse('2027-01-01T00:00:20Z');
+    vi.setSystemTime(after - 40_000);
+    const empty = (date: string) => head.replace(day, date) + '<tr><td>NO ADVISORIES MATCH YOUR SELECTION CRITERIA!</td></tr>';
+    const onFetch = vi.fn(async (url: string) => {
+      const date = new URL(url).searchParams.get('date');
+      if (!date) return new Response(url.endsWith('6001') ? delay : stop);
+      const last = row(1,c,'CDM GROUND DELAY PROGRAM','21:45') + row(2,c,'CDM GROUND STOP','22:42');
+      const cnx = Date.now() >= after ? row(8,c,'CDM GS CNX','23:59') : '';
+      return new Response(date === day ? head + last + cnx : empty(date));
+    });
+    vi.stubGlobal('fetch', onFetch);
+    try {
+      const first = await canadianFeed();
+      expect(tmiContext(first,'CYUL',Date.now(),null,false).notices.map(n => n.phase)).toEqual(['active', 'active']);
+      vi.advanceTimersByTime(40_000);
+      const feed = await canadianFeed();
+      expect(feed.health).toBe('ok');
+      expect(tmiContext(feed,'CYUL',after,null,false).notices.map(n=>[n.kind,n.phase])).toEqual([['GS','cancelled'],['GDP','active']]);
+    } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
+  });
+  it('places undated early hours on the next day of an overnight NOC outlook', () => {
+    const entry = readReport(report.replace('2330-0100Z','0030-0145Z'), noc).entries.find(e=>e.location==='CYUL');
+    expect(entry).toMatchObject({start:'2027-01-01T00:30:00.000Z',until:'2027-01-01T01:45:00.000Z'});
+  });
   it('loads both UTC days and retrieves only selected details once with an independent current-day cancellation', async () => {
+    vi.resetModules();
+    const { canadianFeed } = await import('../server/canadianTmi');
     vi.useFakeTimers();
     vi.setSystemTime(now);
     const onFetch = vi.fn(async (url: string) => {

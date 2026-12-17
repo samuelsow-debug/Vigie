@@ -94,7 +94,8 @@ export function CapacityCheck({ icao, d, v, now, tz }: { icao: string; d: Demand
   if (!res || !payload) return null;
   const horizon = hourStart + H * prefs.capHours;
   const programs = tmi.notices.filter(n => inForce(n) && Date.parse(n.start) < horizon);
-  const affected = programs.length > 0 || tmi.restrictions.some(r => r.phase === 'active');
+  const affected = tmi.conflict || programs.length > 0 || tmi.restrictions.some(r =>
+    r.phase === 'active' || (r.phase === 'scheduled' && Date.parse(r.start) < horizon));
   const hhmm = (ms: number) => (f.mode === 'utc' ? z(ms)! : f.time(new Date(ms).toISOString(), tz));
   return (
     <div className="cc">
@@ -166,7 +167,7 @@ function headline(res: CheckResult, t: T, hhmm: (ms: number) => string, catLabel
   }
   const c = a.capped[0];
   if (c != null) { const h = res.hours[c]; parts.push(t('cc.h.capped', { t: hhmm(h.start), a: h.fsm ?? '—', r: h.config ? range(h.config.lo, h.config.hi) : '—', c: catLabel(h.config?.col ?? null) })); }
-  else if (a.below.length) { const h = res.hours[a.below[0]]; parts.push(t('cc.h.below', { t: hhmm(h.start), a: h.fsm ?? '—', r: h.config ? range(h.config.lo, h.config.hi, h.config.open) : '—' })); }
+  else if (!affected && a.below.length) { const h = res.hours[a.below[0]]; parts.push(t('cc.h.below', { t: hhmm(h.start), a: h.fsm ?? '—', r: h.config ? range(h.config.lo, h.config.hi, h.config.open) : '—' })); }
   if (affected) parts.push(t('tm.scenario'));
   return parts.join(' ');
 }
