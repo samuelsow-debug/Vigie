@@ -1,0 +1,145 @@
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { AIRSIT_URL } from '../extLinks';
+import { useT } from '../i18n';
+import { Guide, type MapTarget } from './AirSitImage';
+import { referenceFor, type XY } from './airSitRegistration';
+import { forgetFrame, frameCrop, frameFit, frameHeight, framePoint, frameProposal, frameWidth, insideFrame, placeFrame, saveFrame } from './airSitFrameFit';
+import './airSitFrame.css';
+
+export type FrameMode='browse'|'setup'|'review'|'placed';
+type Props=MapTarget & {mode:FrameMode; change:(mode:FrameMode)=>void; link:ReactNode};
+
+export function AirSitFrame({site,map,base,mode,change,link}:Props) {
+  const t=useT();
+  const ref=useMemo(()=>referenceFor(site),[site]);
+  const screen=useRef<HTMLDivElement>(null), plane=useRef<HTMLDivElement>(null);
+  const source=useRef<HTMLIFrameElement>(null);
+  const [loaded,ready]=useState(false);
+  const [points,setPoints]=useState<XY[]>([]);
+  const [kind,kindOf]=useState<'guide'|'manual'|'saved'>('manual');
+  const [warning,warn]=useState('');
+  const [opacity,setOpacity]=useState(74);
+  const [stored,setStored]=useState(false);
+  const [airport,confirmSite]=useState('');
+  const fit=useMemo(()=>ref && frameFit(ref,points),[ref,points]);
+  const browse=mode==='browse', checking=mode==='review', fixed=checking || mode==='placed';
+  const placed=!!(mode==='placed' && map && fit && airport===site);
+
+  const reset=useCallback((reason='')=>{
+    setPoints([]); confirmSite(''); warn(reason); kindOf('manual'); change('setup');
+  },[change]);
+  useLayoutEffect(()=>{
+    if(!fixed) return;
+    if(!map || !ref || airport!==site || document.hidden) {reset('frame.reset');return;}
+    const hide=()=>{if(document.hidden) reset('frame.reset');};
+    const offline=()=>reset('frame.disconnected');
+    document.addEventListener('visibilitychange',hide);
+    window.addEventListener('offline',offline);
+    return ()=>{
+      document.removeEventListener('visibilitychange',hide);
+      window.removeEventListener('offline',offline);
+    };
+  },[airport,site,fixed,ref,map,reset]);
+
+  const focus=useCallback(()=>{
+    if(!map || !ref) return;
+    map.stop();
+    map.invalidateSize({animate:false,pan:false});
+    map.fitBounds(ref.ends.map(p=>[p.lat,p.lon] as [number,number]),{padding:[55,78],maxZoom:16,animate:false});
+  },[map,ref]);
+
+  useLayoutEffect(()=>{
+    const box=screen.current,node=plane.current;
+    if(!box || !node || browse) return;
+    if(placed && map && fit) {
+      const remove=placeFrame(map,base,box,node,fit);
+      focus();
+      return remove;
+    }
+    const size=()=>{
+      const k=Math.min(box.clientWidth/frameWidth,box.clientHeight/frameHeight);
+      node.style.transform='translate('+(box.clientWidth-frameWidth*k)/2+'px,'+(box.clientHeight-frameHeight*k)/2+'px) scale('+k+')';
+    };
+    const watch=new ResizeObserver(size);
+    watch.observe(box);size();
+    return ()=>{watch.disconnect();node.style.removeProperty('transform');};
+  },[browse,placed,map,base,fit,focus]);
+
+  const begin=()=>{
+    if(!loaded || !ref || !map || document.hidden) return;
+    if(!navigator.onLine) {warn('frame.disconnected');return;}
+    source.current?.blur();
+    const proposed=frameProposal(site);
+    setPoints(proposed.points);kindOf(proposed.kind);confirmSite(site);warn('');change('review');
+  };
+  const mark=(ev:MouseEvent<SVGSVGElement>)=>{
+    if(!ref || points.length===3) return;
+    const box=ev.currentTarget.getBoundingClientRect();
+    const p={x:(ev.clientX-box.x)*frameWidth/box.width,y:(ev.clientY-box.y)*frameHeight/box.height};
+    if(!insideFrame(p)) {warn('image.edge');return;}
+    const next=[...points,p];
+    if(next.length===3 && !frameFit(ref,next)) {warn('image.geometry');return;}
+    setPoints(next);warn('');
+  };
+  const apply=()=>{
+    if(!checking || !fit || !map || airport!==site || document.hidden) return;
+    if(!navigator.onLine) {reset('frame.disconnected');return;}
+    setStored(saveFrame(site,points)); warn('');change('placed');
+  };
+  const manual=()=>{setPoints([]);kindOf('manual');warn('');};
+  const crop=frameCrop;
+  const clip='inset('+[crop.top,frameWidth-crop.right,frameHeight-crop.bottom,crop.left].join('px ')+'px round 14px)';
+  return <>
+    <div ref={screen} className={'as-screen'+(browse?'':' as-board')+(placed?' as-frame-layer':'')} data-frame={mode}>
+      <div ref={plane} className="as-plane" style={browse?undefined:{width:frameWidth,height:frameHeight,opacity:placed?opacity/100:1,clipPath:placed?clip:undefined}}>
+        <iframe ref={source} title={t('site.source')} src={AIRSIT_URL} referrerPolicy="no-referrer"
+          sandbox="allow-scripts allow-same-origin allow-forms" allow="camera 'none'; microphone 'none'; geolocation 'none'; display-capture 'none'"
+          inert={fixed} tabIndex={fixed?-1:undefined} onLoad={()=>{ready(true);if(fixed) reset('frame.reset');}} />
+        {checking && ref && <svg viewBox={'0 0 '+frameWidth+' '+frameHeight} className="as-frame-target" role="img"
+          aria-label={t('frame.target')} onClick={mark}>
+          <rect width={frameWidth} height={frameHeight} fill="transparent"/>
+          <rect x={crop.left} y={crop.top} width={crop.right-crop.left} height={crop.bottom-crop.top}
+            fill="none" stroke="#b8d8df" strokeDasharray="10 9" strokeWidth="2" opacity=".7"/>
+          {fit && ref.lines.map(([p,q])=>{
+            const a=framePoint(fit,p),b=framePoint(fit,q);
+            return <line key={p.id} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#56ffe4" strokeDasharray="12 9" strokeWidth="3"/>;
+          })}
+          {points.map((p,i)=><g key={i} transform={'translate('+p.x+' '+p.y+')'}>
+            <circle r="14" fill="none" stroke="#052331" strokeWidth="8"/>
+            <circle r="14" fill="none" stroke="#56ffe4" strokeWidth="4"/>
+            <text y="-22" fontSize="21" textAnchor="middle" stroke="#052331" fill="white" strokeWidth="5" paintOrder="stroke">{ref.marks[i]?.id}</text>
+          </g>)}
+        </svg>}
+      </div>
+    </div>
+    {browse ? <footer>{t('site.signin')} {link}</footer>
+    : placed ? <footer className="as-frame-tools">
+      <div role="status"><b>{site} · {t('frame.visual')}</b>
+        {t('frame.limit')} {!stored && t('image.memory.unavailable')}</div>
+      <label>{t('map.opacity')} <input type="range" min="15" max="95" value={opacity} onChange={e=>setOpacity(+e.target.value)}/></label>
+      <button className="btn btn-sm" onClick={focus}>{t('image.center')}</button>
+      <button className="btn btn-sm as-select" onClick={()=>reset()}>{t('frame.return')}</button>
+    </footer>
+    : checking && ref ? <footer className="as-frame-tools">
+      {!fit && <Guide refData={ref} index={points.length}/>}
+      <div role="status">
+        <b>{site} · {fit?t(`frame.${kind}`):t('frame.tap',{n:points.length+1,id:ref.marks[points.length]?.id})}</b>
+        {warning?<span className="as-err">{t(warning)}</span>:t(fit?'frame.review':'image.instruct')}
+      </div>
+      <div className="as-choices">
+        {fit && <button className="btn btn-sm as-select" onClick={apply}>{t('image.place')}</button>}
+        {kind!=='manual'?<button className="btn btn-sm" onClick={manual}>{t('image.manual')}</button>
+          : points.length>0 && <button className="btn btn-sm" onClick={()=>{setPoints(points.slice(0,-1));warn('');}}>{t('image.undo')}</button>}
+        {kind==='saved' && <button className="linkish as-forget" onClick={()=>{if(forgetFrame(site)) manual();else warn('image.forgetFailed');}}>{t('image.forget',{site})}</button>}
+        <button className="btn btn-sm" onClick={()=>reset()}>{t('frame.adjust')}</button>
+      </div>
+    </footer>
+    : <footer className="as-frame-tools">
+      <div role="status"><b>{site} · {t('frame.source')}</b>
+        {warning && <span className="as-err">{t(warning)} </span>}{t(ref?'frame.prepare':'frame.site',{site})}
+      </div>
+      {ref && <button className="btn btn-sm as-select" disabled={!map || !loaded} onClick={begin}>{t('frame.align',{site})}</button>}
+      <button className="btn btn-sm" onClick={()=>change('browse')}>{t('site.split')}</button>
+    </footer>}
+  </>;
+}

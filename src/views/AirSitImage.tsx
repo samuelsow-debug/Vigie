@@ -8,7 +8,7 @@ import { patches, placeImage, type AlignedImage } from './airSitVideo';
 
 export type MapTarget = { map:L.Map|null; base:L.TileLayer|null; site:string };
 
-function Guide({refData,index}:{refData:NonNullable<ReturnType<typeof referenceFor>>;index:number}) {
+export function Guide({refData,index}:{refData:NonNullable<ReturnType<typeof referenceFor>>;index:number}) {
   const xs=refData.ends.map(p=>p.x), ys=refData.ends.map(p=>p.y);
   const x=Math.min(...xs), y=Math.min(...ys), width=Math.max(...xs)-x,height=Math.max(...ys)-y;
   const k=Math.min(107/width,62/height);

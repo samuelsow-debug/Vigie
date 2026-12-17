@@ -11,9 +11,9 @@ Name: *vigie* is the lookout, the tower cab in Canadian French aviation usage. T
 
 ---
 
-## Protected preview — NC-AirSit
+## NC-AirSit on the Vigie map
 
-Under **Map → NC-AirSit**, [view the official website alongside Vigie](docs/airsit.md) without a server feed. On a compatible PC Vigie suggests three runway ends for an approximate video overlay. It remembers approved alignments per airport in this browser and checks the landmarks before reusing them. This preview is for visual testing only. The separate track overlay trial uses simulated aircraft.
+Under **Map → NC-AirSit**, [view the official website alongside Vigie](docs/airsit.md) without a server feed. On iPad, try **Overlay without sharing**, select the same airport on both maps, and verify the runway alignment. The integrated view proposes a CYUL template or the last confirmed points for that airport. Vigie cannot check the embedded clock, traffic freshness or alignment. On a compatible PC Vigie suggests three runway ends for an approximate video overlay. It remembers approved alignments per airport in this browser and checks the landmarks before reusing them. This preview is for visual testing only. The separate track overlay trial uses simulated aircraft.
 
 ## 2.0.0 — National overview and shift handover
 

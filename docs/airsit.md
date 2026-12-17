@@ -1,6 +1,20 @@
 # Viewing the NC-AirSit website in Vigie
 
-On the protected preview choose **Map → NC-AirSit** or open `/?view=airsit`. The panel starts with instructions. Opening it makes no request to NC-SPACES. Both options work independently of the track layer.
+On the protected preview choose **Map → NC-AirSit** or open `/?view=airsit`. The panel starts with instructions. Opening it makes no request to NC-SPACES. The website works independently of the track layer.
+
+## iPad and other browsers without tab sharing
+
+1. Choose **Overlay without sharing** (FR **Superposer sans partage**). The same button is available above the website if you used **Load website here**. This loads the official website in a sandboxed frame. No display capture is requested.
+2. Select the same airport in Vigie and NC-AirSit. Keep the site north up and level, with every runway fully in view. Verify the source, its clock and moving traffic. Choose **Align CYUL** for Montréal.
+3. Check the three rings at the pavement ends and the dashed lines along the runways. CYUL starts with an example based on a reference view. Saved points are offered on subsequent visits. Confirm only if the points match the current view. If necessary choose **Choose points manually** and tap the three ends in the indicated order (06L, 24L, 24R at CYUL). **Adjust AirSit** unlocks the website for reframing.
+4. Choose **Overlay on map**. Pinch and pan on Vigie. Adjust opacity to compare the two maps. **Back to AirSit** restores the interactive source without unloading it. The source includes its background and labels. Aircraft cannot be selected on the overlay.
+5. **View options** unloads the website and returns to the menu. A background transition, offline event, frame reload or change of airport removes the overlay. A saved proposal requires confirmation on every use. Selecting an airport in Vigie cannot change it in AirSit.
+
+This is an approximate visual test only. The browser isolates the official website. Vigie cannot see its selected airport, check the clock, detect stale traffic or verify alignment, even if the site stops updating or changes its own view. Do not use this display for operational decisions. Return to the source to check. If sign-in or rendering fails inside the frame, open NC-AirSit directly for independent viewing.
+
+Only the position and scale of the original frame change. The embedded viewport stays at a fixed size. The site remains interactive during setup and is inert during review and display. No pixels, messages or credentials are read from the site. Only the three confirmed reference points and the corresponding airport layout are saved in this browser, separately from the desktop video settings. To test locally, run `python3 e2e/airsit_frame.py` with an optional local build URL. Use `AS_WEBKIT=1` for Playwright WebKit. These tests intercept the website request with an isolated synthetic document.
+
+## Desktop tab sharing
 
 1. On a PC, choose **Open NC-AirSit**. Sign in at NC-SPACES in the new tab, select an airport and confirm the map is updating.
 2. In Vigie choose **Show tab in Vigie** and select only that NC-AirSit tab. Keep it open. Use the original tab to change the airport, pan or zoom. The enlarge button gives AirSit the whole map panel.
