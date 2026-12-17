@@ -28,6 +28,9 @@ with sync_playwright() as pw:
     expect(page.locator('.ov h1')).to_have_text('National overview')
     expect(page.locator('[data-hub=CYUL]')).to_contain_text('06L')
     assert page.locator('.ov-code b').all_inner_texts() == ['CYUL', 'CYYZ', 'CYYC', 'CYVR']
+    demand_events = page.locator('[data-overview-next] .ov-flows')
+    expect(demand_events.first).to_contain_text('CYYZ')
+    assert all(b.inner_text()[:4] in ['CYUL', 'CYYZ', 'CYYC', 'CYVR'] for b in demand_events.locator('button').all())
     expect(page.locator('[data-overview-now] .ov-item').first).to_contain_text('CYYT')
     page.locator('[data-overview-now] .ov-item').first.click()
     expect(page.get_by_role('dialog')).to_contain_text('CAT II/III')
@@ -39,6 +42,8 @@ with sync_playwright() as pw:
     expect(page.get_by_role('radio', name='12 h')).to_have_attribute('aria-checked', 'true')
     page.get_by_role('radio', name='All airports').click()
     expect(page.locator('[data-hub]')).to_have_count(11)
+    expect(demand_events.filter(has_text='CYOW')).to_have_count(1)
+    print('PASS Other airports keep weather alerts and show demand on request')
     page.locator('[data-hub=CYLW]').click()
     expect(page.get_by_role('dialog')).to_contain_text('Unavailable')
     page.keyboard.press('Escape')
@@ -60,11 +65,44 @@ with sync_playwright() as pw:
     expect(page.locator('.sidebar .brand')).to_be_focused()
     page.locator('.sidebar .sc-code').filter(has_text='CYOW').click()
     expect(page.get_by_role('dialog')).to_contain_text('CYOW')
-    page.keyboard.press('Escape')
+    page.locator('.ov-actions button').filter(has_text='Demand').click()
+    expect(page.locator('.d-mini.on')).to_contain_text('CYOW')
+    expect(page.locator('.d-mini')).to_have_count(5)
+    page.locator('.home-link').click()
+    page.keyboard.press('4')
+    expect(page.locator('.d-mini')).to_have_count(4)
+    expect(page.locator('.d-mini').filter(has_text='CYOW')).to_have_count(0)
+    print('PASS Explicit airport demand drill-down is temporary')
+    page.locator('.home-link').click()
     page.locator('.ov-foot summary').click()
     expect(page.locator('.ov-foot')).to_contain_text('CYQM')
     page.close()
     print('PASS Four hubs, national alerts, NOTAM, RSC, airport details, demand and menu')
+
+    page = visit(browser, 820, 1180, touch=True, lang='fr')
+    page.evaluate("""() => {
+      const saved = JSON.parse(localStorage.getItem('vigie.v1'));
+      const at = new Date(Date.now() - 60000).toISOString();
+      saved.state.journal = {start: Date.now() - 120000, last: {}, entries: [
+        {icao: 'CYUL', at, kind: 'rate', from: '40', to: '38'},
+        {icao: 'CYOW', at, kind: 'rate', from: '24', to: '20'},
+        {icao: 'CYOW', at, kind: 'wx', from: 'VFR', to: 'IFR'},
+      ]};
+      localStorage.setItem('vigie.v1', JSON.stringify(saved));
+    }""")
+    page.reload()
+    page.locator('[data-changes]').tap()
+    expect(page.locator('.change-log li')).to_have_count(2)
+    expect(page.locator('.change-log ol')).to_contain_text('VFR')
+    expect(page.locator('.change-log ol')).not_to_contain_text('24 → 20')
+    page.locator('[data-all-demand]').check()
+    expect(page.locator('.change-log li')).to_have_count(3)
+    page.locator('[data-all-demand]').uncheck()
+    page.locator('.change-controls select').select_option('CYOW')
+    expect(page.locator('.change-log li')).to_have_count(2)
+    expect(page.locator('.change-log ol')).to_contain_text('24 → 20')
+    page.close()
+    print('PASS Handover limits demand by default and retains all weather and on-request rates')
 
     for lang, theme in [('fr', 'light'), ('en', 'dark')]:
         page = visit(browser, 820, 1180, True, lang=lang, theme=theme, wxLayout='stack', paused=['CYUL'])

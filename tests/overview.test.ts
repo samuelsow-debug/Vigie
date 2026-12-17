@@ -17,14 +17,14 @@ function demand(totals: number[]) {
   } satisfies DemandAirport;
 }
 
-function row(options: Partial<AirportView> = {}, stale = false, totals = [25]) {
+function row(options: Partial<AirportView> = {}, stale = false, totals = [25], includeDemand = true) {
   const v = { icao: 'CYYZ', closures: [], attention: [], ...options } as AirportView;
   const feed = (data: unknown) => ({ data, loading: false, lastOk: now, lastAttempt: now, error: null });
   return summarize(v, {
     wx: feed({}), atis: feed({}), notam: feed({ perSite: { CYYZ: { ok: true } } }),
     health: feed({}), outlook: feed({}),
     demand: feed({ airports: { CYYZ: { ok: true, stale, data: demand(totals) } } }),
-  }, {}, now);
+  }, {}, now, includeDemand);
 }
 
 describe('national overview', () => {
@@ -44,6 +44,18 @@ describe('national overview', () => {
     expect(traffic({ ok: true, data }, {}, now, false).current).toBeUndefined();
     expect(traffic(undefined, { base: 36 }, now, false)).toMatchObject({ rate: 36, available: false });
   });
+  it('suppresses out-of-scope AADC, including excess and gaps, while preserving closures and weather alerts', () => {
+    const n = { intervals: [{ start: at(1), end: at(3) }] } as Notam;
+    const v = { closures: [n], attention: [{ code: 'LIFR', level: 'crit' }] } as Partial<AirportView>;
+    const r = row(v, false, [48, 20, 50], false);
+    expect(r.excess).toBe(false);
+    expect(r.critical).toBe(true);
+    expect(r.missing).not.toContain('AADC');
+    expect(row(v, true, [48], false).old).not.toContain('AADC');
+    expect(upcoming([r], now, 6).map(c => c.kind)).toEqual(['start', 'end']);
+    expect(upcoming([row(v, false, [48, 20, 50])], now, 6).map(c => c.kind)).toEqual(['start', 'demand', 'end']);
+  });
+
   it('excludes stale demand from alerts and labels failed or old copies', () => {
     const r = row({}, true, [45, 20, 55]);
     expect(r.old).toContain('AADC');

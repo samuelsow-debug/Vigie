@@ -77,11 +77,11 @@ function AirportCard({ row }: { row: Summary }) {
     <span className="ov-code"><b>{v.icao}</b>{row.critical && <span className="ov-critical" role="img" aria-label={t('ov.critical')} title={issueText(row, t)}>!</span>}<CatBadge cat={v.metar?.cat.cat} partial={v.metar?.cat.partial} /><Icon.chevron /></span>
     <span className="ov-city">{v.ap?.city ?? v.ap?.name}</span>
     <Config row={row} />
-    <span className={'ov-demand' + (excess ? ' excess' : '')} title={t('ov.trafficHint')}>
+    {row.includeDemand && <><span className={'ov-demand' + (excess ? ' excess' : '')} title={t('ov.trafficHint')}>
       <span>{t('ov.hour')}<b>{bin?.total ?? '—'}</b></span>
       <span>{t('ov.rate')}<b>{d.manual && <small>{t('ov.own')} </small>}{d.rate ?? '—'}</b></span>
     </span>
-    <span className="ov-track" aria-hidden="true">{ratio != null && <i style={{ width: 100 * ratio + '%' }} />}</span>
+    <span className="ov-track" aria-hidden="true">{ratio != null && <i style={{ width: 100 * ratio + '%' }} />}</span></>}
     {(old.length > 0 || missing.length > 0 || pending || !d.covered) && <span className="ov-note">
       <Gaps row={row} />
     </span>}
@@ -234,10 +234,16 @@ export function Overview({ views }: { views: AirportView[] }) {
   const setUi = useLive(s => s.setUi);
   const [all, setAll] = useState(false);
   const [hours, setHours] = useState(6);
-  const rows = useMemo(() => views.map(v => summarize(v, feeds, aarSpecOf(prefs, v.icao), now)), [views, feeds, prefs, now]);
+  const rows = useMemo(() => views.map(v =>
+    summarize(v, feeds, aarSpecOf(prefs, v.icao), now, all || HUBS.includes(v.icao))
+  ), [views, feeds, prefs, now, all]);
   const hubs = HUBS.flatMap(id => rows.filter(r => r.v.icao === id));
   const visible = all || !hubs.length ? rows : hubs;
-  const detail = rows.find(r => r.v.icao === airport);
+  const selected = rows.find(r => r.v.icao === airport);
+  // Opening a specific airport is an explicit request for its full detail.
+  const detail = selected && !selected.includeDemand
+    ? summarize(selected.v, feeds, aarSpecOf(prefs, selected.v.icao), now)
+    : selected;
   const issues = rows.filter(r => r.issues.length || r.excess).sort((a, b) => +b.critical - +a.critical);
   const changes = upcoming(rows, now, hours);
   const pending = rows.some(r => r.pending);
@@ -289,7 +295,7 @@ export function Overview({ views }: { views: AirportView[] }) {
           </List>
         </section>
       </div>
-      <div className="muted small">{t('ov.scopeHint')}</div>
+      <div className="muted small">{t(all ? 'ov.scopeHint' : 'ov.hubScope')}</div>
     </>}
     {detail && <Detail row={detail} now={now} />}
   </div>;

@@ -3,7 +3,7 @@ import { useNow, type AirportView } from '../derive';
 import { observe, reading, sinceUtc, DAY, type ChangeRecord } from '../handover';
 import { useT } from '../i18n';
 import { HOUR, summarize } from '../overview';
-import { aarSpecOf, useLive, usePersist } from '../store';
+import { aarSpecOf, HUBS, useLive, usePersist } from '../store';
 import { Drawer, Icon, Seg } from '../ui';
 
 /** Keep lightweight comparisons active on every page. No new network requests. */
@@ -31,6 +31,7 @@ export function WorkTools({ views }: { views: AirportView[] }) {
   const prefs = usePersist(s => s.prefs);
   const patch = usePersist(s => s.patchPrefs);
   const setUi = useLive(s => s.setUi);
+  const chosen = prefs.view === 'demand' ? prefs.demandSel : prefs.selected;
   const showAirport = ['ops', 'wx', 'demand', 'map'].includes(prefs.view);
   const select = (selected: string) => {
     patch({ selected });
@@ -43,7 +44,8 @@ export function WorkTools({ views }: { views: AirportView[] }) {
   return <div className="work-tools" data-work-tools>
     <Seg small value={prefs.experience} onChange={experience => patch({ experience })} label={t('v2.mode')}
       options={[{ v: 'essential', label: t('v2.simple') }, { v: 'advanced', label: t('v2.advanced') }]} />
-    {showAirport && views.length > 0 && <select className="v2-select" aria-label={t('v2.airport')} value={prefs.selected} onChange={e => select(e.target.value)}>
+    {showAirport && views.length > 0 && <select className="v2-select" aria-label={t('v2.airport')} value={chosen} onChange={e => select(e.target.value)}>
+      {!views.some(v => v.icao === chosen) && <option value={chosen} disabled>{chosen || t('v2.airport')}</option>}
       {views.map(v => <option key={v.icao} value={v.icao}>{v.icao} · {v.ap?.city ?? v.ap?.name}</option>)}
     </select>}
     {prefs.view === 'ops' && <button className="btn btn-sm quick-nt" onClick={() => {
@@ -76,6 +78,7 @@ export function Handover({ views }: { views: AirportView[] }) {
   const [hours, setHours] = useState(6);
   const [time, setTime] = useState(() => z(now - 6 * HOUR));
   const [sample, setSample] = useState(false);
+  const [allDemand, setAllDemand] = useState(false);
   const since = hours ? now - hours * HOUR : sinceUtc(now, time);
   const examples: ChangeRecord[] = sample && demo ? [
     { icao: 'CYUL', kind: 'config', from: 'ARR 24R', to: 'ARR 06L', at: new Date(now - 110 * 60000).toISOString(), id: 'sample', title: '' },
@@ -85,7 +88,9 @@ export function Handover({ views }: { views: AirportView[] }) {
   ] : [];
   const entries = examples.length ? examples : journal.entries;
   const airports = [...new Set([...views.map(v => v.icao), ...entries.map(e => e.icao)])];
-  const filtered = entries.filter(e => since != null && Date.parse(e.at) >= since && (!airport || e.icao === airport))
+  const scope = entries.filter(e => since != null && Date.parse(e.at) >= since && (!airport || e.icao === airport));
+  const outsideHubs = (e: ChangeRecord) => !HUBS.includes(e.icao) && ['rate', 'over', 'within'].includes(e.kind);
+  const filtered = scope.filter(e => airport || allDemand || !outsideHubs(e))
     .sort((a, b) => b.at.localeCompare(a.at));
   return <Drawer wide title={t('v2.handover')} onClose={() => setUi({ modal: null })}>
     <div className="change-log">
@@ -99,6 +104,9 @@ export function Handover({ views }: { views: AirportView[] }) {
           {airports.map(a => <option key={a}>{a}</option>)}
         </select>
       </div>
+      {!airport && scope.some(outsideHubs) && <label className="small">
+        <input type="checkbox" data-all-demand checked={allDemand} onChange={e => setAllDemand(e.target.checked)} /> {t('v2.allDemand')}
+      </label>}
       {demo && <label className="change-sample"><input type="checkbox" checked={sample} onChange={e => setSample(e.target.checked)} /> {t('v2.sample')}</label>}
       {since != null && <div className="change-hint">
         <b>{stamp(since, now)} – {stamp(now, now)}</b>

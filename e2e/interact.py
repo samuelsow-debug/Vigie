@@ -205,11 +205,14 @@ with sync_playwright() as p:
     page.locator('body').click(position={'x': 5, 'y': 400}); page.keyboard.press('4'); time.sleep(1.0)
     check('Key 4 opens Demand & capacity', prefs(page)['view'] == 'demand' and page.locator('#demand').count() == 1)
     mini_ids = lambda: [e.inner_text() for e in page.locator('.d-mini .d-mini-h b').all()]
-    check('Overview: one mini chart per covered airport, CYHZ / CYEG / CYOW left off by default; uncovered airports named',
-          sorted(mini_ids()) == ['CYLW', 'CYUL', 'CYVR', 'CYYC', 'CYYZ'] and 'CYYT' in page.locator('.d-cover').inner_text(), mini_ids())
+    hubs = ['CYUL', 'CYYZ', 'CYYC', 'CYVR']
+    check('Demand starts with only the four hubs and excludes unrelated coverage warnings',
+          mini_ids() == hubs and page.locator('.d-cover').count() == 0, mini_ids())
     page.locator('[data-edit-ap]').click(); time.sleep(.3)
     chips = [e.get_attribute('data-ap') for e in page.locator('.d-chips li[data-ap]').all()]
-    check('Airports editor lists this page\'s airports (uncovered ones marked "no AADC")', 'CYHZ' not in chips and 'CYUL' in chips and 'no AADC' in page.locator('.d-chips li[data-ap="CYYT"]').inner_text(), chips)
+    check('Airports editor initially lists the four monitored hubs', chips == hubs, chips)
+    page.locator('.d-add input').fill('CYLW'); page.locator('.d-add button[type=submit]').click()
+    page.locator('.d-mini:has-text("CYLW")').wait_for()
     page.locator('.d-add input').fill('cyhz'); page.locator('.d-add button[type=submit]').click(); time.sleep(.8)
     check('Adding an AADC airport (typed in lower case) gives it a graph and selects it', 'CYHZ' in mini_ids() and page.locator('.d-title b').inner_text() == 'CYHZ', mini_ids())
     page.locator('.d-add input').fill('KXXX'); page.locator('.d-add button[type=submit]').click(); time.sleep(.2)
@@ -222,7 +225,7 @@ with sync_playwright() as p:
     saved = prefs(page).get('demandAirports')
     check('The page\'s list is saved in this browser', saved is not None and 'CYLW' not in saved and 'CYHZ' not in saved and 'CYUL' in saved, saved)
     page.locator('.d-edit button:has-text("Default list")').click(); page.locator('.d-edit button:has-text("Done")').click(); time.sleep(.6)
-    check('Default list restores the monitored airports without CYHZ / CYEG / CYOW; Done closes the editor', sorted(mini_ids()) == ['CYLW', 'CYUL', 'CYVR', 'CYYC', 'CYYZ'] and page.locator('.d-edit').count() == 0, mini_ids())
+    check('Default list restores only the active hubs and Done closes the editor', mini_ids() == hubs and page.locator('.d-edit').count() == 0, mini_ids())
     page.locator('.d-mini:has-text("CYYZ")').click(); time.sleep(.3)
     check('Hourly bars stacked by status with the AAR line', page.locator('.d-bar').count() >= 14 and page.locator('.fsm-aar').count() == 1)
     fsm = page.evaluate("""(() => { const c = s => getComputedStyle(document.querySelector(s)); return [c('.fsm-seg.fsm-arrived').fill, c('.fsm-seg.fsm-active').fill, c('.fsm-seg.fsm-departing').fill, c('.fsm-aar').stroke, c('.fsm-now').stroke]; })()""")

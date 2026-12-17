@@ -29,9 +29,11 @@ export function traffic(entry: Entry | undefined, spec: AarPlan, now: number, fa
   };
 }
 
-export function summarize(v: AirportView, feeds: Record<FeedKey, Feed<any>>, plan: AarPlan, now: number) {
+export function summarize(v: AirportView, feeds: Record<FeedKey, Feed<any>>, plan: AarPlan, now: number, includeDemand = true) {
   const id = v.icao;
-  const d = traffic(feeds.demand.data?.airports?.[id], plan, now, !!feeds.demand.error);
+  const d = includeDemand
+    ? traffic(feeds.demand.data?.airports?.[id], plan, now, !!feeds.demand.error)
+    : traffic(undefined, {}, now, false);
   const carried = feeds.wx.data?.stations?.[id]?.carried ?? [];
   const old = [
     v.metar && (v.metarStale || carried.includes('metar') || feeds.wx.error) && 'METAR',
@@ -43,15 +45,15 @@ export function summarize(v: AirportView, feeds: Record<FeedKey, Feed<any>>, pla
   const missing = [
     !v.metar && 'METAR', !v.taf && 'TAF', !v.atis && 'ATIS',
     !feeds.notam.data?.perSite?.[id]?.ok && !old.includes('NOTAM') && 'NOTAM',
-    d.covered && !d.current && 'AADC',
+    includeDemand && d.covered && !d.current && 'AADC',
   ].filter((x): x is string => !!x);
-  const pending = [feeds.wx, feeds.atis, feeds.notam, feeds.demand].some(f => !f.data && !f.error);
+  const pending = [feeds.wx, feeds.atis, feeds.notam, ...(includeDemand ? [feeds.demand] : [])].some(f => !f.data && !f.error);
   // Acknowledgements stay in the bell. Group source issues separately from operational alerts.
   const issues = v.attention.filter(a => !['STALE', 'NOATIS', 'NONOTAM', 'NOTAM', 'CFG'].includes(a.code))
     .sort((a, b) => Number(b.level === 'crit') - Number(a.level === 'crit'));
   const excess = !d.stale && !!d.current?.over;
   const critical = issues.some(a => a.level === 'crit');
-  return { v, d, issues, critical, excess, old, missing, pending };
+  return { v, d, issues, critical, excess, old, missing, pending, includeDemand };
 }
 export type Summary = ReturnType<typeof summarize>;
 

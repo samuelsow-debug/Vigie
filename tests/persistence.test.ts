@@ -177,8 +177,36 @@ describe('Vigie 2.0 workspaces', () => {
     expect(current().prefs.view).toBe('overview');
   });
 
+  it('defaults to active hubs in briefing order and respects custom lists, including an empty one', async () => {
+    const { current, demandAirports } = await boot({ prefs: { airports: ['CYOW', 'CYVR', 'CYUL', 'CYYC', 'CYYZ', 'CYLW'] } });
+    expect(demandAirports(current().prefs)).toEqual(['CYUL', 'CYYZ', 'CYYC', 'CYVR']);
+    current().togglePaused('CYYC');
+    expect(demandAirports(current().prefs)).toEqual(['CYUL', 'CYYZ', 'CYVR']);
+    current().patchPrefs({ demandAirports: ['CYOW', 'CYUL'] });
+    expect(demandAirports(current().prefs)).toEqual(['CYOW', 'CYUL']);
+    current().patchPrefs({ demandAirports: [] });
+    expect(demandAirports(current().prefs)).toEqual([]);
+    current().patchPrefs({ demandAirports: undefined });
+    expect(demandAirports(current().prefs)).toEqual(['CYUL', 'CYYZ', 'CYVR']);
+  });
+
+  it('keeps ordinary airport browsing separate from an explicit temporary chart', async () => {
+    const { current, demandAirports } = await boot({ prefs: { selected: 'CYLW', demandSel: 'CYLW', demandContext: 'CYLW' } });
+    expect(current().prefs.demandContext).toBeUndefined();
+    current().patchPrefs({ selected: 'CYOW', view: 'wx' });
+    current().patchPrefs({ view: 'demand' });
+    expect(current().prefs.demandSel).toBe('CYUL');
+    current().patchPrefs({ selected: 'CYOW' });
+    expect(current().prefs.demandContext).toBe('CYOW');
+    current().patchPrefs({ view: 'overview' });
+    expect(current().prefs.demandContext).toBeUndefined();
+    current().patchPrefs({ selected: 'CYHZ', view: 'demand', demandSel: 'CYHZ' });
+    expect(current().prefs.demandContext).toBe('CYHZ');
+    expect(demandAirports(current().prefs)).not.toContain('CYHZ');
+  });
+
   it('keeps the selected airport aligned without rewriting the saved chart list', async () => {
-    const { current } = await boot({ prefs: { demandAirports: ['CYUL', 'CYYZ', 'KJFK'] } });
+    const { current } = await boot({ prefs: { view: 'demand', demandAirports: ['CYUL', 'CYYZ', 'KJFK'] } });
     current().setPref('selected', 'CYOW');
     expect(current().prefs).toMatchObject({ demandSel: 'CYOW', demandContext: 'CYOW' });
     current().setPref('demandSel', 'CYYZ');

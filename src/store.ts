@@ -116,7 +116,7 @@ export interface Prefs {
   demandSel: string;
   /** Explicit context from a monitored airport outside the saved graph list. */
   demandContext?: string;
-  /** airports on the Demand page, in order (unset: the monitored airports without CYHZ, CYEG, CYOW) */
+  /** airports on the Demand page, in order (unset: the monitored major hubs) */
   demandAirports?: string[];
   demandFrame: 'next3' | 'next6' | 'all' | 'custom';
   demandCustom: [number, number]; // hours from the current hour (used until times are typed)
@@ -226,12 +226,10 @@ export const defaultPrefs: Prefs = {
 
 /** Airports in the monitoring scope (listed and not paused), in the user's order. */
 export const activeAirports = (p: Pick<Prefs, 'airports' | 'paused'>) => p.airports.filter(a => !p.paused.includes(a));
-/** Left off the Demand page unless added there (NOC request, 2026-12-01). */
-export const DEMAND_LEFT_OUT = ['CYHZ', 'CYEG', 'CYOW'];
 export const DEMAND_MAX = 12;
-/** Airports with a graph on the Demand page: the page's own list once edited, else the monitored ones without DEMAND_LEFT_OUT. */
+/** A custom list is independent of monitoring. The default follows the active hubs in briefing order. */
 export const demandAirports = (p: Pick<Prefs, 'airports' | 'paused' | 'demandAirports'>) =>
-  p.demandAirports ?? activeAirports(p).filter(a => !DEMAND_LEFT_OUT.includes(a));
+  p.demandAirports ?? HUBS.filter(a => p.airports.includes(a) && !p.paused.includes(a));
 
 export interface Alert {
   id: string;
@@ -339,17 +337,28 @@ interface Actions {
 function withActiveSelection(p: Prefs): Prefs {
   if (p.airports.includes(p.selected) && !p.paused.includes(p.selected)) return p;
   const selected = activeAirports(p)[0] ?? '';
-  return p.demandSel === p.selected
-    ? { ...p, selected, demandSel: selected, demandContext: demandAirports(p).includes(selected) ? undefined : selected }
-    : { ...p, selected };
+  const charts = demandAirports(p);
+  const demandSel = p.selected !== p.demandSel && charts.includes(p.demandSel)
+    ? p.demandSel : charts.includes(selected) ? selected : charts[0] ?? '';
+  return { ...p, selected, demandSel, demandContext: undefined };
 }
 
 function updatePrefs(prefs: Prefs, patch: Partial<Prefs>): Prefs {
   const next = withActiveSelection({ ...prefs, ...patch });
-  if (patch.selected && next.selected === patch.selected && !patch.demandSel) next.demandSel = next.selected;
+  const charts = demandAirports(next);
+  // Looking at a weather report or a NOTAM must not add a graph. A direct request in
+  // Demand or from an airport's Demand button is temporary until the user leaves.
+  if (patch.selected && next.selected === patch.selected && !patch.demandSel &&
+      (charts.includes(next.selected) || next.view === 'demand')) next.demandSel = next.selected;
   if (patch.demandSel && !patch.selected && activeAirports(next).includes(patch.demandSel)) next.selected = patch.demandSel;
-  if (patch.selected || patch.demandSel || 'demandAirports' in patch) {
-    next.demandContext = patch.selected && !demandAirports(next).includes(next.demandSel) ? next.demandSel : undefined;
+  if ('demandAirports' in patch || patch.selected || patch.demandSel || patch.view) {
+    const temporary = next.view === 'demand' && !('demandAirports' in patch) && !!next.demandSel &&
+      !charts.includes(next.demandSel) && (patch.selected === next.demandSel || next.demandContext === next.demandSel);
+    next.demandContext = temporary ? next.demandSel : undefined;
+    if (!temporary && !charts.includes(next.demandSel)) {
+      next.demandSel = charts.includes(next.selected) ? next.selected : charts[0] ?? '';
+    }
+    if (next.view === 'demand' && !temporary && activeAirports(next).includes(next.demandSel)) next.selected = next.demandSel;
   }
   return next;
 }
@@ -398,7 +407,9 @@ function restorePrefs(saved: Partial<Prefs> = {}): Prefs {
   p.atisSources = restoreFields(defaultPrefs.atisSources, p.atisSources);
   p.wxDisc = restoreFields(defaultPrefs.wxDisc, p.wxDisc);
   p.popupPct = restoreFields(defaultPrefs.popupPct, p.popupPct);
-  return withActiveSelection(p);
+  // Temporary graphs never become part of the user's saved airport list.
+  p.demandContext = undefined;
+  return updatePrefs(p, { view: p.view });
 }
 
 // Reads can still succeed when the storage quota is full. Retry each write, retaining the last good
