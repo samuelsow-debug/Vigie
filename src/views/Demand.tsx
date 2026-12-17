@@ -387,6 +387,8 @@ export function DemandView({ views }: { views: AirportView[] }) {
   const [picked, setPicked] = useState<number | null>(null);
   const [editing, setEditing] = useState(false);
   // the Demand page's own list (see demandAirports); airports not monitored elsewhere still get a graph
+  const simple = prefs.experience === 'essential';
+  const [settings, setSettings] = useState(false);
   const shown = demandAirports(prefs);
   const covered = shown.filter(i => feed?.airports[i]?.ok);
   const notCovered = shown.filter(i => feed?.airports[i] && feed.airports[i].covered === false);
@@ -396,7 +398,9 @@ export function DemandView({ views }: { views: AirportView[] }) {
   const pending = shown.filter(i => feedState.loading && feed && !feed.airports[i]);
   // shown from the last list received, because the last retrieval failed (1.55)
   const kept = shown.filter(i => feed?.airports[i]?.ok && feed.airports[i].stale);
-  const sel = covered.find(i => i === prefs.demandSel) ?? covered[0] ?? null;
+  // A deliberate airport selection can temporarily show a monitored station outside the saved chart list.
+  const extra = prefs.demandContext === prefs.demandSel && !shown.includes(prefs.demandSel) && views.some(v => v.icao === prefs.demandSel) && !!feed?.airports[prefs.demandSel]?.ok;
+  const sel = extra ? prefs.demandSel : covered.find(i => i === prefs.demandSel) ?? covered[0] ?? null;
   const entry = sel ? feed?.airports[sel] : null;
   const d = entry?.data ?? null;
   const tz = f.mode === 'utc' ? 'UTC' : getAirport(sel ?? '')?.tz ?? 'UTC';
@@ -430,13 +434,15 @@ export function DemandView({ views }: { views: AirportView[] }) {
     }>
       {feedState.error && <p className="note warn" role="alert">{feedState.error}</p>}
       {editing && <DemandAirportsEditor shown={shown} coverage={feed?.coverage ?? null} uncovered={notCovered} onDone={() => setEditing(false)} />}
-      {!shown.length && !editing && <p className="empty">{t('dc.noneShown')}</p>}
+      {!shown.length && !editing && !extra && <p className="empty">{t('dc.noneShown')}</p>}
       {!!shown.length && !feed && feedState.loading && <p className="empty" role="status">{t('loading')}</p>}
-      {!!shown.length && feed && (
+      {(!!shown.length || extra) && feed && (
         <>
           {/* on the working tabs the charts shrink to a row of airport chips, so the work starts higher on the page */}
-          <div className={`d-minis${prefs.demandMode !== 'demand' ? ' slim' : ''}`} data-minis={prefs.demandMode !== 'demand' ? 'slim' : 'full'}>
-            {covered.map(x => <Mini key={x} icao={x} d={feed.airports[x].data!} now={now} on={x === sel} spec={aarSpecOf(prefs, x)} onClick={() => patch({ demandSel: x })} />)}
+          {sel && sel !== prefs.demandSel && <p role="status" className="note warn v2-switch">{t('v2.unavailable', { a: prefs.demandSel, b: sel })}</p>}
+          {extra && <p className="small muted v2-switch">{t('v2.extra', { a: prefs.demandSel })}{entry?.stale && ' · ' + t('stale')}</p>}
+          <div className={`d-minis${simple || prefs.demandMode !== 'demand' ? ' slim' : ''}`} data-minis={simple || prefs.demandMode !== 'demand' ? 'slim' : 'full'}>
+            {(extra ? [prefs.demandSel, ...covered] : covered).map(x => <Mini key={x} icao={x} d={feed.airports[x].data!} now={now} on={x === sel} spec={aarSpecOf(prefs, x)} onClick={() => patch({ demandSel: x })} />)}
           </div>
           {(notCovered.length > 0 || failed.length > 0 || pending.length > 0 || kept.length > 0) && (
             <p className="small muted d-cover">
@@ -446,7 +452,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
               {pending.length > 0 && <span> {t('dc.fetching', { x: pending.join(', ') })}</span>}
             </p>
           )}
-          {!covered.length && <p className="empty" data-dc-empty={failed.length ? 'failed' : pending.length ? 'pending' : 'none'}>{failed.length ? t('dc.unreachable') : pending.length ? t('loading') : t('dc.none')}</p>}
+          {!covered.length && !extra && <p className="empty" data-dc-empty={failed.length ? 'failed' : pending.length ? 'pending' : 'none'}>{failed.length ? t('dc.unreachable') : pending.length ? t('loading') : t('dc.none')}</p>}
           {d && sel && a && (
             <div className="d-main">
               <div className="d-head">
@@ -487,18 +493,28 @@ export function DemandView({ views }: { views: AirportView[] }) {
                       onChange={b => patch({ demandCustomAt: [custom[0], b] })} />
                   </span>
                 )}
+                {simple && <button className="btn btn-sm" data-dc-options aria-expanded={settings} onClick={() => setSettings(!settings)}>
+                  <Icon.gear />{t('v2.chart')} · {prefs.demandGran} min
+                </button>}
+                {simple && !settings && own && <span className="tag tag-warn">{ownLabel ?? t('ov.own')}</span>}
+                {(!simple || settings) && <>
                 <Seg label={t('dc.gran')} small value={prefs.demandGran} onChange={x => patch({ demandGran: x })} options={[{ v: 60, label: '60 min' }, { v: 30, label: '30 min' }, { v: 15, label: '15 min' }]} />
                 <AarSingle icao={sel} d={d} />
                 <AarPeriodsToggle icao={sel} open={aarOpen} onToggle={() => setAarOpen(o => !o)} now={now} />
+                </>}
               </div>
-              {aarOpen && <AarPeriods icao={sel} d={d} tz={tz} now={now} />}
+              {aarOpen && (!simple || settings) && <AarPeriods icao={sel} d={d} tz={tz} now={now} />}
+              {simple && a.overHours.length > 0 && <div className="v2-excess">
+                <b>{t('ov.above')}{(entry?.stale || !!feedState.error || (entry?.fetchedAt && now - Date.parse(entry.fetchedAt) > 600000)) && ' · ' + t('stale')}</b>
+                {a.overHours.map(p => <span key={p.start}>{f.timeZ(p.start, tz)} <b>+{p.over < .1 ? '<0.1' : +p.over.toFixed(1)}</b></span>)}
+              </div>}
               <div className="d-body">
                 <div className="d-chartbox">
-                  <div className="fsm-tabs" role="tablist" aria-label={t('dc.colorBy')}>
+                  {(!simple || settings || colorBy !== 'status') && <div className="fsm-tabs" role="tablist" aria-label={t('dc.colorBy')}>
                     {(['status', 'afix', 'center'] as ColorBy[]).map(c => (
                       <button key={c} role="tab" aria-selected={colorBy === c} className={colorBy === c ? 'on' : ''} onClick={() => patch({ demandColor: c })}>{t(`dc.tab.${c}`)}</button>
                     ))}
-                  </div>
+                  </div>}
                   <DemandChart list={list} series={series} frame={frame} now={now} tz={tz} onPick={setPicked} picked={picked} own={own} title={chartTitle} />
                   {pickedP && (
                     <div className="d-flights">

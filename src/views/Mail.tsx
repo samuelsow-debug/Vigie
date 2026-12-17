@@ -2,7 +2,7 @@
 // (English only). Built in the browser from the form; nothing is sent anywhere. Fill-ins come from the GDP
 // model (Demand & capacity) and from the live ATIS, AADC and METAR data, always to be checked before sending.
 import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'react';
-import { ownRateAt, type DemandAirport } from '../../shared/aadc';
+import { summarize } from '../overview';
 import {
   ACTION_SENTENCES, AFTER_LANDING, ARFF_WORDS, CLOSINGS, CYYZ_MODES, DECLARATIONS, declWord, DEFAULT_CC, DEFAULT_TO, emergencyMail, emptyEmerMail, emptyGdpMail, emptyHubSection,
   GDP_REASONS, gdpFromModel, gdpMail, GREETINGS, greetingFor, HUB_EXTRAS, HUB_ORDER, hubHtml, hubMail, landingAirport, LANDING_WORDS, mailtoLink,
@@ -302,44 +302,53 @@ function EmerFields({ f, set, bad }: { f: EmerMail; set: (p: Partial<EmerMail>) 
 }
 
 // ---------------------------------------------------------------- hub update
-const H = 3600_000;
+// Only fill empty slots, using the same freshness and airport checks as the overview.
+function suggestHub(hub: HubDraft, views: AirportView[], now: number) {
+  const prefs = usePersist.getState().prefs;
+  const feeds = useLive.getState().feeds;
+  const s = { ...hub.s };
+  const sources: string[] = [];
+  let n = 0;
+  for (const a of [...HUB_ORDER, ...HUB_EXTRAS.filter(x => hub.extras.includes(x))]) {
+    const v = views.find(w => w.icao === a);
+    if (!v) continue;
+    const { old, d } = summarize(v, feeds, aarSpecOf(prefs, a), now);
+    const x = { ...emptyHubSection(), ...s[a] };
+    const used: string[] = [];
+    if (!x.cfg && v.atis && !old.includes('ATIS') && !v.atis.arrInferred && v.arr.length && !v.unknownRunways.length) {
+      const arr = v.arr.join('/'), dep = v.dep.join('/');
+      x.cfg = arr === dep ? arr : arr + ' arr' + (dep ? ', ' + dep + ' dep' : '');
+      used.push('ATIS');
+    }
+    if (!x.aar && d.rate != null && (d.manual || !d.stale)) {
+      x.aar = String(d.rate);
+      used.push(d.manual ? 'AAR*' : 'AADC');
+    }
+    const cat = v.metar?.cat.cat;
+    if (!x.wx && cat && !v.metar?.cat.partial && !old.includes('METAR')) {
+      x.wx = cat === 'VFR' || cat === 'MVFR' ? 'VMC' : 'IMC';
+      used.push('METAR');
+    }
+    if (used.length) {
+      sources.push(a + ' · ' + used.join(' / '));
+      s[a] = x;
+      n += used.length;
+    }
+  }
+  return { s, n, sources, at: new Date(now).toISOString().slice(11, 16) + 'Z' };
+}
 function HubFields({ hub, set, session, setSession, date, setDate, views, bad }: {
   hub: HubDraft; set: (p: Partial<HubDraft>) => void; session: string; setSession: (s: string) => void; date: string; setDate: (d: string) => void; views: AirportView[]; bad: string[];
 }) {
   const t = useT();
-  const aarOverride = usePersist(s => s.prefs.aarOverride);
-  const aarPlan = usePersist(s => s.prefs.aarPlan);
-  const demand = useLive(s => s.feeds.demand.data) as { airports?: Record<string, { ok?: boolean; data?: DemandAirport }> } | null;
   const [filled, setFilled] = useState<number | null>(null);
   const list = [...HUB_ORDER, ...HUB_EXTRAS.filter(x => hub.extras.includes(x))];
   const sec = (a: string): HubSection => ({ ...emptyHubSection(), ...(hub.s[a] ?? {}) });
   const setSec = (a: string, p: Partial<HubSection>) => set({ s: { ...hub.s, [a]: { ...sec(a), ...p } } });
-  // fill empty fields only: runways from the ATIS, AAR from the user's rate or the AADC hour, VMC/IMC from the METAR category
   const fill = () => {
-    let n = 0;
-    const s = { ...hub.s };
-    const hour = Math.floor(Date.now() / H) * H;
-    for (const a of list) {
-      const x = sec(a);
-      const v = views.find(w => w.icao === a);
-      if (!x.cfg && v?.arr.length) {
-        const same = !v.dep.length || v.dep.join('/') === v.arr.join('/');
-        x.cfg = same ? v.arr.join('/') : `${v.arr.join('/')} arr, ${v.dep.join('/')} dep`;
-        n++;
-      }
-      if (!x.aar) {
-        const d = demand?.airports?.[a]?.data;
-        const r = ownRateAt(aarSpecOf({ aarOverride, aarPlan }, a), Date.now()) ?? d?.rates.find(r => Date.parse(r.start) === hour)?.aar ?? d?.defaultAar ?? null;
-        if (r) { x.aar = String(r); n++; }
-      }
-      if (!x.wx) {
-        const c = v?.metar?.cat.cat;
-        if (c) { x.wx = c === 'VFR' || c === 'MVFR' ? 'VMC' : 'IMC'; n++; }
-      }
-      s[a] = x;
-    }
-    set({ s });
-    setFilled(n);
+    const result = suggestHub(hub, views, Date.now());
+    set({ s: result.s });
+    setFilled(result.n);
   };
   return (
     <>
@@ -412,30 +421,58 @@ export function MailView({ views }: { views: AirportView[] }) {
   const tab = prefs.mailTab;
   const auto = greetingFor(new Date(now).getHours());
   const greeting = prefs.mailGreeting === 'auto' ? auto : prefs.mailGreeting;
-  const gdp: GdpMail = { ...emptyGdpMail(), ...(prefs.mailGdp ?? {}) };
+  const [manualGdp, setManualGdp] = useState(false);
+  const autoAirport = tab === 'gdp' && !prefs.mailGdp && !manualGdp ? prefs.selected : '';
+  const gdp: GdpMail = { ...emptyGdpMail(), apt: autoAirport, ...(prefs.mailGdp ?? {}) };
   const emer: EmerMail = { ...emptyEmerMail(), ...(prefs.mailEmer ?? {}) };
-  const hub: HubDraft = { ...emptyHub(), ...(prefs.mailHub ?? {}) };
+  const savedHub: HubDraft = { ...emptyHub(), ...(prefs.mailHub ?? {}) };
+  const [suggestion, setSuggestion] = useState<ReturnType<typeof suggestHub> | null>(null);
+  const [dismissed, setDismissed] = useState(false);
+  const feeds = useLive(s => s.feeds);
+  useEffect(() => {
+    if (tab !== 'hub' || dismissed || prefs.hubDismissed || suggestion || useLive.getState().feeds !== feeds) return;
+    if ([feeds.atis, feeds.wx, feeds.demand].some(f => !f.data && !f.error)) return;
+    const fill = suggestHub(savedHub, views, Date.now());
+    if (fill.n) setSuggestion(fill);
+  }, [tab, feeds, views, suggestion, dismissed]);
+  const hub = suggestion ? { ...savedHub, s: suggestion.s } : savedHub;
+  const finish = () => { setSuggestion(null); setDismissed(true); };
+  const updateHub = (p: Partial<HubDraft>) => {
+    patch({ mailHub: { ...hub, ...p }, hubDismissed: true });
+    finish();
+  };
   const [session, setSession] = useState(() => { const d = new Date(); return sessionFor(d.getHours() * 60 + d.getMinutes()); });
   const [date, setDate] = useState(() => localDate());
   const draft: Draft = tab === 'gdp' ? gdpMail(gdp, greeting) : tab === 'emer' ? emergencyMail(emer, greeting) : hubMail({ ...hub, session, date });
   // hand edits to the text are kept until "rebuild"; the form no longer overwrites them meanwhile
-  const [edited, setEdited] = useState<string | null>(null);
-  useEffect(() => setEdited(null), [tab]);
+  const edited = prefs.mailText?.[tab] ?? null;
+  const setEdited = (value: string | null) => patch({ mailText: { ...prefs.mailText, [tab]: value } });
   const text = edited ?? draft.body;
   const clear = () => {
     setEdited(null);
-    if (tab === 'gdp') patch({ mailGdp: null });
+    if (tab === 'gdp') { setManualGdp(true); patch({ mailGdp: emptyGdpMail() }); }
     else if (tab === 'emer') patch({ mailEmer: null });
-    else patch({ mailHub: { ...emptyHub(), to: hub.to, cc: hub.cc } });
+    else { finish(); patch({ hubDismissed: true, mailHub: { ...emptyHub(), to: hub.to, cc: hub.cc } }); }
   };
   return (
     <Panel id="mail" className="mail-panel" title={t('nav.mail')} sub={t('mail.sub')}
       actions={<Seg label={t('nav.mail')} value={tab} onChange={v => patch({ mailTab: v })} options={(['gdp', 'emer', 'hub'] as const).map(v => ({ v, label: t(`mail.tab.${v}`) }))} />}>
       <div className="mail">
         <div className="mail-form">
+          {autoAirport && <div className="v2-source" data-auto-airport>{t('v2.gdp', { a: autoAirport })}</div>}
+          {tab === 'hub' && suggestion && <section className="v2-source" data-hub-suggestion>
+            <b>{t('v2.prefill', { n: suggestion.n, t: suggestion.at })}</b>
+            <div>{suggestion.sources.join('  •  ')}</div>
+            {suggestion.sources.some(s => s.includes('AAR*')) && <div>{t('v2.custom')}</div>}
+            <div>{t('v2.review')}</div>
+            <div className="mail-row">
+              <button className="btn btn-sm" onClick={() => updateHub({})}>{t('v2.keep')}</button>
+              <button className="btn btn-sm btn-quiet" onClick={() => { finish(); patch({ hubDismissed: true }); }}>{t('v2.discard')}</button>
+            </div>
+          </section>}
           {tab === 'gdp' && <GdpFields f={gdp} set={p => patch({ mailGdp: { ...gdp, ...p } })} bad={draft.bad} />}
           {tab === 'emer' && <EmerFields f={emer} set={p => patch({ mailEmer: { ...emer, ...p } })} bad={draft.bad} />}
-          {tab === 'hub' && <HubFields hub={hub} set={p => patch({ mailHub: { ...hub, ...p } })} session={session} setSession={setSession} date={date} setDate={setDate} views={views} bad={draft.bad} />}
+          {tab === 'hub' && <HubFields hub={hub} set={updateHub} session={session} setSession={setSession} date={date} setDate={setDate} views={views} bad={draft.bad} />}
         </div>
         <aside className="mail-out" aria-label={t('mail.email')}>
           <div className="mail-out-h">

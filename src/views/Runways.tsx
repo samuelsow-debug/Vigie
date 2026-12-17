@@ -14,7 +14,7 @@ import { detectConfigChanges, manualAtisFor } from '../api';
 import { SOURCES_DOWN } from '../feedHealth';
 import { useLive, usePersist } from '../store';
 import { groupAttention } from '../attention';
-import { CatBadge, Fresh, Kv, Panel, Seg, SourceTag, useFmt } from '../ui';
+import { CatBadge, Fresh, Icon, Kv, Panel, Seg, SourceTag, useFmt } from '../ui';
 import { CrosswindDetail, limitPills, maxTail, XwSummary } from '../components/Wind';
 
 function RwyList({ list, qual, unknown }: { list: string[]; qual?: Record<string, string[]>; unknown: string[] }) {
@@ -251,6 +251,8 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
   const setPref = usePersist(s => s.setPref);
   const ackAll = usePersist(s => s.ackAll);
   const demo = usePersist(s => s.prefs.demo);
+  const simple = usePersist(s => s.prefs.experience === 'essential');
+  const [more, setMore] = useState(false);
   const xwOpen = Boolean(expanded[`xw:${v.icao}`]);
   const detOpen = Boolean(expanded[`rw:${v.icao}`]);
   const admOpen = Boolean(expanded[`adm:${v.icao}`]);
@@ -286,6 +288,14 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
         <SideInfo v={v} />
         <div className="rwc-actions">
           {cfg && <button className="btn btn-sm btn-ack" onClick={() => ackAll(v.icao)}>{t('ack')}</button>}
+          {simple && <button className="btn btn-sm v2-more" data-rw-more={v.icao} aria-expanded={more || admOpen || ilsOpen || detOpen}
+            onClick={() => {
+              if (admOpen) toggle(`adm:${v.icao}`);
+              if (ilsOpen) toggle(`ils:${v.icao}`);
+              if (detOpen) toggle(`rw:${v.icao}`);
+              setMore(!(more || admOpen || ilsOpen || detOpen));
+            }}>{t('v2.tools')}<Icon.chevron /></button>}
+          {(!simple || more || admOpen || ilsOpen || detOpen) && <>
           <button className={`btn btn-sm${ilsOpen ? '' : ' btn-quiet'}`} aria-expanded={ilsOpen} onClick={() => toggle(`ils:${v.icao}`)} data-ils-toggle={v.icao} title={t('ils.toggleHint')}>
             ILS{ilsToday > 0 && <span className="adm-badge" title={t('ils.badge', { n: ilsToday })}>{ilsToday}</span>}
           </button>
@@ -293,6 +303,7 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
             {t('adm.btn')}{(v.closuresNow.length + twyClosed) > 0 && <span className="adm-badge" title={t('adm.badge', { r: v.closuresNow.length, w: twyClosed })}>{v.closuresNow.length + twyClosed}</span>}
           </button>
           <button className={`btn btn-sm${detOpen ? '' : ' btn-quiet'}`} aria-expanded={detOpen} onClick={() => toggle(`rw:${v.icao}`)} aria-label={t('rw.evidence')} title={t('rw.evidence')}><span className="lbl-long">{t('rw.evidence')}</span><span className="lbl-short" aria-hidden>{t('rw.evidenceShort')}</span></button>
+          </>}
         </div>
       </div>
       {!demo && !detOpen && (!v.atis || v.atisStale) && /^C[A-Z]{3}$/.test(v.icao) && (
@@ -371,9 +382,17 @@ function AttentionStrip({ views }: { views: AirportView[] }) {
 export function RunwaysPanel({ views }: { views: AirportView[] }) {
   const t = useT();
   const selected = usePersist(s => s.prefs.selected);
-  const density = usePersist(s => s.prefs.rwDensity);
+  const simple = usePersist(s => s.prefs.experience === 'essential');
+  const savedDensity = usePersist(s => s.prefs.rwDensity);
+  const [simpleDensity, setDensity] = useState<'compact' | 'cards'>('compact');
+  const density = simple ? simpleDensity : savedDensity;
   useLayoutEffect(() => {
     const { ui, setUi } = useLive.getState();
+    if (ui.jumpNotam) {
+      document.getElementById('notams')?.scrollIntoView({ block: 'start' });
+      setUi({ jumpNotam: false });
+      return;
+    }
     if (!ui.focusAirport) return;
     document.getElementById('rw-' + ui.focusAirport)?.scrollIntoView({ block: 'start' });
     setUi({ focusAirport: null });
@@ -386,7 +405,7 @@ export function RunwaysPanel({ views }: { views: AirportView[] }) {
       <>
         {changed > 0 && <span className="tag tag-warn">{t('rw.changedN', { n: changed })}</span>}
         {feed.error && <span className="tag tag-warn">ATIS: {feed.error === SOURCES_DOWN ? t('feed.down') : feed.error}</span>}
-        <Seg label={t('rw.density')} small value={density} onChange={d => setPref('rwDensity', d)} options={[{ v: 'cards', label: t('rw.cards') }, { v: 'compact', label: t('rw.compact') }]} />
+        <Seg label={t('rw.density')} small value={density} onChange={d => simple ? setDensity(d) : setPref('rwDensity', d)} options={[{ v: 'cards', label: t('rw.cards') }, { v: 'compact', label: t('rw.compact') }]} />
         <button className="btn btn-sm btn-quiet hide-sm rw-to-notams" onClick={() => document.getElementById('notams')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>{t('rw.toNotams')} ↓</button>
       </>
     }>

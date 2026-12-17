@@ -5,7 +5,7 @@ import type { StationWxView } from '../derive';
 import { useNow } from '../derive';
 import { useT } from '../i18n';
 import { HUBS, useLive, usePersist } from '../store';
-import { CatBadge, Icon, Kv, Panel, Seg, useFmt } from '../ui';
+import { CatBadge, Disclosure, Icon, Kv, Panel, Seg, useFmt } from '../ui';
 import { addDays, startOfDay } from '../../shared/tz';
 
 interface OutlookFeed { generatedAt: string; wx: Record<string, StationWxView>; city: Record<string, { en: CityForecast | null; fr: CityForecast | null; errors: string[] }>; sources: Array<{ source: string; ok: boolean; error?: string; fetchedAt?: string; url?: string }>; }
@@ -58,10 +58,9 @@ export function OutlookView() {
                   <Kv k={t('ol.ifr')}>{r.ifr}</Kv>
                   {r.sig && <Kv k={t('ol.sig')}>{r.sig}</Kv>}
                 </div>
-                <div className="discussion">
-                  <h4>{t('ol.discussion')}</h4>
+                <Disclosure className="discussion" key={prefs.experience} summary={t('ol.discussion')} open={prefs.experience === 'advanced'}>
                   {r.discussion.map((p, i) => <p key={i}>{p}</p>)}
-                </div>
+                </Disclosure>
                 <footer className="ol-src small">
                   <span className="src-obs">{t('ol.src.obs')}: {wx?.metar ? `${f.time(wx.metar.time, ap?.tz ?? 'UTC')}` : t('ol.notAvailable')}</span>
                   <span className="src-taf">{t('ol.src.taf')}: {wx?.taf ? `${f.timeDay(wx.taf.issued, ap?.tz ?? 'UTC', null)} → ${f.timeDay(wx.taf.validTo, ap?.tz ?? 'UTC', wx.taf.issued)}` : t('ol.notAvailable')}{r.tafCovers !== 'full' && wx?.taf ? ` (${t('ol.beyondTaf')})` : ''}</span>

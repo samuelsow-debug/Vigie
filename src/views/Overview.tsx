@@ -1,16 +1,20 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { isActiveAt } from '../../shared/notam';
+import { WorkTools } from '../components/WorkTools';
 import { findEnd } from '../airports';
 import { useNow, type AirportView } from '../derive';
 import { useT } from '../i18n';
 import { summarize, upcoming, type Summary, type Change } from '../overview';
-import { aarSpecOf, demandAirports, HUBS, useLive, usePersist } from '../store';
+import { aarSpecOf, HUBS, useLive, usePersist } from '../store';
 import { CatBadge, Drawer, Icon, NavIcon, Seg, useFmt } from '../ui';
 
 type T = ReturnType<typeof useT>;
 const capacity = (n: number) => +n.toFixed(1);
 const excessLabel = (n: number) => n < .1 ? '<0.1' : '+' + capacity(n);
-const inspect = (overviewAirport: string | null) => useLive.getState().setUi({ overviewAirport });
+const inspect = (overviewAirport: string | null) => {
+  if (overviewAirport) usePersist.getState().patchPrefs({ selected: overviewAirport });
+  useLive.getState().setUi({ overviewAirport });
+};
 const showNotam = (id: string) => useLive.getState().setUi({ drawer: { kind: 'notam', id } });
 
 /** North up. Project the actual runway endpoints, using both ends to match the ATIS. */
@@ -173,8 +177,13 @@ function Detail({ row, now }: { row: Summary; now: number }) {
     <div className="ov-detail">
       <div className="ov-actions">
         <button className="btn" onClick={() => go('ops')}><NavIcon.ops />{t('adm.btn')}</button>
+        <button className="btn" onClick={() => {
+          useLive.getState().setUi({ overviewAirport: null, focusAirport: null });
+          usePersist.getState().patchPrefs({ view: 'ops', selected: v.icao, notamScope: 'selected' });
+          useLive.getState().setUi({ jumpNotam: true });
+        }}>NOTAM</button>
         <button className="btn" onClick={() => go('wx')}><NavIcon.wx />{t('ov.wx')}</button>
-        {d.available && demandAirports(prefs).includes(v.icao) && <button className="btn" onClick={() => go('demand')}><NavIcon.demand />{t('ov.demand')}</button>}
+        {d.available && <button className="btn" onClick={() => go('demand')}><NavIcon.demand />{t('ov.demand')}</button>}
         {v.ap && <button className="btn" onClick={() => go('map')}><NavIcon.map />{t('ov.map')}</button>}
       </div>
       <div className="ov-meta"><CatBadge cat={v.metar?.cat.cat} partial={v.metar?.cat.partial} />
@@ -197,7 +206,7 @@ function Detail({ row, now }: { row: Summary; now: number }) {
       {changes.length > 0 && <section><h3>{t('ov.next')} · 12 h</h3>
         {changes.map((c, i) => <button className="ov-item" key={i}
           onClick={() => 'n' in c ? showNotam(c.n.id) : go(c.kind === 'taf' ? 'wx' : 'demand', c)}
-          disabled={c.kind === 'demand' && !demandAirports(prefs).includes(v.icao)}>
+          disabled={c.kind === 'demand' && !d.available}>
           <b>{f.timeZ(c.at, v.tz)}</b><span>{describe(c, t)}</span><Icon.chevron />
         </button>)}
       </section>}
@@ -240,6 +249,7 @@ export function Overview({ views }: { views: AirportView[] }) {
       <div><h1>{t('nav.overview')}</h1>
         <button onClick={manage} title={t('ov.manage')}>{t(rows.length === 1 ? 'ov.monitorOne' : 'ov.monitor', { n: rows.length })}<Icon.chevron /></button>
       </div>
+      <WorkTools views={views} />
       {hubs.length > 0 && rows.length > hubs.length &&
         <Seg label={t('side.scope')} value={all ? 'all' : 'hubs'} onChange={x => setAll(x === 'all')}
           options={[{ v: 'hubs', label: t('ov.hubs') }, { v: 'all', label: t('ov.all') }]} />}

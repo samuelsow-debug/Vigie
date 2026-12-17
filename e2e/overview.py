@@ -81,7 +81,7 @@ with sync_playwright() as pw:
             assert not overflow, (lang, width, overflow)
         page.set_viewport_size(dict(width=820, height=1180))
         page.locator('[data-hub=CYVR]').tap()
-        page.locator('.ov-actions button').nth(1).tap()
+        page.locator('.ov-actions button').filter(has_text='Météo' if lang == 'fr' else 'Weather').tap()
         expect(page.locator('#wxs-CYVR .wxs-main')).to_have_attribute('aria-expanded', 'true')
         page.reload()
         expect(page.locator('.view-wx')).to_be_visible()

@@ -1,4 +1,5 @@
 // Application state: persisted preferences + acknowledgements, and non-persisted live data / UI state.
+import { append, emptyJournal, type Journal } from './handover';
 import type { IlsLevel } from '../shared/ils';
 import { create } from 'zustand';
 import { persist, type PersistStorage, type StorageValue } from 'zustand/middleware';
@@ -67,6 +68,7 @@ export interface Prefs {
   airports: string[];
   selected: string;
   view: View;
+  experience: 'essential' | 'advanced';
   timeMode: TimeMode;
   lang: Lang;
   theme: 'light' | 'dark' | 'auto';
@@ -112,6 +114,8 @@ export interface Prefs {
   wxStackSort: 'scope' | 'worst';
   /** demand & capacity */
   demandSel: string;
+  /** Explicit context from a monitored airport outside the saved graph list. */
+  demandContext?: string;
   /** airports on the Demand page, in order (unset: the monitored airports without CYHZ, CYEG, CYOW) */
   demandAirports?: string[];
   demandFrame: 'next3' | 'next6' | 'all' | 'custom';
@@ -150,6 +154,8 @@ export interface Prefs {
   mailGdp: GdpMail | null;
   mailEmer: EmerMail | null;
   mailHub: HubDraft | null;
+  hubDismissed?: boolean;
+  mailText?: Partial<Record<Prefs['mailTab'], string | null>>;
 }
 
 /** The language of a first visit: French on a device set to French, English otherwise. A saved choice always wins. */
@@ -162,6 +168,7 @@ export const defaultPrefs: Prefs = {
   airports: DEFAULT_AIRPORTS,
   selected: 'CYUL',
   view: 'overview',
+  experience: 'essential',
   timeMode: 'utc',
   lang: firstLang(),
   theme: 'dark',
@@ -192,7 +199,7 @@ export const defaultPrefs: Prefs = {
   notamCollapsed: [],
   rwDensity: 'cards',
   wxLayout: 'cards', wxStackSort: 'scope',
-  demandSel: 'CYYZ',
+  demandSel: 'CYUL',
   demandFrame: 'next6',
   demandCustom: [0, 6],
   demandGran: 60,
@@ -251,6 +258,9 @@ export interface ManualAtis { icao: string; text: string; pastedAt: string; demo
 interface PersistedState {
   prefs: Prefs;
   alerts: Alert[];
+  journal: Journal;
+  /** Park the other workspace's drafts while the user is in demo or live mode. */
+  otherMail?: Pick<Prefs, 'mailHub' | 'mailEmer' | 'mailGdp' | 'mailText' | 'hubDismissed'>;
   lastConfig: Record<string, { sig: string; letter: string | null; time: string | null; arr: string[]; dep: string[] }>;
   notamBaseline: Record<string, Record<string, string>>; // icao -> id -> signature
   /** SID/STAR NOTAMs seen last time (1.45): icao -> id -> signature */
@@ -271,6 +281,8 @@ interface PersistedState {
     kmlFirOn: string[];
     /** per file: "FIR|nodeId" ticked inside a FIR */
     kmlFirNodes: Record<string, string[]>;
+    /** Restore the user's map after testing one or several built-in presets. */
+    beforePreset?: Pick<PersistedState['layerPrefs'], 'on' | 'view' | 'panel' | 'kmlOn' | 'kmlFirOn' | 'kmlFirNodes'>;
     /** last map position, restored when the map is reopened */
     view?: { lat: number; lon: number; zoom: number };
     /** fly to the airport picked in the side menu (off by default) */
@@ -326,7 +338,20 @@ interface Actions {
 /** A paused or removed airport cannot be the subject of the weather detail or the selected NOTAMs. */
 function withActiveSelection(p: Prefs): Prefs {
   if (p.airports.includes(p.selected) && !p.paused.includes(p.selected)) return p;
-  return { ...p, selected: activeAirports(p)[0] ?? '' };
+  const selected = activeAirports(p)[0] ?? '';
+  return p.demandSel === p.selected
+    ? { ...p, selected, demandSel: selected, demandContext: demandAirports(p).includes(selected) ? undefined : selected }
+    : { ...p, selected };
+}
+
+function updatePrefs(prefs: Prefs, patch: Partial<Prefs>): Prefs {
+  const next = withActiveSelection({ ...prefs, ...patch });
+  if (patch.selected && next.selected === patch.selected && !patch.demandSel) next.demandSel = next.selected;
+  if (patch.demandSel && !patch.selected && activeAirports(next).includes(patch.demandSel)) next.selected = patch.demandSel;
+  if (patch.selected || patch.demandSel || 'demandAirports' in patch) {
+    next.demandContext = patch.selected && !demandAirports(next).includes(next.demandSel) ? next.demandSel : undefined;
+  }
+  return next;
 }
 
 const isRecord = (x: unknown) => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -350,6 +375,9 @@ function restoreFields<T extends object>(defaults: T, saved?: Partial<T>): T {
 /** Retain valid fields from older/partial snapshots, especially custom stations and user-entered forms. */
 function restorePrefs(saved: Partial<Prefs> = {}): Prefs {
   const p = restoreFields(defaultPrefs, saved);
+  // Existing workspaces retain their full set of controls on upgrade.
+  if (saved.experience !== 'essential' && saved.experience !== 'advanced') p.experience = saved.view && saved.view !== 'overview' ? 'advanced' : 'essential';
+  if (!saved.demandSel) p.demandSel = saved.selected || (p.experience === 'advanced' ? 'CYYZ' : p.selected);
   const airports = codes(p.airports);
   p.airports = airports.length ? airports : DEFAULT_AIRPORTS;
   p.paused = codes(p.paused).filter(a => p.airports.includes(a));
@@ -419,15 +447,15 @@ export const usePersist = create<PersistedState & Actions>()(
   persist(
     set => ({
       prefs: defaultPrefs,
-      alerts: [],
+      alerts: [], journal: emptyJournal(),
       lastConfig: {},
       notamBaseline: {},
       procBaseline: {},
       cycleSeen: [],
       manualAtis: [],
       layerPrefs: { base: 'auto', on: { radar: true, airports: true }, opacity: {}, saved: [], kmlOn: {}, kmlGroup: 'fir', kmlFirOn: [], kmlFirNodes: {} },
-      setPref: (k, v) => set(s => ({ prefs: withActiveSelection({ ...s.prefs, [k]: v }) })),
-      patchPrefs: p => set(s => ({ prefs: withActiveSelection({ ...s.prefs, ...p }) })),
+      setPref: (k, v) => set(s => ({ prefs: updatePrefs(s.prefs, { [k]: v }) })),
+      patchPrefs: p => set(s => ({ prefs: updatePrefs(s.prefs, p) })),
       addAirport: input => set(s => {
         const [icao] = codes([input]);
         if (!icao || s.prefs.airports.includes(icao)) return s;
@@ -450,10 +478,14 @@ export const usePersist = create<PersistedState & Actions>()(
         a.splice(to, 0, x);
         return { prefs: { ...s.prefs, airports: a } };
       }),
-      pushAlerts: a => set(s => ({ alerts: [...s.alerts.filter(x => !a.some(y => y.id === x.id)), ...a].slice(-200) })),
+      pushAlerts: a => set(s => ({ journal: append(s.journal, a, Date.now()), alerts: [...s.alerts.filter(x => !a.some(y => y.id === x.id)), ...a].slice(-200) })),
       startTracking: mode => set(s => (s.trackMode === mode ? s
         : s.trackMode == null ? { trackMode: mode }   // first run with this version: what is on record belongs to the current mode
-        : { trackMode: mode, alerts: [], lastConfig: {}, notamBaseline: {}, procBaseline: {} })),
+        : { trackMode: mode,
+            otherMail: { mailHub: s.prefs.mailHub, mailEmer: s.prefs.mailEmer, mailGdp: s.prefs.mailGdp, mailText: s.prefs.mailText, hubDismissed: s.prefs.hubDismissed },
+            prefs: { ...s.prefs, mailHub: s.otherMail?.mailHub ?? null, mailEmer: s.otherMail?.mailEmer ?? null,
+              mailGdp: s.otherMail?.mailGdp ?? null, mailText: s.otherMail?.mailText, hubDismissed: s.otherMail?.hubDismissed },
+            journal: emptyJournal(), alerts: [], lastConfig: {}, notamBaseline: {}, procBaseline: {} })),
       ackAlert: id => set(s => ({ alerts: s.alerts.filter(a => a.id !== id) })),
       ackAll: icao => set(s => ({ alerts: icao ? s.alerts.filter(a => a.icao !== icao) : [] })),
       setLastConfig: (icao, v) => set(s => ({ lastConfig: { ...s.lastConfig, [icao]: v } })),
@@ -468,7 +500,7 @@ export const usePersist = create<PersistedState & Actions>()(
       })),
       setLayer: (key, on) => set(s => ({ layerPrefs: { ...s.layerPrefs, on: { ...s.layerPrefs.on, [key]: on } } })),
       setLayerPrefs: p => set(s => ({ layerPrefs: { ...s.layerPrefs, ...p } })),
-      resetAll: () => set({ prefs: defaultPrefs, alerts: [], lastConfig: {}, notamBaseline: {}, procBaseline: {}, cycleSeen: [], manualAtis: [] }),
+      resetAll: () => set({ prefs: defaultPrefs, otherMail: undefined, trackMode: undefined, journal: emptyJournal(), alerts: [], lastConfig: {}, notamBaseline: {}, procBaseline: {}, cycleSeen: [], manualAtis: [] }),
     }),
     {
       name: 'vigie.v1',
@@ -497,6 +529,10 @@ export const usePersist = create<PersistedState & Actions>()(
           notamBaseline: p.notamBaseline ?? {},
           procBaseline: p.procBaseline ?? {},
           trackMode: p.trackMode,
+          otherMail: p.otherMail,
+          journal: p.journal && isRecord(p.journal.last) && Number.isFinite(p.journal.start) && Array.isArray(p.journal.entries)
+            ? { ...p.journal, entries: p.journal.entries.filter(e => e?.icao && e.kind && typeof e.at === 'string' && Number.isFinite(Date.parse(e.at))).slice(-800) }
+            : emptyJournal(),
         };
       },
     },
@@ -533,9 +569,10 @@ interface LiveState {
     overviewAirport: string | null;
     /** One-shot selection when opening a detailed workspace from the overview. */
     focusAirport: string | null;
+    jumpNotam: boolean;
     expanded: Record<string, boolean>;
     drawer: { kind: 'notam'; id: string } | { kind: 'atis'; icao: string } | null;
-    modal: 'settings' | 'alerts' | 'add' | 'about' | null;
+    modal: 'handover' | 'settings' | 'alerts' | 'add' | 'about' | null;
     tafGroup: Record<string, number | null>;
     rwySel: Record<string, string | null>;
     xwOpen: string | null;
@@ -559,7 +596,7 @@ export const useLive = create<LiveState>()(set => ({
   feeds: { wx: emptyFeed(), notam: emptyFeed(), atis: emptyFeed(), outlook: emptyFeed(), health: emptyFeed(), demand: emptyFeed() },
   setFeed: (k, f) => set(s => ({ feeds: { ...s.feeds, [k]: { ...s.feeds[k], ...f } } })),
   resetFeeds: () => set({ feeds: { wx: emptyFeed(), notam: emptyFeed(), atis: emptyFeed(), outlook: emptyFeed(), health: emptyFeed(), demand: emptyFeed() } }),
-  ui: { overviewAirport: null, focusAirport: null, expanded: {}, drawer: null, modal: null, tafGroup: {}, rwySel: {}, xwOpen: null, mobileDetail: false, authRequired: false, menuOpen: false, tafAt: {}, rwyCond: {}, xwCalc: {} },
+  ui: { overviewAirport: null, focusAirport: null, jumpNotam: false, expanded: {}, drawer: null, modal: null, tafGroup: {}, rwySel: {}, xwOpen: null, mobileDetail: false, authRequired: false, menuOpen: false, tafAt: {}, rwyCond: {}, xwCalc: {} },
   setUi: p => set(s => ({ ui: { ...s.ui, ...p } })),
   toggleExpanded: k => set(s => ({ ui: { ...s.ui, expanded: { ...s.ui.expanded, [k]: !s.ui.expanded[k] } } })),
 }));

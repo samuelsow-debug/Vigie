@@ -2,12 +2,13 @@
 overlap or stick out. It looks for a page wider than its screen, two controls on top of each other (the ILS and
 Diagram buttons of the compact runway cards once were), a control cut off by its container, and a control without a
 name. Demonstration data.
-Usage: python3 e2e/layout_sweep.py [base_url] [outdir]"""
+Usage: python3 e2e/layout_sweep.py [base_url] [essential|advanced]"""
 import os, json, sys, time
 from playwright.sync_api import sync_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8787'
-VIEWS = ['ops:compact', 'ops:cards', 'wx:metar', 'wx:taf', 'wx:disc', 'outlook', 'demand:demand', 'demand:gdp', 'demand:eval', 'demand:check', 'map', 'mail:gdp', 'mail:emer', 'mail:hub', 'liveatc', 'flightaware']
+MODE = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] in ('advanced', 'essential') else 'advanced'
+VIEWS = ['overview', 'ops:compact', 'ops:cards', 'wx:metar', 'wx:taf', 'wx:disc', 'outlook', 'demand:demand', 'demand:gdp', 'demand:eval', 'demand:check', 'map', 'mail:gdp', 'mail:emer', 'mail:hub', 'liveatc', 'flightaware']
 WIDTHS = [360, 390, 768, 820, 1024, 1180, 1366, 1920]
 results = []
 
@@ -45,7 +46,7 @@ SCAN = r"""() => {
 
 def prefs_for(view, lang):
     v, _, mode = view.partition(':')
-    p = {"demo": True, "lang": lang, "theme": "light", "view": v, "timeMode": "utc"}
+    p = {"demo": True, "lang": lang, "experience": MODE, "theme": "light" if MODE == 'advanced' else "dark", "view": v, "timeMode": "utc"}
     if v == 'ops': p['rwDensity'] = mode
     if v == 'wx': p['wxTab'] = mode
     if v == 'demand': p['demandMode'] = mode; p['demandSel'] = 'CYYZ'
@@ -61,13 +62,17 @@ with sync_playwright() as p:
     for touch in (False, True):
         # with a finger (tablet and phone widths) the controls are larger: the same checks again
         for lang in ('en', 'fr'):
-            for view in (VIEWS if not touch else ['ops:compact', 'ops:cards', 'wx:metar', 'demand:eval', 'demand:gdp', 'mail:gdp', 'liveatc', 'flightaware']):
+            for view in (VIEWS if not touch else ['overview', 'ops:compact', 'ops:cards', 'wx:metar', 'demand:eval', 'demand:gdp', 'mail:gdp', 'liveatc', 'flightaware']):
                 ctx = b.new_context(viewport={'width': 1440, 'height': 1000}, has_touch=touch); page = ctx.new_page()
                 page.on('pageerror', lambda e: errors.append(f'{view}/{lang}: {str(e)[:140]}'))
                 page.add_init_script(f"localStorage.setItem('vigie.v1', {json.dumps(json.dumps({'state': {'prefs': prefs_for(view, lang)}, 'version': 2}))});")
-                page.goto(BASE); page.wait_for_selector('main .panel, main section'); time.sleep(1.2)
+                page.goto(BASE); page.wait_for_selector('main .panel, main section')
+                if MODE == 'essential' and view == 'ops:cards':
+                    page.locator('#runways .panel-actions [role=radio]').first.click()
+                page.evaluate('document.fonts.ready')
+                time.sleep(.6)
                 for w in ([390, 820, 1180] if touch else WIDTHS):
-                    page.set_viewport_size({'width': w, 'height': 1000}); time.sleep(.25)
+                    page.set_viewport_size({'width': w, 'height': 1000}); time.sleep(.17)
                     r = page.evaluate(SCAN); scans += 1
                     tag = f"{view}/{lang}@{w}{'/touch' if touch else ''}"
                     if r['overflow'] > 1: add('overflow', f"{r['overflow']} px", tag)

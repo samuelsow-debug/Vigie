@@ -166,3 +166,48 @@ describe('Arrival history', () => {
     expect(idb.set).not.toHaveBeenCalled();
   });
 });
+
+describe('Vigie 2.0 workspaces', () => {
+  it('keeps existing workspaces expanded and new ones in Essential', async () => {
+    const { current } = await boot({ prefs: { view: 'ops', rwDensity: 'compact' } });
+    expect(current().prefs.experience).toBe('advanced');
+    expect(current().prefs.rwDensity).toBe('compact');
+    current().resetAll();
+    expect(current().prefs.experience).toBe('essential');
+    expect(current().prefs.view).toBe('overview');
+  });
+
+  it('keeps the selected airport aligned without rewriting the saved chart list', async () => {
+    const { current } = await boot({ prefs: { demandAirports: ['CYUL', 'CYYZ', 'KJFK'] } });
+    current().setPref('selected', 'CYOW');
+    expect(current().prefs).toMatchObject({ demandSel: 'CYOW', demandContext: 'CYOW' });
+    current().setPref('demandSel', 'CYYZ');
+    expect(current().prefs.selected).toBe('CYYZ');
+    expect(current().prefs.demandContext).toBeUndefined();
+    current().togglePaused('CYYZ');
+    expect(current().prefs.demandSel).toBe(current().prefs.selected);
+    current().patchPrefs({ demandSel: 'KJFK' });
+    expect(current().prefs.selected).not.toBe('KJFK');
+    expect(current().prefs.demandAirports).toEqual(['CYUL', 'CYYZ', 'KJFK']);
+  });
+
+  it('keeps acknowledged events for handover and isolates drafts between demo and live', async () => {
+    const { current } = await boot({ prefs: { mailText: { hub: 'Keep my edits' } } });
+    current().startTracking('live');
+    current().pushAlerts([{ id: 'a', kind: 'notam-new', icao: 'CYUL', at: new Date().toISOString(), title: '', notamId: 'A1234' }]);
+    current().ackAll();
+    expect(current().alerts).toEqual([]);
+    expect(current().journal.entries).toHaveLength(1);
+    current().startTracking('demo');
+    expect(current().prefs.mailText).toBeUndefined();
+    expect(current().journal.entries).toEqual([]);
+    current().patchPrefs({ mailText: { hub: 'Example' }, hubDismissed: true });
+    current().startTracking('live');
+    expect(current().prefs.mailText?.hub).toBe('Keep my edits');
+    expect(current().prefs.hubDismissed).toBeUndefined();
+    current().startTracking('demo');
+    expect(current().prefs.mailText?.hub).toBe('Example');
+    current().resetAll();
+    expect(current().otherMail).toBeUndefined();
+  });
+});

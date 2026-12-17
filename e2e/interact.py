@@ -85,8 +85,19 @@ with sync_playwright() as p:
     page.locator('.tl-group[data-g="CYUL"] .tl-glabel').click(); time.sleep(.3)
     check('…and clicking again expands it', page.locator('.tl-group[data-g="CYUL"] .tl-row').count() >= 3)
 
-    muts = page.evaluate("""async () => { const tl = document.querySelector('.tl'); let n = 0; const mo = new MutationObserver(r => n += r.length);
-      mo.observe(tl, {subtree: true, childList: true, attributes: true, characterData: true}); const sc = document.querySelector('.tl-scroll');
+    muts = page.evaluate("""async () => { const tl = document.querySelector('.tl'); let n = 0; // The NOW pill intentionally shifts its label at either viewport edge. Its time column must stay fixed.
+      const mo = new MutationObserver(records => {
+        for (const r of records) {
+          if (r.attributeName === 'style' && r.target.classList.contains('tl-nowtag')) {
+            const before = document.createElement('span').style;
+            before.cssText = r.oldValue;
+            before.transform = r.target.style.transform;
+            if (before.cssText === r.target.style.cssText) continue;
+          }
+          n++;
+        }
+      });
+      mo.observe(tl, {subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true}); const sc = document.querySelector('.tl-scroll');
       for (let i = 0; i < 40; i++) { sc.scrollLeft += 25; await new Promise(r => requestAnimationFrame(r)); } mo.disconnect(); return n; }""")
     check('Timeline does not re-render during horizontal scroll', muts == 0, f'mutations={muts}')
     page.locator('.fchip:has-text("Taxiway")').click(); time.sleep(.2)

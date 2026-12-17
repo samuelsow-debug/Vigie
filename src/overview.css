@@ -13,12 +13,12 @@
 .view-overview:not(.menu-open) .sidebar { display: none; }
 .view-overview.menu-open .sidebar { display: flex; }
 .view-overview .scrim { position: fixed; inset: 0; z-index: 85; background: #030b187d; }
-:root[data-theme='dark'] .view-overview {
+:root[data-theme='dark'] {
   --bg: #0a1321; --panel: #121f31; --panel-2: #18283d; --line: #29394e; --raised: #203249; --grid: #223247;
   --ink: #f2f6fd; --ink-2: #d0dcea; --muted: #9daec5; --accent: #57d8ca; --accent-ink: #07272a;
   --info: #93bafa; --warn: #ffc475; --crit: #ff918d; --shadow: 0 5px 16px #02091620;
 }
-:root[data-theme='light'] .view-overview {
+:root[data-theme='light'] {
   --bg: #f1f5fa; --panel-2: #f3f7fc; --line: #dbe3eb; --raised: #e3eaf5; --grid: #e8edf4;
   --ink: #122842; --ink-2: #344962; --muted: #536782; --accent: #00756d;
   --shadow: 0 4px 12px #203f6408, 0 1px 2px #203f6406;

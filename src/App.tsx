@@ -7,6 +7,7 @@ import { installTouchTips } from './touchTips';
 import { Sidebar } from './components/Sidebar';
 import { FeedBanner, TopBar } from './components/TopBar';
 import { AboutModal, AddAirportModal, AlertsModal, AuthGate, SettingsModal } from './components/Modals';
+import { Handover, WorkTools, useJournal } from './components/WorkTools';
 import { Overview } from './views/Overview';
 import { NotamDrawer, NotamPanel } from './views/NotamTimeline';
 import { refreshAll, refreshDemand, refreshOutlook } from './api';
@@ -51,16 +52,18 @@ export default function App() {
   const t = useT();
   const view = usePersist(s => s.prefs.view);
   const demo = usePersist(s => s.prefs.demo);
+  const experience = usePersist(s => s.prefs.experience);
   const sidebar = usePersist(s => s.prefs.sidebar);
   const patch = usePersist(s => s.patchPrefs);
   const ui = useLive(s => s.ui);
   const setUi = useLive(s => s.setUi);
   const views = useAirportViews();
+  useJournal(views);
   const storageIssue = useStorageIssue(s => s.issue);
   const title = t(`nav.${view}`);
   useEffect(() => { document.title = `Vigie — ${title}`; }, [title]);
   useEffect(() => {
-    if (view === 'overview') window.scrollTo(0, 0);
+    if (view !== 'ops' && view !== 'wx') window.scrollTo(0, 0);
     if (view !== 'ops' && view !== 'wx') setUi({ focusAirport: null });
   }, [view, setUi]);
   // Keyboard shortcuts (ignored while typing): 0–8 sections, R refresh, U UTC/local.
@@ -100,7 +103,7 @@ export default function App() {
     };
   }, [ui.menuOpen, setUi]);
   return (
-    <div className={`shell view-${view}${sidebar ? '' : ' menu-off'}${ui.menuOpen ? ' menu-open' : ''}`}
+    <div className={`shell ${experience} view-${view}${sidebar ? '' : ' menu-off'}${ui.menuOpen ? ' menu-open' : ''}`}
       onClick={e => { if (ui.menuOpen && (e.target as HTMLElement).classList.contains('shell')) setUi({ menuOpen: false }); }}>
       <Sidebar views={views} />
       <div className="workspace" inert={ui.menuOpen}>
@@ -113,6 +116,7 @@ export default function App() {
         <TopBar />
         {storageIssue && <div className="feed-banner" role="alert" data-storage-issue>{t('storage.issue')}</div>}
         <FeedBanner />
+        {view !== 'overview' && <WorkTools views={views} />}
         <main className="main">
           <ViewBoundary key={view} fallback={
             <section className="panel panel-b" role="alert" data-view-error>
@@ -127,7 +131,7 @@ export default function App() {
               {view === 'outlook' && <OutlookView />}
               {view === 'demand' && <DemandView views={views} />}
               {view === 'map' && !ui.authRequired && <MapView views={views} />}
-              {view === 'mail' && <MailView views={views} />}
+              {view === 'mail' && <MailView key={String(demo)} views={views} />}
               {view === 'liveatc' && <LiveAtcView />}
               {view === 'flightaware' && <FlightAwareView />}
             </Suspense>
@@ -136,6 +140,7 @@ export default function App() {
       </div>
       {ui.menuOpen && <div className="scrim" onClick={() => setUi({ menuOpen: false })} aria-hidden />}
       {ui.drawer?.kind === 'notam' && <NotamDrawer id={ui.drawer.id} onClose={() => setUi({ drawer: null })} />}
+      {ui.modal === 'handover' && <Handover views={views} />}
       {ui.modal === 'settings' && <SettingsModal onClose={() => setUi({ modal: null })} />}
       {ui.modal === 'alerts' && <AlertsModal onClose={() => setUi({ modal: null })} />}
       {ui.modal === 'add' && <AddAirportModal onClose={() => setUi({ modal: null })} />}
