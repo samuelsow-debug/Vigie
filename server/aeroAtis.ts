@@ -18,7 +18,7 @@ export function fromAeroDisplay(icao:string, text:string, now:Date):AtisBulletin
   if (sections.length!==2) return null;
   const match=/^\s*Last Updated\s+(\d{4}-\d\d-\d\d \d\d:\d\dZ)\s+([\s\S]{1,12000}?)\nRunway\s*\n/.exec(sections[1]);
   if (!match) return null;
-  const raw=match[2].trim().replace(/\s+/g,' ');
+  const raw=match[2].trim().replace(/\nMAP\s+WIND$/,'').replace(/\s+/g,' ');
   if (!/^C[A-Z]{3}\s+(?:(?:ARR|ARRIVAL)\s+)?(?:D-?)?ATIS\s+[A-Z]\s+(?:[01]\d|2[0-3])[0-5]\dZ\b/.test(raw)) return null;
   if ((raw.match(/\b(?:D-?)?ATIS\b/g) ?? []).length !== 1) return null;
   const stamp=match[1].replace(' ','T').replace('Z',':00.000Z');
@@ -34,18 +34,16 @@ export function fromAeroDisplay(icao:string, text:string, now:Date):AtisBulletin
 async function readPage(context:BrowserContext,id:string) {
   const page=await context.newPage();
   try {
-    const response=await page.goto(origin+'/en/workspace/aeroview/'+id,{waitUntil:'domcontentloaded',timeout:8000});
+    const response=await page.goto(origin+'/en/workspace/aeroview/'+id,{waitUntil:'commit',timeout:9000});
     if (!response?.ok() || new URL(page.url()).origin!==origin) return null;
     // The heading, time and bulletin can share one container. Wait for the displayed
     // text and table together, independent of the site's element nesting.
-    await page.getByRole('row').nth(1).waitFor({state:'visible',timeout:9500});
-    for (let i=0;i<6;i++) {
-      const text=await page.evaluate(()=>document.body.innerText);
-      const b=fromAeroDisplay(id,text,new Date());
-      if (b) return b;
-      if (i<5) await page.waitForTimeout(200);
-    }
-    return null;
+    const ready=await page.waitForFunction(icao=>{
+      const text=document.body?.innerText ?? '';
+      return text.includes(icao+' - ') && text.includes('ATIS Message') && /\bATIS\s+[A-Z]\s+\d{4}Z\b/.test(text)
+        && /\nRunway\s*\n/.test(text) ? text : '';
+    },id,{polling:150,timeout:11500});
+    return fromAeroDisplay(id,await ready.jsonValue(),new Date());
   } finally { await page.close().catch(()=>{}); }
 }
 
@@ -60,7 +58,7 @@ export async function readAeroAtis(ids:string[]) {
     const collected = new Map<string,AtisBulletin|null>();
     active=withAeroBrowser(async context=>{
       await mapLimit(needed,5,async id=>{collected.set(id,await readPage(context,id).catch(()=>null));});
-    }).catch(()=>{}).finally(()=>{
+    },true).catch(()=>{}).finally(()=>{
       for (const id of needed) cache.set(id,{at:now,value:collected.get(id) ?? null});
       active=undefined;
     });

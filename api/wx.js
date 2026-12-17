@@ -8459,7 +8459,7 @@ function runwayFromDisplay(icao, frame, now) {
 
 // server/aeroBrowser.ts
 var origin = "https://spaces.navcanada.ca";
-async function withAeroBrowser(read) {
+async function withAeroBrowser(read, batch = false) {
   const [{ default: binary }, { chromium }] = await Promise.all([import("@sparticuz/chromium"), import("playwright-core")]);
   const executablePath = await binary.executablePath();
   const browser = await chromium.launch({
@@ -8476,13 +8476,27 @@ async function withAeroBrowser(read) {
     }
   });
   const timer = setTimeout(() => void browser.close().catch(() => {
-  }), 18500);
+  }), batch ? 22400 : 18500);
   try {
     const context = await browser.newContext({ locale: "en-CA", viewport: { width: 1600, height: 1e3 }, acceptDownloads: false, serviceWorkers: "block" });
-    await context.route("**/*", (route) => {
-      const u = new URL(route.request().url());
+    const files = /* @__PURE__ */ new Map();
+    await context.route("**/*", async (route) => {
+      const req = route.request(), u = new URL(req.url());
       const allowed = u.protocol === "https:" && (u.hostname === "navcanada.ca" || u.hostname.endsWith(".navcanada.ca"));
-      return allowed && !["font", "media", "image"].includes(route.request().resourceType()) ? route.continue() : route.abort();
+      if (!allowed || ["font", "media", "image"].includes(req.resourceType())) return route.abort();
+      if (batch && u.origin === origin && req.method() === "GET" && ["script", "stylesheet"].includes(req.resourceType()) && /\.(?:m?js|css)$/.test(u.pathname) && !u.search && (files.has(u.href) || files.size < 100)) {
+        let download = files.get(u.href);
+        if (!download) {
+          download = route.fetch({ timeout: 6500, maxRedirects: 0 }).then((res) => {
+            const hdr = res.headers();
+            return res.ok() && !hdr["set-cookie"] && /javascript|text\/css/i.test(hdr["content-type"] ?? "") && !/no-store|private/i.test(hdr["cache-control"] ?? "") ? res : null;
+          }).catch(() => null);
+          files.set(u.href, download);
+        }
+        const response = await download;
+        if (response) return route.fulfill({ response });
+      }
+      return route.continue();
     });
     await read(context);
   } finally {

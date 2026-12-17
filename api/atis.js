@@ -218,7 +218,7 @@ function parseAtis(rawIn, opts) {
 
 // server/aeroBrowser.ts
 var origin = "https://spaces.navcanada.ca";
-async function withAeroBrowser(read) {
+async function withAeroBrowser(read, batch = false) {
   const [{ default: binary }, { chromium }] = await Promise.all([import("@sparticuz/chromium"), import("playwright-core")]);
   const executablePath = await binary.executablePath();
   const browser = await chromium.launch({
@@ -235,13 +235,27 @@ async function withAeroBrowser(read) {
     }
   });
   const timer = setTimeout(() => void browser.close().catch(() => {
-  }), 18500);
+  }), batch ? 22400 : 18500);
   try {
     const context = await browser.newContext({ locale: "en-CA", viewport: { width: 1600, height: 1e3 }, acceptDownloads: false, serviceWorkers: "block" });
-    await context.route("**/*", (route) => {
-      const u = new URL(route.request().url());
+    const files = /* @__PURE__ */ new Map();
+    await context.route("**/*", async (route) => {
+      const req = route.request(), u = new URL(req.url());
       const allowed = u.protocol === "https:" && (u.hostname === "navcanada.ca" || u.hostname.endsWith(".navcanada.ca"));
-      return allowed && !["font", "media", "image"].includes(route.request().resourceType()) ? route.continue() : route.abort();
+      if (!allowed || ["font", "media", "image"].includes(req.resourceType())) return route.abort();
+      if (batch && u.origin === origin && req.method() === "GET" && ["script", "stylesheet"].includes(req.resourceType()) && /\.(?:m?js|css)$/.test(u.pathname) && !u.search && (files.has(u.href) || files.size < 100)) {
+        let download = files.get(u.href);
+        if (!download) {
+          download = route.fetch({ timeout: 6500, maxRedirects: 0 }).then((res) => {
+            const hdr = res.headers();
+            return res.ok() && !hdr["set-cookie"] && /javascript|text\/css/i.test(hdr["content-type"] ?? "") && !/no-store|private/i.test(hdr["cache-control"] ?? "") ? res : null;
+          }).catch(() => null);
+          files.set(u.href, download);
+        }
+        const response = await download;
+        if (response) return route.fulfill({ response });
+      }
+      return route.continue();
     });
     await read(context);
   } finally {
@@ -8339,7 +8353,7 @@ function fromAeroDisplay(icao, text, now) {
   if (sections.length !== 2) return null;
   const match = /^\s*Last Updated\s+(\d{4}-\d\d-\d\d \d\d:\d\dZ)\s+([\s\S]{1,12000}?)\nRunway\s*\n/.exec(sections[1]);
   if (!match) return null;
-  const raw = match[2].trim().replace(/\s+/g, " ");
+  const raw = match[2].trim().replace(/\nMAP\s+WIND$/, "").replace(/\s+/g, " ");
   if (!/^C[A-Z]{3}\s+(?:(?:ARR|ARRIVAL)\s+)?(?:D-?)?ATIS\s+[A-Z]\s+(?:[01]\d|2[0-3])[0-5]\dZ\b/.test(raw)) return null;
   if ((raw.match(/\b(?:D-?)?ATIS\b/g) ?? []).length !== 1) return null;
   const stamp2 = match[1].replace(" ", "T").replace("Z", ":00.000Z");
@@ -8352,16 +8366,13 @@ function fromAeroDisplay(icao, text, now) {
 async function readPage(context, id) {
   const page = await context.newPage();
   try {
-    const response = await page.goto(origin + "/en/workspace/aeroview/" + id, { waitUntil: "domcontentloaded", timeout: 8e3 });
+    const response = await page.goto(origin + "/en/workspace/aeroview/" + id, { waitUntil: "commit", timeout: 9e3 });
     if (!response?.ok() || new URL(page.url()).origin !== origin) return null;
-    await page.getByRole("row").nth(1).waitFor({ state: "visible", timeout: 9500 });
-    for (let i = 0; i < 6; i++) {
-      const text = await page.evaluate(() => document.body.innerText);
-      const b = fromAeroDisplay(id, text, /* @__PURE__ */ new Date());
-      if (b) return b;
-      if (i < 5) await page.waitForTimeout(200);
-    }
-    return null;
+    const ready = await page.waitForFunction((icao) => {
+      const text = document.body?.innerText ?? "";
+      return text.includes(icao + " - ") && text.includes("ATIS Message") && /\bATIS\s+[A-Z]\s+\d{4}Z\b/.test(text) && /\nRunway\s*\n/.test(text) ? text : "";
+    }, id, { polling: 150, timeout: 11500 });
+    return fromAeroDisplay(id, await ready.jsonValue(), /* @__PURE__ */ new Date());
   } finally {
     await page.close().catch(() => {
     });
@@ -8378,7 +8389,7 @@ async function readAeroAtis(ids) {
       await mapLimit(needed, 5, async (id) => {
         collected.set(id, await readPage(context, id).catch(() => null));
       });
-    }).catch(() => {
+    }, true).catch(() => {
     }).finally(() => {
       for (const id of needed) cache.set(id, { at: now, value: collected.get(id) ?? null });
       active = void 0;
