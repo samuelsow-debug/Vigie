@@ -23,7 +23,7 @@ export interface TrafficResult {
   area: { lat: number; lon: number; r: number };
   ac: TrafficAc[];
   total: number;
-  /** requests left today on the adsb.lol key, as adsb.lol reports it */
+  /** Remaining requests reported by adsb.lol for its applicable rate-limit window. */
   quotaLeft?: number | null;
   /** quota reached: no request before this time */
   retryAt?: string;

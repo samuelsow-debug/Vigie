@@ -26,7 +26,7 @@ import { aviationBase } from './MapBase';
 import { boundaryLabel, edgeLabelLayer, type Labelled } from './firLabels';
 import { FLTPLAN_URL, fr24Url, skyVectorUrl } from '../extLinks';
 import { ProcPanel, type ProcFeed } from './ProcPanel';
-import { drawTraffic, useTraffic } from './MapTraffic';
+import { createTrafficLayer, useTraffic } from './MapTraffic';
 import { openAircraftCard } from './Fr24Card';
 import { ALL_MONITORED, useRoles } from './TrafficFlow';
 import { TRACE_MAX, TrailStore, demoPast, roleAirport, roleOf, showFilter, traceCandidates, type TraceResult, type TrafficAc } from '../../shared/traffic';
@@ -597,6 +597,8 @@ export function MapView({ views }: { views: AirportView[] }) {
     return c;
   }, [tf.ac, roleSets]);
   const trails = useRef(new TrailStore());
+  const trafficLayer = useRef<ReturnType<typeof createTrafficLayer> | null>(null);
+  useEffect(() => () => { trafficLayer.current?.clear(); trafficLayer.current = null; }, []);
   const tfTrail = lp.traffic?.trail ?? DEFAULT_TRAIL;
   useEffect(() => { if (!lp.on.traffic) trails.current.clear(); }, [lp.on.traffic]);
   useEffect(() => { if (tf.fetchedAt && tf.ac.length) trails.current.add(tf.ac, tf.fetchedAt); }, [tf.fetchedAt]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -616,7 +618,7 @@ export function MapView({ views }: { views: AirportView[] }) {
     setTrailTick(x => x + 1);
   }, [lp.on.traffic, demo, tfTrail > 0]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!lp.on.traffic || demo || !tfTrail || !coloured || !tf.ac.length) return;
+    if (!lp.on.traffic || demo || !tfTrail || !coloured || tf.stale || !tf.ac.length) return;
     const room = TRACE_MAX - preAsked.current.size;
     if (room <= 0) return;
     const a = tfAp !== ALL_MONITORED ? getAirport(tfAp) : null;
@@ -639,12 +641,15 @@ export function MapView({ views }: { views: AirportView[] }) {
         setTrailTick(x => x + 1);
       })
       .catch(e => { if (gen === preGen.current) setTrailPre(p => ({ ...(p ?? zero), loading: false, error: e instanceof Error ? e.message : String(e) })); });
-  }, [tf.fetchedAt, roleSets, lp.on.traffic, demo, tfTrail > 0, tfAp]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tf.fetchedAt, tf.stale, roleSets, lp.on.traffic, demo, tfTrail > 0, tfAp]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const m = map.current;
     if (!m) return;
-    if (layers.current.__tf) { m.removeLayer(layers.current.__tf); delete layers.current.__tf; }
-    if (!lp.on.traffic || !tfList.length) return;
+    if (!lp.on.traffic) {
+      if (trafficLayer.current) { m.removeLayer(trafficLayer.current.group); trafficLayer.current.clear(); trafficLayer.current = null; }
+      delete layers.current.__tf;
+      return;
+    }
     const roleFn = coloured ? (x: TrafficAc) => roleOf(x, roleSets) : null;
     const note = (x: TrafficAc) => {
       const r = roleOf(x, roleSets);
@@ -653,11 +658,12 @@ export function MapView({ views }: { views: AirportView[] }) {
       const ap = roleAirport(x, roleSets.arr) ?? tfAp, o = x.c ? roleSets.arr?.origin.get(x.c.toUpperCase()) : undefined;
       return roles.arr.source === 'faa' ? t('tf.flow.roleArrFaa', { ap, o: o ?? '?' }) : t('tf.flow.roleArr', { ap });
     };
-    const g = drawTraffic(tfList, { alt: tfAlt, ground: tfGround, role: roleFn, roleNote: note, trail: tfTrail ? { store: trails.current, windowMs: tfTrail * 60_000, now: tf.fetchedAt ?? Date.now() } : null }, t, lang,
+    const layer = trafficLayer.current ?? (trafficLayer.current = createTrafficLayer());
+    layer.update(tfList, { alt: tfAlt, ground: tfGround, stale: tf.stale, role: roleFn, roleNote: note, trail: tfTrail ? { store: trails.current, windowMs: tfTrail * 60_000, now: tf.fetchedAt ?? Date.now() } : null }, t, lang,
       x => { if (map.current) openAircraftCard(map.current, x, { demo, t, lang, note: note(x) }); });
-    g.addTo(m);
-    layers.current.__tf = g;
-  }, [tfList, lp.on.traffic, tfAlt, tfGround, lang, demo, roles.arr.source, coloured, tfTrail, trailTick]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!m.hasLayer(layer.group)) layer.group.addTo(m);
+    layers.current.__tf = layer.group;
+  }, [tfList, tf.stale, lp.on.traffic, tfAlt, tfGround, lang, demo, roles.arr.source, roleSets, tfAp, coloured, tfTrail, trailTick, mapReady]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const m = map.current;
     if (!m || !lp.on.traffic) return;
@@ -917,6 +923,13 @@ export function MapView({ views }: { views: AirportView[] }) {
               </nav>
             )}
           </div>
+          {lp.on.traffic && !demo && (tf.stale || tf.state === 'error' || tf.state === 'quota') && (
+            <span className="tf-map-warning" role="status">
+              {tf.ac.length && tf.fetchedAt != null
+                ? t('tf.mapLast', { time: new Date(tf.fetchedAt).toISOString().slice(11, 19) + 'Z' })
+                : t('tf.mapUnavailable')}
+            </span>
+          )}
         </div>
         {dragging && <div className="drop-zone" aria-hidden><span>{t('map.drop')}</span></div>}
         {panelOpen && (

@@ -42,14 +42,18 @@ export function TrafficPanel({ st, prefs, set, t, now, flow: fl, pre }: { st: Tr
   const trail = prefs.trail ?? DEFAULT_TRAIL;
   const ago = st.fetchedAt ? Math.max(0, Math.round((now - st.fetchedAt) / 1000)) : null;
   const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16) + 'Z';
+  const error = st.error ?? '';
+  const message = /failed to fetch|fetch failed|load failed|networkerror/i.test(error) ? t('tf.network')
+    : /timeout|timed out/i.test(error) ? t('tf.timeout')
+    : /invalid|no snapshot time/i.test(error) ? t('tf.invalid') : error;
   return (
-    <div className="bp-panel small tf-panel" data-state={st.state}>
+    <div className="bp-panel small tf-panel" data-state={st.state} data-stale={st.stale || undefined}>
       <p className="tf-status">
         {st.state === 'loading' && t('tf.loading')}
-        {(st.state === 'ok' || st.state === 'quota') && st.fetchedAt != null && <>{t('tf.count', { n: shown, all: st.ac.length })} · {t('tf.updated', { s: ago ?? 0 })}{st.quotaLeft != null && <> · <span data-quota>{t('tf.left', { n: st.quotaLeft })}</span></>}</>}
+        {st.state !== 'idle' && st.fetchedAt != null && <>{t('tf.count', { n: shown, all: st.ac.length })} · {t('tf.updated', { s: ago ?? 0 })}{st.quotaLeft != null && <> · <span data-quota>{t('tf.left', { n: st.quotaLeft })}</span></>}</>}
         {st.state === 'quota' && st.retryAt && <span className="src-warn"> {t('tf.quota', { t: hhmm(st.retryAt) })}</span>}
-        {st.state === 'error' && <span className="src-warn">{t('tf.err', { e: st.error ?? '' })}</span>}
-        {st.stale && st.state === 'ok' && <span className="src-warn"> {t('tf.stale')}</span>}
+        {st.state === 'error' && <span className="src-warn"> {t('tf.err', { e: message })}</span>}
+        {st.stale && (st.ac.length > 0 || (ago != null && ago >= 120)) && <span className="src-warn" data-traffic-stale> {t(st.ac.length ? 'tf.stale' : 'tf.expired')}</span>}
       </p>
       {st.demo && <p className="muted">{t('tf.demo')}</p>}
       {st.capped && <p className="muted">{t('tf.capped')}</p>}

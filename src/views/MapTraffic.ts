@@ -22,65 +22,161 @@ export interface TrafficState {
 }
 
 const MAX_R = 250;
+/** A failed refresh may keep the original snapshot briefly, never indefinitely. */
+export const TRAFFIC_MAX_AGE_MS = 120_000;
+export const TRAFFIC_REQUEST_TIMEOUT_MS = 15_000;
+export type TrafficArea = { lat: number; lon: number; r: number; capped: boolean };
 
 /** Centre and radius (NM) of the circle that covers the map view, capped at 250 NM. */
-export function viewArea(m: L.Map): { lat: number; lon: number; r: number; capped: boolean } {
-  const c = m.getCenter(), ne = m.getBounds().getNorthEast();
-  const r = distBrg([c.lat, c.lng], [ne.lat, ne.lng]).nm;
+export function viewArea(m: L.Map): TrafficArea {
+  const c = m.getCenter(), b = m.getBounds();
+  const corners = [b.getNorthEast(), b.getNorthWest(), b.getSouthEast(), b.getSouthWest()];
+  const r = Math.max(...corners.map(p => distBrg([c.lat, c.lng], [p.lat, p.lng]).nm));
   return { lat: c.lat, lon: c.lng, r: Math.max(25, Math.min(MAX_R, Math.ceil(r))), capped: r > MAX_R };
+}
+
+/** Owns one polling session. Map/visibility events share cancellation, backoff and snapshot expiry. */
+export function startTrafficPolling(o: {
+  area: () => TrafficArea; visible: () => boolean; everySec: number; demo: boolean;
+  initial?: TrafficState; onState: (state: TrafficState) => void;
+}): { refresh: () => void; move: () => void; visibility: () => void; stop: () => void } {
+  type Timer = ReturnType<typeof setTimeout>;
+  let stopped = false, timer: Timer | undefined, moveTimer: Timer | undefined, expiryTimer: Timer | undefined;
+  let generation = 0, retryAt = 0;
+  let active: { id: number; controller: AbortController; area: TrafficArea; timeout?: Timer } | null = null;
+  let current: TrafficState = o.initial && Boolean(o.initial.demo) === o.demo ? o.initial : { state: 'idle', ac: [] };
+  let lastArea = current.area;
+  const everyMs = Math.max(5_000, o.everySec * 1000);
+  const validTime = (s?: string | null) => { const t = s ? Date.parse(s) : NaN; return Number.isFinite(t) ? t : undefined; };
+  const retained = (s: TrafficState) => s.fetchedAt != null && Date.now() - s.fetchedAt < TRAFFIC_MAX_AGE_MS;
+  const inside = (a: TrafficResult['area'], b?: TrafficResult['area']) => Boolean(b && distBrg([b.lat, b.lon], [a.lat, a.lon]).nm + a.r <= b.r + 2);
+  const newerLocal = (at: number | undefined, a: TrafficArea, returned?: TrafficResult['area']) => at != null && current.fetchedAt != null
+    && at < current.fetchedAt && retained(current)
+    && (inside(a, current.area) || Boolean(returned && inside(returned, current.area)));
+  function emit(next: TrafficState) {
+    if (stopped) return;
+    current = next;
+    clearTimeout(expiryTimer);
+    if (current.ac.length && current.fetchedAt != null) {
+      const remaining = current.fetchedAt + TRAFFIC_MAX_AGE_MS - Date.now();
+      if (remaining <= 0) current = { ...current, ac: [], stale: true };
+      else expiryTimer = setTimeout(() => emit({ ...current, ac: [], stale: true }), remaining);
+    }
+    o.onState(current);
+  }
+  function expire() {
+    if (current.ac.length && !retained(current)) emit({ ...current, ac: [], stale: true });
+  }
+  function cancel() {
+    generation++;
+    if (active) { clearTimeout(active.timeout); active.controller.abort(); active = null; }
+  }
+  function schedule() {
+    clearTimeout(timer);
+    if (!stopped && o.visible()) timer = setTimeout(refresh, retryAt > Date.now() ? Math.min(retryAt - Date.now(), 15 * 60_000) : everyMs);
+  }
+  function failed(error: string | undefined, area: TrafficArea, result?: TrafficResult) {
+    // A timestamped empty cache is a valid last-good snapshot. A null-time error answer is not.
+    const at = validTime(result?.fetchedAt);
+    const serverCopy = result != null && at != null && Date.now() - at < TRAFFIC_MAX_AGE_MS && !newerLocal(at, area, result.area);
+    const snapshot: TrafficState = serverCopy ? { ...current, ac: result.ac, fetchedAt: at, area: result.area ?? area } : current;
+    if (serverCopy) lastArea = snapshot.area;
+    emit({ ...current, ...snapshot, state: retryAt > Date.now() ? 'quota' : result?.stale && !error ? 'ok' : 'error',
+      ac: retained(snapshot) ? snapshot.ac : [], stale: snapshot.fetchedAt != null,
+      error, retryAt: retryAt || undefined, capped: area.capped,
+      configured: result?.configured ?? current.configured, quotaLeft: result?.quotaLeft ?? current.quotaLeft });
+  }
+  async function refresh() {
+    if (stopped) return;
+    clearTimeout(timer);
+    expire();
+    if (!o.visible()) return;
+    const a = o.area();
+    if (retryAt > Date.now()) { if (current.capped !== a.capped) emit({ ...current, capped: a.capped }); schedule(); return; }
+    if (o.demo) {
+      const now = Date.now();
+      lastArea = a;
+      emit({ state: 'ok', ac: demoTraffic(now), fetchedAt: now, demo: true, area: a, capped: a.capped });
+      schedule(); return;
+    }
+    // The timer and visibility event must not duplicate an in-flight request for the same area.
+    if (active && inside(a, active.area)) return;
+    cancel();
+    const id = generation, controller = new AbortController();
+    const request = { id, controller, area: a, timeout: undefined as Timer | undefined };
+    active = request;
+    if (current.state === 'idle') emit({ ...current, state: 'loading', capped: a.capped });
+    try {
+      const answer = fetch(`/api/tracks?what=traffic&lat=${a.lat.toFixed(3)}&lon=${a.lon.toFixed(3)}&r=${a.r}`, { signal: controller.signal })
+        .then(async r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json() as Promise<TrafficResult>; });
+      const timeout = new Promise<never>((_, reject) => {
+        request.timeout = setTimeout(() => { controller.abort(); reject(new Error('Traffic request timed out')); }, TRAFFIC_REQUEST_TIMEOUT_MS);
+      });
+      const j = await Promise.race([answer, timeout]);
+      // Includes slow body parsing, and fetch implementations that finish despite an abort.
+      if (stopped || id !== generation) return;
+      if (!j || !Array.isArray(j.ac)) throw new Error('Invalid traffic response');
+      const at = validTime(j.fetchedAt);
+      const nextRetryAt = validTime(j.retryAt) ?? 0;
+      if (at == null && (j.ac.length || (!j.error && nextRetryAt <= Date.now()))) throw new Error('Traffic response has no snapshot time');
+      retryAt = nextRetryAt;
+      if (j.error || j.stale || retryAt > Date.now()) failed(j.error, a, j);
+      else if (newerLocal(at, a, j.area)) {
+        // Different server instances may have differently aged caches; do not move a covered view backwards.
+        emit({ ...current, state: 'ok', error: undefined, retryAt: undefined, capped: a.capped });
+      }
+      else {
+        lastArea = j.area ?? a;
+        emit({ state: 'ok', ac: j.ac, fetchedAt: at, configured: j.configured, area: j.area ?? a,
+          capped: a.capped, stale: false, quotaLeft: j.quotaLeft });
+      }
+    } catch (e) {
+      if (!stopped && id === generation) failed(e instanceof Error ? e.message : String(e), a);
+    } finally {
+      clearTimeout(request.timeout);
+      if (!stopped && id === generation) { active = null; schedule(); }
+    }
+  }
+  const move = () => {
+    if (stopped) return;
+    clearTimeout(moveTimer);
+    // Invalidate a superseded request now. Only the replacement waits for the pan to settle.
+    if (active && !inside(o.area(), active.area)) {
+      cancel();
+      schedule(); // keep regular polling if the pan ends back inside the last successful area
+    }
+    moveTimer = setTimeout(() => {
+      if (stopped) return;
+      const area = o.area();
+      if (!inside(area, active?.area ?? lastArea)) void refresh();
+      else if (area.capped !== current.capped) emit({ ...current, capped: area.capped });
+    }, 1200);
+  };
+  const visibility = () => {
+    clearTimeout(timer);
+    if (o.visible()) void refresh();
+    else cancel();
+  };
+  // Refresh-rate changes retain the last snapshot and the provider's backoff.
+  retryAt = current.retryAt ?? 0;
+  emit(current);
+  void refresh();
+  return { refresh: () => { void refresh(); }, move, visibility, stop: () => {
+    stopped = true; cancel(); clearTimeout(timer); clearTimeout(moveTimer); clearTimeout(expiryTimer);
+  } };
 }
 
 export function useTraffic(map: React.MutableRefObject<L.Map | null>, mapReady: boolean, on: boolean, demo: boolean, everySec: number): TrafficState {
   const [st, setSt] = useState<TrafficState>({ state: 'idle', ac: [] });
-  const last = useRef<{ lat: number; lon: number; r: number } | null>(null);
+  const last = useRef<TrafficState>({ state: 'idle', ac: [] });
   useEffect(() => {
     const m = map.current;
-    if (!on || !mapReady || !m) { setSt({ state: 'idle', ac: [] }); last.current = null; return; }
-    let stop = false, timer: number | undefined, moveT: number | undefined;
-    const schedule = (ms = everySec * 1000) => { window.clearTimeout(timer); timer = window.setTimeout(tick, ms); };
-    async function tick() {
-      if (stop) return;
-      if (document.hidden) return schedule(5000);
-      const a = viewArea(m!);
-      if (demo) {
-        last.current = a;
-        setSt({ state: 'ok', ac: demoTraffic(Date.now()), fetchedAt: Date.now(), demo: true, area: a, capped: a.capped });
-        return schedule();
-      }
-      setSt(s => ({ ...s, state: s.state === 'idle' ? 'loading' : s.state }));
-      try {
-        const r = await fetch(`/api/tracks?what=traffic&lat=${a.lat.toFixed(3)}&lon=${a.lon.toFixed(3)}&r=${a.r}`);
-        if (stop) return;
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const j = (await r.json()) as TrafficResult;
-        last.current = j.area ?? a;
-        if (j.retryAt) {
-          const until = Date.parse(j.retryAt);
-          setSt({ state: 'quota', ac: j.ac ?? [], retryAt: until, configured: j.configured, area: j.area, capped: a.capped, fetchedAt: j.fetchedAt ? Date.parse(j.fetchedAt) : undefined });
-          return schedule(Math.min(Math.max(until - Date.now(), 60_000), 15 * 60_000));
-        }
-        if (j.error && !j.ac?.length) setSt({ state: 'error', ac: [], error: j.error, configured: j.configured, area: j.area, capped: a.capped });
-        else setSt({ state: 'ok', ac: j.ac, fetchedAt: j.fetchedAt ? Date.parse(j.fetchedAt) : Date.now(), configured: j.configured, area: j.area, capped: a.capped, stale: j.stale, error: j.error, quotaLeft: j.quotaLeft });
-      } catch (e) {
-        if (stop) return;
-        setSt(s => ({ ...s, state: 'error', error: e instanceof Error ? e.message : String(e) }));
-      }
-      schedule();
-    }
-    // a move asks again only when the view leaves the circle already fetched
-    const onMove = () => {
-      window.clearTimeout(moveT);
-      moveT = window.setTimeout(() => {
-        const a = viewArea(m), l = last.current;
-        const inside = l && distBrg([l.lat, l.lon], [a.lat, a.lon]).nm + a.r <= l.r + 2;
-        if (!inside) { window.clearTimeout(timer); tick(); }
-      }, 1200);
-    };
-    const onVis = () => { if (!document.hidden) { window.clearTimeout(timer); tick(); } };
-    m.on('moveend', onMove);
-    document.addEventListener('visibilitychange', onVis);
-    tick();
-    return () => { stop = true; window.clearTimeout(timer); window.clearTimeout(moveT); m.off('moveend', onMove); document.removeEventListener('visibilitychange', onVis); };
+    if (!on || !mapReady || !m) { last.current = { state: 'idle', ac: [] }; setSt(last.current); return; }
+    const poll = startTrafficPolling({ area: () => viewArea(m), visible: () => !document.hidden, everySec, demo,
+      initial: last.current, onState: s => { last.current = s; setSt(s); } });
+    m.on('moveend', poll.move);
+    document.addEventListener('visibilitychange', poll.visibility);
+    return () => { poll.stop(); m.off('moveend', poll.move); document.removeEventListener('visibilitychange', poll.visibility); };
   }, [on, mapReady, demo, everySec]); // eslint-disable-line react-hooks/exhaustive-deps
   return st;
 }
@@ -94,6 +190,8 @@ const FADE = [0.25, 0.5, 0.9] as const;
 
 export interface DrawOpts {
   alt: 'all' | 'high' | 'low'; ground: boolean;
+  /** Retained positions are visibly different from a fresh source snapshot. */
+  stale?: boolean;
   /** the role of each aircraft when arrivals / departures are known (colours them; others grey) */
   role?: ((x: TrafficAc) => Role | null) | null;
   /** a line for the tooltip: "Arriving CYYZ from KORD (FAA arrival list)" */
@@ -103,38 +201,69 @@ export interface DrawOpts {
 }
 
 const PLANE = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 1.6c.7 0 1.2.9 1.2 2v5.2l8.3 4.6v2.1l-8.3-2.5v4.7l2.3 1.7v1.7L12 20.2l-3.5 1v-1.7l2.3-1.7V13l-8.3 2.5v-2.1l8.3-4.6V3.6c0-1.1.5-2 1.2-2z"/></svg>';
-export function drawTraffic(list: TrafficAc[], o: DrawOpts, t: T, lang: 'en' | 'fr', onPick?: (x: TrafficAc) => void): L.LayerGroup {
+export function createTrafficLayer(): {
+  group: L.LayerGroup;
+  update: (list: TrafficAc[], o: DrawOpts, t: T, lang: 'en' | 'fr', onPick?: (x: TrafficAc) => void) => void;
+  clear: () => void;
+} {
   const g = L.layerGroup();
-  const shown = filterTraffic(list, o);
-  // trails first (under the aircraft), on one canvas
-  if (o.trail && o.trail.windowMs > 0) {
-    const r = L.canvas({ padding: 0.2 });
+  // Keep the renderer in the group so removing traffic also removes its canvas.
+  const renderer = L.canvas({ padding: 0.2 });
+  g.addLayer(renderer);
+  type AircraftMarker = { marker: L.Marker; ac: TrafficAc; pick?: (x: TrafficAc) => void; html: string; className: string; tooltip: string; z: number };
+  const markers = new Map<string, AircraftMarker>();
+  const paths = new Map<string, L.Polyline>();
+  const update = (list: TrafficAc[], o: DrawOpts, t: T, lang: 'en' | 'fr', onPick?: (x: TrafficAc) => void) => {
+    const shown = filterTraffic(list, o), present = new Set<string>(), presentPaths = new Set<string>();
     for (const x of shown) {
-      const role = o.role ? o.role(x) : null;
-      const col = o.role ? ROLE_COL[role ?? 'oth'] : ROLE_COL.plain;
-      for (const piece of trailPieces(o.trail.store.get(x.h), o.trail.windowMs, o.trail.now, x)) {
-        for (const f of fadeThirds(piece, o.trail.windowMs, o.trail.now)) {
-          L.polyline(f.ll, { renderer: r, color: col, weight: role ? 2.6 : 1.8, opacity: FADE[f.band] * (o.role && !role ? 0.7 : 1), interactive: false, className: `ac-trail${role ? ` ac-trail-${role}` : ''}` }).addTo(g);
+      if (present.has(x.h)) continue;
+      present.add(x.h);
+      const band = altBand(x.a), em = emergencyOf(x), role = o.role ? o.role(x) : null;
+      const arrow = role === 'arr' ? ' ↓' : role === 'dep' ? ' ↑' : '';
+      const label = `${x.c ?? x.h.toUpperCase()} ${altHundreds(x.a)}${arrow}`.trim();
+      const roleCls = o.role && !em ? ` ac-${role ?? 'oth'}` : '';
+      const className = `ac ac-${band}${roleCls}${em ? ' ac-em' : ''}${x.src === 'mlat' ? ' ac-mlat' : ''}${o.stale ? ' ac-stale' : ''}`;
+      const html = `<i data-ac="${esc(x.c ?? x.h)}"${role ? ` data-role="${role}"` : ''} style="transform:rotate(${Math.round(x.trk ?? 0)}deg)">${PLANE}</i><span class="ac-l">${esc(label)}</span>`;
+      const note = o.roleNote?.(x);
+      const tooltip = trafficTooltip(x, t, lang) + (note ? `<br><b class="ac-role-t ac-role-${role}">${esc(note)}</b>` : '')
+        + (o.stale ? `<br><b class="ac-stale-t">${esc(t('tf.staleTip'))}</b>` : '');
+      const z = em ? 1000 : role ? 500 : band === 'gnd' ? -500 : 0;
+      let entry = markers.get(x.h);
+      const icon = () => L.divIcon({ className, html, iconSize: [20, 20], iconAnchor: [10, 10] });
+      if (!entry) {
+        const marker = L.marker([x.lat, x.lon], { icon: icon(), keyboard: false, zIndexOffset: z })
+          .bindTooltip(tooltip, { direction: 'top', offset: [0, -10], className: 'ac-tip' }).addTo(g);
+        entry = { marker, ac: x, pick: onPick, html, className, tooltip, z };
+        const record = entry;
+        marker.on('click', () => record.pick?.(record.ac));
+        markers.set(x.h, entry);
+      } else {
+        if (entry.ac.lat !== x.lat || entry.ac.lon !== x.lon) entry.marker.setLatLng([x.lat, x.lon]);
+        if (entry.html !== html || entry.className !== className) entry.marker.setIcon(icon());
+        if (entry.tooltip !== tooltip) entry.marker.setTooltipContent(tooltip);
+        if (entry.z !== z) entry.marker.setZIndexOffset(z);
+        Object.assign(entry, { ac: x, pick: onPick, html, className, tooltip, z });
+      }
+      if (o.trail && o.trail.windowMs > 0) {
+        const col = o.role ? ROLE_COL[role ?? 'oth'] : ROLE_COL.plain;
+        let n = 0;
+        for (const piece of trailPieces(o.trail.store.get(x.h), o.trail.windowMs, o.trail.now, x)) {
+          for (const f of fadeThirds(piece, o.trail.windowMs, o.trail.now)) {
+            const key = `${x.h}:${n++}`;
+            presentPaths.add(key);
+            const style = { color: col, weight: role ? 2.6 : 1.8, opacity: FADE[f.band] * (o.role && !role ? 0.7 : 1) * (o.stale ? 0.65 : 1) };
+            const path = paths.get(key);
+            if (path) path.setLatLngs(f.ll).setStyle(style);
+            else paths.set(key, L.polyline(f.ll, { ...style, renderer, interactive: false, className: `ac-trail${role ? ` ac-trail-${role}` : ''}` }).addTo(g));
+          }
         }
       }
     }
-  }
-  for (const x of shown) {
-    const band = altBand(x.a), em = emergencyOf(x);
-    const role = o.role ? o.role(x) : null;
-    const arrow = role === 'arr' ? ' ↓' : role === 'dep' ? ' ↑' : '';
-    const label = `${x.c ?? x.h.toUpperCase()} ${altHundreds(x.a)}${arrow}`.trim();
-    const roleCls = o.role && !em ? ` ac-${role ?? 'oth'}` : ''; // an emergency stays red
-    const icon = L.divIcon({
-      className: `ac ac-${band}${roleCls}${em ? ' ac-em' : ''}${x.src === 'mlat' ? ' ac-mlat' : ''}`,
-      html: `<i data-ac="${esc(x.c ?? x.h)}"${role ? ` data-role="${role}"` : ''} style="transform:rotate(${Math.round(x.trk ?? 0)}deg)">${PLANE}</i><span class="ac-l">${esc(label)}</span>`,
-      iconSize: [20, 20], iconAnchor: [10, 10],
-    });
-    const note = o.roleNote?.(x);
-    L.marker([x.lat, x.lon], { icon, keyboard: false, zIndexOffset: em ? 1000 : role ? 500 : band === 'gnd' ? -500 : 0 })
-      .bindTooltip(trafficTooltip(x, t, lang) + (note ? `<br><b class="ac-role-t ac-role-${role}">${esc(note)}</b>` : ''), { direction: 'top', offset: [0, -10], className: 'ac-tip' })
-      .on('click', () => onPick?.(x))
-      .addTo(g);
-  }
-  return g;
+    for (const [h, entry] of markers) if (!present.has(h)) { g.removeLayer(entry.marker); entry.marker.off(); markers.delete(h); }
+    for (const [key, path] of paths) if (!presentPaths.has(key)) { g.removeLayer(path); paths.delete(key); }
+  };
+  return { group: g, update, clear: () => {
+    for (const entry of markers.values()) entry.marker.off();
+    markers.clear(); paths.clear(); g.clearLayers();
+  } };
 }

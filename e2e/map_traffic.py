@@ -1,6 +1,7 @@
 """Map: live traffic layer. Demo mode draws invented aircraft (callsigns DEMO…); live mode is checked with the
 server answer mocked in the browser (never the real adsb.lol). Usage: python3 e2e/map_traffic.py [base_url]"""
-import json, sys, time
+import json, os, shutil, sys, time
+from datetime import datetime, timezone
 from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright
 from layers_helper import layer_box
@@ -26,19 +27,38 @@ FAA_CYYZ = {'icao': 'CYYZ', 'updated': '040118', 'control': None, 'defaultAar': 
                          'flights': [{'acid': 'TEST01', 'type': 'B38M', 'origin': 'KORD', 'airline': 'TST', 'center': 'ZOB', 'etd': 'A00/0030', 'eta': 'E/0150', 'etdIso': '2026-12-04T00:30:00Z', 'etaIso': '2026-12-04T01:50:00Z'}]}]}
 
 with sync_playwright() as p:
-    b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+    b = p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or shutil.which('google-chrome') or shutil.which('chromium'), args=['--no-sandbox'])
     errs = []
 
     def new_page(on, demo=True, lang='en', traffic=None, answer=None, zoom=8, hits=None, frozen=True, fr24=None, dem_hits=None, clock=None, tr_hits=None, tr_answer=None):
         ctx = b.new_context(viewport={'width': 1440, 'height': 1000})
+        ctx.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE + '/') else r.fulfill(status=204, body=''))
         page = ctx.new_page()
         page.on('pageerror', lambda e: errs.append(str(e)))
         if clock: page.clock.install(time=clock)  # controlled clock: refreshes on demand (trails)
         elif frozen: page.clock.set_fixed_time('2026-12-04T01:20:00Z')  # a frozen clock also stops Leaflet's pan animation
+        def other_api(route):
+            # Unrelated app feeds stay local too; narrower routes below provide
+            # the traffic/flow fixtures this suite actually verifies.
+            parsed = urlparse(route.request.url)
+            ids = parse_qs(parsed.query).get('ids', [''])[0].split(',')
+            if parsed.path in ('/api/wx', '/api/atis'):
+                body = {'stations': {}, 'sources': []}
+            elif parsed.path == '/api/notam':
+                body = {'perSite': {i: {'ok': True} for i in ids}, 'rsc': {}, 'notams': [], 'removed': {'expired': [], 'cancelled': [], 'replaced': []}}
+            else:
+                body = {'ok': True, 'version': 'traffic-regression', 'sources': []}
+            route.fulfill(status=200, content_type='application/json', body=json.dumps(body))
+        page.route('**/api/**', other_api)
         page.route('**/api/wms-times**', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'layers': []})))
         def tf(route):
             if hits is not None: hits.append(route.request.url)
-            route.fulfill(status=200, content_type='application/json', body=json.dumps(answer if answer is not None else LIVE))
+            body = answer if answer is not None else LIVE
+            # Non-frozen pages exercise panning against the real clock. Their
+            # positions must be current, rather than an expired December fixture.
+            if not frozen and not clock and body.get('fetchedAt'):
+                body = {**body, 'fetchedAt': datetime.now(timezone.utc).isoformat()}
+            route.fulfill(status=200, content_type='application/json', body=json.dumps(body))
         page.route('**/api/tracks?what=traffic**', tf)
         def fr(route):
             if fr24 is not None: fr24.append(route.request.url)
@@ -100,7 +120,7 @@ with sync_playwright() as p:
     check('Icon turned to the track', 'rotate(' in rot, rot)
     tt = tip(page, 'i[data-ac="DEMO106"]')
     check('Hover: callsign, type, FL, trend, speed, track, squawk, source, age and the emergency in words',
-          all(s in tt for s in ['DEMO106', 'A333', 'FL390', '480 kt', 'track', '°T', 'squawk 7700', 'ADS-B', 's ago', '7700 — emergency']), tt.replace('\n', ' | '))
+          all(s in tt for s in ['DEMO106', 'A333', 'FL390', '480 kt', 'track', '°T', 'squawk 7700', 'ADS-B', 'position age at last update:', '7700 — emergency']), tt.replace('\n', ' | '))
     page.locator('.tf-panel button:has-text("≥ FL180")').click(); time.sleep(.3)
     hi = ids(page)
     check('≥ FL180: only aircraft at FL180 and above (the emergency always stays)', hi == ['DEMO103', 'DEMO104', 'DEMO106', 'DEMO203', 'DEMO204'], hi)
@@ -126,7 +146,7 @@ with sync_playwright() as p:
     q = parse_qs(urlparse(hits[0]).query) if hits else {}
     check('Asks the server for the map view: centre and radius in NM (no key in the page)', q.get('what') == ['traffic'] and abs(float(q['lat'][0]) - 43.7) < .2 and 25 <= int(q['r'][0]) <= 250, hits[:1])
     check('MLAT position marked (dashed outline class)', page.locator('.ac.ac-mlat i[data-ac="TEST02"]').count() == 1)
-    check('Remaining daily quota shown as adsb.lol reports it', '812 requests left today' in page.locator('.tf-status').inner_text(), page.locator('.tf-status').inner_text())
+    check('Remaining quota shown without assuming a daily reset', '812 requests remaining' in page.locator('.tf-status').inner_text(), page.locator('.tf-status').inner_text())
     n0 = len(hits)
     box = page.locator('.mapbox').bounding_box()
     page.mouse.move(box['x'] + 150, box['y'] + 300); page.mouse.down(); page.mouse.move(box['x'] + 160, box['y'] + 306, steps=3); page.mouse.up(); page.wait_for_timeout(2500)
@@ -311,10 +331,10 @@ with sync_playwright() as p:
     ctx.close()
 
     ctx, page = new_page({'traffic': True}, demo=False, answer={**LIVE, 'ac': [], 'fetchedAt': None, 'retryAt': '2026-12-05T00:00:00Z'})
-    check('Quota reached: says so with the next try time, draws nothing', 'quota reached' in page.locator('.tf-panel').inner_text() and '00:00Z' in page.locator('.tf-panel').inner_text() and page.locator('.ac i').count() == 0, page.locator('.tf-status').inner_text())
+    check('Rate limit reached: says so with the next try time, draws nothing', 'rate limit reached' in page.locator('.tf-panel').inner_text() and '00:00Z' in page.locator('.tf-panel').inner_text() and page.locator('.ac i').count() == 0, page.locator('.tf-status').inner_text())
     ctx.close()
     ctx, page = new_page({'traffic': True}, demo=False, answer={**LIVE, 'ac': [], 'configured': False, 'fetchedAt': None, 'error': 'adsb.lol: HTTP 503'})
-    check('Source failure: the error in words, no aircraft, and a note when no key is set', 'Traffic unavailable: adsb.lol: HTTP 503' in page.locator('.tf-panel').inner_text() and 'VIGIE_ADSB_KEY' in page.locator('.tf-panel').inner_text() and page.locator('.ac i').count() == 0)
+    check('Source failure: the error in words, no aircraft, and a note when no key is set', 'Traffic refresh unavailable: adsb.lol: HTTP 503' in page.locator('.tf-panel').inner_text() and 'VIGIE_ADSB_KEY' in page.locator('.tf-panel').inner_text() and page.locator('.ac i').count() == 0)
     ctx.close()
 
     # ---------------------------------------------------------------- off, French

@@ -1,9 +1,10 @@
 // Live traffic from adsb.lol (community ADS-B / MLAT, data under ODbL 1.0).
 // Documented endpoint: GET https://api.adsb.lol/v2/point/{lat}/{lon}/{radius} (radius 0–250 NM), key in the x-api-key header.
-// The key (VIGIE_ADSB_KEY) stays on the server. Areas are snapped to a grid and cached 15 s so the PC and the iPad share
-// one upstream call; after a 429 nothing is sent until the time adsb.lol gives (daily quota resets at 00:00 UTC).
+// The key (VIGIE_ADSB_KEY) stays on the server. Areas are snapped to a grid and cached 15 s per server instance.
+// After a 429 nothing is sent until Retry-After permits it; a recent last-good snapshot remains available as stale.
 // Not ATC surveillance: aircraft that do not broadcast, or that no volunteer receiver hears, are missing.
 import { cached, env, mapLimit } from './http';
+import { distNm } from '../shared/navdata';
 import { TRACE_MAX, traceToTrail, type TraceResult, type TrafficAc, type TrafficResult } from '../shared/traffic';
 
 export const ADSB_BASE = 'https://api.adsb.lol';
@@ -14,15 +15,25 @@ export type { TrafficAc, TrafficResult } from '../shared/traffic';
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
+const aircraftList = (j: unknown): unknown[] | null => {
+  const list = j && typeof j === 'object' ? ((j as { ac?: unknown }).ac ?? (j as { aircraft?: unknown }).aircraft) : null;
+  return Array.isArray(list) ? list : null;
+};
+const remainingQuota = (resp: Response): number | null => {
+  const value = resp.headers.get('x-ratelimit-remaining'), n = Number(value);
+  return value != null && value.trim() !== '' && Number.isFinite(n) && n >= 0 ? n : null;
+};
 
 /** adsb.lol / ADSBx-v2 response → compact list (positions only; stale positions over 60 s dropped). */
 export function normalizeAdsb(j: unknown): { ac: TrafficAc[]; total: number } {
-  const list = (j && typeof j === 'object' ? ((j as { ac?: unknown }).ac ?? (j as { aircraft?: unknown }).aircraft) : null) as unknown;
-  if (!Array.isArray(list)) return { ac: [], total: 0 };
+  const list = aircraftList(j);
+  if (!list) return { ac: [], total: 0 };
   const out: TrafficAc[] = [];
-  for (const x of list as Array<Record<string, unknown>>) {
+  for (const record of list) {
+    if (!record || typeof record !== 'object' || Array.isArray(record)) continue;
+    const x = record as Record<string, unknown>;
     const lat = num(x.lat), lon = num(x.lon), h = str(x.hex);
-    if (lat == null || lon == null || !h) continue;
+    if (lat == null || lon == null || Math.abs(lat) > 90 || Math.abs(lon) > 180 || !h) continue;
     const age = num(x.seen_pos) ?? num(x.seen);
     if (age != null && age > 60) continue;
     const alt = x.alt_baro === 'ground' ? 'gnd' : num(x.alt_baro);
@@ -37,23 +48,41 @@ export function normalizeAdsb(j: unknown): { ac: TrafficAc[]; total: number } {
   return { ac: out, total: list.length };
 }
 
-/** Snap a request to a shared area: centre to 0.25°, radius up to the next 25 NM (10–250). */
+/** Snap a request to a shared area: centre to 0.25°, radius up to the next 25 NM (25–250). */
 export function trafficArea(lat: number, lon: number, r: number) {
   const s = (v: number) => Math.round(v * 4) / 4;
-  return { lat: Math.max(-89.75, Math.min(89.75, s(lat))), lon: Math.max(-180, Math.min(180, s(lon))), r: Math.max(25, Math.min(250, Math.ceil(r / 25) * 25)) };
+  const centre = { lat: Math.max(-89.75, Math.min(89.75, s(lat))), lon: Math.max(-180, Math.min(180, s(lon))) };
+  // Snapping must not cut off aircraft at the edge of the requested circle. The provider's 250 NM limit still applies.
+  const padded = r + distNm(lat, lon, centre.lat, centre.lon);
+  return { ...centre, r: Math.max(25, Math.min(250, Math.ceil(padded / 25) * 25)) };
 }
 
 let retryUntil = 0;
-class QuotaError extends Error { constructor(public until: number) { super('adsb.lol daily quota reached'); } }
+class QuotaError extends Error { constructor(public until: number) { super('adsb.lol rate limit reached'); } }
+
+/** Retry-After can be seconds or an HTTP date. Missing/invalid values pause for a minute, not until a guessed daily reset. */
+function rateLimitUntil(resp: Response): number {
+  const now = Date.now(), value = resp.headers.get('retry-after')?.trim();
+  if (value) {
+    const seconds = Number(value);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      const at = now + Math.max(1000, seconds * 1000);
+      if (Number.isFinite(new Date(at).getTime())) return at;
+    }
+    const at = Date.parse(value);
+    if (Number.isFinite(at) && at > now) return at;
+  }
+  return now + 60_000;
+}
 
 export async function traffic(lat: number, lon: number, r: number): Promise<TrafficResult> {
   const key = env('VIGIE_ADSB_KEY');
   const area = trafficArea(lat, lon, r);
   const source = 'adsb.lol — community ADS-B / MLAT (ODbL 1.0); not ATC surveillance';
-  const now = Date.now();
-  if (now < retryUntil) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(retryUntil).toISOString(), source };
   try {
     const res = await cached(`traffic:${area.lat}:${area.lon}:${area.r}`, TRAFFIC_TTL_MS, async () => {
+      // Check inside the loader so a cooldown cannot bypass the bounded last-good cache.
+      if (Date.now() < retryUntil) throw new QuotaError(retryUntil);
       const url = `${ADSB_BASE}/v2/point/${area.lat}/${area.lon}/${area.r}`;
       const t0 = Date.now();
       let resp: Response;
@@ -61,21 +90,25 @@ export async function traffic(lat: number, lon: number, r: number): Promise<Traf
         resp = await fetch(url, { headers: { accept: 'application/json', 'user-agent': 'Vigie (personal ops dashboard)', ...(key ? { 'x-api-key': key } : {}) }, signal: AbortSignal.timeout(8000) });
       } catch (e) { throw new Error(e instanceof Error && e.name === 'TimeoutError' ? 'adsb.lol: timeout after 8 s' : `adsb.lol: ${e instanceof Error ? e.message : String(e)}`); }
       if (resp.status === 429) {
-        const ra = Number(resp.headers.get('retry-after'));
-        const d = new Date(); const midnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
-        retryUntil = Number.isFinite(ra) && ra > 0 ? Date.now() + ra * 1000 : midnight;
-        console.log(`[traffic] adsb.lol 429 — quota reached, next try ${new Date(retryUntil).toISOString()}`);
+        retryUntil = Math.max(retryUntil, rateLimitUntil(resp));
+        console.log(`[traffic] adsb.lol 429 — rate limited, next try ${new Date(retryUntil).toISOString()}`);
         throw new QuotaError(retryUntil);
       }
       if (!resp.ok) throw new Error(`adsb.lol: HTTP ${resp.status}`);
-      const n = normalizeAdsb(await resp.json());
-      // adsb.lol reports the day's remaining requests (x-ratelimit-remaining)
-      const left = Number(resp.headers.get('x-ratelimit-remaining'));
-      console.log(`[traffic] adsb.lol ${resp.status} ${n.ac.length}/${n.total} aircraft r=${area.r} ${Date.now() - t0} ms key=${key ? 'yes' : 'no'} left=${Number.isFinite(left) ? left : '?'}`);
-      return { ...n, quotaLeft: resp.headers.get('x-ratelimit-remaining') != null && Number.isFinite(left) ? left : null };
+      const body: unknown = await resp.json();
+      // An explicit empty array is a valid clear area; a malformed/error payload must not erase the last good one.
+      const status = body as { error?: unknown; msg?: unknown } | null;
+      const message = str(status?.msg)?.toLowerCase();
+      if (!aircraftList(body) || status?.error || (message && message !== 'no error')) throw new Error('adsb.lol: invalid aircraft response');
+      const n = normalizeAdsb(body), left = remainingQuota(resp);
+      console.log(`[traffic] adsb.lol ${resp.status} ${n.ac.length}/${n.total} aircraft r=${area.r} ${Date.now() - t0} ms key=${key ? 'yes' : 'no'} left=${left ?? '?'}`);
+      return { ...n, quotaLeft: left };
     }, { staleMaxMs: 120_000 });
-    const quota = retryUntil > Date.now() ? { retryAt: new Date(retryUntil).toISOString() } : {};
-    return { configured: Boolean(key), fetchedAt: new Date(res.fetchedAt).toISOString(), area, ac: res.value.ac, total: res.value.total, quotaLeft: res.value.quotaLeft, stale: res.stale || undefined, error: res.error, source, ...quota };
+    const limited = retryUntil > Date.now();
+    const quota = limited ? { retryAt: new Date(retryUntil).toISOString() } : {};
+    // A slow failure may cross the expiry while cached() awaits it; enforce the age again at delivery.
+    if (res.stale && Date.now() - res.fetchedAt > 120_000) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: res.error, source, ...quota };
+    return { configured: Boolean(key), fetchedAt: new Date(res.fetchedAt).toISOString(), area, ac: res.value.ac, total: res.value.total, quotaLeft: res.value.quotaLeft, stale: res.stale || limited || undefined, error: res.error, source, ...quota };
   } catch (e) {
     if (e instanceof QuotaError) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(e.until).toISOString(), source };
     return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: e instanceof Error ? e.message : String(e), source };
@@ -103,6 +136,7 @@ export async function traces(hexes: string[]): Promise<TraceResult> {
     try {
       const r = await cached(`trace:${h}`, TRACE_TTL_MS, async () => {
         const now = Date.now();
+        if (now < retryUntil) throw new QuotaError(retryUntil);
         traceCalls = traceCalls.filter(t => now - t < 60_000);
         if (traceCalls.length >= TRACE_PER_MIN) throw new SkipError();
         traceCalls.push(now);
@@ -110,13 +144,11 @@ export async function traces(hexes: string[]): Promise<TraceResult> {
         try {
           resp = await fetch(`${ADSB_BASE}/1/trace/recent/${h}`, { headers: { accept: 'application/json', 'user-agent': 'Vigie (personal ops dashboard)', ...(key ? { 'x-api-key': key } : {}) }, signal: AbortSignal.timeout(8000) });
         } catch (e) { throw new Error(e instanceof Error && e.name === 'TimeoutError' ? 'adsb.lol: timeout after 8 s' : `adsb.lol: ${e instanceof Error ? e.message : String(e)}`); }
-        const l = Number(resp.headers.get('x-ratelimit-remaining'));
-        if (resp.headers.get('x-ratelimit-remaining') != null && Number.isFinite(l)) left = left == null ? l : Math.min(left, l);
+        const l = remainingQuota(resp);
+        if (l != null) left = left == null ? l : Math.min(left, l);
         if (resp.status === 429) {
-          const ra = Number(resp.headers.get('retry-after'));
-          const d = new Date(); const midnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
-          retryUntil = Number.isFinite(ra) && ra > 0 ? Date.now() + ra * 1000 : midnight;
-          console.log(`[trace] adsb.lol 429 — quota reached, next try ${new Date(retryUntil).toISOString()}`);
+          retryUntil = Math.max(retryUntil, rateLimitUntil(resp));
+          console.log(`[trace] adsb.lol 429 — rate limited, next try ${new Date(retryUntil).toISOString()}`);
           throw new QuotaError(retryUntil);
         }
         if (resp.status === 404) return { pts: null as Array<[number, number, number]> | null, upstream: true };
