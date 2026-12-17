@@ -511,7 +511,7 @@ function WxStack({ views }: { views: AirportView[] }) {
   const prefs = usePersist(s => s.prefs);
   const setPref = usePersist(s => s.setPref);
   const lang = prefs.lang;
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(() => useLive.getState().ui.focusAirport);
   // raw METAR / TAF: hidden in a collapsible section per airport
   const [rawOpen, setRawOpen] = useState<Set<string>>(new Set());
   // The table needs a certain width, which depends on the fonts of the device and on the values. When a value does
@@ -617,6 +617,7 @@ export function WeatherView({ views }: { views: AirportView[] }) {
   const setUi = useLive(s => s.setUi);
   const v = views.find(x => x.icao === selected) ?? views[0];
   const counts = CAT_ORDER.map(c => [c, views.filter(x => x.metar?.cat.cat === c).length] as const).filter(([, n]) => n);
+  useEffect(() => { setUi({ focusAirport: null }); }, [setUi]);
   const layoutSeg = <Seg label={t('wx.layout')} small value={layout} onChange={x => setPref('wxLayout', x)} options={[{ v: 'cards', label: t('wx.cards') }, { v: 'stack', label: t('wx.stack') }]} />;
   if (layout === 'stack') {
     return (

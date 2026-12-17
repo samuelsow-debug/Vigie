@@ -7,9 +7,10 @@ import { installTouchTips } from './touchTips';
 import { Sidebar } from './components/Sidebar';
 import { FeedBanner, TopBar } from './components/TopBar';
 import { AboutModal, AddAirportModal, AlertsModal, AuthGate, SettingsModal } from './components/Modals';
-import { RunwaysPanel } from './views/Runways';
+import { Overview } from './views/Overview';
 import { NotamDrawer, NotamPanel } from './views/NotamTimeline';
 import { refreshAll, refreshDemand, refreshOutlook } from './api';
+const RunwaysPanel = lazy(() => import('./views/Runways').then(m => ({ default: m.RunwaysPanel })));
 const WeatherView = lazy(() => import('./views/Weather').then(m => ({ default: m.WeatherView })));
 const OutlookView = lazy(() => import('./views/Outlook').then(m => ({ default: m.OutlookView })));
 const DemandView = lazy(() => import('./views/Demand').then(m => ({ default: m.DemandView })));
@@ -58,20 +59,24 @@ export default function App() {
   const storageIssue = useStorageIssue(s => s.issue);
   const title = t(`nav.${view}`);
   useEffect(() => { document.title = `Vigie — ${title}`; }, [title]);
-  // Keyboard shortcuts (ignored while typing): 1–8 sections, R refresh, U UTC/local.
+  useEffect(() => {
+    if (view === 'overview') window.scrollTo(0, 0);
+    if (view !== 'ops' && view !== 'wx') setUi({ focusAirport: null });
+  }, [view, setUi]);
+  // Keyboard shortcuts (ignored while typing): 0–8 sections, R refresh, U UTC/local.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.defaultPrevented || e.repeat) return;
       if (document.querySelector('dialog[open]') || useLive.getState().ui.menuOpen) return;
       const el = e.target as HTMLElement | null;
       if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
-      const views = ['ops', 'wx', 'outlook', 'demand', 'map', 'mail', 'liveatc', 'flightaware'] as const;
-      if (/^[1-8]$/.test(e.key)) { patch({ view: views[Number(e.key) - 1] }); return; }
+      const views = ['overview', 'ops', 'wx', 'outlook', 'demand', 'map', 'mail', 'liveatc', 'flightaware'] as const;
+      if (/^[0-8]$/.test(e.key)) { patch({ view: views[Number(e.key)] }); return; }
       if (e.key === 'r' || e.key === 'R') {
         refreshAll(true);
         const v = usePersist.getState().prefs.view;
         if (v === 'outlook') refreshOutlook(true);
-        if (v === 'demand') refreshDemand(true);
+        if (v === 'demand' || v === 'overview') refreshDemand(true);
       }
       if (e.key === 'u' || e.key === 'U') patch({ timeMode: usePersist.getState().prefs.timeMode === 'utc' ? 'local' : 'utc' });
     };
@@ -86,7 +91,7 @@ export default function App() {
       if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open]')) close();
     };
     media.addEventListener('change', close);
-    document.querySelector<HTMLElement>('.sidebar .nav .on')?.focus({ preventScroll: true });
+    document.querySelector<HTMLElement>('.sidebar [aria-current=page]')?.focus({ preventScroll: true });
     window.addEventListener('keydown', onKey);
     return () => {
       media.removeEventListener('change', close);
@@ -116,6 +121,7 @@ export default function App() {
             </section>
           }>
             <Suspense fallback={<p className="empty" role="status">{t('loading')}</p>}>
+              {view === 'overview' && <Overview views={views} />}
               {view === 'ops' && (<><RunwaysPanel views={views} /><NotamPanel views={views} /></>)}
               {view === 'wx' && <WeatherView views={views} />}
               {view === 'outlook' && <OutlookView />}

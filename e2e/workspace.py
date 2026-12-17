@@ -15,7 +15,7 @@ def open_workspace(browser, *, fallback=False):
     page.on('pageerror', lambda e: errors.append(str(e)))
     # Synthetic feeds only. The auxiliary chart data is not needed here.
     page.route('**/api/**', lambda route: route.fulfill(json={'configured': False}))
-    state = {'state': {'prefs': {'lang': 'fr', 'demo': True, 'airports': ['CYUL', 'CYYZ']}}, 'version': 2}
+    state = {'state': {'prefs': {'view': 'ops', 'lang': 'fr', 'demo': True, 'airports': ['CYUL', 'CYYZ']}}, 'version': 2}
     page.add_init_script(f"localStorage.setItem('vigie.v1', {json.dumps(json.dumps(state))});")
     if fallback:
         page.add_init_script("Element.prototype.requestFullscreen = undefined; Element.prototype.webkitRequestFullscreen = undefined;")

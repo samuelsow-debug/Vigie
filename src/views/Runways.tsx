@@ -3,7 +3,7 @@
 import { AeroViewLink } from '../components/AtisSources';
 import { AdmPanel } from './AdmDiagram';
 import { IlsLine, IlsPanel, useIlsTodayCount } from './IlsPanel';
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { condFor, type AirportView } from '../derive';
 import { rscCovers, summarizeRsc, type RscSummary } from '../../shared/rsc';
 import type { RscReport } from '../../shared/types';
@@ -372,6 +372,12 @@ export function RunwaysPanel({ views }: { views: AirportView[] }) {
   const t = useT();
   const selected = usePersist(s => s.prefs.selected);
   const density = usePersist(s => s.prefs.rwDensity);
+  useLayoutEffect(() => {
+    const { ui, setUi } = useLive.getState();
+    if (!ui.focusAirport) return;
+    document.getElementById('rw-' + ui.focusAirport)?.scrollIntoView({ block: 'start' });
+    setUi({ focusAirport: null });
+  }, []);
   const setPref = usePersist(s => s.setPref);
   const feed = useLive(s => s.feeds.atis);
   const changed = views.filter(v => v.alerts.some(a => a.kind === 'config')).length;

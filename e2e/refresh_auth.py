@@ -62,6 +62,8 @@ def check(browser, view, demo=False):
     expect(page.locator('.refresh[data-feed-state="ok"]')).to_be_visible(timeout=15000)
     if view == 'outlook':
         expect(page.locator('.ol-card')).to_have_count(4, timeout=15000)
+    elif view == 'overview':
+        expect(page.locator('[data-hub=CYUL]')).to_contain_text('Unavailable')
     else:
         expect(page.locator('textarea.paste')).to_have_value('')
         expect(page.locator('#rw-CYUL .rwc-atis')).to_contain_text('no arrival ATIS')
@@ -75,6 +77,7 @@ def check(browser, view, demo=False):
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path=CHROME, args=['--no-sandbox'])
+    check(browser, 'overview')
     check(browser, 'outlook')
     check(browser, 'ops', demo=True)
     browser.close()
