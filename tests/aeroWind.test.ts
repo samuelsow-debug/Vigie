@@ -42,6 +42,17 @@ describe('NC-AeroView wind display',()=>{
     expect(windFromDisplay('CYVR','South field',source('CYVR',[prefers('08L','Rwy 08L'),prefers('26R','Rwy 26R')]),rows,now)?.runways).toEqual(['08R','26L']);
     expect(windFromDisplay('CYUL','CYUL',source('CYUL').replace('180° 05kts G13kts','CALM'),rows,now)).toMatchObject({speedKt:0,runways:['06L','24L']});
   });
+  it.each([
+    ['CYHZ',['05','14','23','32']],['CYYT',['10','16','28','34']],
+    ['CYWG',['13','18','31','36']],['CYOW',['04','07','14','22','25','32']],['CYEG',['02','12','20','30']],
+  ] as [string,string[]][])('uses a single magnetic field wind for %s, including the gust', (id,ends)=>{
+    const display=[rows[0],...ends.map(end=>[end,'-4kts G-8kts','3kts G10kts']),['09','+1kts','1kts']];
+    const w=windFromDisplay(id,id,source(id),display,now);
+    expect(w).toMatchObject({station:id,reference:'M',from:180,speedKt:5,gustKt:13,runways:ends});
+    expect(w?.peaks?.[ends[0]]).toEqual({crossKt:10,tailKt:8});
+    expect(windFromDisplay(id,id,source('CYYZ'),display,now)).toBeNull();
+    expect(windFromDisplay(id,id,source(id,[prefers('09,','North field')]),display,now)).toBeNull();
+  });
   it('rejects wrong stations, changed assignments, timestamps, malformed gusts and missing readings',()=>{
     for (const text of [south,north.replace('06L/R','06R'),north.replace('17:56Z','17:52Z'),north.replace('17:56Z','18:02Z'),
       north.replace('Wind Data','Extra'),north.replace('G13','G01'),north.replaceAll('CYYZ','CYVR')]) expect(wind('North field',text)).toBeNull();
@@ -96,7 +107,7 @@ describe('AeroView deployment scope',()=>{
       expect(response.headers.get('cache-control')).toBe('private, no-store');
     }
     const cookie='vigie_session='+await sessionToken('test-scope');
-    const response=await handleWx(new Request(live.href.replace('CYYZ','CYEG,CYHZ'),{headers:{cookie}}));
+    const response=await handleWx(new Request(live.href.replace('CYYZ','CYQM,CYLW'),{headers:{cookie}}));
     expect(response.headers.get('cache-control')).toBe('private, no-store');
     expect(await response.json()).toEqual({aeroView:true,configured:false,airports:{}});
   });

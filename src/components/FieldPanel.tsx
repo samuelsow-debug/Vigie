@@ -123,7 +123,7 @@ function FieldRow({row,v,icao,example,showPeaks}:{row:Row;v?:AirportView;icao:st
 
 // One visible line per active end, even when the details are closed. If no
 // current configuration is available, group identical observations by runway name.
-function RunwayRvr({rows,tz,configured}:{rows:Row[];tz:string;configured:boolean}) {
+function RunwayRvr({rows,tz,configured,other=false}:{rows:Row[];tz:string;configured:boolean;other?:boolean}) {
   const t=useT(), f=useFmt();
   const groups=new Map<string,Row[]>();
   const times=new Set<string>();
@@ -134,12 +134,12 @@ function RunwayRvr({rows,tz,configured}:{rows:Row[];tz:string;configured:boolean
     groups.set(key,group);
     if (row.rvr) times.add(row.rvr.observedAt);
   }
-  return <span className="af-brief" data-rvr-summary="">
-    <span className="af-brief-label">RVR · {t('field.ft')}
+  return <span className="af-brief" data-rvr-summary={other ? undefined : ''} data-rvr-other={other ? '' : undefined}>
+    <span className="af-brief-label">{other ? t('field.otherRvr') : 'RVR'} · {t('field.ft')}
       {times.size===1 && <time>{f.timeZ([...times][0],tz)}</time>}
       {!configured && <small>{t('field.ends')}</small>}
     </span>
-    {times.size===0 ? <span className="muted">{t(rows.some(r=>r.rvrOld)?'field.old':'field.noRvr')}</span> :
+    {times.size===0 ? <span className="muted">{configured && rows.map(r=>r.runway).join(' / ')+' · '}{t(rows.some(r=>r.rvrOld)?'field.old':'field.noRvr')}</span> :
       <span className="af-brief-values">{[...groups].map(([key,ends])=>{
         const r=ends[0].rvr;
         return <span className="af-brief-group" key={key}>
@@ -172,6 +172,9 @@ function AirportPanel({icao,v,runwayCard}:FieldProps) {
   const brief=runwayCard && aeroView;
   const selected=rows.filter(r=>r.selected);
   const primary=selected.length?selected:rows;
+  // Never assign an out-of-configuration measurement to an active end without RVR.
+  const others=brief && selected.length && !selected.some(r=>r.rvr)
+    ? rows.filter(r=>!r.selected && r.rvr) : [];
   const shown=all ? rows : primary;
   const available=rows.some(r=>r.rvr?.ft.some(Boolean) || r.wind || (r.aids && Object.keys(r.aids.status).length));
   const timedOut=rows.some(r=>r.rvrOld || r.windOld || r.aidsOld);
@@ -196,6 +199,7 @@ function AirportPanel({icao,v,runwayCard}:FieldProps) {
         <span className={'af-state'+(blocked||note==='failed'||note==='old'?' af-caution':'')}>{t(`field.${note}`)}</span>
       </span>
       {brief && !expanded && <RunwayRvr rows={primary} configured={single} tz={tz}/>}
+      {!expanded && others.length>0 && <RunwayRvr rows={others} configured other tz={tz}/>}
     </button>
     {expanded && <div className="af-content">
       <div className="af-line">

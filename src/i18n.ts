@@ -1417,6 +1417,7 @@ export const DICT: Record<string, Entry> = {
   'field.localInfo': ['Manual readings for this tab only. Clear to return to automatic updates. Verify at source.','Relevés manuels dans cet onglet uniquement. Effacer pour revenir au mode automatique. Vérifier à la source.'],
   'field.expiry': ['Expired readings are hidden. Wind expires after 5 min, RVR and NAVAIDs after 10 min.','Les relevés périmés sont masqués. Le vent expire après 5 min, la RVR et les aides à la navigation après 10 min.'],
   'field.windOld': ['Sensor wind expired','Vent du capteur périmé'],
+  'field.otherRvr': ['RVR on other ends','RVR aux autres seuils'],
   'field.noRvr': ['not reported','non signalée'],
   'field.config': ['ATIS configuration','Configuration ATIS'],
   'field.staleAtis': ['ATIS is stale. Showing all runway ends.','ATIS périmé. Tous les seuils de piste sont affichés.'],

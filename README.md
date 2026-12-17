@@ -17,7 +17,7 @@ New users start on the National overview. Returning users keep their saved works
 
 In the analysis preview, open **Weather → Discussion** or **Demand & capacity → Capacity check** to ask a question. Each request uses the current analysis inputs for the airport and period, a relevant briefing if available and up to three earlier exchanges. Vigie keeps recent answers in memory in this tab only. The AI service receives questions and context on submission. Clearing a conversation removes its local copy. No question or response changes a published rate, programme or forecast.
 
-On the protected site, the Runways cards show [RVR, sensor winds and NAVAID status](docs/airfield.md) from NC-AeroView for CYUL, CYYZ, CYYC and CYVR. These observations are for situational awareness only. The ATIS source, raw weather and capacity analysis remain separate.
+On the protected site, the Runways cards show [RVR, sensor winds and NAVAID status](docs/airfield.md) from NC-AeroView for CYUL, CYYZ, CYYC and CYVR. The protected analysis preview adds CYYT, CYHZ, CYOW, CYWG and CYEG. These observations are for situational awareness only. The ATIS source, raw weather and capacity analysis remain separate.
 
 Demand focuses on CYUL, CYYZ, CYYC and CYVR by default. Choose **All airports** on the overview or select another airport on Demand to see additional coverage. Existing custom airport lists are preserved. Weather, runway and NOTAM monitoring continue across all monitored airports.
 

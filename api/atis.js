@@ -250,6 +250,47 @@ async function withAeroBrowser(read, timeout = 18500) {
     });
   }
 }
+async function openStation(page, id) {
+  if (!/^C[A-Z]{3}$/.test(id)) return false;
+  const stationPath = "/workspace/aeroview/" + id;
+  const target = origin + "/en" + stationPath;
+  const switched = page.url() !== "about:blank" && await (async () => {
+    await page.locator('main a[href="/workspace/aeroview"]').first().click({ timeout: 2e3 });
+    const link = page.getByRole("link", { name: id, exact: true });
+    const href = await link.getAttribute("href", { timeout: 2500 });
+    if (!href || new URL(href, origin).href !== target) return false;
+    await link.click({ timeout: 2e3 });
+    return true;
+  })().catch(() => false);
+  if (!switched) {
+    const response = await page.goto(target, { waitUntil: "domcontentloaded", timeout: 1e4 });
+    if (!response?.ok() || new URL(page.url()).origin !== origin) return false;
+  }
+  await page.getByText("NC-Aeroview - " + id, { exact: true }).first().waitFor({ state: "visible", timeout: 9500 });
+  await page.getByRole("row").nth(1).waitFor({ state: "visible", timeout: 4500 });
+  const url = new URL(page.url());
+  return url.origin === origin && [stationPath, "/en" + stationPath].includes(url.pathname);
+}
+async function readAeroStations(ids, read) {
+  const collected = /* @__PURE__ */ new Map();
+  const queue = [...new Set(ids)];
+  if (!queue.length) return collected;
+  await withAeroBrowser(async (context) => {
+    await Promise.allSettled(queue.slice(0, 3).map(async () => {
+      const page = await context.newPage();
+      page.setDefaultTimeout(1800);
+      while (queue.length && !page.isClosed()) {
+        const id = queue.shift();
+        try {
+          collected.set(id, await openStation(page, id) ? await read(page, id) : null);
+        } catch {
+          collected.set(id, null);
+        }
+      }
+    }));
+  }, 22e3);
+  return collected;
+}
 
 // server/http.ts
 var VERSION = "2.0.0";
@@ -8349,30 +8390,7 @@ function fromAeroDisplay(icao, text, now) {
   if (!b.letter || b.headerStation !== icao || !b.broadcastTime || b.kind === "DEP" || Date.parse(b.broadcastTime) > Math.min(+now, +update) + 6e4) return null;
   return b;
 }
-async function readPage(page, id) {
-  if (page.url() !== "about:blank") {
-    const switched = await (async () => {
-      await page.locator('main a[href="/workspace/aeroview"]').first().click({ timeout: 2e3 });
-      const link = page.getByRole("link", { name: id, exact: true });
-      const href = await link.getAttribute("href", { timeout: 2500 });
-      if (!href || new URL(href, origin).href !== origin + "/en/workspace/aeroview/" + id) return false;
-      await link.click({ timeout: 2e3 });
-      return true;
-    })().catch(() => false);
-    if (!switched) return direct(page, id);
-  } else return direct(page, id);
-  return readStation(page, id);
-}
-async function direct(page, id) {
-  const response = await page.goto(origin + "/en/workspace/aeroview/" + id, { waitUntil: "domcontentloaded", timeout: 1e4 });
-  if (!response?.ok() || new URL(page.url()).origin !== origin) return null;
-  return readStation(page, id);
-}
 async function readStation(page, id) {
-  await page.getByText("NC-Aeroview - " + id, { exact: true }).first().waitFor({ state: "visible", timeout: 9500 });
-  await page.getByRole("row").nth(1).waitFor({ state: "visible", timeout: 4500 });
-  const url = new URL(page.url());
-  if (url.origin !== origin || !["/workspace/aeroview/" + id, "/en/workspace/aeroview/" + id].includes(url.pathname)) return null;
   for (let i = 0; i < 6; i++) {
     const text = await page.evaluate(() => document.body.innerText);
     const bulletin = fromAeroDisplay(id, text, /* @__PURE__ */ new Date());
@@ -8387,19 +8405,11 @@ async function readAeroAtis(ids) {
   const now = Date.now();
   const needed = ids.filter((id) => listed.has(id) && now - (cache.get(id)?.at ?? 0) >= 6e4);
   if (needed.length && !active) {
-    const collected = /* @__PURE__ */ new Map();
-    active = withAeroBrowser(async (context) => {
-      const queue = needed.slice();
-      await Promise.allSettled(needed.slice(0, 3).map(async () => {
-        const page = await context.newPage();
-        while (queue.length && !page.isClosed()) {
-          const id = queue.shift();
-          collected.set(id, await readPage(page, id).catch(() => null));
-        }
-      }));
-    }, 22e3).catch(() => {
-    }).finally(() => {
+    active = readAeroStations(needed, readStation).then((collected) => {
       for (const id of needed) cache.set(id, { at: now, value: collected.get(id) ?? null });
+    }).catch(() => {
+      for (const id of needed) cache.set(id, { at: now, value: null });
+    }).finally(() => {
       active = void 0;
     });
   }

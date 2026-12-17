@@ -95,16 +95,17 @@ function Conversation({ kind, icao, period, id, dataKey, demo, reference, prepar
       if (active.current === ac) { active.current = null; setBusy(false); }
     }
   };
+  // Display emphasis as React text nodes, without interpreting links or HTML.
   const copy = async (turn: Exchange) => {
     try {
-      await navigator.clipboard.writeText([icao + ' · ' + period, mode, turn.question, turn.answer].filter(Boolean).join('\n\n'));
+      await navigator.clipboard.writeText([icao + ' · ' + period, mode, turn.question, turn.answer.replace(/\*\*([^*\n]+)\*\*/g,'$1')].filter(Boolean).join('\n\n'));
       setCopied(turn.at);
       setTimeout(() => setCopied(''), 1800);
     } catch { setCopied('failed'); }
   };
   const exchange = (turn: Exchange) => <article className="aq-turn" key={turn.at}>
     <strong>{turn.question}</strong>
-    <p>{turn.answer}</p>
+    <p>{turn.answer.replace(/^- /gm,'• ').split(/\*\*([^*\n]+)\*\*/g).map((part,i)=>i%2 ? <b key={i}>{part}</b> : part)}</p>
     <div className="aq-line small muted">
       <span>{t('wd.by', { t: new Date(turn.at).toISOString().slice(11,16).replace(':','') + 'Z' })}</span>
       <button type="button" className="btn btn-sm btn-quiet" onClick={() => copy(turn)}>

@@ -60,6 +60,22 @@ describe('NC-AeroView runway display',()=>{
     expect(read(data).aids[1].status.LOC).toBe('unknown');
     expect(read(data).rvr).toHaveLength(2);
   });
+  it.each([
+    ['CYHZ','23',['RVR A','RVR B'],['>6000','1600',null]],
+    ['CYYT','28',['RVR A','RVR B','RVR C'],['>6000','1600','1200']],
+    ['CYOW','07',['RVR A'],['>6000',null,null]],
+    ['CYWG','36',['RVR A','RVR B'],['>6000','1600',null]],
+    ['CYEG','02',['RVR A'],['>6000',null,null]],
+  ] as [string,string,string[],(string|null)[]][])('reads only labelled channels and known ends at %s',(id,end,channels,ft)=>{
+    const sample=table();
+    sample.airport=id;
+    sample.headers=['Runway','+/- Wind','Cross Wind', ...channels,'Light Setting','NAVAID Status'];
+    const row={cells:[end,'+6kts','2kts',...["6000'+",'1600','1200'].slice(0,channels.length),'3',''],badges:[badge('LOC',0)]};
+    sample.rows=[row,{...row,cells:['06L',...row.cells.slice(1)]}];
+    const {rvr,aids}=runwayFromDisplay(id,sample,now);
+    expect(rvr).toEqual([{runway:end,ft,observedAt:'2026-12-17T19:14:00Z'}]);
+    expect(aids.map(a=>a.runway)).toEqual([end]);
+  });
   it('requires a supported airport and a valid runway clock',()=>{
     expect(runwayFromDisplay('CYVR',table(),now)).toEqual(empty);
     expect(runwayFromDisplay('CYHZ',{...table(),airport:'CYHZ'},now)).toEqual(empty);

@@ -8308,66 +8308,22 @@ var handleHealth = wrap(async () => {
   return json({ version: VERSION, now: (/* @__PURE__ */ new Date()).toISOString(), instanceStarted: probe.value, auth, atis, traffic: { adsbKey: Boolean(env("VIGIE_ADSB_KEY")), fr24Key: Boolean(env("VIGIE_FR24_KEY")) }, warnings });
 });
 
-// server/aeroWind.ts
+// shared/aeroStations.ts
 var stations = {
   CYUL: { CYUL: ["06L", "06R", "24L", "24R"] },
   CYYZ: { "South field": ["06L", "06R", "24L", "24R", "33L", "33R"], "North field": ["05", "15L", "15R", "23"] },
   CYYC: { "South field": ["08", "11", "26", "29", "35L", "35R"], "North field": ["17L", "17R"] },
-  CYVR: { "South field": ["08R", "13", "26L", "31"], "RWY 08L": ["08L"], "RWY 26R": ["26R"] }
+  CYVR: { "South field": ["08R", "13", "26L", "31"], "RWY 08L": ["08L"], "RWY 26R": ["26R"] },
+  CYHZ: { CYHZ: ["05", "14", "23", "32"] },
+  CYYT: { CYYT: ["10", "16", "28", "34"] },
+  CYOW: { CYOW: ["04", "07", "14", "22", "25", "32"] },
+  CYWG: { CYWG: ["13", "18", "31", "36"] },
+  CYEG: { CYEG: ["02", "12", "20", "30"] }
 };
 var aeroStations = (icao) => Object.hasOwn(stations, icao) ? Object.keys(stations[icao]) : [];
-function peak(s, gust, tail) {
-  const parts = /^([+-]?\d{1,3})\s*kts?(?:\s*G\s*([+-]?\d{1,3})\s*kts?)?$/i.exec(s.trim());
-  if (!parts || gust && !parts[2]) return null;
-  const numbers = parts.slice(1).filter(Boolean);
-  if (tail && numbers.some((n) => Number(n) !== 0 && !/^[+-]/.test(n))) return null;
-  if (!tail && numbers.some((n) => Number(n) < 0)) return null;
-  return Math.max(0, ...numbers.map((n) => tail ? -Number(n) : Number(n)));
-}
-function windFromDisplay(icao, station, text, rows, now) {
-  if (!aeroStations(icao).includes(station)) return null;
-  const body = text.replace(/\u00a0/g, " ");
-  if (!body.includes("NC-Aeroview - " + icao) || !body.includes("\n" + icao + " - ")) return null;
-  const match = body.match(/(?:^|\n)\s*((?:\d{3}°|VRB)\s*\d{1,3}\s*kts?(?:\s*G\s*\d{1,3}\s*kts?)?|CALM)\s*Altimeter:[^\n]*\n\s*Wind Data Last Updated at\s*(\d{4}-\d\d-\d\d) (\d\d:\d\d)Z/i);
-  if (!match) return null;
-  const observedAt = match[2] + "T" + match[3] + ":00Z";
-  if (!visibleTime(observedAt, now, WIND_AGE)) return null;
-  const data = /^CALM$/i.test(match[1]) ? ["", "000", "0", ""] : /^(?:(\d{3}|VRB)°?)\s*(\d{1,3})\s*kts?(?:\s*G\s*(\d{1,3})\s*kts?)?$/i.exec(match[1]);
-  if (!data) return null;
-  const [, d, s, g] = data;
-  const notes = [...body.matchAll(/for runway\s+([\dLRC/, and]+?)\s*,?\s*the preferred wind is the (.*?) wind\./gi)];
-  const others = aeroStations(icao).filter((n) => n !== station);
-  if (notes.length !== others.length) return null;
-  for (const label of others) {
-    const note = notes.find((m) => m[2].toLowerCase() === label.toLowerCase());
-    if (!note) return null;
-    const ids = [...note[1].matchAll(/(\d\d)([LRC])?(?:\/([LRC]))?/gi)].flatMap(([, n, a, b]) => b ? [n + a, n + b] : [n + (a ?? "")]);
-    if (ids.sort().join() !== [...stations[icao][label]].sort().join()) return null;
-  }
-  if (rows[0]?.join("|") !== "Runway|+/- Wind|Cross Wind") return null;
-  const runways = stations[icao][station].filter((id) => rows.filter((c) => c[0] === id).length === 1);
-  const peaks = {};
-  for (const id of runways) {
-    const [, head = "", cross = ""] = rows.find((c) => c[0] === id);
-    peaks[id] = { crossKt: peak(cross, !!g, false), tailKt: peak(head, !!g, true) };
-  }
-  if (!runways.length) return null;
-  const w = {
-    station,
-    runways,
-    peaks,
-    observedAt,
-    from: d.toUpperCase() === "VRB" ? "VRB" : Number(d),
-    reference: "M",
-    speedKt: Number(s),
-    gustKt: g ? Number(g) : null
-  };
-  try {
-    return parseFieldReport({ icao, rvr: [], winds: [w] }, icao).winds[0];
-  } catch {
-    return null;
-  }
-}
+var fieldAirports = Object.keys(stations);
+var stationEnds = (id, station) => aeroStations(id).includes(station) ? stations[id][station] : [];
+var aeroEnds = (id) => aeroStations(id).flatMap((name) => stations[id][name]);
 
 // server/aeroRunway.ts
 function captureRunwayDisplay() {
@@ -8425,7 +8381,8 @@ function statusKey(legend) {
 }
 function runwayFromDisplay(icao, frame, now) {
   const result = { rvr: [], aids: [] };
-  if (!frame || frame.airport !== icao || !aeroStations(icao).length) return result;
+  const known = aeroEnds(icao);
+  if (!frame || frame.airport !== icao || !known.length) return result;
   const { updated, headers, rows, legend } = frame;
   if (!/^\d{4}-\d\d-\d\d \d\d:\d\dZ$/.test(updated) || headers[0] !== "Runway" || rows.length > 32) return result;
   const observedAt = updated.slice(0, -1).replace(" ", "T") + ":00Z";
@@ -8436,7 +8393,7 @@ function runwayFromDisplay(icao, frame, now) {
   const channels = ["RVR A", "RVR B", "RVR C"].map(index);
   for (const row of rows) {
     const runway = row.cells[0];
-    if (!runwayId.test(runway) || row.cells.length !== headers.length || rows.filter((r) => r.cells[0] === runway).length !== 1) continue;
+    if (!known.includes(runway) || !runwayId.test(runway) || row.cells.length !== headers.length || rows.filter((r) => r.cells[0] === runway).length !== 1) continue;
     const ft = channels.map((i) => {
       if (i < 0) return null;
       try {
@@ -8455,6 +8412,60 @@ function runwayFromDisplay(icao, frame, now) {
     if (Object.keys(status2).length) result.aids.push({ runway, observedAt, status: status2 });
   }
   return result;
+}
+
+// server/aeroWind.ts
+function peak(s, gust, tail) {
+  const parts = /^([+-]?\d{1,3})\s*kts?(?:\s*G\s*([+-]?\d{1,3})\s*kts?)?$/i.exec(s.trim());
+  if (!parts || gust && !parts[2]) return null;
+  const numbers = parts.slice(1).filter(Boolean);
+  if (tail && numbers.some((n) => Number(n) !== 0 && !/^[+-]/.test(n))) return null;
+  if (!tail && numbers.some((n) => Number(n) < 0)) return null;
+  return Math.max(0, ...numbers.map((n) => tail ? -Number(n) : Number(n)));
+}
+function windFromDisplay(icao, station, text, rows, now) {
+  if (!aeroStations(icao).includes(station)) return null;
+  const body = text.replace(/\u00a0/g, " ");
+  if (!body.includes("NC-Aeroview - " + icao) || !body.includes("\n" + icao + " - ")) return null;
+  const match = body.match(/(?:^|\n)\s*((?:\d{3}°|VRB)\s*\d{1,3}\s*kts?(?:\s*G\s*\d{1,3}\s*kts?)?|CALM)\s*Altimeter:[^\n]*\n\s*Wind Data Last Updated at\s*(\d{4}-\d\d-\d\d) (\d\d:\d\d)Z/i);
+  if (!match) return null;
+  const observedAt = match[2] + "T" + match[3] + ":00Z";
+  if (!visibleTime(observedAt, now, WIND_AGE)) return null;
+  const data = /^CALM$/i.test(match[1]) ? ["", "000", "0", ""] : /^(?:(\d{3}|VRB)°?)\s*(\d{1,3})\s*kts?(?:\s*G\s*(\d{1,3})\s*kts?)?$/i.exec(match[1]);
+  if (!data) return null;
+  const [, d, s, g] = data;
+  const notes = [...body.matchAll(/for runway\s+([\dLRC/, and]+?)\s*,?\s*the preferred wind is the (.*?) wind\./gi)];
+  const others = aeroStations(icao).filter((n) => n !== station);
+  if (notes.length !== others.length) return null;
+  for (const label of others) {
+    const note = notes.find((m) => m[2].toLowerCase() === label.toLowerCase());
+    if (!note) return null;
+    const ids = [...note[1].matchAll(/(\d\d)([LRC])?(?:\/([LRC]))?/gi)].flatMap(([, n, a, b]) => b ? [n + a, n + b] : [n + (a ?? "")]);
+    if (ids.sort().join() !== [...stationEnds(icao, label)].sort().join()) return null;
+  }
+  if (rows[0]?.join("|") !== "Runway|+/- Wind|Cross Wind") return null;
+  const runways = stationEnds(icao, station).filter((id) => rows.filter((c) => c[0] === id).length === 1);
+  const peaks = {};
+  for (const id of runways) {
+    const [, head = "", cross = ""] = rows.find((c) => c[0] === id);
+    peaks[id] = { crossKt: peak(cross, !!g, false), tailKt: peak(head, !!g, true) };
+  }
+  if (!runways.length) return null;
+  const w = {
+    station,
+    runways,
+    peaks,
+    observedAt,
+    from: d.toUpperCase() === "VRB" ? "VRB" : Number(d),
+    reference: "M",
+    speedKt: Number(s),
+    gustKt: g ? Number(g) : null
+  };
+  try {
+    return parseFieldReport({ icao, rvr: [], winds: [w] }, icao).winds[0];
+  } catch {
+    return null;
+  }
 }
 
 // server/aeroBrowser.ts
@@ -8491,6 +8502,47 @@ async function withAeroBrowser(read, timeout = 18500) {
     });
   }
 }
+async function openStation(page, id) {
+  if (!/^C[A-Z]{3}$/.test(id)) return false;
+  const stationPath = "/workspace/aeroview/" + id;
+  const target = origin + "/en" + stationPath;
+  const switched = page.url() !== "about:blank" && await (async () => {
+    await page.locator('main a[href="/workspace/aeroview"]').first().click({ timeout: 2e3 });
+    const link = page.getByRole("link", { name: id, exact: true });
+    const href = await link.getAttribute("href", { timeout: 2500 });
+    if (!href || new URL(href, origin).href !== target) return false;
+    await link.click({ timeout: 2e3 });
+    return true;
+  })().catch(() => false);
+  if (!switched) {
+    const response = await page.goto(target, { waitUntil: "domcontentloaded", timeout: 1e4 });
+    if (!response?.ok() || new URL(page.url()).origin !== origin) return false;
+  }
+  await page.getByText("NC-Aeroview - " + id, { exact: true }).first().waitFor({ state: "visible", timeout: 9500 });
+  await page.getByRole("row").nth(1).waitFor({ state: "visible", timeout: 4500 });
+  const url = new URL(page.url());
+  return url.origin === origin && [stationPath, "/en" + stationPath].includes(url.pathname);
+}
+async function readAeroStations(ids, read) {
+  const collected = /* @__PURE__ */ new Map();
+  const queue = [...new Set(ids)];
+  if (!queue.length) return collected;
+  await withAeroBrowser(async (context) => {
+    await Promise.allSettled(queue.slice(0, 3).map(async () => {
+      const page = await context.newPage();
+      page.setDefaultTimeout(1800);
+      while (queue.length && !page.isClosed()) {
+        const id = queue.shift();
+        try {
+          collected.set(id, await openStation(page, id) ? await read(page, id) : null);
+        } catch {
+          collected.set(id, null);
+        }
+      }
+    }));
+  }, 22e3);
+  return collected;
+}
 
 // server/airfieldWeather.ts
 var useAeroView = (url) => !env("VIGIE_AIRFIELD_URL") && permittedSite(url);
@@ -8504,7 +8556,7 @@ async function readStation(page, icao, name) {
       const columns = Array.from(document.querySelectorAll("table tr")).map((r) => Array.from(r.cells).slice(0, 3).map((c) => c.innerText.trim().replace(/\s+/g, " ")));
       return { text, selection, columns };
     });
-    if (icao === name || frame.selection.includes(name.toUpperCase())) {
+    if (icao === name ? !frame.selection.length : frame.selection.includes(name.toUpperCase())) {
       const wind = windFromDisplay(icao, name, frame.text, frame.columns, Date.now());
       if (wind) return wind;
     }
@@ -8512,54 +8564,34 @@ async function readStation(page, icao, name) {
   }
   return null;
 }
-async function readAirport(context, icao) {
+async function readAirport(page, icao) {
   const stations2 = aeroStations(icao);
   if (!stations2.length) return null;
-  const page = await context.newPage();
-  const report = { icao, winds: [], rvr: [], aids: [] };
-  try {
-    page.setDefaultTimeout(1800);
-    const res = await page.goto(origin + "/en/workspace/aeroview/" + icao, { waitUntil: "domcontentloaded", timeout: 11e3 });
-    if (!res?.ok() || new URL(page.url()).origin !== origin) return null;
-    await page.getByRole("row").nth(1).waitFor({ state: "visible", timeout: 11e3 });
-    const frame = await page.evaluate(captureRunwayDisplay).catch(() => null);
-    Object.assign(report, runwayFromDisplay(icao, frame, Date.now()));
-    for (const station of stations2) {
-      const wind = await readStation(page, icao, station).catch(() => null);
-      if (wind) report.winds.push(wind);
-    }
-  } catch {
-  } finally {
-    await page.close().catch(() => {
-    });
+  const frame = await page.evaluate(captureRunwayDisplay).catch(() => null);
+  const report = { icao, winds: [], ...runwayFromDisplay(icao, frame, Date.now()) };
+  for (const station of stations2) {
+    const wind = await readStation(page, icao, station).catch(() => null);
+    if (wind) report.winds.push(wind);
   }
   return report.winds.length || report.rvr.length || report.aids.length ? report : null;
 }
-async function collect(ids) {
-  const airports = {};
-  await withAeroBrowser(async (context) => {
-    await Promise.all(ids.map(async (id) => {
-      airports[id] = await readAirport(context, id).catch(() => null);
-    }));
-  });
-  return airports;
-}
-var active;
+var active = /* @__PURE__ */ new Map();
 var reports = /* @__PURE__ */ new Map();
 async function getObservations(ids) {
   const now = Date.now();
-  const needed = ids.filter((id) => now - (reports.get(id)?.at ?? 0) >= 5e4);
-  if (needed.length && !active) {
-    active = collect(needed).then((data) => {
-      for (const id of needed) reports.set(id, { at: now, report: data[id] ?? null });
+  const needed = fieldAirports.filter((id) => ids.includes(id) && !active.has(id) && now - (reports.get(id)?.at ?? 0) >= 5e4);
+  if (needed.length) {
+    const batch = readAeroStations(needed, readAirport).then((data) => {
+      for (const id of needed) reports.set(id, { at: now, report: data.get(id) ?? null });
     }).catch(() => {
       for (const id of needed) reports.set(id, { at: now, report: null });
       console.warn("AeroView airfield display unavailable");
     }).finally(() => {
-      active = void 0;
+      for (const id of needed) active.delete(id);
     });
+    for (const id of needed) active.set(id, batch);
   }
-  if (needed.length) await active;
+  await Promise.all(ids.map((id) => active.get(id)));
   return Object.fromEntries(ids.map((id) => {
     const hit = reports.get(id);
     return [id, hit && Date.now() - hit.at < 78e3 ? hit.report : null];

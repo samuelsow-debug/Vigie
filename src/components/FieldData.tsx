@@ -2,7 +2,8 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { fieldRows, parseFieldReport, type FieldReport, type FieldResponse } from '../../shared/airfield';
 import { allEnds, getAirport } from '../airports';
 import { useNow } from '../derive';
-import { activeAirports, demandAirports, HUBS, useLive, usePersist } from '../store';
+import { fieldAirports } from '../../shared/aeroStations';
+import { activeAirports, demandAirports, useLive, usePersist } from '../store';
 
 type State = {
   source: FieldResponse | 'failed' | null;
@@ -25,7 +26,7 @@ export function FieldProvider({ children }: { children: ReactNode }) {
     const focus = p.view === 'demand' ? p.demandSel : p.selected;
     const visible = p.view === 'demand' ? demandAirports(p) : activeAirports(p);
     return [...new Set([...(visible.includes(focus) || (p.view === 'demand' && p.demandContext === focus) ? [focus] : []),
-      ...HUBS.filter(id => visible.includes(id)), ...visible])].filter(isCanadian).slice(0,16).sort().join(',');
+      ...fieldAirports.filter(id => visible.includes(id)), ...visible])].filter(isCanadian).slice(0,16).sort().join(',');
   });
   const [source,setSource] = useState<State['source']>(null);
   const [local,setReports] = useState<State['local']>({});
@@ -81,7 +82,7 @@ export function useField(icao:string, arrivals:string[], departures:string[], ex
   const {source,now} = state;
   const local = automaticOnly ? null : state.local[icao];
   const aeroView = !!source && source !== 'failed' && source.aeroView === true;
-  const supported = !aeroView || HUBS.includes(icao);
+  const supported = !aeroView || fieldAirports.includes(icao);
   const remote = source && source !== 'failed' ? source.airports[icao] : null;
   const report = example || local || remote || null;
   const mode = example ? 'example' : local ? 'local' : remote ? 'feed' : !source ? 'loading'
