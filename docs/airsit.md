@@ -10,7 +10,20 @@ The browser asks for a source on each start. Vigie rejects a monitor, a window, 
 
 **Load website here** opens the official site in a sandboxed frame. This option also appears on devices without tab capture. Some browsers keep sign-in separate or block frames. If that happens, choose **Open NC-AirSit**. If the original map itself fails to render, the viewer cannot repair it.
 
-AirSit and Vigie have independent map controls. The website viewer does not extract aircraft positions or publish them on the Vigie map. No server configuration is needed for the viewer.
+If the source map stays black, use **Black map? Check WebGL** in the AirSit panel on the same device. The test creates a disposable graphics context and reports availability in that browser. It does not verify a traffic connection. Vigie's own Leaflet map and the video overlay use 2D rendering.
+
+## Align the tab image on the map
+
+This experimental overlay is for visual evaluation only. Do not use it for separation, controlling traffic, position reports or operational decisions. Displayed traffic time, accuracy, omissions and latency are unverified. The layer shows the source image, including its background. It never derives aircraft coordinates, creates targets or hides duplicate aircraft in ADS-B. For a clearer comparison, you can turn off the ADS-B layer.
+
+1. On a PC that displays the original moving map, select the same airport in both tabs. The AirSit selector showed CYYT, CYHZ, CYQB, CYUL, CYOW, CYYZ, CYWG, CYYC and CYVR during testing. Access can depend on the account.
+2. Keep AirSit north up and level. Zoom to show the whole airfield clearly, away from the edges. Close menus. Start viewing the tab in Vigie as above.
+3. Choose **Align** in Vigie. Follow the three runway prompts. Click the centre of the end of pavement, including any portion preceding a displaced threshold. A diagram highlights each target. At CYUL use 06L, 24L and 24R in that order.
+4. Check that the marks, airport and time match, then choose **Overlay on map**. Pan and zoom in Vigie only. The slider adjusts transparency. Use **Remove overlay** to return to the original tab view or **Stop viewing** to end capture.
+
+The fit uses the bundled airport reference coordinates and a planar similarity transform in Web Mercator. Registration uses two widely spaced points and verifies a third before fitting all three. Control geometry, local image detail, frame delivery and changes in the cropped image are checked. The top fifth and outer edges are excluded. Overlays are removed on detected drift, changes in source dimensions, a hidden Vigie tab, a source pause, an airport change, roughly 6 seconds without a frame or 30 seconds without detectable map changes. Stationary traffic can trigger removal. A moving label or other animation can mask stale traffic. Small shifts and wrong airports can escape detection. These checks cannot verify a track timestamp. Recheck the source whenever there is doubt.
+
+No extension, server configuration or extra credentials are needed. The browser keeps calibration and small image samples in memory for this view. Nothing from the shared image is uploaded or saved.
 
 ## Separate trial with simulated tracks
 

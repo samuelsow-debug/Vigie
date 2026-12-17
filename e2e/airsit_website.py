@@ -21,9 +21,21 @@ FIXTURE = """(() => {
     canvas.width=640; canvas.height=360;
     const g=canvas.getContext('2d');
     g.fillStyle='#123'; g.fillRect(0,0,640,360);
+    let tick=0;
+    function paint() {
+      if(!f.runways) return;
+      g.fillStyle='#223842';g.fillRect(0,0,640,360);
+      g.strokeStyle='#a5b9c9';g.lineWidth=9;
+      g.beginPath();g.moveTo(140,308);g.lineTo(335,95);
+      g.moveTo(299,341);g.lineTo(469,155);g.stroke();
+      g.fillStyle='#fff';g.font='11px sans-serif';
+      for(const [x,y,id] of [[140,308,'06L'],[335,95,'24R'],[469,155,'24L'],[299,341,'06R']])g.fillText(id,x+3,y+4);
+      g.fillStyle='#ffb340';g.fillRect(190+(tick++%70),156,10,9);
+    }
+    paint();
     const s=canvas.captureStream(5);
     const t=s.getVideoTracks()[0];
-    const loop=setInterval(()=>{if(t.readyState==='ended') clearInterval(loop); else g.fillRect(0,0,2,2)},100);
+    const loop=setInterval(()=>{if(t.readyState==='ended') clearInterval(loop); else {paint();g.fillRect(0,0,2,2)}},100);
     t.getSettings=()=>({displaySurface:mode==='pending'?'browser':mode});
     if (mode==='extra') s.addTrack(t.clone());
     f.streams.push(s);
@@ -136,11 +148,101 @@ def desktop(browser):
     ctx.close()
 
 
+def overlay(browser):
+    ctx,pg=open_map(browser)
+    panel=pg.locator('#airsit-website')
+    pg.evaluate('window.fixture.runways=true')
+    panel.get_by_role('button',name='Black map? Check WebGL').click()
+    expect(panel.locator('[role=status]')).to_contain_text('WebGL')
+    panel.get_by_role('button',name='Show tab in Vigie').click()
+    align=panel.get_by_role('button',name='Align CYUL on map')
+    apply=panel.get_by_role('button',name='Overlay on map')
+    target=panel.locator('.as-target')
+    layer=pg.locator('.as-raster')
+    def point(x,y):
+        px,py=target.evaluate('(el,p)=>{let q=new DOMPoint(...p).matrixTransform(el.getScreenCTM());return [q.x,q.y]}',[x,y])
+        pg.mouse.click(px,py)
+    def place(first=False):
+        pg.wait_for_function("""()=>{
+          const tmp=document.createElement('canvas'), ctx=tmp.getContext('2d');
+          ctx.drawImage(document.querySelector('.as-screen video'),-138,-304);
+          return ctx.getImageData(4,2,1,1).data[2]>135 && ctx.getImageData(25,20,1,1).data[0]<75;
+        }""")
+        align.click()
+        expect(target).to_be_visible()
+        if first:
+            point(10,10)
+            expect(panel.locator('.as-steps')).to_contain_text('inside the outline')
+        for x,y in [(140,308),(469,155)]: point(x,y)
+        if first:
+            point(200,160)
+            expect(panel.locator('.as-steps')).to_contain_text('do not match')
+            check('Refuses incorrect landmark geometry',not layer.count() and not apply.count())
+            pg.screenshot(path='/tmp/shots/air-align.png')
+        point(335,95)
+        if not apply.count():
+            print('Current alignment prompt',panel.locator('footer').inner_text())
+            pg.screenshot(path='/tmp/shots/alignment-fail.png')
+        apply.click()
+        expect(layer).to_be_visible()
+    place(True)
+    expect(panel.locator('.as-image-controls')).to_contain_text('Approximate video')
+    check('Registration adds one non-interactive canvas and no aircraft records',
+          layer.count()==1 and layer.evaluate("n=>getComputedStyle(n).pointerEvents==='none'") and not pg.locator('.ac-airsit').count())
+    check('Above basemap and tiles, below markers',layer.evaluate("n=>getComputedStyle(n).zIndex==='350'"))
+    pg.screenshot(path='/tmp/shots/air-video.png')
+    pg.evaluate("""window.checkMotion=()=>{
+      const c=document.querySelector('.as-raster');
+      const pixel=c.getContext('2d').getImageData(0,160,640,1).data;
+      return Array.from(pixel).findIndex((n,i)=>i%4===0 && n>240);
+    }""")
+    start=pg.evaluate('checkMotion()')
+    pg.wait_for_function('p=>checkMotion()!==p',arg=start)
+    check('Motion is propagated from incoming video frames',start>0)
+    check('Header and account excluded from overlay',layer.evaluate("n=>n.getContext('2d').getImageData(300,12,1,1).data[3]===0"))
+    initial=layer.bounding_box()
+    pg.locator('.leaflet-control-zoom-in').click()
+    pg.wait_for_function("(w)=>{const l=document.querySelector('.as-raster');return l&&!l.hidden && l.getBoundingClientRect().width>w*1.9}",arg=initial['width'])
+    check('Follows Leaflet zoom',abs(layer.bounding_box()['width']/initial['width']-2)<.02)
+    panel.locator('input[type=range]').fill('46')
+    expect(layer).to_have_css('opacity','0.46')
+    pg.evaluate('fixture.runways=false')
+    pg.evaluate("document.querySelector('.as-screen video').srcObject.getVideoTracks()[0].dispatchEvent(new Event('mute'))")
+    expect(layer).to_have_count(0)
+    check('Muting immediately removes the image',panel.locator('.as-paused').is_visible())
+    pg.evaluate("fixture.runways=true;fixture.streams.at(-1).getVideoTracks()[0].dispatchEvent(new Event('unmute'))")
+    place()
+    pg.evaluate("fixture.streams.at(-1).getVideoTracks()[0].canvas.getContext('2d').fillRect(0,0,640,360);fixture.runways=false")
+    expect(layer).to_have_count(0)
+    check('Loss of reference disables overlay', 'landmarks' in panel.inner_text())
+    pg.evaluate("fixture.runways=true")
+    place()
+    panel.get_by_role('button',name='Remove overlay').click()
+    expect(layer).to_have_count(0)
+    check('Unpin returns to the same tab',pg.evaluate('fixture.options.length===1'))
+    place()
+    pg.evaluate("fixture.runways=false")
+    expect(layer).to_have_count(0,timeout=36000)
+    check('Unchanging map removed even though corner frames still update', 'monitoring paused' in panel.inner_text())
+    pg.evaluate('fixture.runways=true')
+    place()
+    pg.locator('[data-work-tools] select').select_option('CYOW')
+    expect(layer).to_have_count(0)
+    expect(panel.get_by_role('button',name='Align CYOW on map')).to_be_visible()
+    check('Changing airport removes the old registration',not layer.count())
+    pg.locator('[data-work-tools] select').select_option('CYUL')
+    place()
+    pg.keyboard.press('2')
+    expect(layer).to_have_count(0)
+    check('Leaving map clears image and stops the tab',pg.evaluate("fixture.streams[0].getVideoTracks()[0].readyState==='ended'"))
+    ctx.close()
+
+
 def fallback(browser,w,h):
     ctx,pg=open_map(browser,w,h,'fr',False)
     panel=pg.locator('#airsit-website')
     panel.wait_for()
-    check(f'{w} website and external link only when capture unavailable',panel.locator('.as-start button').count()==1
+    check(f'{w} website and external link only when capture unavailable',panel.locator('.as-start .as-choices button').count()==1
           and panel.locator('a').get_attribute('href')==SITE and pg.evaluate('document.body.scrollWidth<=innerWidth'))
     before=len(events)
     panel.get_by_role('button',name='Afficher le site ici').click()
@@ -161,6 +263,7 @@ def fallback(browser,w,h):
 
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'),args=['--no-sandbox'])
+    overlay(browser)
     desktop(browser)
     for w,h in [(1024,768),(820,1180),(390,844)]:
         fallback(browser,w,h)

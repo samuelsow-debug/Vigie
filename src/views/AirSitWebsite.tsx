@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AIRSIT_URL } from '../extLinks';
 import { useT } from '../i18n';
 import { Icon } from '../ui';
+import { AirSitImage, type MapTarget } from './AirSitImage';
 import './airsitWebsite.css';
 
 // These are browser picker preferences. Check the actual surface before attaching it to a video.
@@ -15,7 +16,19 @@ const stop = (stream: MediaStream | null) => stream?.getTracks().forEach(track =
 type View = 'start' | 'website' | 'choosing' | 'tab';
 type Notice = 'cancel' | 'ended' | 'wrong' | 'error' | 'paused' | null;
 
-export function AirSitWebsite({wide, toggle, close}:{wide:boolean; toggle:()=>void; close:()=>void}) {
+function checkGraphics() {
+  try {
+    const canvas=document.createElement('canvas');
+    const gl=canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+    if (!gl) return 'none';
+    const version=gl.getParameter(gl.VERSION).includes('2.0') ? '2' : '1';
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return version;
+  } catch { return 'none'; }
+}
+
+export function AirSitWebsite({wide, toggle, close, map, base, site}:MapTarget & {wide:boolean; toggle:()=>void; close:()=>void}) {
+  const [graphics, setGraphics]=useState<string|null>(null);
   const t = useT();
   const expand = t(wide ? 'site.split' : 'site.expand');
   const [view, setView] = useState<View>('start');
@@ -100,18 +113,14 @@ export function AirSitWebsite({wide, toggle, close}:{wide:boolean; toggle:()=>vo
         </div>
         <footer>{t('site.signin')} {tab}</footer>
       </> : view === 'tab' ? <>
-        <div className="as-screen">
-          <video ref={video} muted autoPlay playsInline disablePictureInPicture disableRemotePlayback
-            aria-label={t('site.video')} onError={() => reset('error')} />
-          {notice === 'paused' && <div className="as-paused" role="status">{t('site.paused')}</div>}
-        </div>
-        <footer>{t('site.controlling')} {t('site.independent')}</footer>
+        <AirSitImage video={video} map={map} base={base} site={site} paused={notice==='paused'}
+          onError={()=>reset('error')} split={()=>{if (wide) toggle();}}/>
       </> : (
         <div className="as-start">
           <div className="as-intro">
             <div className="as-site-origin">spaces.navcanada.ca</div>
-            <h3>{t('site.heading')}</h3>
-            <p>{t('site.independent')}</p>
+            <h3>{t(supported?'image.title':'site.heading')}</h3>
+            <p>{t(supported?'image.subtitle':'site.independent')}</p>
             {notice && <p className="as-feedback" role="status">{t(`site.${notice}`)}</p>}
             {supported && <>
               <p>{t('site.steps')}</p>
@@ -129,6 +138,10 @@ export function AirSitWebsite({wide, toggle, close}:{wide:boolean; toggle:()=>vo
               {!supported && tab}
             </div>
             <p className="as-local">{t('site.separate')}</p>
+            <div>
+              <button type="button" className="linkish" onClick={()=>setGraphics(checkGraphics())}>{t('image.test')}</button>
+              {graphics && <p className="as-local" role="status">{t(`image.webgl${graphics}`)}</p>}
+            </div>
           </div>
         </div>
       )}

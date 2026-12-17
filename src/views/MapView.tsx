@@ -1128,7 +1128,7 @@ export function MapView({ views }: { views: AirportView[] }) {
         )}
         {cur?.k === 'fcst' && (lp.on.radar || lp.on.radarSnow) && <p className="map-note">{t('map.radarRange')}</p>}
       </div>
-      {website && !demo && <AirSitWebsite wide={wide} toggle={() => setWide(!wide)} close={closeWebsite} />}
+      {website && !demo && <AirSitWebsite map={mapReady?map.current:null} base={baseTiles.current} site={selected} wide={wide} toggle={() => setWide(!wide)} close={closeWebsite} />}
     </Panel>
   );
 }
