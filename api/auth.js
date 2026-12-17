@@ -167,8 +167,18 @@ function wrap(handler) {
 }
 
 // server/aeroAccess.ts
-function aeroAtisEnabled() {
-  return !env("AEROVIEW_ATIS_URL") && env("VIGIE_AEROVIEW_DISABLED") !== "1" && env("VERCEL_ENV") === "preview" && env("VERCEL_BRANCH_URL") === "vigie-git-feature-analysis-questions-samuel-sows-projects.vercel.app";
+var protectedPreviews = /* @__PURE__ */ new Set([
+  "vigie-git-feature-airfield-observations-samuel-sows-projects.vercel.app",
+  "vigie-git-feature-analysis-questions-samuel-sows-projects.vercel.app"
+]);
+function permittedSite(url) {
+  if (env("VIGIE_AEROVIEW_DISABLED") === "1") return false;
+  if (env("VERCEL_ENV") === "preview") return protectedPreviews.has(env("VERCEL_BRANCH_URL") ?? "");
+  return env("VERCEL_ENV") === "production" && !!env("VIGIE_PASSCODE")?.trim() && (url.origin === "https://vigieaero.ca" || url.origin === "https://www.vigieaero.ca");
+}
+function aeroAtisEnabled(url) {
+  if (env("AEROVIEW_ATIS_URL") || !permittedSite(url)) return false;
+  return env("VERCEL_ENV") === "production" || env("VERCEL_BRANCH_URL") === "vigie-git-feature-analysis-questions-samuel-sows-projects.vercel.app";
 }
 
 // shared/airfield.ts
@@ -7877,7 +7887,7 @@ var makeAtis = (readDisplay) => wrap(async (_req, url) => {
   if (!ids.length) return errorJson("ids required");
   const force = url.searchParams.get("fresh") === "1";
   const requested = (url.searchParams.get("src") ?? ATIS_SOURCES.join(",")).split(",").filter((s) => ATIS_SOURCES.includes(s));
-  const display = !!readDisplay && aeroAtisEnabled();
+  const display = !!readDisplay && aeroAtisEnabled(url);
   const configured = (s) => s === "aeroview" && display || atisSourceConfigured(s);
   const enabled = ATIS_SOURCES.filter((s) => requested.includes(s) && configured(s));
   const now = /* @__PURE__ */ new Date();
@@ -8322,9 +8332,9 @@ var handleWmsTimes = wrap(async (_req, url) => {
   }));
   return json({ generatedAt: (/* @__PURE__ */ new Date()).toISOString(), layers: out }, { sMaxAge: 60, swr: 120 });
 });
-var handleHealth = wrap(async () => {
+var handleHealth = wrap(async (_req, url) => {
   const auth = Boolean(env("VIGIE_PASSCODE"));
-  const atis = Object.fromEntries(ATIS_SOURCES.map((s) => [s, s === "aeroview" && aeroAtisEnabled() || atisSourceConfigured(s)]));
+  const atis = Object.fromEntries(ATIS_SOURCES.map((s) => [s, s === "aeroview" && aeroAtisEnabled(url) || atisSourceConfigured(s)]));
   const warnings = [];
   if ((atis.arinc || atis.aeroview) && !auth) warnings.push("licensed ATIS source configured without VIGIE_PASSCODE: anyone with the link can read it");
   const arincUrl = env("ARINC_DATIS_URL");

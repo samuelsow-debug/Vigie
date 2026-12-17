@@ -11,10 +11,10 @@ export function permittedSite(url:URL) {
     (url.origin === 'https://vigieaero.ca' || url.origin === 'https://www.vigieaero.ca');
 }
 
-
-// Automatic ATIS is being tested on the protected questions preview.
-export function aeroAtisEnabled() {
-  return !env('AEROVIEW_ATIS_URL') && env('VIGIE_AEROVIEW_DISABLED') !== '1' &&
-    env('VERCEL_ENV') === 'preview' &&
+// The display reader follows the same production origin and passcode gate as runway sensors.
+// A configured direct feed takes precedence. Older previews keep their previous scope.
+export function aeroAtisEnabled(url:URL) {
+  if (env('AEROVIEW_ATIS_URL') || !permittedSite(url)) return false;
+  return env('VERCEL_ENV') === 'production' ||
     env('VERCEL_BRANCH_URL') === 'vigie-git-feature-analysis-questions-samuel-sows-projects.vercel.app';
 }

@@ -145,7 +145,7 @@ export const makeAtis = (readDisplay?: AeroReader) => wrap(async (_req, url) => 
   if (!ids.length) return errorJson('ids required');
   const force = url.searchParams.get('fresh') === '1';
   const requested = (url.searchParams.get('src') ?? ATIS_SOURCES.join(',')).split(',').filter((s): s is AtisSourceId => (ATIS_SOURCES as readonly string[]).includes(s));
-  const display = !!readDisplay && aeroAtisEnabled();
+  const display = !!readDisplay && aeroAtisEnabled(url);
   const configured = (s:AtisSourceId) => s === 'aeroview' && display || atisSourceConfigured(s);
   const enabled = ATIS_SOURCES.filter(s => requested.includes(s) && configured(s));
   const now = new Date();
@@ -573,9 +573,9 @@ export const handleWmsTimes = wrap(async (_req, url) => {
 
 // ---------------------------------------------------------------- Health / config (no secrets)
 
-export const handleHealth = wrap(async () => {
+export const handleHealth = wrap(async (_req, url) => {
   const auth = Boolean(env('VIGIE_PASSCODE'));
-  const atis = Object.fromEntries(ATIS_SOURCES.map(s => [s, (s === 'aeroview' && aeroAtisEnabled()) || atisSourceConfigured(s)]));
+  const atis = Object.fromEntries(ATIS_SOURCES.map(s => [s, (s === 'aeroview' && aeroAtisEnabled(url)) || atisSourceConfigured(s)]));
   const warnings: string[] = [];
   if ((atis.arinc || atis.aeroview) && !auth) warnings.push('licensed ATIS source configured without VIGIE_PASSCODE: anyone with the link can read it');
   const arincUrl = env('ARINC_DATIS_URL');

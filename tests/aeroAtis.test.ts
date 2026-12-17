@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fromAeroDisplay } from '../server/aeroAtis';
-import { makeAtis } from '../server/handlers';
+import { handleHealth, makeAtis } from '../server/handlers';
+import { sessionToken } from '../server/http';
 import { arrivalRunways, departureRunways, parseAtis, selectArrivalBulletin } from '../shared/atis';
 
 const now = new Date('2026-12-18T00:20:00Z');
@@ -44,6 +45,34 @@ describe('AeroView and ARINC arrival selection',()=>{
     expect(select([av,ar('ARR ATIS Z 0025Z LDG RWY 06L.')]).selected).toBe(av);
     expect(select([av,ar('ARR ATIS E 2220Z LDG RWY 24L.')]).selected).toBe(av);
     expect(select([ar('ARR ATIS F 0005Z LDG RWY 06L.')]).selected?.source).toBe('arinc');
+  });
+  it('serves the website ATIS only on the authenticated production origins, with no shared cache',async()=>{
+    const provider=vi.fn(async()=>({CYUL:av}));
+    const get=makeAtis(provider);
+    const req=(origin:string,cookie='')=>new Request(origin+'/api/atis?ids=CYUL&src=aeroview',{headers:{cookie}});
+    const live='https://vigieaero.ca';
+    vi.stubEnv('VERCEL_ENV','production');
+    vi.stubEnv('VIGIE_AEROVIEW_DISABLED','');
+    vi.stubEnv('AEROVIEW_ATIS_URL','');
+    vi.stubEnv('VIGIE_PASSCODE','');
+    expect((await (await get(req(live))).json()).stations.CYUL.bulletins).toEqual([]);
+    vi.stubEnv('VIGIE_PASSCODE','sample-only');
+    expect((await get(req(live))).status).toBe(401);
+    const cookie='vigie_session='+await sessionToken('sample-only');
+    for(const host of ['http://vigieaero.ca','https://vigieaero.ca.example.org','https://unrelated.vercel.app']) {
+      expect((await (await get(req(host,cookie))).json()).stations.CYUL.bulletins).toEqual([]);
+    }
+    expect(provider).not.toHaveBeenCalled();
+    for(const host of [live,'https://www.vigieaero.ca']) {
+      const r=await get(req(host,cookie));
+      expect(r.headers.get('cache-control')).toBe('private, no-store');
+      expect((await r.json()).stations.CYUL.bulletins).toEqual([av]);
+      expect((await (await handleHealth(req(host,cookie))).json()).atis.aeroview).toBe(true);
+    }
+    vi.stubEnv('VIGIE_AEROVIEW_DISABLED','1');
+    expect((await (await handleHealth(req(live,cookie))).json()).atis.aeroview).toBe(false);
+    expect((await (await get(req(live,cookie))).json()).stations.CYUL.bulletins).toEqual([]);
+    expect(provider).toHaveBeenCalledTimes(2);
   });
   it('requires the designated preview, checks authentication first and honours source switches',async()=>{
     const provider=vi.fn(async()=>({CYUL:av}));

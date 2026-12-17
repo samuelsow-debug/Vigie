@@ -1,12 +1,12 @@
 # Airfield observations
 
-Runways shows RVR A/B/C, in feet, before you open the details. Expand **RVR · Wind · NAVAID** at CYUL, CYYZ, CYYC or CYVR. The protected analysis preview also supports CYYT, CYHZ, CYOW, CYWG and CYEG. Vigie automatically reads the runway table and field winds. Choose **All runways** to inspect the other runway ends or **Try example** to test a simulated scenario. The example uses simulated readings and clears on collapse. **Enter readings** accepts UTC times and keeps input in memory for this tab only. Reloading, locking or entering demo mode clears the inputs. The same panel is available in Weather and Demand. All readings are for situational awareness. No changes are made to raw reports, flight planning, briefing inputs, wind calculations or capacity analysis.
+Runways shows RVR A/B/C, in feet, before you open the details. Expand **RVR · Wind · NAVAID** at CYUL, CYYZ, CYYC, CYVR, CYYT, CYHZ, CYOW, CYWG or CYEG. Vigie automatically reads the runway table and field winds. Choose **All runways** to inspect the other runway ends or **Try example** to test a simulated scenario. The example uses simulated readings and clears on collapse. **Enter readings** accepts UTC times and keeps input in memory for this tab only. Reloading, locking or entering demo mode clears the inputs. The same panel is available in Weather and Demand. All readings are for situational awareness. No changes are made to raw reports, flight planning, briefing inputs, wind calculations or capacity analysis.
 
 ## Feed setup
 
 Automatic website readings are limited to the designated, protected airfield and analysis previews and the HTTPS production site at vigieaero.ca (including www). Production requires VIGIE_PASSCODE and a valid Vigie session. Other deployments do not read the website. Set VIGIE_AEROVIEW_DISABLED=1 and redeploy to stop the website reader without changing the ordinary weather sources. The same switch disables the ATIS website reader. The server reads displayed wind observations, field assignments, wind components, RVR and aid badges at the supported airports. No sign-in details or private interfaces are used. An explicit provider URL takes precedence. The default demand view still covers only CYUL, CYYZ, CYYC and CYVR.
 
-### Additional stations in the protected analysis preview
+### Additional stations
 
 | Airport | Runway ends with field wind | RVR columns on AeroView |
 | --- | --- | --- |
