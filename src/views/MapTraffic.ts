@@ -189,6 +189,7 @@ export const ROLE_COL = { arr: '#f59e0b', dep: '#a855f7', oth: '#94a3b8', plain:
 const FADE = [0.25, 0.5, 0.9] as const;
 
 export interface DrawOpts {
+  airSit?: { centerLng: number };
   alt: 'all' | 'high' | 'low'; ground: boolean;
   /** Retained positions are visibly different from a fresh source snapshot. */
   stale?: boolean;
@@ -222,8 +223,8 @@ export function createTrafficLayer(): {
       const arrow = role === 'arr' ? ' ↓' : role === 'dep' ? ' ↑' : '';
       const label = `${x.c ?? x.h.toUpperCase()} ${altHundreds(x.a)}${arrow}`.trim();
       const roleCls = o.role && !em ? ` ac-${role ?? 'oth'}` : '';
-      const className = `ac ac-${band}${roleCls}${em ? ' ac-em' : ''}${x.src === 'mlat' ? ' ac-mlat' : ''}${o.stale ? ' ac-stale' : ''}`;
-      const html = `<i data-ac="${esc(x.c ?? x.h)}"${role ? ` data-role="${role}"` : ''} style="transform:rotate(${Math.round(x.trk ?? 0)}deg)">${PLANE}</i><span class="ac-l">${esc(label)}</span>`;
+      const className = `ac${o.airSit ? ' ac-airsit' + (x.lon < o.airSit.centerLng ? ' as-left' : '') : ''} ac-${band}${roleCls}${em ? ' ac-em' : ''}${x.src === 'mlat' ? ' ac-mlat' : ''}${o.stale ? ' ac-stale' : ''}`;
+      const html = `<i data-ac="${esc(x.c ?? x.h)}"${role ? ` data-role="${role}"` : ''} style="transform:rotate(${Math.round(x.trk ?? 0)}deg)">${o.airSit && x.trk == null ? '<b class="as-dot"></b>' : PLANE}</i><span class="ac-l">${esc(label)}</span>`;
       const note = o.roleNote?.(x);
       const tooltip = trafficTooltip(x, t, lang) + (note ? `<br><b class="ac-role-t ac-role-${role}">${esc(note)}</b>` : '')
         + (o.stale ? `<br><b class="ac-stale-t">${esc(t('tf.staleTip'))}</b>` : '');
@@ -235,7 +236,10 @@ export function createTrafficLayer(): {
           .bindTooltip(tooltip, { direction: 'top', offset: [0, -10], className: 'ac-tip' }).addTo(g);
         entry = { marker, ac: x, pick: onPick, html, className, tooltip, z };
         const record = entry;
-        marker.on('click', () => record.pick?.(record.ac));
+        marker.on('click', () => {
+          if (record.pick) record.pick(record.ac);
+          else marker.openTooltip();
+        });
         markers.set(x.h, entry);
       } else {
         if (entry.ac.lat !== x.lat || entry.ac.lon !== x.lon) entry.marker.setLatLng([x.lat, x.lon]);

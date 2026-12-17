@@ -27,6 +27,8 @@ import { aviationBase } from './MapBase';
 import { boundaryLabel, edgeLabelLayer, type Labelled } from './firLabels';
 import { AIRSIT_URL, FLTPLAN_URL, fr24Url, skyVectorUrl } from '../extLinks';
 import { ProcPanel, type ProcFeed } from './ProcPanel';
+import { AirSitBadge, AirSitPanel, useAirSit, useAirSitMarkers } from './AirSit';
+import { partitionTraffic } from '../../shared/airsit';
 import { createTrafficLayer, useTraffic } from './MapTraffic';
 import { openAircraftCard } from './Fr24Card';
 import { ALL_MONITORED, useRoles } from './TrafficFlow';
@@ -187,6 +189,7 @@ const LAYERS: Array<{ key: string; group: Grp; timed?: 'obs' | 'fcst'; src?: boo
   { key: 'adm', group: 'ops', src: true },
   { key: 'procs', group: 'ops', src: true },
   { key: 'bedposts', group: 'ops' },
+  { key: 'airsit', group: 'live' },
   { key: 'traffic', group: 'live', src: true },
   { key: 'nat', group: 'live', src: true },
   { key: 'artcc', group: 'charts', src: true },
@@ -587,7 +590,12 @@ export function MapView({ views }: { views: AirportView[] }) {
     layers.current.__pr = g;
   }, [views, lp.on.procs, procs, procOpts.all, procOpts.stars, procOpts.iaps, procOpts.sids, procOpts.sidAcft, procOffKey, lang]); // eslint-disable-line react-hooks/exhaustive-deps
   // live traffic (adsb.lol through the server, or invented demo aircraft)
-  const tf = useTraffic(map, mapReady, Boolean(lp.on.traffic), demo, lp.traffic?.every ?? 30);
+  const selected = usePersist(s => s.prefs.selected);
+  const air = useAirSit(Boolean(lp.on.airsit), demo, selected);
+  const community = useTraffic(map, mapReady, Boolean(lp.on.traffic), demo, lp.traffic?.every ?? 30);
+  const displayed = useMemo(() => partitionTraffic(community.ac, air.shown), [community.ac, air.shown]);
+  useAirSitMarkers(map, mapReady, Boolean(lp.on.airsit), displayed.air, selected, t, lang);
+  const tf = { ...community, ac: displayed.adsb };
   const tfAlt = lp.traffic?.alt ?? 'all', tfGround = lp.traffic?.ground ?? false;
   // arrivals / departures (1.46): one airport or all monitored; confirmed sources only (FAA arrival list free,
   // Flightradar24 on request); coloured, filtered, with history trails built since the map opened
@@ -735,12 +743,11 @@ export function MapView({ views }: { views: AirportView[] }) {
 
   // Optional: fly to an airport when the user picks it in the side menu while on the map.
   // Only a change of selection moves the map — data refreshes never do — and it is off unless the user turns it on.
-  const selected = usePersist(s => s.prefs.selected);
   const jump = useLive(s => s.ui.focusAirport);
   useEffect(() => {
     if (!jump || !mapReady) return;
     const ap = getAirport(jump);
-    if (ap) map.current?.setView([ap.lat, ap.lon], 9, { animate: false });
+    if (ap) map.current?.setView([ap.lat, ap.lon], demo && lp.on.airsit && window.innerWidth < 640 ? 8 : 9, { animate: false });
     useLive.getState().setUi({ focusAirport: null });
   }, [jump, mapReady]);
   const prevSel = useRef(selected);
@@ -887,6 +894,9 @@ export function MapView({ views }: { views: AirportView[] }) {
   const extra = (key: string) => {
     if (key === 'runways') return <p className="muted small bp-panel">{t('map.rw.note', { n: 10, m: 15 })}</p>;
     if (key === 'procs') return <ProcPanel procs={procs} views={views} prefs={lp.proc ?? {}} set={proc => setLayerPrefs({ proc })} t={t} />;
+    if (key === 'airsit') return <AirSitPanel layer={air} count={displayed.air.length} t={t}
+      adsb={!!lp.on.traffic} enableAdsb={() => setLayer('traffic', true)}
+      focus={() => { const ap = getAirport(selected); if (ap) map.current?.setView([ap.lat, ap.lon], demo && window.innerWidth < 640 ? 8 : 9); }} />;
     if (key === 'traffic') return <TrafficPanel st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: roles, ap: tfAp, choices: apChoices, shown: tfList, demo, counts: roleCounts, coloured }} pre={trailPre} />;
     if (key === 'adm') {
       const shown = views.filter(v => admData[v.icao]);
@@ -974,6 +984,14 @@ export function MapView({ views }: { views: AirportView[] }) {
               </nav>
             )}
           </div>
+          {lp.on.airsit && <AirSitBadge layer={air} count={displayed.air.length} t={t} open={() => {
+            setLayerPrefs({ panel: true, lpOpen: { ...lp.lpOpen, live: true } });
+            requestAnimationFrame(() => {
+              const panel = box.current?.parentElement?.querySelector('.lp-body');
+              const target = panel?.querySelector('[data-layer="airsit"]');
+              if (panel && target) panel.scrollTop += target.getBoundingClientRect().top - panel.getBoundingClientRect().top - 6;
+            });
+          }} />}
           {lp.on.traffic && !demo && (tf.stale || tf.state === 'error' || tf.state === 'quota') && (
             <span className="tf-map-warning" role="status">
               {tf.ac.length && tf.fetchedAt != null

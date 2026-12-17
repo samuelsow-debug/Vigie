@@ -1,0 +1,30 @@
+.as-panel { display: grid; gap: 10px; margin: 6px 0 10px; padding: 12px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; }
+.as-panel .seg { display: flex; flex-wrap: wrap; }
+.as-panel .seg button { padding-inline: 7px; flex: 1; }
+.as-panel .linkish { text-align: left; }
+.as-row, .as-key { display: flex; gap: 8px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+.as-key span::before { content: ''; display: inline-block; width: 8px; height: 8px; background: #f59e0b; border-radius: 50%; margin-right: 4px; }
+.as-key span + span::before { background: #a855f7; }
+.as-quick { display: flex; flex-wrap: wrap; gap: 4px; max-width: 100%; }
+.as-badge { font-variant-numeric: tabular-nums; }
+.as-quick .as-filter { padding: 4px 8px; gap: 4px; }
+.as-quick .as-filter span { font-size: 16px; line-height: 1; font-weight: 700; }
+.as-quick .as-arr span { color: #e48b0b; }
+.as-quick .as-dep span { color: #ad69ff; }
+.as-quick .as-filter[aria-pressed=true] { color: var(--accent); border-color: var(--accent); background: var(--panel-2); }
+.as-panel a svg { width: 14px; height: 14px; vertical-align: middle; }
+@media (max-width: 700px) {
+  .map-tools:has(.as-quick) { column-gap: 4px; }
+  .as-quick .as-filter { font-size: 0; line-height: 1; padding-inline: 10px; gap: 0; }
+  .as-quick .as-filter span { font-size: 18px; }
+  .as-quick .as-badge { padding-inline: 7px; }
+  .ac-airsit .ac-l { font-size: 10px; }
+}
+.ac-airsit.as-left .ac-l { left: auto; right: 23px; margin: 0; border: 0; border-right: 2px solid var(--ac-fill); }
+.as-badge i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+.as-badge.as-ok i { background: var(--accent); }
+.as-badge.as-sample { color: #482c00; background: #ffe6ad; border-color: #d7a73f; }
+.as-badge.as-sample:hover { color: #482c00; background: #ffda8b; }
+.as-badge.as-sample i { background: #965b00; }
+.ac-airsit .ac-l { padding: 3px 5px; border-radius: 3px; border-left: 2px solid var(--ac-fill); margin-left: 3px; top: 0; background: #05121eeb; color: #fff; }
+.ac-airsit .as-dot { position:absolute; inset:4px; border-radius:50%; background:var(--ac-fill); border: 1px solid #fff; }
