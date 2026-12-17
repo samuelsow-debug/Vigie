@@ -4,7 +4,7 @@ import { TmiProvider } from './components/Tmi';
 import { useLiveData } from './api';
 import { useAirportViews } from './derive';
 import { useT } from './i18n';
-import { useLive, usePersist, useStorageIssue } from './store';
+import { airSitTrial, useLive, usePersist, useStorageIssue } from './store';
 import { installTouchTips } from './touchTips';
 import { Sidebar } from './components/Sidebar';
 import { FeedBanner, TopBar } from './components/TopBar';
@@ -63,6 +63,11 @@ export default function App() {
   useJournal(views);
   const storageIssue = useStorageIssue(s => s.issue);
   const title = t(`nav.${view}`);
+  useEffect(() => {
+    if (!airSitTrial && new URLSearchParams(window.location.search).get('view') === 'airsit') {
+      patch({ view: 'map' });
+    }
+  }, [patch]);
   useEffect(() => { document.title = `Vigie — ${title}`; }, [title]);
   useEffect(() => {
     if (view !== 'ops' && view !== 'wx') window.scrollTo(0, 0);
@@ -112,7 +117,7 @@ export default function App() {
         {demo && (
           <div className="demo-banner" role="alert">
             <span>{t('demo.banner')}</span>
-            <button className="btn btn-sm" onClick={() => patch({ demo: false })}>{t('demo.exit')}</button>
+            <button className="btn btn-sm" onClick={() => airSitTrial ? window.location.replace(window.location.pathname) : patch({ demo: false })}>{t('demo.exit')}</button>
           </div>
         )}
         <TopBar />

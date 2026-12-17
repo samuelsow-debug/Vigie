@@ -456,6 +456,8 @@ const preferencesStorage: PersistStorage<PersistedState> = {
   },
 };
 
+// Isolate the sample link from the real workspace, including drafts and saved layer choices.
+export const airSitTrial = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('preview') === 'airsit';
 export const usePersist = create<PersistedState & Actions>()(
   persist(
     set => ({
@@ -524,8 +526,15 @@ export const usePersist = create<PersistedState & Actions>()(
         if (from < 2 && p.prefs && p.prefs.theme === 'auto') p.prefs = { ...p.prefs, theme: 'dark' };
         return p as PersistedState & Actions;
       },
-      storage: preferencesStorage,
+      storage: airSitTrial ? { getItem: () => null, setItem: () => {}, removeItem: () => {} } : preferencesStorage,
       merge: (persisted, current) => {
+        if (airSitTrial) return {
+          ...current,
+          prefs: { ...current.prefs, view: 'map', demo: true, sidebar: false },
+          layerPrefs: { ...current.layerPrefs, base: 'aviation', follow: true, panel: false,
+            on: { airports: true, airsit: true }, view: { lat: 45.47, lon: -73.74, zoom: window.innerWidth < 640 ? 8 : 9 },
+            lpOpen: { wx: false, ops: false, live: true } },
+        };
         const p = (persisted ?? {}) as Partial<PersistedState>;
         // Older bulletins have no reliable origin. Keep an inactive copy in the last
         // workspace so the user can review it. Never let it determine runways.

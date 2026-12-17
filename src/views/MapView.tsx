@@ -25,8 +25,11 @@ import { demoTracks } from '../fixtures';
 import type { Track, TrackSet } from '../../shared/tracks';
 import { aviationBase } from './MapBase';
 import { boundaryLabel, edgeLabelLayer, type Labelled } from './firLabels';
-import { FLTPLAN_URL, fr24Url, skyVectorUrl } from '../extLinks';
+import { AIRSIT_URL, FLTPLAN_URL, fr24Url, skyVectorUrl } from '../extLinks';
 import { ProcPanel, type ProcFeed } from './ProcPanel';
+import { AirSitWebsite } from './AirSitWebsite';
+import { AirSitBadge, AirSitPanel, useAirSit, useAirSitMarkers } from './AirSit';
+import { partitionTraffic } from '../../shared/airsit';
 import { createTrafficLayer, useTraffic } from './MapTraffic';
 import { openAircraftCard } from './Fr24Card';
 import { ALL_MONITORED, useRoles } from './TrafficFlow';
@@ -187,6 +190,7 @@ const LAYERS: Array<{ key: string; group: Grp; timed?: 'obs' | 'fcst'; src?: boo
   { key: 'adm', group: 'ops', src: true },
   { key: 'procs', group: 'ops', src: true },
   { key: 'bedposts', group: 'ops' },
+  { key: 'airsit', group: 'live' },
   { key: 'traffic', group: 'live', src: true },
   { key: 'nat', group: 'live', src: true },
   { key: 'artcc', group: 'charts', src: true },
@@ -233,6 +237,15 @@ export function MapView({ views }: { views: AirportView[] }) {
   const panelOpen = lp.panel ?? (!simple && modeControlsLayers);
   const setPanelOpen = (open: boolean) => setLayerPrefs({ panel: open });
   const [extOpen, setExtOpen] = useState(false);
+  const [website, setWebsite] = useState(() => !demo && new URLSearchParams(location.search).get('view') === 'airsit');
+  const [wide, setWide] = useState(false);
+  const webButton = useRef<HTMLButtonElement>(null);
+  const closeWebsite = () => {
+    setWebsite(false);
+    setWide(false);
+    webButton.current?.focus();
+  };
+  useEffect(() => { if (demo) { setWebsite(false); setWide(false); } }, [demo]);
   const baseTiles = useRef<L.TileLayer | null>(null);
   const aviLayer = useRef<L.LayerGroup | null>(null);
   const [mapReady, setMapReady] = useState(false);
@@ -587,7 +600,12 @@ export function MapView({ views }: { views: AirportView[] }) {
     layers.current.__pr = g;
   }, [views, lp.on.procs, procs, procOpts.all, procOpts.stars, procOpts.iaps, procOpts.sids, procOpts.sidAcft, procOffKey, lang]); // eslint-disable-line react-hooks/exhaustive-deps
   // live traffic (adsb.lol through the server, or invented demo aircraft)
-  const tf = useTraffic(map, mapReady, Boolean(lp.on.traffic), demo, lp.traffic?.every ?? 30);
+  const selected = usePersist(s => s.prefs.selected);
+  const air = useAirSit(Boolean(lp.on.airsit), demo, selected);
+  const community = useTraffic(map, mapReady, Boolean(lp.on.traffic), demo, lp.traffic?.every ?? 30);
+  const displayed = useMemo(() => partitionTraffic(community.ac, air.shown), [community.ac, air.shown]);
+  useAirSitMarkers(map, mapReady, Boolean(lp.on.airsit), displayed.air, selected, t, lang);
+  const tf = { ...community, ac: displayed.adsb };
   const tfAlt = lp.traffic?.alt ?? 'all', tfGround = lp.traffic?.ground ?? false;
   // arrivals / departures (1.46): one airport or all monitored; confirmed sources only (FAA arrival list free,
   // Flightradar24 on request); coloured, filtered, with history trails built since the map opened
@@ -735,12 +753,11 @@ export function MapView({ views }: { views: AirportView[] }) {
 
   // Optional: fly to an airport when the user picks it in the side menu while on the map.
   // Only a change of selection moves the map — data refreshes never do — and it is off unless the user turns it on.
-  const selected = usePersist(s => s.prefs.selected);
   const jump = useLive(s => s.ui.focusAirport);
   useEffect(() => {
     if (!jump || !mapReady) return;
     const ap = getAirport(jump);
-    if (ap) map.current?.setView([ap.lat, ap.lon], 9, { animate: false });
+    if (ap) map.current?.setView([ap.lat, ap.lon], demo && lp.on.airsit && window.innerWidth < 640 ? 8 : 9, { animate: false });
     useLive.getState().setUi({ focusAirport: null });
   }, [jump, mapReady]);
   const prevSel = useRef(selected);
@@ -887,6 +904,10 @@ export function MapView({ views }: { views: AirportView[] }) {
   const extra = (key: string) => {
     if (key === 'runways') return <p className="muted small bp-panel">{t('map.rw.note', { n: 10, m: 15 })}</p>;
     if (key === 'procs') return <ProcPanel procs={procs} views={views} prefs={lp.proc ?? {}} set={proc => setLayerPrefs({ proc })} t={t} />;
+    if (key === 'airsit') return <AirSitPanel layer={air} count={displayed.air.length} t={t}
+      openWebsite={demo || website ? undefined : () => { setPanelOpen(false); setWebsite(true); webButton.current?.focus(); }}
+      adsb={!!lp.on.traffic} enableAdsb={() => setLayer('traffic', true)}
+      focus={() => { const ap = getAirport(selected); if (ap) map.current?.setView([ap.lat, ap.lon], demo && window.innerWidth < 640 ? 8 : 9); }} />;
     if (key === 'traffic') return <TrafficPanel st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: roles, ap: tfAp, choices: apChoices, shown: tfList, demo, counts: roleCounts, coloured }} pre={trailPre} />;
     if (key === 'adm') {
       const shown = views.filter(v => admData[v.icao]);
@@ -946,13 +967,20 @@ export function MapView({ views }: { views: AirportView[] }) {
   };
   const chosen = Object.entries(presets).find(([, keys]) => keys.length === nOn() && keys.every(k => lp.on[k]))?.[0];
   return (
-    <Panel id="map" title={t('nav.map')} className="mappanel" actions={<>
+    <Panel id="map" title={t('nav.map')} className={`mappanel${website && !demo ? ' with-site' : ''}${wide ? ' site-wide' : ''}`} actions={<>
+      {!demo && <button type="button" className="btn btn-sm as-launch" data-site-toggle ref={webButton}
+        aria-expanded={website} aria-controls={website ? 'airsit-website' : undefined} title={t(website ? 'site.close' : 'site.toggle')}
+        onClick={() => website ? closeWebsite() : setWebsite(true)}>
+        <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+          <rect x="1.5" y="2.5" width="15" height="13" rx="2" /><path d="M9 3v12" />
+        </svg>NC-AirSit
+      </button>}
       <select className="v2-select" data-presets aria-label={t('v2.presets')} value="" onChange={e => preset(e.target.value)}>
         <option value="" disabled>{chosen ? t(`v2.map.${chosen}`) : t('v2.presets')}</option>
         {Object.keys(presets).map(k => <option key={k} value={k}>{t(`v2.map.${k}`)}</option>)}
       </select>
       {before && <button className="btn btn-sm" data-undo-preset onClick={() => preset('undo')}><Icon.back />{t('side.undo')}</button>}
-      <button className={`btn${panelOpen ? '' : ' btn-quiet'}`} data-layers-btn onClick={() => setPanelOpen(!panelOpen)} aria-expanded={panelOpen}>{t('map.layers')}{totalOn > 0 && <span className="lp-badge">{totalOn}</span>}</button></>}>
+      <button className={`btn${panelOpen ? '' : ' btn-quiet'}`} data-layers-btn onClick={() => { if (wide) setWide(false); setPanelOpen(wide || !panelOpen); }} aria-expanded={panelOpen}>{t('map.layers')}{totalOn > 0 && <span className="lp-badge">{totalOn}</span>}</button></>}>
       <div className={`mapwrap${panelOpen ? ' lp-open' : ''}`} onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDragging(true); } }}
         onDragLeave={e => { if (e.currentTarget === e.target || !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setDragging(false); }} onDrop={onDrop}>
         <div ref={box} className="mapbox" role="application" aria-label={t('nav.map')} />
@@ -966,6 +994,7 @@ export function MapView({ views }: { views: AirportView[] }) {
             <button className="btn btn-sm map-tool" data-ext-btn aria-expanded={extOpen} onClick={() => setExtOpen(!extOpen)}>{t('map.ext')} ▾</button>
             {extOpen && (
               <nav className="map-ext-menu" aria-label={t('map.ext')} onClick={() => setExtOpen(false)}>
+                <a href={AIRSIT_URL} target="_blank" rel="noopener noreferrer" data-ext="airsit" title={t('map.ext.airsit')} aria-label={t('map.ext.airsit')}>NC-AirSit <span aria-hidden="true">↗</span></a>
                 <a href="https://skyvector.com/" target="_blank" rel="noopener noreferrer" data-ext="sv-hi" title={t('map.ext.svHi')} onClick={e => openExt(e, (a, b, z) => skyVectorUrl(a, b, z, 'hi'))}>SkyVector Hi</a>
                 <a href="https://skyvector.com/" target="_blank" rel="noopener noreferrer" data-ext="sv-lo" title={t('map.ext.svLo')} onClick={e => openExt(e, (a, b, z) => skyVectorUrl(a, b, z, 'lo'))}>SkyVector Lo</a>
                 <a href="https://www.flightradar24.com/" target="_blank" rel="noopener noreferrer" data-ext="fr24" title={t('map.ext.fr24')} onClick={e => openExt(e, fr24Url)}>Flightradar24</a>
@@ -973,6 +1002,14 @@ export function MapView({ views }: { views: AirportView[] }) {
               </nav>
             )}
           </div>
+          {lp.on.airsit && <AirSitBadge layer={air} count={displayed.air.length} t={t} open={() => {
+            setLayerPrefs({ panel: true, lpOpen: { ...lp.lpOpen, live: true } });
+            requestAnimationFrame(() => {
+              const panel = box.current?.parentElement?.querySelector('.lp-body');
+              const target = panel?.querySelector('[data-layer="airsit"]');
+              if (panel && target) panel.scrollTop += target.getBoundingClientRect().top - panel.getBoundingClientRect().top - 6;
+            });
+          }} />}
           {lp.on.traffic && !demo && (tf.stale || tf.state === 'error' || tf.state === 'quota') && (
             <span className="tf-map-warning" role="status">
               {tf.ac.length && tf.fetchedAt != null
@@ -1091,6 +1128,7 @@ export function MapView({ views }: { views: AirportView[] }) {
         )}
         {cur?.k === 'fcst' && (lp.on.radar || lp.on.radarSnow) && <p className="map-note">{t('map.radarRange')}</p>}
       </div>
+      {website && !demo && <AirSitWebsite map={mapReady?map.current:null} base={baseTiles.current} site={selected} wide={wide} toggle={() => setWide(!wide)} close={closeWebsite} />}
     </Panel>
   );
 }

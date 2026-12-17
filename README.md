@@ -11,6 +11,10 @@ Name: *vigie* is the lookout, the tower cab in Canadian French aviation usage. T
 
 ---
 
+## Protected preview — NC-AirSit
+
+Under **Map → NC-AirSit**, [view the official website alongside Vigie](docs/airsit.md) without a server feed. On a compatible PC Vigie suggests three runway ends for an approximate video overlay. It remembers approved alignments per airport in this browser and checks the landmarks before reusing them. This preview is for visual testing only. The separate track overlay trial uses simulated aircraft.
+
 ## 2.0.0 — National overview and shift handover
 
 New users start on the National overview. Returning users keep their saved workspace. Select the Vigie logo or press **0** to return to the overview. **Changes** shows differences observed by this browser in the last 24 hours, up to 800 entries. Gaps can occur while the app is closed or a feed is unavailable.

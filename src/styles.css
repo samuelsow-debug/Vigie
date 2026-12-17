@@ -1120,7 +1120,9 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
   /* the sheet ends above the time bar, which stays usable (it used to cover the sheet's last groups) */
   .layerpanel { left: 8px; right: 8px; width: auto; top: 54px; bottom: 78px; }
   .map-tools { max-width: calc(100% - 68px); }
-  .map-ext-menu { left: auto; right: 0; }   /* opens towards the inside of the screen (it used to stick out on a phone) */
+  /* Align the dropdown with the right edge even when "Ouvrir dans" wraps to a second row. */
+  .map-ext { margin-left: auto; }
+  .map-ext-menu { left: auto; right: 0; }
   .tb-label { min-width: 0; font-size: 12px; }
   .wxd-h .big { font-size: 28px; }
 }

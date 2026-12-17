@@ -1,5 +1,5 @@
 """Map base layers and outside viewers: the ForeFlight-style "Aviation" dark base map (Natural Earth vectors) and the
-SkyVector / FR24 / FltPlan buttons. Live mode with every outside request mocked (no external site is contacted).
+NC-AirSit / SkyVector / FR24 / FltPlan buttons. Live mode with every outside request mocked (no external site is contacted).
 Usage: python3 e2e/map_base.py [base_url]"""
 import io, json, math, re, sys, time
 from PIL import Image
@@ -20,17 +20,18 @@ def state(**lp):
     base.update(lp)
     return {'state': {'prefs': {'demo': False, 'lang': 'en', 'theme': 'dark', 'view': 'map', 'timeMode': 'utc'}, 'layerPrefs': base}, 'version': 2}
 
-def open_ctx(b, vw=1440, vh=1000, theme='dark', **lp):
+def open_ctx(b, vw=1440, vh=1000, theme='dark', lang='en', **lp):
     ctx = b.new_context(viewport={'width': vw, 'height': vh})
     # nothing leaves the machine: tiles, outside sites and live feeds are answered locally
     ctx.route(re.compile(r'https://(tile\.openstreetmap\.org|geo\.weather\.gc\.ca|tiles\.arcgis\.com|mapservices\.weather\.noaa\.gov)/.*'), lambda r: r.fulfill(status=204, body=''))
     ctx.route(re.compile(r'https://(skyvector\.com|www\.flightradar24\.com|www\.fltplan\.com)/.*'), lambda r: r.fulfill(status=200, content_type='text/html', body='<p>outside</p>'))
+    ctx.route('https://spaces.navcanada.ca/**', lambda r: r.fulfill(status=200, content_type='text/html', body='<p>NC-SPACES fixture</p>'))
     ctx.route('**/api/airspace?kind=FIR', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'kind': 'FIR', 'data': FIRS})))
     page = ctx.new_page()
     errs = []
     page.on('pageerror', lambda e: errs.append(str(e)))
     st = state(**lp)
-    st['state']['prefs']['theme'] = theme
+    st['state']['prefs'].update(theme=theme, lang=lang)
     page.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ localStorage.setItem('vigie.v1', {json.dumps(json.dumps(st))}); sessionStorage.setItem('seeded', '1'); }}")
     page.goto(BASE + '/', wait_until='networkidle'); time.sleep(1.5)
     return ctx, page, errs
@@ -88,8 +89,21 @@ with sync_playwright() as p:
     check('Zooming stays responsive', time.time() - t0 < 3 and not errs, round(time.time() - t0, 2))
     page.screenshot(path='/tmp/map-aviation.png')
 
-    # outside viewers: the links carry the current centre and zoom
+    # NC-AirSit uses a fixed workspace link, with no Vigie or map context.
     v = lp(page)['view']
+    page.locator('[data-ext-btn]').click()
+    airsit = page.locator('[data-ext=airsit]')
+    check('NC-AirSit explains sign-in before leaving the map', 'Sign in through NC-SPACES' in airsit.get_attribute('aria-label'))
+    with ctx.expect_page() as popup:
+        airsit.click()
+    tab = popup.value
+    tab.wait_for_load_state()
+    check('NC-AirSit gets only its workspace URL, no opener or referrer',
+          tab.url == 'https://spaces.navcanada.ca/workspace/airsit' and tab.evaluate("window.opener === null && document.referrer === ''"))
+    tab.close()
+    check('Vigie map remains open at the same position', page.locator('.mapbox').is_visible() and lp(page)['view'] == v)
+
+    # Position-aware viewers carry the current centre and zoom.
     with ctx.expect_page() as np_:
         page.locator('[data-ext-btn]').click(); page.locator('.map-ext a[data-ext="sv-hi"]').click()
     url = np_.value.url; np_.value.close()
@@ -123,21 +137,25 @@ with sync_playwright() as p:
     ctx.close()
 
     # light theme: the aviation base stays dark; French labels
-    ctx, page, errs = open_ctx(b, theme='light', base='aviation')
-    page.evaluate("(() => { const s = JSON.parse(localStorage.getItem('vigie.v1')); s.state.prefs.lang = 'fr'; localStorage.setItem('vigie.v1', JSON.stringify(s)); })()")
-    page.reload(wait_until='networkidle'); time.sleep(1.5)
+    ctx, page, errs = open_ctx(b, theme='light', base='aviation', lang='fr')
     land = pixel_at(page, 38.6, -101.6)
     check('Light theme: the aviation base is still navy / black', close(land, (36, 62, 84)), land)
     fr = page.locator('.base-seg').inner_text().replace('\n', ' ')
     check('French labels', 'Clair' in fr and 'Sombre' in fr and 'OUVRIR DANS' in page.locator('.map-ext').inner_text().upper() and 'Suivre' in page.locator('.map-tools').inner_text(), fr)
+    page.locator('[data-ext-btn]').click()
+    check('French NC-AirSit sign-in hint', 'Connectez-vous sur NC-SPACES' in page.locator('[data-ext=airsit]').get_attribute('title'))
     check('No page errors (light / French)', not errs, errs[:3])
     ctx.close()
 
     # phone: the button bar stays inside the map
-    ctx, page, errs = open_ctx(b, vw=390, vh=844, base='aviation')
+    ctx, page, errs = open_ctx(b, vw=390, vh=844, base='aviation', lang='fr')
     check('Phone: the layer panel starts closed', page.locator('.layerpanel').count() == 0)
     bar, mapb = page.locator('.map-tools').bounding_box(), page.locator('.mapbox').bounding_box()
     check('Phone: the map tools fit inside the map', bar and mapb and bar['x'] + bar['width'] <= mapb['x'] + mapb['width'] + 1, (bar, mapb))
+    page.locator('[data-ext-btn]').click()
+    link = page.locator('[data-ext=airsit]').bounding_box()
+    check('Phone: NC-AirSit fits inside the map', link and mapb['x'] <= link['x'] and link['x'] + link['width'] <= mapb['x'] + mapb['width'] + 1)
+    page.locator('[data-ext-btn]').click()
     page.locator('[data-layers-btn]').click(); time.sleep(0.4)
     lpb = page.locator('.layerpanel').bounding_box()
     check('Phone: the layer panel opens inside the map', lpb and lpb['x'] >= mapb['x'] and lpb['x'] + lpb['width'] <= mapb['x'] + mapb['width'] + 1, (lpb, mapb))
