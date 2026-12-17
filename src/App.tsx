@@ -63,6 +63,11 @@ export default function App() {
   useJournal(views);
   const storageIssue = useStorageIssue(s => s.issue);
   const title = t(`nav.${view}`);
+  useEffect(() => {
+    if (!airSitTrial && new URLSearchParams(window.location.search).get('view') === 'airsit') {
+      patch({ view: 'map' });
+    }
+  }, [patch]);
   useEffect(() => { document.title = `Vigie — ${title}`; }, [title]);
   useEffect(() => {
     if (view !== 'ops' && view !== 'wx') window.scrollTo(0, 0);

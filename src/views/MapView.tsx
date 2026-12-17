@@ -27,6 +27,7 @@ import { aviationBase } from './MapBase';
 import { boundaryLabel, edgeLabelLayer, type Labelled } from './firLabels';
 import { AIRSIT_URL, FLTPLAN_URL, fr24Url, skyVectorUrl } from '../extLinks';
 import { ProcPanel, type ProcFeed } from './ProcPanel';
+import { AirSitWebsite } from './AirSitWebsite';
 import { AirSitBadge, AirSitPanel, useAirSit, useAirSitMarkers } from './AirSit';
 import { partitionTraffic } from '../../shared/airsit';
 import { createTrafficLayer, useTraffic } from './MapTraffic';
@@ -236,6 +237,15 @@ export function MapView({ views }: { views: AirportView[] }) {
   const panelOpen = lp.panel ?? (!simple && modeControlsLayers);
   const setPanelOpen = (open: boolean) => setLayerPrefs({ panel: open });
   const [extOpen, setExtOpen] = useState(false);
+  const [website, setWebsite] = useState(() => !demo && new URLSearchParams(location.search).get('view') === 'airsit');
+  const [wide, setWide] = useState(false);
+  const webButton = useRef<HTMLButtonElement>(null);
+  const closeWebsite = () => {
+    setWebsite(false);
+    setWide(false);
+    webButton.current?.focus();
+  };
+  useEffect(() => { if (demo) { setWebsite(false); setWide(false); } }, [demo]);
   const baseTiles = useRef<L.TileLayer | null>(null);
   const aviLayer = useRef<L.LayerGroup | null>(null);
   const [mapReady, setMapReady] = useState(false);
@@ -956,7 +966,14 @@ export function MapView({ views }: { views: AirportView[] }) {
   };
   const chosen = Object.entries(presets).find(([, keys]) => keys.length === nOn() && keys.every(k => lp.on[k]))?.[0];
   return (
-    <Panel id="map" title={t('nav.map')} className="mappanel" actions={<>
+    <Panel id="map" title={t('nav.map')} className={`mappanel${website && !demo ? ' with-site' : ''}${wide ? ' site-wide' : ''}`} actions={<>
+      {!demo && <button type="button" className="btn btn-sm as-launch" data-site-toggle ref={webButton}
+        aria-expanded={website} aria-controls={website ? 'airsit-website' : undefined} title={t('site.toggle')}
+        onClick={() => website ? closeWebsite() : setWebsite(true)}>
+        <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+          <rect x="1.5" y="2.5" width="15" height="13" rx="2" /><path d="M9 3v12" />
+        </svg>NC-AirSit
+      </button>}
       <select className="v2-select" data-presets aria-label={t('v2.presets')} value="" onChange={e => preset(e.target.value)}>
         <option value="" disabled>{chosen ? t(`v2.map.${chosen}`) : t('v2.presets')}</option>
         {Object.keys(presets).map(k => <option key={k} value={k}>{t(`v2.map.${k}`)}</option>)}
@@ -1110,6 +1127,7 @@ export function MapView({ views }: { views: AirportView[] }) {
         )}
         {cur?.k === 'fcst' && (lp.on.radar || lp.on.radarSnow) && <p className="map-note">{t('map.radarRange')}</p>}
       </div>
+      {website && !demo && <AirSitWebsite wide={wide} toggle={() => setWide(!wide)} close={closeWebsite} />}
     </Panel>
   );
 }
