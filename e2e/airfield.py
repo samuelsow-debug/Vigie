@@ -83,6 +83,41 @@ with sync_playwright() as pw:
         expect(page.locator('[data-current-wind=CYUL]').first).to_be_attached()
         expect(panel).to_be_visible()
         check('sensor in weather, METAR preserved', 'Test North' in page.locator('[data-current-wind=CYUL]').first.text_content())
+        obs['winds'][0]['runways']=['06L']
+        obs['winds'][0]['peaks']={'06L':{'crossKt':12,'tailKt':8}}
+        obs['winds'].append({**obs['winds'][0], 'station':'Test South', 'runways':['06R'],'from':110, 'speedKt':9, 'gustKt':16})
+        feed['windOnly']=True
+        press('r')
+        readings=page.locator('[data-current-wind=CYUL]').first
+        expect(readings).to_contain_text('Test South')
+        check('two station summary, magnetic', 'Test North' in readings.inner_text() and '210°M' in readings.inner_text() and '110°M' in readings.inner_text())
+        panel.locator('.af-summary').click()
+        expect(panel.locator('[data-end="06R"] .af-wind')).to_contain_text("Test South")
+        check('field-specific peak values', '12 kt' in first.inner_text() and '8 kt' in first.inner_text() and fits())
+        b0['arrRunways']=[]
+        press('r')
+        expect(readings.locator('.af-ends').first).to_have_text('Test North')
+        check('departure-only ATIS uses station names without implying arrivals','Test South' in readings.inner_text() and '06L' not in readings.inner_text())
+        b0['arrRunways']=['06L','06R']
+        b0['broadcastTime']=stamp(150)
+        press('r')
+        expect(panel.locator('.af-selected')).to_have_count(0)
+        check('stale ATIS preserves named wind observations', 'Test South' in readings.inner_text() and '06L' not in readings.inner_text())
+        b0['broadcastTime']=stamp(10)
+        obs['winds'][1]['observedAt']=stamp(7)
+        press('r')
+        expect(readings).to_contain_text('METAR')
+        check('individual fallback on one end', 'Test North' in readings.inner_text() and 'Test South' not in readings.inner_text())
+        obs['winds'][1]['observedAt']=stamp(1)
+        obs['winds'][1]['runways']=['06L']
+        press('r')
+        expect(panel).to_have_attribute('data-mode','failed')
+        check('ambiguous station mappings suppressed',panel.locator('[data-end]').count()==0)
+        obs['winds']=field()['winds']
+        obs['winds'][0]['from']=obs['winds'][0].pop('from_')
+        feed['windOnly']=False
+        press('r')
+        expect(page.locator('[data-current-wind=CYUL]').first).to_be_attached()
         press('4')
         expect(panel).to_be_visible()
         panel.locator('.af-summary').click()

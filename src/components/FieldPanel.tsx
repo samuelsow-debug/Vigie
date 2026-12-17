@@ -41,8 +41,13 @@ export function CurrentWind({v,children}:{v:AirportView; children:ReactNode}) {
   const {magnetic,lang}=usePersist(s=>s.prefs);
   const f=useFmt();
   const metar=v.metar?.wind && !v.metar.wind.missing ? v.metar : null;
-  const groups=field?.mode==='feed' && v.atis && !v.atisStale
-    ? arrivalWinds(v.arr,field.rows,v.ap?.magVar ?? null,metar?.time ?? null) : [];
+  // Without a current arrival configuration, list station observations by name.
+  // Never turn departure-only ends or stale assignments into inferred arrivals.
+  const byArrival=!!v.atis && !v.atisStale && v.arr.length>0;
+  const groups=field?.mode==='feed'
+    ? arrivalWinds(byArrival ? v.arr : field.runways,field.rows,v.ap?.magVar ?? null,metar?.time ?? null)
+      .filter(g=>byArrival || g.wind)
+    : [];
   if (!groups.some(g=>g.wind)) {
     if (!field || !metar) return <>{children}</>;
     return <span className="af-cardwind" data-wind-source="metar">{children}<small>METAR</small></span>;
@@ -52,9 +57,9 @@ export function CurrentWind({v,children}:{v:AirportView; children:ReactNode}) {
       const src=wind ? 'sensor' : metar ? 'metar' : 'missing';
       const at=wind?.observedAt ?? metar?.time;
       return <span className="af-cardwind" data-wind-source={src} key={runways.join('/')}>
-        <span className="af-ends">{runways.join(' / ')}</span>
+        <span className="af-ends">{byArrival ? runways.join(' / ') : wind?.station}</span>
         {wind ? formatWind(wind,v.icao,magnetic,lang) : metar ? children : '—'}
-        {at && <small>{wind ? 'AeroView · '+wind.station : 'METAR'} · {f.timeZ(at,v.tz)}</small>}
+        {at && <small>{wind ? (byArrival ? 'AeroView · '+wind.station : 'AeroView') : 'METAR'} · {f.timeZ(at,v.tz)}</small>}
       </span>;
     })}
   </span>;

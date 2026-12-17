@@ -37,6 +37,6 @@ Also supported are `notApplicable` and `unserviceable`. Unrecognized codes show 
 
 ## Display and validation
 
-Arrival and departure runway ends are prioritized using current ATIS. With no usable configuration, the panel shows all ends. The Weather summary groups arrival ends by station and falls back individually to METAR for missing, expired or older readings. Manual entries and examples never replace the Weather summary.
+Arrival and departure runway ends are prioritized using current ATIS. With no usable configuration, the panel shows all ends. The Weather summary groups arrival ends by station and falls back individually to METAR for missing, expired or older readings. Without current arrival assignments the card shows the available station names only. Manual entries and examples never replace the Weather summary.
 
 The 5-minute wind and 10-minute RVR and aid display limits are provisional preview choices. Confirm both against the provider's update and validity rules before operational review. Verify the exact assignments and status labels against time-matched source records, including parallel runways, reciprocal changes, missing sensors and delayed updates. Automated checks use simulated records in `tests/aeroWind.test.ts`, `tests/airfield.test.ts` and `e2e/airfield.py`.
