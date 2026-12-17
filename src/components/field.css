@@ -11,7 +11,12 @@
 .af-readback b { color: var(--ink); }
 .af-state { color: var(--muted); font-size: 12px; }
 .af-feed .af-state, .af-cardwind small { color: var(--accent); }
-.af-cardwind small { display: block; font: 500 11px/1.45 var(--font); }
+.af-cardwinds { display: grid; gap: 6px; max-width: 18em; }
+.af-cardwind { display: block; min-width: 0; overflow-wrap: anywhere; }
+.af-cardwind .af-ends { display: block; font: 600 11px/1.3 var(--mono); color: var(--accent); }
+.af-cardwind small, .wxc-cell .v .af-cardwind small, .wxs-c .af-cardwind small { display: block; margin: 2px 0 0; font: 500 11px/1.35 var(--font); }
+.af-cardwind[data-wind-source=metar] > small { color: var(--muted); }
+.af-cardwind[data-wind-source=sensor] > small { color: var(--accent); }
 .af-state.af-caution, .af-alert, .af-digit.belowCat1 { color: var(--warn); font-weight: 600; }
 .af-content { padding: 12px 14px; }
 .af-line { gap: 8px; }
@@ -50,7 +55,11 @@
 .af-inputs :is(input,select) { width: 100%; }
 .af-full { grid-column: 1/-1; font-weight: 600; }
 .af-panel { container-type: inline-size; }
+.af-peak strong { font: 600 14px/1.6 var(--mono); color: var(--ink); }
+.af-stations .af-row { grid-template-columns: minmax(54px,.55fr) minmax(150px,1.45fr) repeat(2,minmax(120px,1fr)); }
 @container (max-width: 640px) {
+  .af-stations .af-row { grid-template-columns: 1fr 1fr; }
+  .af-stations .af-wind { grid-column: 1/-1; }
   .af-content { padding: 9px; }
   .af-row { grid-template-columns: minmax(0,1fr) minmax(0,1.18fr); gap: 9px; align-items: start; padding: 10px 8px; }
   .af-id { display: flex; grid-column: 1/-1; align-items: center; gap: 9px; }

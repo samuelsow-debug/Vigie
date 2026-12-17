@@ -4,7 +4,11 @@ Open Runways, expand **RVR · Wind · NAVAID** on a Canadian airport and choose 
 
 ## Feed setup
 
-This branch has no provider URL or credential. The API contract below is internal to Vigie and provisional. Obtain the approved service documentation, confirm the authentication method, station assignments, timestamps, units, status codes, scope and allowed refresh interval, then map the provider response in `server/airfield.ts` before enabling automatic readings. The AeroView website is only linked for manual reference.
+Automatic wind readings are restricted to the protected airfield-observations preview of Vigie, with authorization for this preview only. Production and other previews do not use the website. The server reads only displayed wind observations, field assignments and components at CYUL, CYYZ, CYYC and CYVR. No sign-in details or private interfaces are used. An explicit provider URL takes precedence. RVR and NAVAIDs remain manual or simulated until a separate approved source is configured.
+
+The wind roses label directions DEG MAG. The preview retains the published magnetic heading and uses local magnetic variation when the user selects true. XW and TW maxima in the sensor panel include displayed gust components. Missing values stay blank, including a missing gust component when a gust is reported. The existing separate METAR crosswind calculator remains labelled METAR.
+
+On-demand browser reads use a fresh, short-lived context limited to NAV CANADA hosts. Each server instance shares concurrent requests and caps repeat reads per airport at one per 50 seconds. The site must show the expected airport, wind update time, station selector, runway list and other field preference notes. Any change to that layout or mapping needs revalidation. Only normalized wind readings reach the preview. Configure a separately approved normalized provider to replace this preview-only adapter.
 
 For a compatible source, scope the server variable `VIGIE_AIRFIELD_URL` to this protected preview only. It must be an HTTPS URL with a literal `{icao}` placeholder in the path or query. Optional `VIGIE_AIRFIELD_HEADERS` is a server-side JSON header map. Keep credentials out of URLs, source files, public variables and logs. Never enable an unprotected deployment. The client uses the existing guarded weather route. The adapter caches successful responses for 45 seconds and rejects redirects. Visible views check once a minute with auto-refresh on. A failed request leaves that airport unavailable.
 
@@ -33,6 +37,6 @@ Also supported are `notApplicable` and `unserviceable`. Unrecognized codes show 
 
 ## Display and validation
 
-Arrival and departure runway ends are prioritized using current ATIS. With no usable configuration, the panel shows all ends. The Weather summary uses a feed wind only when the arrival ends share a current station with usable direction and the observation is at least as recent as the METAR. Manual entries and examples never replace the Weather summary.
+Arrival and departure runway ends are prioritized using current ATIS. With no usable configuration, the panel shows all ends. The Weather summary groups arrival ends by station and falls back individually to METAR for missing, expired or older readings. Manual entries and examples never replace the Weather summary.
 
-The 5-minute wind and 10-minute RVR and aid display limits are provisional preview choices. Confirm both against the provider's update and validity rules before operational review. Verify the exact assignments and status labels against time-matched source records, including parallel runways, reciprocal changes, missing sensors and delayed updates. Automated checks use simulated records in `tests/airfield.test.ts` and `e2e/airfield.py`.
+The 5-minute wind and 10-minute RVR and aid display limits are provisional preview choices. Confirm both against the provider's update and validity rules before operational review. Verify the exact assignments and status labels against time-matched source records, including parallel runways, reciprocal changes, missing sensors and delayed updates. Automated checks use simulated records in `tests/aeroWind.test.ts`, `tests/airfield.test.ts` and `e2e/airfield.py`.

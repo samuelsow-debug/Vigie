@@ -42,7 +42,7 @@ export function FieldProvider({ children }: { children: ReactNode }) {
       last = Date.now();
       try {
         const res = await fetch('/api/wx?what=airfield&ids=' + ids + (force ? '&fresh=1' : ''), {
-          signal:AbortSignal.any([ac.signal, AbortSignal.timeout(21000)]), cache:'no-store',
+          signal:AbortSignal.any([ac.signal, AbortSignal.timeout(28000)]), cache:'no-store',
         });
         if (!res.ok) throw Error();
         const raw: FieldResponse = await res.json();
@@ -53,7 +53,7 @@ export function FieldProvider({ children }: { children: ReactNode }) {
           try { airports[id] = raw.airports[id] ? parseFieldReport(raw.airports[id],id) : null; }
           catch { airports[id] = null; }
         }
-        if (!disposed) setSource({ configured:raw.configured, airports });
+        if (!disposed) setSource({ configured:raw.configured, windOnly:raw.windOnly===true, airports });
       } catch { if (!disposed) setSource('failed'); }
       finally { busy = false; }
     };
@@ -75,16 +75,18 @@ export function FieldProvider({ children }: { children: ReactNode }) {
     setLocal:(icao, report) => setReports(old=>({ ...old, [icao]:report })) }}>{children}</Context.Provider>;
 }
 
-export function useField(icao:string, arrivals:string[], departures:string[], example:FieldReport | null = null) {
+export function useField(icao:string, arrivals:string[], departures:string[], example:FieldReport | null = null, automaticOnly = false) {
   const state = useContext(Context);
   if (!state || !isCanadian(icao)) return null;
   const {source,now} = state;
-  const local = state.local[icao];
+  const local = automaticOnly ? null : state.local[icao];
+  const windOnly = !!source && source !== 'failed' && source.windOnly === true;
+  const supported = !windOnly || HUBS.includes(icao);
   const remote = source && source !== 'failed' ? source.airports[icao] : null;
   const report = example || local || remote || null;
   const mode = example ? 'example' : local ? 'local' : remote ? 'feed' : !source ? 'loading'
-    : source === 'failed' || source.configured ? 'failed' : 'offline';
+    : source === 'failed' || (supported && source.configured) ? 'failed' : 'offline';
   const runways = allEnds(getAirport(icao)).map(e=>e.end.id);
   const rows = fieldRows(report, arrivals, departures, runways, Math.max(now,Date.now()));
-  return { report, mode, remote, local, setLocal:state.setLocal, rows, runways };
+  return { report, mode, remote, local, windOnly, setLocal:state.setLocal, rows, runways };
 }

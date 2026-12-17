@@ -9,6 +9,10 @@ var RVR_AGE = 10 * 6e4;
 var WIND_AGE = 5 * 6e4;
 var runwayId = /^(?:0[1-9]|[12]\d|3[0-6])[LRC]?$/;
 var validTime = (s) => typeof s === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(s) && Number.isFinite(Date.parse(s)) && new Date(s).toISOString() === s.replace(/(\d\d:\d\d:\d\d)Z$/, "$1.000Z");
+function visibleTime(s, now, age) {
+  const elapsed = now - Date.parse(s);
+  return Number.isFinite(elapsed) && elapsed >= -3e4 && elapsed < age;
+}
 function feet(raw) {
   if (raw == null || raw === "" || raw === "\u2014" || raw === "-") return null;
   if (typeof raw !== "number" && typeof raw !== "string") throw Error("Invalid RVR");
@@ -35,7 +39,15 @@ function parseFieldReport(input, expected) {
       if (typeof end !== "string" || !runwayId.test(end) || mapped.has(end)) throw Error("Ambiguous wind station");
       mapped.add(end);
     }
+    const peaks = {};
+    for (const id of w.runways) {
+      const p = w.peaks?.[id];
+      if (!p) continue;
+      const valid = (x) => knots(x) && x <= (w.gustKt ?? w.speedKt) ? x : null;
+      peaks[id] = { crossKt: valid(p.crossKt), tailKt: valid(p.tailKt) };
+    }
     return {
+      ...Object.keys(peaks).length ? { peaks } : {},
       station: w.station.trim(),
       runways: w.runways,
       observedAt: w.observedAt,
@@ -347,9 +359,9 @@ function readReport(html, ref) {
 }
 function selectLatest(rows) {
   const seen = /* @__PURE__ */ new Set();
-  let reports = 0;
+  let reports2 = 0;
   return [...rows].sort((a, b) => b.sent.localeCompare(a.sent) || +b.number - +a.number).filter((r) => {
-    if (r.kind === "NOC") return r.action === "issued" && ++reports <= 2;
+    if (r.kind === "NOC") return r.action === "issued" && ++reports2 <= 2;
     const key = r.icao + "/" + r.kind;
     if (seen.has(key)) return false;
     const k = r.action === "proposed" ? key + "/proposal" : key;
@@ -1155,7 +1167,7 @@ function resolveNotamSet(list, now = /* @__PURE__ */ new Date()) {
     }
   }
   const expired = [];
-  const active = [];
+  const active2 = [];
   for (const n of byId.values()) {
     if (n.kind === "C") continue;
     if (n.end && Date.parse(n.end) <= now.getTime()) {
@@ -1167,9 +1179,9 @@ function resolveNotamSet(list, now = /* @__PURE__ */ new Date()) {
       expired.push(n.id);
       continue;
     }
-    active.push({ ...n, intervals: iv });
+    active2.push({ ...n, intervals: iv });
   }
-  return { active, expired, cancelled, replaced };
+  return { active: active2, expired, cancelled, replaced };
 }
 function extractRsc(n) {
   if (n.category !== "RSC") return [];
@@ -7704,7 +7716,7 @@ async function buildWx(ids, force = false) {
   });
   await Promise.all([awcM, awcT, cf]);
   statuses.push({ source: "cfps-wx", ok: cfpsErr.length === 0, ...cfpsLatest ? { fetchedAt: new Date(cfpsLatest).toISOString() } : {}, ...cfpsErr.length ? { error: cfpsErr.slice(0, 4).join("; ") } : {}, url: "https://plan.navcanada.ca/weather/api/alpha/", note: `${cfpsOk} requests ok` });
-  const stations = {};
+  const stations2 = {};
   for (const id of ids) {
     const errors = [];
     const ms = (metarCands.get(id) ?? []).map((c) => ({ c, m: parseMetar(c.raw, now) })).filter((x) => x.m && x.m.time);
@@ -7727,9 +7739,9 @@ async function buildWx(ids, force = false) {
     for (const x of ms) if (x !== top && x.m.time === top?.m.time && x.c.source !== top.c.source) alternates.push({ kind: "metar", source: x.c.source, raw: x.m.raw, time: x.m.time });
     const topT = ts[0];
     for (const x of ts) if (x !== topT && x.t.issued === topT?.t.issued && x.c.source !== topT.c.source) alternates.push({ kind: "taf", source: x.c.source, raw: x.t.raw, time: x.t.issued });
-    stations[id] = { metar: top?.m ?? null, metarSource: top?.c.source ?? null, recent: recent2, taf: topT?.t ?? null, tafSource: topT?.c.source ?? null, alternates, errors };
+    stations2[id] = { metar: top?.m ?? null, metarSource: top?.c.source ?? null, recent: recent2, taf: topT?.t ?? null, tafSource: topT?.c.source ?? null, alternates, errors };
   }
-  return { generatedAt: now.toISOString(), stations, sources: statuses };
+  return { generatedAt: now.toISOString(), stations: stations2, sources: statuses };
 }
 var handleWx = wrap(async (_req, url) => {
   const ids = parseIds(url);
@@ -7767,11 +7779,11 @@ var handleNotam = wrap(async (_req, url) => {
   const res = resolveNotamSet(all, now);
   const rsc = {};
   for (const n of res.active) {
-    const reports = extractRsc(n);
-    if (!reports.length) continue;
+    const reports2 = extractRsc(n);
+    if (!reports2.length) continue;
     const ad = n.locations.find((l) => ids.includes(l));
     if (!ad) continue;
-    rsc[ad] = [...(rsc[ad] ?? []).filter((r) => !reports.some((x) => x.rwy === r.rwy)), ...reports];
+    rsc[ad] = [...(rsc[ad] ?? []).filter((r) => !reports2.some((x) => x.rwy === r.rwy)), ...reports2];
   }
   return json({ generatedAt: now.toISOString(), notams: res.active, removed: { expired: res.expired, cancelled: res.cancelled, replaced: res.replaced }, rsc, perSite, parseErrors: parseErrors.slice(0, 20) }, { sMaxAge: 60, swr: 60 });
 });
@@ -7782,8 +7794,8 @@ var handleAtis = wrap(async (_req, url) => {
   const requested = (url.searchParams.get("src") ?? ATIS_SOURCES.join(",")).split(",").filter((s) => ATIS_SOURCES.includes(s));
   const enabled = requested.filter(atisSourceConfigured);
   const now = /* @__PURE__ */ new Date();
-  const stations = {};
-  for (const id of ids) stations[id] = { bulletins: [], errors: {}, notes: {} };
+  const stations2 = {};
+  for (const id of ids) stations2[id] = { bulletins: [], errors: {}, notes: {} };
   const runOne = async (id, s) => {
     try {
       const t0 = Date.now();
@@ -7792,14 +7804,14 @@ var handleAtis = wrap(async (_req, url) => {
       for (const raw of f.bulletins) {
         const b = parseAtis(raw, { station: id, source: s, retrievedAt: new Date(Math.min(t0, Date.now())).toISOString(), ref: now });
         if (b.stationMismatch) {
-          stations[id].notes[s] = `${s} returned a bulletin for ${b.headerStation} when ${id} was requested \u2014 discarded`;
+          stations2[id].notes[s] = `${s} returned a bulletin for ${b.headerStation} when ${id} was requested \u2014 discarded`;
           continue;
         }
-        stations[id].bulletins.push(b);
+        stations2[id].bulletins.push(b);
       }
-      if (f.note) stations[id].notes[s] = f.note;
+      if (f.note) stations2[id].notes[s] = f.note;
     } catch (e) {
-      stations[id].errors[s] = errMsg2(e);
+      stations2[id].errors[s] = errMsg2(e);
     }
   };
   const serial = enabled.filter((s) => s === "arinc");
@@ -7812,7 +7824,7 @@ var handleAtis = wrap(async (_req, url) => {
   await Promise.all([serialRun, mapLimit(tasks, 5, ([id, s]) => runOne(id, s))]);
   const sources = ATIS_SOURCES.map((s) => ({ source: s, configured: atisSourceConfigured(s), requested: requested.includes(s) }));
   const licensed = enabled.some((s) => s === "arinc" || s === "aeroview");
-  return json({ generatedAt: now.toISOString(), stations, sources }, licensed ? {} : { sMaxAge: 30, swr: 30 });
+  return json({ generatedAt: now.toISOString(), stations: stations2, sources }, licensed ? {} : { sMaxAge: 30, swr: 30 });
 });
 var handleOutlook = wrap(async (_req, url) => {
   const ids = parseIds(url).filter((i) => ECCC_CITY[i]);
@@ -8203,8 +8215,180 @@ var handleHealth = wrap(async () => {
   return json({ version: VERSION, now: (/* @__PURE__ */ new Date()).toISOString(), instanceStarted: probe.value, auth, atis, traffic: { adsbKey: Boolean(env("VIGIE_ADSB_KEY")), fr24Key: Boolean(env("VIGIE_FR24_KEY")) }, warnings });
 });
 
+// server/aeroWind.ts
+var stations = {
+  CYUL: { CYUL: ["06L", "06R", "24L", "24R"] },
+  CYYZ: { "South field": ["06L", "06R", "24L", "24R", "33L", "33R"], "North field": ["05", "15L", "15R", "23"] },
+  CYYC: { "South field": ["08", "11", "26", "29", "35L", "35R"], "North field": ["17L", "17R"] },
+  CYVR: { "South field": ["08R", "13", "26L", "31"], "RWY 08L": ["08L"], "RWY 26R": ["26R"] }
+};
+var aeroStations = (icao) => Object.hasOwn(stations, icao) ? Object.keys(stations[icao]) : [];
+function peak(s, gust, tail) {
+  const parts = /^([+-]?\d{1,3})\s*kts?(?:\s*G\s*([+-]?\d{1,3})\s*kts?)?$/i.exec(s.trim());
+  if (!parts || gust && !parts[2]) return null;
+  const numbers = parts.slice(1).filter(Boolean);
+  if (tail && numbers.some((n) => Number(n) !== 0 && !/^[+-]/.test(n))) return null;
+  if (!tail && numbers.some((n) => Number(n) < 0)) return null;
+  return Math.max(0, ...numbers.map((n) => tail ? -Number(n) : Number(n)));
+}
+function windFromDisplay(icao, station, text, rows, now) {
+  if (!aeroStations(icao).includes(station)) return null;
+  const body = text.replace(/\u00a0/g, " ");
+  if (!body.includes("NC-Aeroview - " + icao) || !body.includes("\n" + icao + " - ")) return null;
+  const match = body.match(/(?:^|\n)\s*((?:\d{3}°|VRB)\s*\d{1,3}\s*kts?(?:\s*G\s*\d{1,3}\s*kts?)?|CALM)\s*Altimeter:[^\n]*\n\s*Wind Data Last Updated at\s*(\d{4}-\d\d-\d\d) (\d\d:\d\d)Z/i);
+  if (!match) return null;
+  const observedAt = match[2] + "T" + match[3] + ":00Z";
+  if (!visibleTime(observedAt, now, WIND_AGE)) return null;
+  const data = /^CALM$/i.test(match[1]) ? ["", "000", "0", ""] : /^(?:(\d{3}|VRB)°?)\s*(\d{1,3})\s*kts?(?:\s*G\s*(\d{1,3})\s*kts?)?$/i.exec(match[1]);
+  if (!data) return null;
+  const [, d, s, g] = data;
+  const notes = [...body.matchAll(/for runway\s+([\dLRC/, and]+?)\s*,?\s*the preferred wind is the (.*?) wind\./gi)];
+  const others = aeroStations(icao).filter((n) => n !== station);
+  if (notes.length !== others.length) return null;
+  for (const label of others) {
+    const note = notes.find((m) => m[2].toLowerCase() === label.toLowerCase());
+    if (!note) return null;
+    const ids = [...note[1].matchAll(/(\d\d)([LRC])?(?:\/([LRC]))?/gi)].flatMap(([, n, a, b]) => b ? [n + a, n + b] : [n + (a ?? "")]);
+    if (ids.sort().join() !== [...stations[icao][label]].sort().join()) return null;
+  }
+  if (rows[0]?.join("|") !== "Runway|+/- Wind|Cross Wind") return null;
+  const runways = stations[icao][station].filter((id) => rows.filter((c) => c[0] === id).length === 1);
+  const peaks = {};
+  for (const id of runways) {
+    const [, head = "", cross = ""] = rows.find((c) => c[0] === id);
+    peaks[id] = { crossKt: peak(cross, !!g, false), tailKt: peak(head, !!g, true) };
+  }
+  if (!runways.length) return null;
+  const w = {
+    station,
+    runways,
+    peaks,
+    observedAt,
+    from: d.toUpperCase() === "VRB" ? "VRB" : Number(d),
+    reference: "M",
+    speedKt: Number(s),
+    gustKt: g ? Number(g) : null
+  };
+  try {
+    return parseFieldReport({ icao, rvr: [], winds: [w] }, icao).winds[0];
+  } catch {
+    return null;
+  }
+}
+
+// server/previewWeather.ts
+var origin = "https://spaces.navcanada.ca";
+var branch = "vigie-git-feature-airfield-observations-samuel-sows-projects.vercel.app";
+var approvedPreview = () => env("VERCEL_ENV") === "preview" && env("VERCEL_BRANCH_URL") === branch && !env("VIGIE_AIRFIELD_URL");
+async function readStation(page, icao, name) {
+  const tab = page.getByRole("tab", { name: name.toUpperCase(), exact: true });
+  if (icao !== name && await tab.getAttribute("aria-selected") !== "true") await tab.click();
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const frame = await page.evaluate(() => {
+      const text = document.body.innerText;
+      const selection = Array.from(document.querySelectorAll("[role=tab][aria-selected=true]")).map((el) => el.innerText.trim());
+      const columns = Array.from(document.querySelectorAll("table tr")).map((r) => Array.from(r.cells).slice(0, 3).map((c) => c.innerText.trim().replace(/\s+/g, " ")));
+      return { text, selection, columns };
+    });
+    if (icao === name || frame.selection.includes(name.toUpperCase())) {
+      const wind = windFromDisplay(icao, name, frame.text, frame.columns, Date.now());
+      if (wind) return wind;
+    }
+    if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 180));
+  }
+  return null;
+}
+async function readAirport(context, icao) {
+  const stations2 = aeroStations(icao);
+  if (!stations2.length) return null;
+  const page = await context.newPage();
+  const winds = [];
+  try {
+    page.setDefaultTimeout(1800);
+    const res = await page.goto(origin + "/en/workspace/aeroview/" + icao, { waitUntil: "domcontentloaded", timeout: 11e3 });
+    if (!res?.ok() || new URL(page.url()).origin !== origin) return null;
+    await page.getByText(/Wind Data Last Updated at/).first().waitFor({ state: "visible", timeout: 11e3 });
+    await page.getByRole("row").nth(1).waitFor({ state: "visible", timeout: 3e3 });
+    for (const station of stations2) {
+      const wind = await readStation(page, icao, station).catch(() => null);
+      if (wind) winds.push(wind);
+    }
+  } catch {
+  } finally {
+    await page.close().catch(() => {
+    });
+  }
+  return winds.length ? { icao, winds, rvr: [], aids: [] } : null;
+}
+async function collect(ids) {
+  const airports = {};
+  const [{ default: binary }, { chromium }] = await Promise.all([import("@sparticuz/chromium"), import("playwright-core")]);
+  const executablePath = await binary.executablePath();
+  const browser = await chromium.launch({
+    executablePath,
+    headless: true,
+    timeout: 6e3,
+    args: ["--no-zygote", "--disable-gpu", "--disable-webgl"],
+    env: {
+      PATH: process.env.PATH ?? "",
+      LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH ?? "",
+      FONTCONFIG_PATH: process.env.FONTCONFIG_PATH ?? "",
+      HOME: "/tmp",
+      LANG: "en_US.UTF-8"
+    }
+  });
+  const timer = setTimeout(() => void browser.close().catch(() => {
+  }), 18500);
+  try {
+    const context = await browser.newContext({ locale: "en-CA", viewport: { width: 1600, height: 1e3 }, acceptDownloads: false, serviceWorkers: "block" });
+    await context.route("**/*", (route) => {
+      const u = new URL(route.request().url());
+      const allowed = u.protocol === "https:" && (u.hostname === "navcanada.ca" || u.hostname.endsWith(".navcanada.ca"));
+      return allowed && !["font", "media", "image"].includes(route.request().resourceType()) ? route.continue() : route.abort();
+    });
+    await Promise.all(ids.map(async (id) => {
+      airports[id] = await readAirport(context, id).catch(() => null);
+    }));
+  } finally {
+    clearTimeout(timer);
+    await browser.close().catch(() => {
+    });
+  }
+  return airports;
+}
+var active;
+var reports = /* @__PURE__ */ new Map();
+async function getWinds(ids) {
+  const now = Date.now();
+  const needed = ids.filter((id) => now - (reports.get(id)?.at ?? 0) >= 5e4);
+  if (needed.length && !active) {
+    active = collect(needed).then((data) => {
+      for (const id of needed) reports.set(id, { at: now, report: data[id] ?? null });
+    }).catch(() => {
+      for (const id of needed) reports.set(id, { at: now, report: null });
+      console.warn("AeroView preview wind display unavailable");
+    }).finally(() => {
+      active = void 0;
+    });
+  }
+  if (needed.length) await active;
+  return Object.fromEntries(ids.map((id) => {
+    const hit = reports.get(id);
+    return [id, hit && Date.now() - hit.at < 78e3 ? hit.report : null];
+  }));
+}
+async function handleWx2(req) {
+  const url = new URL(req.url);
+  if (!approvedPreview() || url.searchParams.get("what") !== "airfield") return handleWx(req);
+  const denied = await guard(req);
+  if (denied) return denied;
+  const ids = parseIds(url).filter((id) => aeroStations(id).length);
+  const airports = await getWinds(ids);
+  return json({ configured: ids.length > 0, windOnly: true, airports });
+}
+
 // server/entries/wx.ts
-var GET = (req) => handleWx(req);
+var GET = (req) => handleWx2(req);
 export {
   GET
 };

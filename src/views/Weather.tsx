@@ -109,6 +109,7 @@ function WxCard({ v, on, onSelect }: { v: AirportView; on: boolean; onSelect: ()
         {m ? <Fresh stale={v.metarStale} label={<>{f.time(m.time, v.tz)} <span className="age">{f.age(v.metarAge)}</span></>} /> : <span className="muted small">{t('wx.noMetar')}</span>}
       </span>
       <span className="wxc-city">{v.ap?.city ?? ''}</span>
+      {!m && <CurrentWind v={v}>{null}</CurrentWind>}
       {m && (
         <>
           <span className="wxc-grid">
@@ -138,7 +139,7 @@ function WxCard({ v, on, onSelect }: { v: AirportView; on: boolean; onSelect: ()
             {(v.arr.length > 0 || v.dep.length > 0) ? (
               <span className="wxc-rwy"><span className="muted">{t('wx.arrShort')}</span> {v.arr.join(' ') || '—'}{v.dep.length > 0 && <> <span className="muted">{t('wx.depShort')}</span> {v.dep.join(' ')}</>}</span>
             ) : <span className="muted small">{t('rw.noAtis')}</span>}
-            {xw?.sustained && <span className="wxc-xw" title={t('xw.title')}><span className="muted">XW</span> {Math.round(xw.sustained.cross)}{xw.gust && Math.round(xw.gust.cross) > Math.round(xw.sustained.cross) ? `G${Math.round(xw.gust.cross)}` : ''}</span>}
+            {xw?.sustained && <span className="wxc-xw" title={t('xw.title')}><span className="muted">XW · METAR</span> {Math.round(xw.sustained.cross)}{xw.gust && Math.round(xw.gust.cross) > Math.round(xw.sustained.cross) ? `G${Math.round(xw.gust.cross)}` : ''}</span>}
             <RecChip v={v} pick={recommendNow(v, m.wind)} />
             <span className="sp" />
             <span className="muted mono">{m.tempC ?? '—'}/{m.dewC ?? '—'}°{m.altimInHg != null ? ` A${m.altimInHg.toFixed(2)}` : ''}</span>
@@ -609,7 +610,7 @@ function WxStack({ views }: { views: AirportView[] }) {
               <span className="wxs-c mono" data-k={t('wx.stackTemp')}>{m ? <><span className="u">{m.tempC ?? '—'}/{m.dewC ?? '—'}°</span>{m.altimInHg != null ? <> <small className="u">A{m.altimInHg.toFixed(2)}</small></> : null}</> : '—'}</span>
               <span className="wxs-rwy" data-k={t('wx.stackRwy')}>
                 {(v.arr.length > 0 || v.dep.length > 0) ? <><span className="u"><span className="muted">{t('wx.arrShort')}</span> {v.arr.join(' ') || '—'}</span>{v.dep.length > 0 && <> <span className="u"><span className="muted">{t('wx.depShort')}</span> {v.dep.join(' ')}</span></>}</> : <span className="muted">{t('rw.noAtis')}</span>}
-                {xw?.sustained && <> <span className="wxs-xw u">XW {Math.round(xw.sustained.cross)}{xw.gust && Math.round(xw.gust.cross) > Math.round(xw.sustained.cross) ? `G${Math.round(xw.gust.cross)}` : ''}</span></>}
+                {xw?.sustained && <> <span className="wxs-xw">METAR <span className="u">XW {Math.round(xw.sustained.cross)}{xw.gust && Math.round(xw.gust.cross) > Math.round(xw.sustained.cross) ? `G${Math.round(xw.gust.cross)}` : ''}</span></span></>}
               </span>
               <span className="wxs-trend" data-k={t('wx.next6')}>
                 {next ? (next.seq.length > 1 || next.temp || (next.seq[0] && next.seq[0].cat !== cat)) ? (

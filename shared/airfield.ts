@@ -3,7 +3,9 @@
 import type { Wind } from './types';
 import { parseRvr, type Rvr } from './rvr';
 
+export type RunwayPeaks = { crossKt: number | null; tailKt: number | null };
 export interface FieldWind {
+  peaks?: Record<string,RunwayPeaks>;
   station: string;
   runways: string[]; // coverage explicitly supplied by the feed
   observedAt: string;
@@ -26,7 +28,7 @@ export interface EndAids {
   status: Partial<Record<typeof aidNames[number], AidState>>;
 }
 export interface FieldReport { icao: string; rvr: EndRvr[]; winds: FieldWind[]; aids: EndAids[]; }
-export interface FieldResponse { configured: boolean; airports: Record<string, FieldReport | null> }
+export interface FieldResponse { configured: boolean; windOnly?: boolean; airports: Record<string, FieldReport | null> }
 export const AID_AGE = 10 * 60_000;
 export const RVR_AGE = 10 * 60_000;
 export const WIND_AGE = 5 * 60_000;
@@ -75,7 +77,14 @@ export function parseFieldReport(input: unknown, expected: string): FieldReport 
       if (typeof end !== 'string' || !runwayId.test(end) || mapped.has(end)) throw Error('Ambiguous wind station');
       mapped.add(end);
     }
-    return { station:w.station.trim(), runways:w.runways, observedAt:w.observedAt, from:w.from, reference:w.reference,
+    const peaks: Record<string, RunwayPeaks> = {};
+    for (const id of w.runways) {
+      const p = w.peaks?.[id];
+      if (!p) continue;
+      const valid = (x: unknown) => knots(x) && x <= (w.gustKt ?? w.speedKt) ? x : null;
+      peaks[id] = { crossKt:valid(p.crossKt), tailKt:valid(p.tailKt) };
+    }
+    return { ...(Object.keys(peaks).length ? {peaks} : {}), station:w.station.trim(), runways:w.runways, observedAt:w.observedAt, from:w.from, reference:w.reference,
       speedKt:w.speedKt, gustKt:w.gustKt ?? null };
   });
   const covered = new Set<string>();
@@ -115,6 +124,23 @@ export function fieldRows(data: FieldReport | null, arr: string[], dep: string[]
       wind: w && visibleTime(w.observedAt, now, WIND_AGE) ? w : null,
       rvrOld: !!r && !visibleTime(r.observedAt, now, RVR_AGE), windOld: !!w && !visibleTime(w.observedAt, now, WIND_AGE) };
   });
+}
+
+// A sensor is usable only for an end covered by the feed. Keep separate readings
+// separate even if two stations happen to have the same wind or the same name.
+export function arrivalWinds(
+  arrivals: string[], rows: ReturnType<typeof fieldRows>, variation: number | null, metarTime: string | null,
+) {
+  const groups = new Map<FieldWind | null, string[]>();
+  for (const runway of new Set(arrivals)) {
+    const w = rows.find(row => row.runway === runway)?.wind;
+    const source = w && trueWind(w, variation) &&
+      (!metarTime || Date.parse(w.observedAt) >= Date.parse(metarTime)) ? w : null;
+    const ends = groups.get(source) ?? [];
+    ends.push(runway);
+    groups.set(source, ends);
+  }
+  return Array.from(groups, ([wind, runways]) => ({ wind, runways }));
 }
 
 // Use the time entered in Zulu and the closest day, including a report entered just after midnight.

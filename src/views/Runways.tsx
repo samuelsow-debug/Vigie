@@ -237,7 +237,7 @@ function CompactXw({ v, open, onClick }: { v: AirportView; open: boolean; onClic
   const pills = v.windsInUse ? limitPills(v.assess, t) : [];
   return (
     <button className={`rwc-cxw st-${v.windStatus}`} aria-expanded={open} onClick={onClick} title={pills.map(p => p.title).join('\n') || t('xw.title')}>
-      <span className="eyebrow">{t('xw.title')}</span>
+      <span className="eyebrow">{t('xw.title')}{v.metar && ' · METAR'}</span>
       <span><b className="mono">{val}</b>{rw?.sustained ? <small> kt {rw.runway}{rw.sustained.side ? ` ${t(`xw.${rw.sustained.side}`)}` : ''}</small> : null}</span>
       {tw && <span className="tw">TW {tw.kt} {tw.runway}</span>}
       {pills.length > 0 && <span className="lim-pills">{pills.map(p => <span key={p.key} className={`lim-pill st-${p.status}`}>{p.text}</span>)}</span>}

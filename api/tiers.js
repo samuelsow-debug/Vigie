@@ -35,7 +35,15 @@ function parseFieldReport(input, expected) {
       if (typeof end !== "string" || !runwayId.test(end) || mapped.has(end)) throw Error("Ambiguous wind station");
       mapped.add(end);
     }
+    const peaks = {};
+    for (const id of w.runways) {
+      const p = w.peaks?.[id];
+      if (!p) continue;
+      const valid = (x) => knots(x) && x <= (w.gustKt ?? w.speedKt) ? x : null;
+      peaks[id] = { crossKt: valid(p.crossKt), tailKt: valid(p.tailKt) };
+    }
     return {
+      ...Object.keys(peaks).length ? { peaks } : {},
       station: w.station.trim(),
       runways: w.runways,
       observedAt: w.observedAt,
