@@ -103,6 +103,7 @@ export function atisSourcesParam() {
 }
 
 export async function refreshAll(force = false) {
+  if (force && typeof window !== 'undefined') window.dispatchEvent(new Event('vigie-refresh-tmi'));
   const { prefs } = usePersist.getState();
   const list = activeAirports(prefs);
   const ids = list.join(',');

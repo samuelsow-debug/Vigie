@@ -13,6 +13,7 @@ import { CatBadge, Disclosure, Fresh, Icon, Panel, Seg, useFmt } from '../ui';
 import { GdpModel, useTiers } from './GdpModel';
 import { activeUpdate, distanceTrial } from '../../shared/gdpPolicy';
 import { GdpEval } from './GdpEval';
+import { TmiPanel } from '../components/Tmi';
 import { CapacityCheck } from './CapacityCheck';
 import { AarPeriods, AarPeriodsToggle, AarSingle, useOwnRateLabel } from './AarRates';
 import { TimeField } from './TimeField';
@@ -471,6 +472,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
                 </div>
                 <span className="small muted">{t('dc.window', { a: f.timeDay(hourly[0]?.start, tz, null), b: f.timeDay(hourly.length ? new Date(Date.parse(hourly[hourly.length - 1].start) + H).toISOString() : null, tz, hourly[0]?.start), z: f.zone(hourly[0]?.start ?? new Date().toISOString(), tz) })}{d.cancelled ? ` · ${t('dc.cancelled', { n: d.cancelled })}` : ''}</span>
               </div>
+              <TmiPanel icao={sel} control={d.control} />
               <div className="fsm-tabs d-mode" role="tablist" aria-label={t('gdp.mode')}>
                 {(['demand', 'gdp', 'eval', 'check'] as const).map(m => (
                   <button key={m} role="tab" aria-selected={prefs.demandMode === m} className={prefs.demandMode === m ? 'on' : ''} onClick={() => patch({ demandMode: m })}>{t(`gdp.tab.${m}`)}</button>

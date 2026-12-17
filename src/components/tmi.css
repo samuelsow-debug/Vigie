@@ -1,0 +1,15 @@
+.tm-panel { min-width: 0; font-size: 13px; line-height: 1.5; margin: 6px 0 10px; overflow-wrap: anywhere; color: var(--ink-2); }
+.tm-panel > details > summary, .tm-panel > summary { cursor: pointer; padding: 5px 0; }
+.tm-panel b, .tm-panel strong { color: var(--ink); }
+.tm-panel summary small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.tm-panel a { color: var(--accent); font-weight: 500; text-underline-offset: 3px; }
+.tm-panel section { margin: 10px 0; border-top: 1px solid var(--line); padding-top: 8px; }
+.tm-entry { padding-left: 12px; border-left: 2px solid var(--accent); margin: 8px 0; }
+.tm-numbers { font-variant-numeric: tabular-nums; color: var(--ink); }
+.tm-links { display: flex; gap: 6px 18px; flex-wrap: wrap; }
+.tm-national { margin: 0; padding: 4px 14px; background: var(--panel); border-radius: 12px; border: 1px solid var(--line); }
+.tmi-chip { display: inline-block; padding: 2px 6px; font: 600 12px/1.35 var(--mono); border-radius: 6px; color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--panel)); }
+.ov-city:has(.tmi-chip), .rwc-city:has(.tmi-chip) { white-space: normal; overflow: visible; }
+.ap-label.ap-tmi { color: #752e00 !important; background: #ffdf99 !important; }
+.tm-hint { font-size: 14px; line-height: 1.45; margin: 7px 0; }
+@media (max-width: 600px) { .tm-panel > details > summary, .tm-panel > summary { padding-block: 9px; } .tm-panel a { display: inline-block; padding-block: 5px; } }

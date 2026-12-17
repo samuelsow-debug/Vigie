@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { isActiveAt } from '../../shared/notam';
+import { NationalTmi, TmiPanel, TmiBadge } from '../components/Tmi';
 import { WorkTools } from '../components/WorkTools';
 import { findEnd } from '../airports';
 import { useNow, type AirportView } from '../derive';
@@ -75,7 +76,7 @@ function AirportCard({ row }: { row: Summary }) {
   const ratio = !bin || bin.cap == null || d.stale ? null : bin.cap ? Math.min(1, bin.total / bin.cap) : Number(bin.total > 0);
   return <button className={'ov-airport' + (row.critical ? ' urgent' : '')} data-hub={v.icao} onClick={() => inspect(v.icao)} aria-haspopup="dialog">
     <span className="ov-code"><b>{v.icao}</b>{row.critical && <span className="ov-critical" role="img" aria-label={t('ov.critical')} title={issueText(row, t)}>!</span>}<CatBadge cat={v.metar?.cat.cat} partial={v.metar?.cat.partial} /><Icon.chevron /></span>
-    <span className="ov-city">{v.ap?.city ?? v.ap?.name}</span>
+    <span className="ov-city">{v.ap?.city ?? v.ap?.name} <TmiBadge icao={v.icao} /></span>
     <Config row={row} />
     {row.includeDemand && <><span className={'ov-demand' + (excess ? ' excess' : '')} title={t('ov.trafficHint')}>
       <span>{t('ov.hour')}<b>{bin?.total ?? '—'}</b></span>
@@ -190,6 +191,7 @@ function Detail({ row, now }: { row: Summary; now: number }) {
         {v.metar && <span>METAR {f.timeZ(v.metar.time, v.tz)}</span>}
         {v.atis && <span>ATIS {v.atis.letter} {v.atis.broadcastTime && f.timeZ(v.atis.broadcastTime, v.tz)}</span>}
       </div>
+      <TmiPanel icao={v.icao} />
       <div className="ov-note"><Gaps row={row} /></div>
       <Config row={row} />
       {issues && <div className={row.critical ? 'ov-critical' : 'ov-note'}>{issues}</div>}
@@ -264,6 +266,7 @@ export function Overview({ views }: { views: AirportView[] }) {
       <section className={'ov-grid' + (all || !hubs.length ? ' all' : '')} aria-label={t(all || !hubs.length ? 'ov.all' : 'ov.hubs')}>
         {visible.map(row => <AirportCard key={row.v.icao} row={row} />)}
       </section>
+      <NationalTmi />
       <div className="ov-panes">
         <section className="ov-pane" data-overview-now>
           <header><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

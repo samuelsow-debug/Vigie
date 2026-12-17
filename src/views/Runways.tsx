@@ -1,5 +1,6 @@
 // Runways in use: one card per monitored airport, driven by the selected arrival ATIS.
 // Large runway numbers first; crosswind and the evidence (bulletin, selection, diagnostics) one tap away.
+import { TmiBadge } from '../components/Tmi';
 import { AeroViewLink } from '../components/AtisSources';
 import { AdmPanel } from './AdmDiagram';
 import { IlsLine, IlsPanel, useIlsTodayCount } from './IlsPanel';
@@ -267,7 +268,7 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
       <div className="rwc-top">
         <button type="button" className="rwc-id" aria-pressed={selected} onClick={() => setPref('selected', v.icao)}>
           <span className="rwc-code"><i className={`dot ${dot}`} aria-hidden /><b>{v.icao}</b><CatBadge cat={v.metar?.cat.cat} partial={v.metar?.cat.partial} small /></span>
-          <span className="rwc-city">{v.ap?.city ?? v.ap?.name ?? ''}</span>
+          <span className="rwc-city">{v.ap?.city ?? v.ap?.name ?? ''} <TmiBadge icao={v.icao} /></span>
           {v.atis ? (
             <span className={`rwc-atis${v.atisStale ? ' stale' : ''}`}>
               <Fresh stale={v.atisStale} label={<>ATIS {v.atis.letter ?? '?'} · {f.time(v.atis.broadcastTime, v.tz)} <span className="age">{f.age(v.atisAge)}</span></>} />

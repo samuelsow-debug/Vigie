@@ -1,4 +1,5 @@
 // API handlers (Web-standard Request -> Response). Used by Vercel functions (api/*.ts) and the Node dev server.
+import { canadianFeed } from './canadianTmi';
 import { parseAtis } from '../shared/atis';
 import { parseMetar } from '../shared/metar';
 import { extractRsc, parseNotam, resolveNotamSet } from '../shared/notam';
@@ -199,6 +200,9 @@ export const handleOutlook = wrap(async (_req, url) => {
 // ---------------------------------------------------------------- Demand & capacity (FAA AADC)
 
 export const handleDemand = wrap(async (_req, url) => {
+  if (url.searchParams.get('what') === 'advisories') {
+    return json(await canadianFeed(Date.now(), url.searchParams.get('fresh') === '1'));
+  }
   const ids = parseIds(url, 32); // monitored airports plus the Demand page's own (up to 12)
   if (!ids.length) return errorJson('ids required');
   const force = url.searchParams.get('fresh') === '1';
