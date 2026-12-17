@@ -31,7 +31,8 @@ with sync_playwright() as pw:
         page.add_init_script("localStorage.setItem('vigie.v1',"+json.dumps(json.dumps({'version':2,'state':{'prefs':prefs}}))+")")
         obs=field()
         obs['winds'][0]['from']=obs['winds'][0].pop('from_')
-        feed={'configured':True,'airports':{'CYUL':obs}}
+        obs['winds'][0]['peaks']={'06L':{'crossKt':12,'tailKt':8}}
+        feed={'configured':True,'aeroView':True,'airports':{'CYUL':obs}}
         def answer(route):
             url=urlsplit(route.request.url)
             if url.netloc!=urlsplit(BASE).netloc:route.abort()
@@ -86,14 +87,20 @@ with sync_playwright() as pw:
         obs['winds'][0]['runways']=['06L']
         obs['winds'][0]['peaks']={'06L':{'crossKt':12,'tailKt':8}}
         obs['winds'].append({**obs['winds'][0], 'station':'Test South', 'runways':['06R'],'from':110, 'speedKt':9, 'gustKt':16})
-        feed['windOnly']=True
         press('r')
         readings=page.locator('[data-current-wind=CYUL]').first
         expect(readings).to_contain_text('Test South')
         check('two station summary, magnetic', 'Test North' in readings.inner_text() and '210°M' in readings.inner_text() and '110°M' in readings.inner_text())
         panel.locator('.af-summary').click()
         expect(panel.locator('[data-end="06R"] .af-wind')).to_contain_text("Test South")
-        check('field-specific peak values', '12 kt' in first.inner_text() and '8 kt' in first.inner_text() and fits())
+        check('wind components preserved alongside RVR and aids', '12 kt' in first.inner_text() and '8 kt' in first.inner_text() and '>6000' in first.inner_text() and first.locator('[data-state=notInUse]').count()==1 and fits())
+        obs['rvr'][0]['observedAt']=stamp(13)
+        obs['aids'][0]['observedAt']=stamp(13)
+        press('r')
+        expect(first.locator('.af-rvr .src-warn')).to_be_visible()
+        check('runway data expires independently of wind','Test North' in first.inner_text() and '>6000' not in first.inner_text() and first.locator('[data-state=absent]').count()==3)
+        obs['rvr'][0]['observedAt']=stamp(3)
+        obs['aids'][0]['observedAt']=stamp(3)
         b0['arrRunways']=[]
         press('r')
         expect(readings.locator('.af-ends').first).to_have_text('Test North')
@@ -115,14 +122,13 @@ with sync_playwright() as pw:
         check('ambiguous station mappings suppressed',panel.locator('[data-end]').count()==0)
         obs['winds']=field()['winds']
         obs['winds'][0]['from']=obs['winds'][0].pop('from_')
-        feed['windOnly']=False
         press('r')
         expect(page.locator('[data-current-wind=CYUL]').first).to_be_attached()
         press('4')
         expect(panel).to_be_visible()
         panel.locator('.af-summary').click()
         expect(first).to_contain_text('Test North')
-        check('demand has separate readings with no overflow',fits())
+        check('demand has automatic RVR and NAVAIDs without overflow','>6000' in first.inner_text() and first.locator('[data-state=notInUse]').count()==1 and fits())
         feed.update(configured=False,airports={})
         press('r')
         expect(panel).to_have_attribute('data-mode','offline')

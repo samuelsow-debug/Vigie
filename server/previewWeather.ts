@@ -1,10 +1,11 @@
-// Only the approved, authentication-protected preview may read the displayed winds.
+// Only the approved, authentication-protected preview may read the displayed observations.
 // Ordinary weather, production, other previews and an explicit feed use the standard handler.
 import type { BrowserContext, Page } from 'playwright-core';
 import { handleWx as standardWx } from './handlers';
 import { env, guard, json, parseIds } from './http';
+import { captureRunwayDisplay, runwayFromDisplay } from './aeroRunway';
 import { aeroStations, windFromDisplay } from './aeroWind';
-import type { FieldReport, FieldResponse, FieldWind } from '../shared/airfield';
+import type { FieldReport, FieldResponse } from '../shared/airfield';
 
 const origin = 'https://spaces.navcanada.ca';
 const branch = 'vigie-git-feature-airfield-observations-samuel-sows-projects.vercel.app';
@@ -37,20 +38,23 @@ export async function readAirport(context:BrowserContext, icao:string):Promise<F
   const stations=aeroStations(icao);
   if (!stations.length) return null;
   const page=await context.newPage();
-  const winds: FieldWind[]=[];
+  const report:FieldReport={icao,winds:[],rvr:[],aids:[]};
   try {
     page.setDefaultTimeout(1800);
     const res=await page.goto(origin+'/en/workspace/aeroview/'+icao,{waitUntil:'domcontentloaded',timeout:11000});
     if (!res?.ok() || new URL(page.url()).origin!==origin) return null;
-    await page.getByText(/Wind Data Last Updated at/).first().waitFor({state:'visible',timeout:11000});
-    await page.getByRole('row').nth(1).waitFor({state:'visible',timeout:3000});
+    await page.getByRole('row').nth(1).waitFor({state:'visible',timeout:11000});
+    // The runway clock is independent of the field wind. A failure in one
+    // display must not remove valid data from the other.
+    const frame=await page.evaluate(captureRunwayDisplay).catch(()=>null);
+    Object.assign(report,runwayFromDisplay(icao,frame,Date.now()));
     for (const station of stations) {
       const wind=await readStation(page,icao,station).catch(()=>null);
-      if (wind) winds.push(wind);
+      if (wind) report.winds.push(wind);
     }
   } catch { /* missing or delayed observations remain unavailable */ }
   finally { await page.close().catch(()=>{}); }
-  return winds.length ? {icao,winds,rvr:[],aids:[]} : null;
+  return report.winds.length || report.rvr.length || report.aids.length ? report : null;
 }
 
 async function collect(ids:string[]) {
@@ -82,7 +86,7 @@ async function collect(ids:string[]) {
 // continuing browser session after the request. Refresh clicks respect the same minimum TTL.
 let active:Promise<void>|undefined;
 const reports=new Map<string,{at:number,report:FieldReport|null}>();
-async function getWinds(ids:string[]) {
+async function getObservations(ids:string[]) {
   const now=Date.now();
   const needed=ids.filter(id=>now-(reports.get(id)?.at??0)>=50000);
   if (needed.length && !active) {
@@ -90,7 +94,7 @@ async function getWinds(ids:string[]) {
       for (const id of needed) reports.set(id,{at:now,report:data[id]??null});
     }).catch(()=>{
       for (const id of needed) reports.set(id,{at:now,report:null});
-      console.warn('AeroView preview wind display unavailable');
+      console.warn('AeroView preview airfield display unavailable');
     }).finally(()=>{active=undefined;});
   }
   if (needed.length) await active;
@@ -106,6 +110,6 @@ export async function handleWx(req:Request) {
   const denied=await guard(req);
   if (denied) return denied;
   const ids=parseIds(url).filter(id=>aeroStations(id).length);
-  const airports=await getWinds(ids);
-  return json({configured:ids.length>0,windOnly:true,airports} satisfies FieldResponse);
+  const airports=await getObservations(ids);
+  return json({configured:ids.length>0,aeroView:true,airports} satisfies FieldResponse);
 }

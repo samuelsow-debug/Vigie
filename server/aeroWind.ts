@@ -1,4 +1,4 @@
-// The approved preview reads only the wind display and its observation time.
+// Wind stations and their observation clock are independent of the runway table.
 // These labels and runway IDs are checked against the visible station notes on every read.
 import { parseFieldReport, visibleTime, WIND_AGE, type FieldWind } from '../shared/airfield';
 

@@ -8276,6 +8276,94 @@ function windFromDisplay(icao, station, text, rows, now) {
   }
 }
 
+// server/aeroRunway.ts
+function captureRunwayDisplay() {
+  const text = document.body.innerText.replace(/\u00a0/g, " ");
+  const airport = text.match(/(?:^|\n)NC-Aeroview - (C[A-Z]{3})\s*\n/)?.[1];
+  const stamps = [...text.matchAll(/Altimeter and Runway Data Last Updated at\s*(\d{4}-\d\d-\d\d \d\d:\d\dZ)\b/g)];
+  if (!airport || !text.includes("\n" + airport + " - ") || stamps.length !== 1) return null;
+  const tables = Array.from(document.querySelectorAll("table")).filter((t) => t.getBoundingClientRect().width > 0 && t.rows[0]?.cells[0]?.innerText.trim() === "Runway");
+  if (tables.length !== 1) return null;
+  const [head, ...body] = Array.from(tables[0].rows);
+  const headers = Array.from(head.cells, (c) => c.innerText.trim().replace(/\s+/g, " "));
+  const status2 = headers.indexOf("NAVAID Status");
+  const legend = [];
+  for (const el of document.querySelectorAll("div,span")) {
+    if (el.childElementCount || !/^(Operational|Not in Use|Not Applicable|Unknown)$/i.test(el.textContent?.trim() ?? "")) continue;
+    if (!el.parentElement || el.closest("table") || !el.getBoundingClientRect().width) continue;
+    legend.push({ label: el.innerText.trim(), color: getComputedStyle(el.parentElement).backgroundColor });
+  }
+  const rows = [];
+  for (const row of body) {
+    if (!row.getBoundingClientRect().width || Array.from(row.cells).some((c) => c.colSpan !== 1 || c.rowSpan !== 1)) continue;
+    const cells = Array.from(row.cells, (c, i) => /^(Runway|RVR [ABC])$/.test(headers[i]) ? c.innerText.trim() : "");
+    const badges = [];
+    const cell = row.cells[status2];
+    if (cell) for (const el of cell.querySelectorAll("div,span")) {
+      if (el.childElementCount || !el.parentElement || !el.getBoundingClientRect().width) continue;
+      const label = el.innerText.trim();
+      if (/^(LOC|GP|DME)$/.test(label)) badges.push({ label, color: getComputedStyle(el.parentElement).backgroundColor });
+    }
+    rows.push({ cells, badges });
+  }
+  return { airport, updated: stamps[0][1], headers, legend, rows };
+}
+function statusKey(legend) {
+  const meanings = /* @__PURE__ */ new Map([
+    ["operational", "operational"],
+    ["not in use", "notInUse"],
+    ["not applicable", "notApplicable"],
+    ["unknown", "unknown"]
+  ]);
+  const key = /* @__PURE__ */ new Map();
+  if (legend.length !== meanings.size) return key;
+  const seen = /* @__PURE__ */ new Set();
+  for (const badge of legend) {
+    const label = badge.label.toLowerCase();
+    const status2 = meanings.get(label);
+    if (!status2 || seen.has(label) || !/^rgb\(\d+, \d+, \d+\)$/.test(badge.color) || key.has(badge.color)) {
+      key.clear();
+      return key;
+    }
+    seen.add(label);
+    key.set(badge.color, status2);
+  }
+  return key;
+}
+function runwayFromDisplay(icao, frame, now) {
+  const result = { rvr: [], aids: [] };
+  if (!frame || frame.airport !== icao || !aeroStations(icao).length) return result;
+  const { updated, headers, rows, legend } = frame;
+  if (!/^\d{4}-\d\d-\d\d \d\d:\d\dZ$/.test(updated) || headers[0] !== "Runway" || rows.length > 32) return result;
+  const observedAt = updated.slice(0, -1).replace(" ", "T") + ":00Z";
+  const ts = Date.parse(observedAt);
+  if (!Number.isFinite(ts) || ts > now + 3e4 || new Date(ts).toISOString() !== observedAt.slice(0, -1) + ".000Z") return result;
+  const key = statusKey(legend);
+  const index = (name) => headers.indexOf(name) === headers.lastIndexOf(name) ? headers.indexOf(name) : -1;
+  const channels = ["RVR A", "RVR B", "RVR C"].map(index);
+  for (const row of rows) {
+    const runway = row.cells[0];
+    if (!runwayId.test(runway) || row.cells.length !== headers.length || rows.filter((r) => r.cells[0] === runway).length !== 1) continue;
+    const ft = channels.map((i) => {
+      if (i < 0) return null;
+      try {
+        return feet(row.cells[i]);
+      } catch {
+        return null;
+      }
+    });
+    if (ft.some(Boolean)) result.rvr.push({ runway, observedAt, ft });
+    if (index("NAVAID Status") < 0) continue;
+    const status2 = {};
+    for (const aid of aidNames) {
+      const badges = row.badges.filter((b) => b.label === aid);
+      if (badges.length) status2[aid] = badges.length === 1 ? key.get(badges[0].color) ?? "unknown" : "unknown";
+    }
+    if (Object.keys(status2).length) result.aids.push({ runway, observedAt, status: status2 });
+  }
+  return result;
+}
+
 // server/previewWeather.ts
 var origin = "https://spaces.navcanada.ca";
 var branch = "vigie-git-feature-airfield-observations-samuel-sows-projects.vercel.app";
@@ -8302,23 +8390,24 @@ async function readAirport(context, icao) {
   const stations2 = aeroStations(icao);
   if (!stations2.length) return null;
   const page = await context.newPage();
-  const winds = [];
+  const report = { icao, winds: [], rvr: [], aids: [] };
   try {
     page.setDefaultTimeout(1800);
     const res = await page.goto(origin + "/en/workspace/aeroview/" + icao, { waitUntil: "domcontentloaded", timeout: 11e3 });
     if (!res?.ok() || new URL(page.url()).origin !== origin) return null;
-    await page.getByText(/Wind Data Last Updated at/).first().waitFor({ state: "visible", timeout: 11e3 });
-    await page.getByRole("row").nth(1).waitFor({ state: "visible", timeout: 3e3 });
+    await page.getByRole("row").nth(1).waitFor({ state: "visible", timeout: 11e3 });
+    const frame = await page.evaluate(captureRunwayDisplay).catch(() => null);
+    Object.assign(report, runwayFromDisplay(icao, frame, Date.now()));
     for (const station of stations2) {
       const wind = await readStation(page, icao, station).catch(() => null);
-      if (wind) winds.push(wind);
+      if (wind) report.winds.push(wind);
     }
   } catch {
   } finally {
     await page.close().catch(() => {
     });
   }
-  return winds.length ? { icao, winds, rvr: [], aids: [] } : null;
+  return report.winds.length || report.rvr.length || report.aids.length ? report : null;
 }
 async function collect(ids) {
   const airports = {};
@@ -8358,7 +8447,7 @@ async function collect(ids) {
 }
 var active;
 var reports = /* @__PURE__ */ new Map();
-async function getWinds(ids) {
+async function getObservations(ids) {
   const now = Date.now();
   const needed = ids.filter((id) => now - (reports.get(id)?.at ?? 0) >= 5e4);
   if (needed.length && !active) {
@@ -8366,7 +8455,7 @@ async function getWinds(ids) {
       for (const id of needed) reports.set(id, { at: now, report: data[id] ?? null });
     }).catch(() => {
       for (const id of needed) reports.set(id, { at: now, report: null });
-      console.warn("AeroView preview wind display unavailable");
+      console.warn("AeroView preview airfield display unavailable");
     }).finally(() => {
       active = void 0;
     });
@@ -8383,8 +8472,8 @@ async function handleWx2(req) {
   const denied = await guard(req);
   if (denied) return denied;
   const ids = parseIds(url).filter((id) => aeroStations(id).length);
-  const airports = await getWinds(ids);
-  return json({ configured: ids.length > 0, windOnly: true, airports });
+  const airports = await getObservations(ids);
+  return json({ configured: ids.length > 0, aeroView: true, airports });
 }
 
 // server/entries/wx.ts

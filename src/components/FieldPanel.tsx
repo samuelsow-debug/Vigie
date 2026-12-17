@@ -75,7 +75,7 @@ function Reading({end,value}:{end:string;value:string|null}) {
   </span>;
 }
 
-function FieldRow({row,v,icao,example,windOnly}:{row:Row;v?:AirportView;icao:string;example:boolean;windOnly:boolean}) {
+function FieldRow({row,v,icao,example,showPeaks}:{row:Row;v?:AirportView;icao:string;example:boolean;showPeaks:boolean}) {
   const f=useFmt(),t=useT();
   const {lang,magnetic}=usePersist(s=>s.prefs);
   const tz=v?.tz ?? getAirport(icao)?.tz ?? 'UTC';
@@ -90,33 +90,34 @@ function FieldRow({row,v,icao,example,windOnly}:{row:Row;v?:AirportView;icao:str
     <div className="af-id"><b>{runway}</b>
       {(row.arrival||row.departure) && <span>{[row.arrival && 'ARR',row.departure && (lang==='fr'?'DÉP':'DEP')].filter(Boolean).join(' · ')}</span>}
     </div>
-    {windOnly ? null : <div className="af-rvr">
+    <div className="af-rvr">
       <div className="af-label">RVR · {t('field.ft')}</div>
       <div className="af-channels">
         {['A','B','C'].map((n,i)=><div key={n}><small>{n}</small><Reading end={runway} value={rvr?.ft[i] ?? null}/></div>)}
       </div>
       {rvr ? stamp(rvr.observedAt) : row.rvrOld && <small className="src-warn">{t('field.old')}</small>}
-    </div>}
-    <div className="af-wind">
-      <div className="af-label">{t('field.wind')}</div>
-      <strong>{windData ? formatWind(windData,icao,magnetic,lang) : windShort(fallback,v?.ap ?? null,magnetic,lang)}</strong>
-      {windData ? <small>{windData.station} · {stamp(windData.observedAt)}</small> :
-        fallback && metar ? <small>METAR · {stamp(metar.time)}</small> : null}
-      {!windOnly && windData?.reference==='unknown' && <small className="src-warn">{t('field.unknownRef')}</small>}
-      {row.windOld && <small className="src-warn">{t('field.windOld')}</small>}
     </div>
-    {windOnly ? <>
-      <div className="af-peak"><div className="af-label">{t('field.peakCross')}</div>
-        <strong>{component(peaks?.crossKt)}</strong></div>
-      <div className="af-peak"><div className="af-label">{t('field.peakTail')}</div>
-        <strong>{component(peaks?.tailKt)}</strong></div>
-    </> : <div className="af-aids">
+    <div className="af-windgroup">
+      <div className="af-wind">
+        <div className="af-label">{t('field.wind')}</div>
+        <strong>{windData ? formatWind(windData,icao,magnetic,lang) : windShort(fallback,v?.ap ?? null,magnetic,lang)}</strong>
+        {windData ? <small>{windData.station} · {stamp(windData.observedAt)}</small> :
+          fallback && metar ? <small>METAR · {stamp(metar.time)}</small> : null}
+        {windData?.reference==='unknown' && <small className="src-warn">{t('field.unknownRef')}</small>}
+        {row.windOld && <small className="src-warn">{t('field.windOld')}</small>}
+      </div>
+      {showPeaks && <div className="af-peaks">
+        <div><span>{t('field.peakCross')}</span> <strong>{component(peaks?.crossKt)}</strong></div>
+        <div><span>{t('field.peakTail')}</span> <strong>{component(peaks?.tailKt)}</strong></div>
+      </div>}
+    </div>
+    <div className="af-aids">
       <div className="af-label">NAVAID</div>
       {aidNames.map(n=><span key={n} data-aid={n} data-state={aids?.status[n] ?? 'absent'}>
         <b>{n}</b> {aids?.status[n] ? t(`field.${aids.status[n]}`) : '—'}
       </span>)}
       {aids ? stamp(aids.observedAt) : row.aidsOld && <small className="src-warn">{t('field.old')}</small>}
-    </div>}
+    </div>
   </div>;
 }
 
@@ -133,7 +134,7 @@ function AirportPanel({icao,v}:{icao:string;v?:AirportView}) {
   const field=useField(icao,v?.atisStale ? [] : v?.arr ?? [],v?.atisStale ? [] : v?.dep ?? [],example);
   if (!field || !field.runways.length) return null;
   const {mode,rows,local,setLocal,report}=field;
-  const windOnly=mode==='feed' && field.windOnly;
+  const aeroView=mode==='feed' && field.aeroView;
   const selected=rows.filter(r=>r.selected);
   const primary=selected.length?selected:rows;
   const shown=all ? rows : primary;
@@ -145,7 +146,7 @@ function AirportPanel({icao,v}:{icao:string;v?:AirportView}) {
   const tz=v?.tz ?? getAirport(icao)?.tz ?? 'UTC';
   const preferred=end.wind && (!current || !v?.metar?.wind || v.metar.wind.missing || Date.parse(end.wind.observedAt)>=Date.parse(v.metar.time));
   const single=selected.length>0 && !v?.atisStale;
-  const note=mode==='feed' && !data ? (timedOut ? 'old' : 'emptyFeed') : windOnly ? 'windFeed' : mode;
+  const note=mode==='feed' && !data ? (timedOut ? 'old' : 'emptyFeed') : mode;
   const blocked=mode==='example' || mode==='local';
   const clear=()=>{setExample(null);setEditing(false);if (!example) setLocal(icao,null);};
   return <div className={'af-panel af-'+mode} data-airfield={icao} data-mode={mode}>
@@ -153,7 +154,7 @@ function AirportPanel({icao,v}:{icao:string;v?:AirportView}) {
       <span className="af-title"><Icon.chevron/> RVR · {t('field.wind')} · NAVAID</span>
       <span className="af-right">
         {data && single && !example && (end.rvr || preferred || end.aids) && <span className="af-readback"><b>{end.runway}</b>
-          {end.rvr && <span> {end.rvr.ft.map(x=>x ?? '—').join(' / ')} {t('field.ft')} · {f.timeZ(end.rvr.observedAt,tz)}</span>}
+          {end.rvr && <span>RVR {end.rvr.ft.map(x=>x ?? '—').join(' / ')} {t('field.ft')} · {f.timeZ(end.rvr.observedAt,tz)}</span>}
           {preferred && end.wind && <span> {formatWind(end.wind,icao,magnetic,lang)} · {end.wind.station} · {f.timeZ(end.wind.observedAt,tz)}</span>}
           {selected.length>1 && <small>+{selected.length-1}</small>}
         </span>}
@@ -171,18 +172,18 @@ function AirportPanel({icao,v}:{icao:string;v?:AirportView}) {
       {blocked && <div className="af-alert">{t(example?'field.exampleInfo':'field.localInfo')}</div>}
       {timedOut && <p className="src-warn">{t('field.expiry')}</p>}
       {!report && <p className="small muted">{t(mode==='failed'?'field.failInfo':mode==='offline'?'field.offlineInfo':'field.loading')}</p>}
-      {report && <div className={windOnly ? "af-rows af-stations" : "af-rows"}>
-        {shown.map(row=><FieldRow key={row.runway} row={row} v={v} icao={icao} example={!!example} windOnly={windOnly}/>)}
+      {report && <div className={aeroView ? "af-rows af-stations" : "af-rows"}>
+        {shown.map(row=><FieldRow key={row.runway} row={row} v={v} icao={icao} example={!!example} showPeaks={aeroView}/>)}
       </div>}
       {!example && current && v?.metar && <div className="af-metar">
         <b>METAR · {f.timeZ(v.metar.time,tz)}</b>
         <span>{windShort(v.metar.wind,v.ap,magnetic,lang)}</span>
         <span>RVR · {v.metar.rvr.join(' ') || t('field.noRvr')}</span>
       </div>}
-      {report && <p className="small muted">{t(windOnly?'field.windInfo':'field.interpret')}</p>}
+      {report && <p className="small muted">{t(aeroView?'field.runwayInfo':'field.interpret')}</p>}
       <div className="af-line af-tools">
-        {!editing && !example && (!field.remote || windOnly) && <button type="button" className="btn btn-sm" data-field-entry onClick={()=>setEditing(true)}>{t('field.manual')}</button>}
-        {!editing && !blocked && (!field.remote || windOnly) && <button type="button" className="btn btn-sm" data-field-example onClick={()=>setExample(sample(icao,rows.map(r=>r.runway)))}>{t('field.try')}</button>}
+        {!editing && !example && (!field.remote || field.aeroView) && <button type="button" className="btn btn-sm" data-field-entry onClick={()=>setEditing(true)}>{t('field.manual')}</button>}
+        {!editing && !blocked && (!field.remote || field.aeroView) && <button type="button" className="btn btn-sm" data-field-example onClick={()=>setExample(sample(icao,rows.map(r=>r.runway)))}>{t('field.try')}</button>}
         {!editing && blocked && <button type="button" className="btn btn-sm" data-field-clear onClick={clear}>{t(example?'field.exit':'field.clear')}</button>}
         {!editing && !blocked && mode!=='offline' && <button type="button" className="btn btn-sm btn-quiet" onClick={()=>window.dispatchEvent(new Event('vigie-refresh-field'))}><Icon.refresh/>{t('field.refresh')}</button>}
       </div>

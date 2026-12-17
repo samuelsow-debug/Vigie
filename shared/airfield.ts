@@ -28,7 +28,7 @@ export interface EndAids {
   status: Partial<Record<typeof aidNames[number], AidState>>;
 }
 export interface FieldReport { icao: string; rvr: EndRvr[]; winds: FieldWind[]; aids: EndAids[]; }
-export interface FieldResponse { configured: boolean; windOnly?: boolean; airports: Record<string, FieldReport | null> }
+export interface FieldResponse { configured: boolean; aeroView?: boolean; airports: Record<string, FieldReport | null> }
 export const AID_AGE = 10 * 60_000;
 export const RVR_AGE = 10 * 60_000;
 export const WIND_AGE = 5 * 60_000;
