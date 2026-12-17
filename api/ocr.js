@@ -6207,7 +6207,7 @@ function distNm(aLat, aLon, bLat, bLon) {
 }
 
 // server/http.ts
-var VERSION = "1.61.1";
+var VERSION = "2.0.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {

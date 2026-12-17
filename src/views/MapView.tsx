@@ -18,7 +18,7 @@ import { NavLayer, NavPanel, navDate, navText, useNavData, type NavOpts } from '
 import { SectorLayer, SectorPanel, useSectorData } from './MapSectors';
 import type { DemandAirport } from '../../shared/aadc';
 import { getAirport } from '../airports';
-import { Icon, Panel, useFmt } from '../ui';
+import { Icon, Panel, useFmt, useModeControlsLayers } from '../ui';
 import { CA_FIRS, canadianFirs, extractKml, firAt, firFromName, repPoint, type FirCode, type FirPoly, type KmlPart } from '../kml';
 import { demoTracks } from '../fixtures';
 import type { Track, TrackSet } from '../../shared/tracks';
@@ -227,7 +227,9 @@ export function MapView({ views }: { views: AirportView[] }) {
   const [dragging, setDragging] = useState(false);
   const [openFirs, setOpenFirs] = useState<Set<string>>(new Set());
   const [kmlMsg, setKmlMsg] = useState<string | null>(null);
-  const panelOpen = lp.panel ?? (typeof window === 'undefined' || window.innerWidth >= 900);
+  const simple = usePersist(s => s.prefs.experience === 'essential');
+  const modeControlsLayers = useModeControlsLayers();
+  const panelOpen = lp.panel ?? (!simple && modeControlsLayers);
   const setPanelOpen = (open: boolean) => setLayerPrefs({ panel: open });
   const [extOpen, setExtOpen] = useState(false);
   const baseTiles = useRef<L.TileLayer | null>(null);
@@ -248,7 +250,9 @@ export function MapView({ views }: { views: AirportView[] }) {
   useEffect(() => {
     if (!box.current || map.current) return;
     // reopen where the user left the map (kept in this browser)
-    const v = usePersist.getState().layerPrefs.view;
+    const { prefs, layerPrefs } = usePersist.getState();
+    const follow = layerPrefs.follow && getAirport(prefs.selected);
+    const v = follow ? { ...follow, zoom: Math.max(layerPrefs.view?.zoom ?? 7, 7) } : layerPrefs.view;
     const m = L.map(box.current, { center: v ? [v.lat, v.lon] : [52, -92], zoom: v?.zoom ?? 4, minZoom: 3, worldCopyJump: true, zoomControl: true, attributionControl: true });
     m.on('moveend', () => { const c = m.getCenter(); usePersist.getState().setLayerPrefs({ view: { lat: Math.round(c.lat * 1e4) / 1e4, lon: Math.round(c.lng * 1e4) / 1e4, zoom: m.getZoom() } }); });
     // OSM stays the bottom tile layer (zIndex 0) and is marked so the dark theme can filter it alone
@@ -729,13 +733,20 @@ export function MapView({ views }: { views: AirportView[] }) {
   // Optional: fly to an airport when the user picks it in the side menu while on the map.
   // Only a change of selection moves the map — data refreshes never do — and it is off unless the user turns it on.
   const selected = usePersist(s => s.prefs.selected);
+  const jump = useLive(s => s.ui.focusAirport);
+  useEffect(() => {
+    if (!jump || !mapReady) return;
+    const ap = getAirport(jump);
+    if (ap) map.current?.setView([ap.lat, ap.lon], 9, { animate: false });
+    useLive.getState().setUi({ focusAirport: null });
+  }, [jump, mapReady]);
   const prevSel = useRef(selected);
   useEffect(() => {
     if (prevSel.current === selected) return;
     prevSel.current = selected;
     const m = map.current;
     const ap = getAirport(selected);
-    if (!m || !ap || !usePersist.getState().layerPrefs.follow) return;
+    if (!m || !ap || jump || !usePersist.getState().layerPrefs.follow) return;
     m.flyTo([ap.lat, ap.lon], Math.max(m.getZoom(), 7), { duration: 0.6 });
   }, [selected]);
 
@@ -904,14 +915,50 @@ export function MapView({ views }: { views: AirportView[] }) {
     );
   };
 
+  const presets = {
+    weather: ['airports', 'radar', 'radarSnow', 'fronts'],
+    traffic: ['airports', 'traffic'],
+    airspace: ['airports', 'firFaa', 'sectors'],
+    airport: ['airports', 'runways', 'adm', 'bedposts'],
+  };
+  const before = lp.beforePreset;
+  const preset = (name: string) => {
+    const m = map.current;
+    if (!m) return;
+    const center = m.getCenter();
+    if (name === 'undo' && before) {
+      setLayerPrefs({ ...before, panel: before.panel, beforePreset: undefined });
+      if (before.view) m.setView([before.view.lat, before.view.lon], before.view.zoom, { animate: false });
+      return;
+    }
+    const keys = presets[name as keyof typeof presets];
+    if (!keys) return;
+    const beforePreset = before ?? { on: lp.on, kmlOn: lp.kmlOn, kmlFirOn: lp.kmlFirOn, kmlFirNodes: lp.kmlFirNodes, panel: lp.panel,
+      view: { lat: center.lat, lon: center.lng, zoom: m.getZoom() } };
+    setLayerPrefs({ beforePreset, on: Object.fromEntries(keys.map(k => [k, true])), kmlOn: {}, kmlFirOn: [], kmlFirNodes: {}, panel: false });
+    const ap = getAirport(selected);
+    if (name === 'airport' && ap) m.setView([ap.lat, ap.lon], 12, { animate: false });
+    if (name === 'airspace') m.setView([55, -95], 4, { animate: false });
+    if (name === 'traffic' && ap && m.getZoom() < 7) m.setView([ap.lat, ap.lon], 8, { animate: false });
+  };
+  const chosen = Object.entries(presets).find(([, keys]) => keys.length === nOn() && keys.every(k => lp.on[k]))?.[0];
   return (
-    <Panel id="map" title={t('nav.map')} className="mappanel" actions={<button className={`btn${panelOpen ? '' : ' btn-quiet'}`} data-layers-btn onClick={() => setPanelOpen(!panelOpen)} aria-expanded={panelOpen}>{t('map.layers')}{totalOn > 0 && <span className="lp-badge">{totalOn}</span>}</button>}>
+    <Panel id="map" title={t('nav.map')} className="mappanel" actions={<>
+      <select className="v2-select" data-presets aria-label={t('v2.presets')} value="" onChange={e => preset(e.target.value)}>
+        <option value="" disabled>{chosen ? t(`v2.map.${chosen}`) : t('v2.presets')}</option>
+        {Object.keys(presets).map(k => <option key={k} value={k}>{t(`v2.map.${k}`)}</option>)}
+      </select>
+      {before && <button className="btn btn-sm" data-undo-preset onClick={() => preset('undo')}><Icon.back />{t('side.undo')}</button>}
+      <button className={`btn${panelOpen ? '' : ' btn-quiet'}`} data-layers-btn onClick={() => setPanelOpen(!panelOpen)} aria-expanded={panelOpen}>{t('map.layers')}{totalOn > 0 && <span className="lp-badge">{totalOn}</span>}</button></>}>
       <div className={`mapwrap${panelOpen ? ' lp-open' : ''}`} onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDragging(true); } }}
         onDragLeave={e => { if (e.currentTarget === e.target || !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setDragging(false); }} onDrop={onDrop}>
         <div ref={box} className="mapbox" role="application" aria-label={t('nav.map')} />
         <div className="map-tools">
           <button className="btn btn-sm map-tool" data-home onClick={() => map.current?.flyTo([52, -92], 4, { duration: 0.5 })} title={t('map.resetView')}>{t('map.home')}</button>
-          <button className={`btn btn-sm map-tool${lp.follow ? ' on' : ''}`} data-follow aria-pressed={Boolean(lp.follow)} onClick={() => setLayerPrefs({ follow: !lp.follow })} title={t('map.follow')}>{t('map.followShort')}</button>
+          <button className={`btn btn-sm map-tool${lp.follow ? ' on' : ''}`} data-follow aria-pressed={Boolean(lp.follow)} onClick={() => {
+            setLayerPrefs({ follow: !lp.follow });
+            if (!lp.follow && selected) useLive.getState().setUi({ focusAirport: selected });
+          }} title={t('map.follow')}>{t('map.followShort')}</button>
           <div className="map-ext">
             <button className="btn btn-sm map-tool" data-ext-btn aria-expanded={extOpen} onClick={() => setExtOpen(!extOpen)}>{t('map.ext')} ▾</button>
             {extOpen && (
@@ -1019,7 +1066,7 @@ export function MapView({ views }: { views: AirportView[] }) {
                 {lp.saved.length > 0 && (
                   <ul className="saved">
                     {lp.saved.map((sv, i) => (
-                      <li key={i}><button className="linkish" onClick={() => setLayerPrefs({ on: sv.on, kmlOn: sv.kml, kmlFirOn: sv.firOn ?? [], kmlFirNodes: sv.firNodes ?? {} })}>{sv.name}</button> <button className="icon-btn" onClick={() => setLayerPrefs({ saved: lp.saved.filter((_, k) => k !== i) })} aria-label={t('map.savedDelete', { a: sv.name })} title={t('map.savedDelete', { a: sv.name })}><Icon.x /></button></li>
+                      <li key={i}><button className="linkish" onClick={() => setLayerPrefs({ beforePreset: undefined, on: sv.on, kmlOn: sv.kml, kmlFirOn: sv.firOn ?? [], kmlFirNodes: sv.firNodes ?? {} })}>{sv.name}</button> <button className="icon-btn" onClick={() => setLayerPrefs({ saved: lp.saved.filter((_, k) => k !== i) })} aria-label={t('map.savedDelete', { a: sv.name })} title={t('map.savedDelete', { a: sv.name })}><Icon.x /></button></li>
                     ))}
                   </ul>
                 )}

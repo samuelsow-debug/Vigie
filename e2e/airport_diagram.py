@@ -159,7 +159,7 @@ with sync_playwright() as p:
     pg.click('[data-adm-zoom="out"]'); pg.wait_for_timeout(200); u2 = scale()
     check('Zooms with the + and − buttons', u1 < u2 and abs(u2 / u1 - 1.6) < 0.02, (u1, u2))
     h1 = big.evaluate("e => e.querySelector('.adm-tlab rect').getBoundingClientRect().height")
-    check('Signs keep their size on the screen at every scale (14 px)', abs(h0 - 14) < 1 and abs(h1 - 14) < 1, (h0, h1))
+    check('Compact signs keep their 12 px height at every scale', abs(h0 - 12) < .2 and abs(h1 - 12) < .2 and abs(h0 - h1) < .05, (h0, h1))
     v1 = vbx(); pg.mouse.move(bb['x'] + 300, bb['y'] + 300); pg.mouse.down(); pg.mouse.move(bb['x'] + 420, bb['y'] + 360, steps=4); pg.mouse.up(); pg.wait_for_timeout(150); v2 = vbx()
     check('Drag moves the diagram, at the same scale', abs((v1[0] - v2[0]) - 120 * scale()) < 2 and abs(v1[2] - v2[2]) < 0.2, (v1, v2))
     pg.click('[data-adm-zoom="fit"]'); pg.wait_for_timeout(200)

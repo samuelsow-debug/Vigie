@@ -62,12 +62,32 @@ function xwFor(v: AirportView, wind: Wind | null) {
 }
 
 // ---------------------------------------------------------------- list card
+/** Prevailing category only; conditional groups retain their explicit labels below. */
+function ForecastStrip({ v }: { v: AirportView }) {
+  const f = useFmt();
+  const t = useT();
+  const now = useNow();
+  const start = Math.floor(now / 3600000) * 3600000;
+  return <span className="wx-strip" title={t('v2.trend')}>
+    {Array.from({ length: 6 }, (_, i) => {
+      const at = Math.max(now, start + i * 3600000);
+      const seg = v.taf?.prevailing.find(s => Date.parse(s.from) <= at && at < Date.parse(s.to));
+      const cat = seg?.cat.cat;
+      return <span className={cat ? `tc-${cat}` : 'muted'} key={i}>
+        <span>{f.time(new Date(at).toISOString(), v.tz)}</span>
+        <b>{cat || '—'}{seg?.transition || seg?.cat.partial ? '?' : ''}</b>
+      </span>;
+    })}
+  </span>;
+}
+
 function WxCard({ v, on, onSelect }: { v: AirportView; on: boolean; onSelect: () => void }) {
   const visM = usePersist(s => s.prefs.visMetres);
   const t = useT();
   const f = useFmt();
   const magnetic = usePersist(s => s.prefs.magnetic);
   const lang = usePersist(s => s.prefs.lang);
+  const simple = usePersist(s => s.prefs.experience === 'essential');
   const m = v.metar;
   const cat = m?.cat.cat;
   const drv = (k: 'vis' | 'ceiling') => (m?.cat.drivers.includes(k) && cat && cat !== 'VFR' ? ` drv c-${cat}` : '');
@@ -111,6 +131,7 @@ function WxCard({ v, on, onSelect }: { v: AirportView; on: boolean; onSelect: ()
               {next.temp && <span className="tmp">· {next.temp.label} <b className={`tc-${next.temp.cat}`}>{next.temp.cat}</b> <span className="muted">{f.timeDay(next.temp.from, v.tz, nowIso)}–{f.timeDay(next.temp.to, v.tz, next.temp.from)}</span></span>}
             </span>
           ) : next ? <span className="wxc-trend"><span className="k">{t('wx.next6')}</span><span className="muted">{t('wx.noChange')}</span></span> : null}
+          {simple && v.taf && !v.tafExpired && <ForecastStrip v={v} />}
           <span className="wxc-foot">
             {(v.arr.length > 0 || v.dep.length > 0) ? (
               <span className="wxc-rwy"><span className="muted">{t('wx.arrShort')}</span> {v.arr.join(' ') || '—'}{v.dep.length > 0 && <> <span className="muted">{t('wx.depShort')}</span> {v.dep.join(' ')}</>}</span>
@@ -414,6 +435,7 @@ function WxDetail({ v, views, onBack }: { v: AirportView; views: AirportView[]; 
     back.current.focus({ preventScroll: true });
     back.current.scrollIntoView({ block: 'start' });
   }, [active, v.icao]);
+  const simple = usePersist(s => s.prefs.experience === 'essential');
   const xwOpen = useLive(s => Boolean(s.ui.expanded[`wxw:${v.icao}`]));
   const toggle = useLive(s => s.toggleExpanded);
   const tafAt = useLive(s => s.ui.tafAt[v.icao]) ?? null;
@@ -452,9 +474,11 @@ function WxDetail({ v, views, onBack }: { v: AirportView; views: AirportView[]; 
         </button>
         {xwOpen && <div className="xw-drop"><CrosswindDetail v={v} wind={wind} caption={tafWind ? 'TAF' : 'METAR'} /></div>}
       </div>
+      <Disclosure key={simple ? 'simple' : 'full'} className="v2-rec" open={!simple} summary={t('v2.runwayAnalysis')}>
       <RwyRec v={v} wind={wind} pick={recommendNow(v, wind, tafWind ? tafWind.at : Date.now(), tafWind ? tafWind.wx : null)}
         caption={tafWind ? `TAF ${f.time(new Date(tafWind.at).toISOString(), v.tz)}` : m ? `METAR ${f.time(m.time, v.tz)}` : 'METAR —'} showTaf={!tafWind} noObs={!tafWind && !m} staleAge={!tafWind && m && v.metarStale ? f.age(v.metarAge) : null} />
 
+      </Disclosure>
       <div className="pill-tabs" role="tablist" aria-label={t('wx.title')}>
         <button role="tab" aria-selected={tab === 'metar'} className={tab === 'metar' ? 'on' : ''} onClick={() => setPref('wxTab', 'metar')}>{t('wx.tabMetar')}</button>
         <button role="tab" aria-selected={tab === 'taf'} className={tab === 'taf' ? 'on' : ''} onClick={() => setPref('wxTab', 'taf')}>{t('wx.tabTaf')}</button>
@@ -511,7 +535,14 @@ function WxStack({ views }: { views: AirportView[] }) {
   const prefs = usePersist(s => s.prefs);
   const setPref = usePersist(s => s.setPref);
   const lang = prefs.lang;
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(() => useLive.getState().ui.focusAirport);
+  const focus = useLive(s => s.ui.focusAirport);
+  useEffect(() => {
+    if (focus) {
+      setOpen(focus);
+      requestAnimationFrame(() => document.getElementById('wxs-' + focus)?.scrollIntoView({ block: 'start' }));
+    }
+  }, [focus]);
   // raw METAR / TAF: hidden in a collapsible section per airport
   const [rawOpen, setRawOpen] = useState<Set<string>>(new Set());
   // The table needs a certain width, which depends on the fonts of the device and on the values. When a value does
@@ -617,6 +648,8 @@ export function WeatherView({ views }: { views: AirportView[] }) {
   const setUi = useLive(s => s.setUi);
   const v = views.find(x => x.icao === selected) ?? views[0];
   const counts = CAT_ORDER.map(c => [c, views.filter(x => x.metar?.cat.cat === c).length] as const).filter(([, n]) => n);
+  const focus = useLive(s => s.ui.focusAirport);
+  useEffect(() => { if (focus) setUi({ focusAirport: null }); }, [setUi, focus]);
   const layoutSeg = <Seg label={t('wx.layout')} small value={layout} onChange={x => setPref('wxLayout', x)} options={[{ v: 'cards', label: t('wx.cards') }, { v: 'stack', label: t('wx.stack') }]} />;
   if (layout === 'stack') {
     return (

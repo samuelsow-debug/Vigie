@@ -19,9 +19,14 @@ function ScopeItem({ icao, v, selected, editing, canRemove, onRemove }: { icao: 
   const cat = v?.metar?.cat.cat ?? '';
   const level = v?.attention.some(a => a.level === 'crit') ? 'crit' : v?.attention.some(a => a.level === 'warn') ? 'warn' : null;
   const select = () => {
+    if (usePersist.getState().prefs.view === 'overview') {
+      patch({ selected: icao });
+      useLive.getState().setUi({ menuOpen: false, overviewAirport: icao });
+      return;
+    }
     patch({ selected: icao });
-    useLive.getState().setUi({ menuOpen: false, mobileDetail: true });
     const view = usePersist.getState().prefs.view;
+    useLive.getState().setUi({ menuOpen: false, mobileDetail: true, focusAirport: view === 'wx' ? icao : null });
     if (view === 'ops') requestAnimationFrame(() => document.getElementById(`rw-${icao}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
   };
   const title = `${ap?.name ?? icao}${v?.attention.length ? ' — ' + v.attention.map(a => t(`att.${a.code}`)).join(', ') : ''}`;
@@ -87,14 +92,24 @@ export function Sidebar({ views }: { views: AirportView[] }) {
     setUndo(null);
   };
   return (
+    <>
+    {!prefs.sidebar && prefs.view !== 'overview' && <nav className="icon-rail" aria-label={t('side.sections')}>
+      <button onClick={() => go('overview')} title={t('nav.overview')} aria-label={t('nav.overview')}><BrandMark /></button>
+      {nav.map(n => {
+        const Glyph = NavIcon[n.icon];
+        return <button key={n.v} aria-label={n.label} title={n.label} aria-current={n.on ? 'page' : undefined} onClick={() => go(n.v)}><Glyph /></button>;
+      })}
+      <button title={t('settings')} aria-label={t('settings')} onClick={() => setUi({ modal: 'settings' })}><NavIcon.gear /></button>
+    </nav>}
     <aside id="sidebar" className="sidebar" aria-label={t('side.menu')}>
-      <div className="brand">
+      <button className="brand home-brand" onClick={() => go('overview')} aria-keyshortcuts="0"
+        title={t('nav.overview') + ' (0)'} aria-current={prefs.view === 'overview' ? 'page' : undefined}>
         <BrandMark />
-        <div>
-          <div className="brand-name">Vigie</div>
-          <div className="brand-sub">{t('app.tagline')}</div>
-        </div>
-      </div>
+        <span>
+          <span className="brand-name">Vigie 2.0</span>
+          <span className="brand-sub">{t('nav.overview')}</span>
+        </span>
+      </button>
       <nav className="nav" aria-label={t('side.sections')}>
         {nav.map((n, i) => {
           const I = NavIcon[n.icon];
@@ -144,5 +159,6 @@ export function Sidebar({ views }: { views: AirportView[] }) {
         <a className="side-link" href="https://plan.navcanada.ca/" target="_blank" rel="noreferrer" title={t('side.cfps')}><NavIcon.ext /><span>CFPS</span></a>
       </div>
     </aside>
+    </>
   );
 }

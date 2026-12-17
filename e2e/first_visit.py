@@ -60,6 +60,9 @@ with sync_playwright() as playwright:
     # 1. the language of the device, until the user chooses
     for locale, lang, first in (('fr-CA', 'fr', 'Pistes et NOTAM'), ('en-CA', 'en', 'Runways & NOTAMs'), ('es-MX', 'en', 'Runways & NOTAMs')):
         context, page, errors = page_for(browser, locale=locale)
+        check('First visit opens the national overview', page.locator('.view-overview').count() == 1)
+        page.keyboard.press('1')
+        page.wait_for_selector('#runways')
         nav = page.locator('nav.nav button').first.inner_text()
         check(f'First visit on a device set to {locale}: the page is in {"French" if lang == "fr" else "English"}',
               page.evaluate('document.documentElement.lang') == lang and first in nav and not errors, (nav, errors))
@@ -75,6 +78,8 @@ with sync_playwright() as playwright:
     # 2. before the first answer: loading, not out of date; 7. then a failure of everything: one chip, not eleven
     held = []
     context, page, errors = page_for(browser, held=held, locale='en-CA')
+    page.keyboard.press('1')
+    page.wait_for_selector('#runways')
     body = page.locator('main').inner_text()
     cards = page.locator('[data-rw-pending]')
     check('Before the first answer no airport is called STALE and nothing needs attention yet',
@@ -110,6 +115,8 @@ with sync_playwright() as playwright:
 
     # 5 and 6. a touch-only screen (tablet upright)
     context, page, errors = page_for(browser, locale='en-CA', viewport={'width': 1024, 'height': 1366}, has_touch=True, is_mobile=True)
+    page.keyboard.press('1')
+    page.wait_for_selector('#runways')
     def menu():
         # (at this width the side menu may be folded away: open it as a user would)
         if not page.locator('nav.nav button').first.is_visible():

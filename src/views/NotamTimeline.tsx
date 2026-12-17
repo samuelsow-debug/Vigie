@@ -780,7 +780,8 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
 
   const [customOpen, setCustomOpen] = useState(false);
   // the category chips are also the colour legend: open on wide screens, folded on phones
-  const [filtersOpen, setFiltersOpen] = useState(() => typeof window === 'undefined' || window.innerWidth >= 900);
+  const [filtersOpen, setFiltersOpen] = useState(() => prefs.experience === 'advanced' && window.innerWidth >= 900);
+  useEffect(() => { setFiltersOpen(prefs.experience === 'advanced' && window.innerWidth >= 900); }, [prefs.experience]);
   const pickRange = (r: TimelineRange) => {
     if (r === 'custom') { setCustomOpen(true); return; }
     setCustomOpen(false);
@@ -815,7 +816,7 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
           <button type="button" className={`btn btn-sm${prefs.notamDiagram ? ' on' : ''}`} aria-pressed={prefs.notamDiagram} aria-expanded={prefs.notamDiagram}
             aria-controls="notam-diagram-view" onClick={toggleDiagram} data-nt-diagram-toggle>{t('nt.diagram.toggle')}</button>
           <Seg label={t('nt.rows')} small value={rows} onChange={v => patch({ notamRows: v })} options={[{ v: 'notam', label: t('nt.rows.notam') }, { v: 'compact', label: t('nt.rows.compact') }]} />
-          <Seg label="scope" small value={prefs.notamScope} onChange={v => patch({ notamScope: v })} options={[{ v: 'all', label: t('nt.scope.all') }, { v: 'selected', label: `${t('nt.scope.sel')} (${prefs.selected})` }]} />
+          <Seg label={t('side.scope')} small value={prefs.notamScope} onChange={v => patch({ notamScope: v })} options={[{ v: 'all', label: t('nt.scope.all') }, { v: 'selected', label: `${t('nt.scope.sel')} (${prefs.selected})` }]} />
         </>
       }>
       {customOpen && (
@@ -823,7 +824,7 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
           onApply={(a, b) => { const h = clampSpan((b - a) / H); patch({ notamWindow: 'custom', notamSpanH: h }); goTo(a, h); setCustomOpen(false); }} />
       )}
       <button className={`btn btn-sm nt-ftoggle${filtersOpen ? ' on' : ''}`} aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}>{t('nt.filters')}{hidden > 0 ? ` · ${t('nt.nHidden', { n: hidden })}` : ''}</button>
-      {filtersOpen && <div className="filters" role="group" aria-label="filters">
+      {filtersOpen && <div className="filters" role="group" aria-label={t('nt.filters')}>
         {NOTAM_CATS.filter(c => counts[c] > 0 || prefs.notamFilters[c]).map(c => (
           <button key={c} className={`fchip cat-${c}${prefs.notamFilters[c] ? ' on' : ''}`} aria-pressed={prefs.notamFilters[c]} onClick={() => toggleCat(c)}>
             <i aria-hidden />{t(`nt.cat.${c}`)} <span className="n">{counts[c]}</span>

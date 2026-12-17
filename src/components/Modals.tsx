@@ -51,7 +51,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         <button className="btn btn-quiet" onClick={() => { setUi({ modal: 'about' }); }}>{t('set.about')}</button>{' '}
         <button className="btn btn-quiet danger" onClick={() => { if (window.confirm(t('set.resetConfirm'))) { reset(); onClose(); } }}>{t('set.reset')}</button>
         <p className="small muted">{t('side.keys')}</p>
-        {health?.version && <p className="small muted">Vigie {health.version}</p>}
+        <p className="small muted">Vigie 2.0{health?.version && ' · API ' + health.version}</p>
       </section>
     </Drawer>
   );
