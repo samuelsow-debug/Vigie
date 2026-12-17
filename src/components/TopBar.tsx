@@ -3,7 +3,7 @@ import { getAirport } from '../airports';
 import { refreshAll, refreshDemand, refreshOutlook } from '../api';
 import { useT } from '../i18n';
 import { useLive, usePersist } from '../store';
-import { BrandMark, Icon, NavIcon, Seg } from '../ui';
+import { BrandMark, Icon, NavIcon, Seg, useMedia } from '../ui';
 import { SOURCES_DOWN } from '../feedHealth';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -70,18 +70,6 @@ function RefreshStatus() {
       </button>
     </div>
   );
-}
-
-function useMedia(query: string) {
-  const [match, setMatch] = useState(() => window.matchMedia(query).matches);
-  useEffect(() => {
-    const mq = window.matchMedia(query);
-    const sync = () => setMatch(mq.matches);
-    sync();
-    mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
-  }, [query]);
-  return match;
 }
 
 export function TopBar() {

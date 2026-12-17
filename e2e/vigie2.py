@@ -54,6 +54,9 @@ with sync_playwright() as pw:
         page = workspace(browser, size)
         loc = page.locator
         print('Testing', size)
+        modes = loc('.work-tools [role=radio]')
+        expect(modes).to_have_count(0)
+        check('National overview keeps Changes without a display mode', loc('[data-changes]').is_visible())
         loc('[data-changes]').click()
         loc('.change-sample input').check()
         expect(loc('.change-log li')).to_have_count(4)
@@ -86,7 +89,22 @@ with sync_playwright() as pw:
         go(page, '2', '#wxlist')
         check('Runways to Weather selection and six prevailing TAF samples',
               'CYYZ' in loc('.wxcard.on').inner_text() and loc('.wxcard.on .wx-strip > span').count() == 6)
+        modes.last.click()
+        expect(loc('.wx-strip')).to_have_count(0)
+        modes.first.click()
+        expect(loc('.wxcard.on .wx-strip')).to_have_count(1)
         go(page, '4', '.d-mini.on')
+        modes.last.click()
+        expect(loc('[data-minis=full]')).to_be_visible()
+        demand_tabs = loc('.d-mode [role=tab]')
+        for i in (1, 2, 3):
+            demand_tabs.nth(i).click()
+            expect(modes).to_have_count(0)
+        demand_tabs.first.click()
+        expect(modes.last).to_have_attribute('aria-checked', 'true')
+        modes.first.click()
+        check('Modes change Weather and Demand and stay saved across the three specialist tabs',
+              loc('[data-minis=slim]').is_visible())
         expect(loc('.d-mini.on')).to_contain_text('CYYZ')
         expect(loc('.v2-excess')).to_be_visible()
         loc('[data-dc-options]').click()
@@ -100,13 +118,29 @@ with sync_playwright() as pw:
         check('Capacity emphasis, temporary chart, visible fallback and selection in both directions',
               page.evaluate(STATE + '.prefs.selected') == 'CYVR' and page.evaluate(STATE + '.prefs.demandAirports') is None)
         go(page, '3', '.ol-card')
+        modes.last.click()
+        expect(loc('.ol-card .discussion[open]')).to_have_count(4)
+        modes.first.click()
         expect(loc('.ol-card .discussion').first).not_to_have_attribute('open', '')
         loc('.ol-card .discussion summary').first.click()
         check('Four outlooks and expandable discussions', loc('.ol-card').count() == 4 and loc('.ol-card .discussion[open]').count() == 1)
         go(page, '5', '[data-presets]')
         expect(loc('.mapbox.map-aviation')).to_be_visible()
         check('Map canvas has a usable height and width', loc('.mapbox').evaluate('e => e.clientWidth>280 && e.clientHeight>300'))
+        expect(modes).to_have_count(2 if size[0] >= 900 else 0)
+        if size[0] >= 900:
+            modes.last.click()
+            expect(loc('[data-layers-btn]')).to_have_attribute('aria-expanded', 'true')
+            page.set_viewport_size({'width': 899, 'height': size[1]})
+            expect(modes).to_have_count(0)
+            expect(loc('[data-layers-btn]')).to_have_attribute('aria-expanded', 'false')
+            page.set_viewport_size({'width': size[0], 'height': size[1]})
+            expect(loc('[data-layers-btn]')).to_have_attribute('aria-expanded', 'true')
+            modes.first.click()
+            expect(loc('[data-layers-btn]')).to_have_attribute('aria-expanded', 'false')
         loc('[data-layers-btn]').click()
+        expect(modes).to_have_count(0)
+        check('Map offers modes only when they control Layers', loc('.lp-body').is_visible())
         check('All map groups can scroll into the layer panel', loc('.lp-gh').evaluate_all("""els => els.length>2 && els.every(e => {
           e.scrollIntoView({block:'nearest', behavior:'instant'});
           const p=e.closest('.lp-body').getBoundingClientRect(), b=e.getBoundingClientRect();
@@ -128,6 +162,7 @@ with sync_playwright() as pw:
         page.wait_for_function(STATE + '.layerPrefs.view.zoom===9')
         check('Airport selector centres the map', abs(layers()['view']['lat'] - 43.68) < .2)
         go(page, '6', '[data-hub-suggestion]')
+        expect(modes).to_have_count(0)
         if size[0] <= 1100:
             loc('#mail-to-draft').tap()
             expect(loc('.mail-body')).to_be_in_viewport()
@@ -153,6 +188,7 @@ with sync_playwright() as pw:
         for key, name, target in [('7', 'liveatc', 'https://www.liveatc.net/search/?icao='),
                                   ('8', 'flightaware', 'https://www.flightaware.com/live/airport/')]:
             go(page, key, f'[data-{name}-airport]')
+            expect(modes).to_have_count(0)
             cards = loc(f'[data-{name}-airport] a')
             check(name + ' destinations, accessible names and safe new tabs for four hubs',
                 cards.count() == 4 and all(a.get_attribute('href') == target + airport and

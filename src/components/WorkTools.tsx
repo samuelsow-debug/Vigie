@@ -4,7 +4,7 @@ import { observe, reading, sinceUtc, DAY, type ChangeRecord } from '../handover'
 import { useT } from '../i18n';
 import { HOUR, summarize } from '../overview';
 import { aarSpecOf, HUBS, useLive, usePersist } from '../store';
-import { Drawer, Icon, Seg } from '../ui';
+import { Drawer, Icon, Seg, useModeControlsLayers } from '../ui';
 
 /** Keep lightweight comparisons active on every page. No new network requests. */
 export function useJournal(views: AirportView[]) {
@@ -33,6 +33,10 @@ export function WorkTools({ views }: { views: AirportView[] }) {
   const setUi = useLive(s => s.setUi);
   const chosen = prefs.view === 'demand' ? prefs.demandSel : prefs.selected;
   const showAirport = ['ops', 'wx', 'demand', 'map'].includes(prefs.view);
+  const modeControlsLayers = useModeControlsLayers();
+  const showMode = prefs.view === 'ops' || prefs.view === 'wx' || prefs.view === 'outlook'
+    || (prefs.view === 'demand' && prefs.demandMode === 'demand')
+    || (prefs.view === 'map' && modeControlsLayers);
   const select = (selected: string) => {
     patch({ selected });
     setUi({ mobileDetail: prefs.view === 'wx', focusAirport: prefs.view === 'demand' ? null : selected });
@@ -42,8 +46,8 @@ export function WorkTools({ views }: { views: AirportView[] }) {
     });
   };
   return <div className="work-tools" data-work-tools>
-    <Seg small value={prefs.experience} onChange={experience => patch({ experience })} label={t('v2.mode')}
-      options={[{ v: 'essential', label: t('v2.simple') }, { v: 'advanced', label: t('v2.advanced') }]} />
+    {showMode && <Seg small value={prefs.experience} onChange={experience => patch({ experience })} label={t('v2.mode')}
+      options={[{ v: 'essential', label: t('v2.simple') }, { v: 'advanced', label: t('v2.advanced') }]} />}
     {showAirport && views.length > 0 && <select className="v2-select" aria-label={t('v2.airport')} value={chosen} onChange={e => select(e.target.value)}>
       {!views.some(v => v.icao === chosen) && <option value={chosen} disabled>{chosen || t('v2.airport')}</option>}
       {views.map(v => <option key={v.icao} value={v.icao}>{v.icao} · {v.ap?.city ?? v.ap?.name}</option>)}

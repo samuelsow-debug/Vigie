@@ -18,7 +18,7 @@ import { NavLayer, NavPanel, navDate, navText, useNavData, type NavOpts } from '
 import { SectorLayer, SectorPanel, useSectorData } from './MapSectors';
 import type { DemandAirport } from '../../shared/aadc';
 import { getAirport } from '../airports';
-import { Icon, Panel, useFmt } from '../ui';
+import { Icon, Panel, useFmt, useModeControlsLayers } from '../ui';
 import { CA_FIRS, canadianFirs, extractKml, firAt, firFromName, repPoint, type FirCode, type FirPoly, type KmlPart } from '../kml';
 import { demoTracks } from '../fixtures';
 import type { Track, TrackSet } from '../../shared/tracks';
@@ -228,7 +228,8 @@ export function MapView({ views }: { views: AirportView[] }) {
   const [openFirs, setOpenFirs] = useState<Set<string>>(new Set());
   const [kmlMsg, setKmlMsg] = useState<string | null>(null);
   const simple = usePersist(s => s.prefs.experience === 'essential');
-  const panelOpen = lp.panel ?? (!simple && window.innerWidth >= 900);
+  const modeControlsLayers = useModeControlsLayers();
+  const panelOpen = lp.panel ?? (!simple && modeControlsLayers);
   const setPanelOpen = (open: boolean) => setLayerPrefs({ panel: open });
   const [extOpen, setExtOpen] = useState(false);
   const baseTiles = useRef<L.TileLayer | null>(null);

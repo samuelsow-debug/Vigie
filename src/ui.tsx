@@ -5,6 +5,25 @@ import { ageLabel, dayKey, shortTime, timeWithDayIfNeeded, tzAbbrev } from '../s
 import { useT } from './i18n';
 import { useLive, usePersist } from './store';
 
+export function useMedia(query: string) {
+  const [match, setMatch] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const sync = () => setMatch(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, [query]);
+  return match;
+}
+
+// A saved Layers choice takes precedence over the display mode, even after resizing.
+export function useModeControlsLayers() {
+  const wide = useMedia('(min-width: 900px)');
+  const panel = usePersist(s => s.layerPrefs.panel);
+  return wide && panel == null;
+}
+
 // ---------------------------------------------------------------- icons (inline, 16px)
 const P = { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
 export const Icon = {

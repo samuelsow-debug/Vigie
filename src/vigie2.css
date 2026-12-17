@@ -24,6 +24,10 @@
 .work-tools { padding: 12px 22px 0; }
 .ov-header .work-tools { padding: 0; margin-left: auto; }
 .work-tools .change-link { margin-left: auto; color: var(--accent); gap: 8px; min-height: 38px; }
+/* Empty workspaces and the closed weather stack have no detail to expand. */
+.view-wx:not(:has(.v2-rec)) .work-tools .seg,
+.view-outlook:not(:has(.ol-card)) .work-tools .seg,
+.view-demand:not(:has(.d-main)) .work-tools .seg { display: none; }
 .work-tools .seg, .shell .panel-h .seg { background: var(--panel); }
 .work-tools .seg button, .work-tools select, .v2-select, .work-tools button { font-size: 13px; font-weight: 500; }
 .shell .work-tools .seg button.on { color: var(--accent); background: var(--accent-soft); }
@@ -98,7 +102,6 @@
 @media (max-width: 950px) {
   .work-tools { gap: 7px; padding-inline: 14px; }
   .work-tools .v2-select { width: 145px; }
-  .ov-header .work-tools { width: 100%; order: 3; margin: 0; }
 }
 @media (max-width: 770px) {
   .essential .ol-grid { grid-template-columns: minmax(0, 1fr); }
@@ -114,6 +117,9 @@
   .shell .work-tools .seg { width: auto; flex-wrap: nowrap; }
   .shell .work-tools .seg.sm button { font-size: 12px; }
   .work-tools .v2-select { order: 3; max-width: none; width: 60%; flex: 1 0 52%; }
+  .work-tools .v2-select:first-child,
+  .view-wx:not(:has(.v2-rec)) .work-tools .v2-select,
+  .view-demand:not(:has(.d-main)) .work-tools .v2-select { order: 0; min-width: 0; }
   .work-tools .quick-nt { order: 4; }
   .work-tools .change-link { gap: 4px; font-size: 12px; }
   .work-tools .seg button, .work-tools .btn, .work-tools .v2-select { min-height: 38px; }
