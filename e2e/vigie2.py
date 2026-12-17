@@ -128,6 +128,13 @@ with sync_playwright() as pw:
         page.wait_for_function(STATE + '.layerPrefs.view.zoom===9')
         check('Airport selector centres the map', abs(layers()['view']['lat'] - 43.68) < .2)
         go(page, '6', '[data-hub-suggestion]')
+        if size[0] <= 1100:
+            loc('#mail-to-draft').tap()
+            expect(loc('.mail-body')).to_be_in_viewport()
+            expect(loc('#mail-to-form')).to_be_focused()
+            loc('#mail-to-form').tap()
+            expect(loc('#mail-to-draft')).to_be_focused()
+            check('One tap to review the email, one tap back to the form', loc('#mail-to-draft').bounding_box()['y'] >= loc('.topbar').bounding_box()['height'])
         expect(loc('#mail-CYUL-aar')).to_have_value('36')
         loc('[data-hub-suggestion] .btn-quiet').click()
         expect(loc('#mail-CYUL-aar')).to_have_value('')

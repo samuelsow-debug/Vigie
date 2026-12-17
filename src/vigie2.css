@@ -90,6 +90,11 @@
 .v2-source b { color: var(--accent); }
 .v2-source .mail-row { margin-top: 4px; }
 .v2-switch { overflow-wrap: anywhere; }
+.mail-jump { display: none; }
+@media screen and (max-width: 1100px) {
+  .mail-jump { display: inline-flex; min-height: 42px; color: var(--accent); justify-content: center; scroll-margin-top: 12px; }
+  .mail-form .mail-jump { background: var(--accent-soft); }
+}
 @media (max-width: 950px) {
   .work-tools { gap: 7px; padding-inline: 14px; }
   .work-tools .v2-select { width: 145px; }

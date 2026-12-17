@@ -421,8 +421,12 @@ export function MailView({ views }: { views: AirportView[] }) {
   const tab = prefs.mailTab;
   const auto = greetingFor(new Date(now).getHours());
   const greeting = prefs.mailGreeting === 'auto' ? auto : prefs.mailGreeting;
-  const [manualGdp, setManualGdp] = useState(false);
-  const autoAirport = tab === 'gdp' && !prefs.mailGdp && !manualGdp ? prefs.selected : '';
+  const autoAirport = tab === 'gdp' && !prefs.mailGdp ? prefs.selected : '';
+  const jump = (target: string) => {
+    const btn = document.getElementById(target);
+    btn?.focus({ preventScroll: true });
+    btn?.scrollIntoView({ block: 'start' });
+  };
   const gdp: GdpMail = { ...emptyGdpMail(), apt: autoAirport, ...(prefs.mailGdp ?? {}) };
   const emer: EmerMail = { ...emptyEmerMail(), ...(prefs.mailEmer ?? {}) };
   const savedHub: HubDraft = { ...emptyHub(), ...(prefs.mailHub ?? {}) };
@@ -450,7 +454,7 @@ export function MailView({ views }: { views: AirportView[] }) {
   const text = edited ?? draft.body;
   const clear = () => {
     setEdited(null);
-    if (tab === 'gdp') { setManualGdp(true); patch({ mailGdp: emptyGdpMail() }); }
+    if (tab === 'gdp') patch({ mailGdp: emptyGdpMail() });
     else if (tab === 'emer') patch({ mailEmer: null });
     else { finish(); patch({ hubDismissed: true, mailHub: { ...emptyHub(), to: hub.to, cc: hub.cc } }); }
   };
@@ -459,6 +463,7 @@ export function MailView({ views }: { views: AirportView[] }) {
       actions={<Seg label={t('nav.mail')} value={tab} onChange={v => patch({ mailTab: v })} options={(['gdp', 'emer', 'hub'] as const).map(v => ({ v, label: t(`mail.tab.${v}`) }))} />}>
       <div className="mail">
         <div className="mail-form">
+          <button className="btn mail-jump" id="mail-to-draft" onClick={() => jump('mail-to-form')}>{t('v2.toDraft')}</button>
           {autoAirport && <div className="v2-source" data-auto-airport>{t('v2.gdp', { a: autoAirport })}</div>}
           {tab === 'hub' && suggestion && <section className="v2-source" data-hub-suggestion>
             <b>{t('v2.prefill', { n: suggestion.n, t: suggestion.at })}</b>
@@ -475,6 +480,7 @@ export function MailView({ views }: { views: AirportView[] }) {
           {tab === 'hub' && <HubFields hub={hub} set={updateHub} session={session} setSession={setSession} date={date} setDate={setDate} views={views} bad={draft.bad} />}
         </div>
         <aside className="mail-out" aria-label={t('mail.email')}>
+          <button className="btn mail-jump" id="mail-to-form" onClick={() => jump('mail-to-draft')}>{t('v2.toForm')}</button>
           <div className="mail-out-h">
             <b>{t('mail.email')}</b>
             {tab !== 'hub' && (

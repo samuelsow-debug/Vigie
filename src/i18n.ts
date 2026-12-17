@@ -36,6 +36,8 @@ export const DICT: Record<string, Entry> = {
   'v2.gdp': ['Selected airport · {a}. Check the program details before copying.', 'Aéroport sélectionné · {a}. Vérifiez les paramètres du programme avant de copier.'],
   'v2.prefill': ['{n} suggested fields · {t}', '{n} champs proposés · {t}'],
   'v2.custom': ['AAR* uses your custom rate.', 'AAR* correspond à votre taux personnalisé.'],
+  'v2.toDraft': ['Review email ↓', 'Relire le courriel ↓'],
+  'v2.toForm': ['Back to form ↑', 'Retour au formulaire ↑'],
   'v2.review': ['Check the values before copying. Editing a field keeps the suggestions.', 'Vérifiez les valeurs avant de copier. La modification d’un champ conserve les suggestions.'],
   'v2.keep': ['Keep suggestions', 'Conserver les suggestions'],
   'v2.discard': ['Discard suggestions', 'Retirer les suggestions'],
