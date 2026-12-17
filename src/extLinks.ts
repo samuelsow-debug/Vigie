@@ -27,3 +27,6 @@ export function fr24Url(lat: number, lon: number, webZoom: number): string {
 
 /** FltPlan publishes no link that centres its maps on a position: open the site (Navigation → Digital Charts). */
 export const FLTPLAN_URL = 'https://www.fltplan.com/';
+
+/** Open the workspace directly. NC-SPACES handles sign-in and the map position stays in Vigie. */
+export const AIRSIT_URL = 'https://spaces.navcanada.ca/workspace/airsit';

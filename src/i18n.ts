@@ -591,6 +591,7 @@ export const DICT: Record<string, Entry> = {
   'map.base.aviationNote': ['Navy land, black water, borders only (Natural Earth).', 'Terre bleu marine, eau noire, frontières seulement (Natural Earth).'],
   'map.base.err': ['The aviation base map could not be loaded — check the connection and choose it again.', "Le fond aviation n'a pas pu être chargé — vérifie la connexion et choisis-le de nouveau."],
   'map.ext': ['Open in', 'Ouvrir dans'],
+  'map.ext.airsit': ['NC-AirSit opens in a new tab. Sign in through NC-SPACES.', 'NC-AirSit s’ouvre dans un nouvel onglet. Connectez-vous sur NC-SPACES.'],
   'map.ext.svHi': ['SkyVector World Hi at this position — high-altitude airways. Free, not official: planning only.', 'SkyVector World Hi à cette position — voies haute altitude. Gratuit, non officiel : planification seulement.'],
   'map.ext.svLo': ['SkyVector World Lo at this position — low-altitude airways. Free, not official: planning only.', 'SkyVector World Lo à cette position — voies basse altitude. Gratuit, non officiel : planification seulement.'],
   'map.ext.fr24': ['Flightradar24 at this position — airways with a Gold or Business account (Settings → Layers).', 'Flightradar24 à cette position — voies aériennes avec un compte Gold ou Business (Settings → Layers).'],
