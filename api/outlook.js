@@ -6199,9 +6199,15 @@ function faaNavaidsToWire(systems, components) {
   }
   return out;
 }
+function distNm(aLat, aLon, bLat, bLon) {
+  const r = Math.PI / 180;
+  const p1 = aLat * r, p2 = bLat * r, dp = (bLat - aLat) * r, dl = (bLon - aLon) * r;
+  const h = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  return 2 * 3440.065 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
 
 // server/http.ts
-var VERSION = "1.61.0";
+var VERSION = "1.61.1";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -7048,13 +7054,23 @@ var TRAFFIC_TTL_MS = 15e3;
 var MAX_AC = 1500;
 var num2 = (v) => typeof v === "number" && Number.isFinite(v) ? v : null;
 var str = (v) => typeof v === "string" && v.trim() ? v.trim() : null;
-function normalizeAdsb(j) {
+var aircraftList = (j) => {
   const list = j && typeof j === "object" ? j.ac ?? j.aircraft : null;
-  if (!Array.isArray(list)) return { ac: [], total: 0 };
+  return Array.isArray(list) ? list : null;
+};
+var remainingQuota = (resp) => {
+  const value = resp.headers.get("x-ratelimit-remaining"), n = Number(value);
+  return value != null && value.trim() !== "" && Number.isFinite(n) && n >= 0 ? n : null;
+};
+function normalizeAdsb(j) {
+  const list = aircraftList(j);
+  if (!list) return { ac: [], total: 0 };
   const out = [];
-  for (const x of list) {
+  for (const record of list) {
+    if (!record || typeof record !== "object" || Array.isArray(record)) continue;
+    const x = record;
     const lat = num2(x.lat), lon = num2(x.lon), h = str(x.hex);
-    if (lat == null || lon == null || !h) continue;
+    if (lat == null || lon == null || Math.abs(lat) > 90 || Math.abs(lon) > 180 || !h) continue;
     const age = num2(x.seen_pos) ?? num2(x.seen);
     if (age != null && age > 60) continue;
     const alt = x.alt_baro === "ground" ? "gnd" : num2(x.alt_baro);
@@ -7081,24 +7097,38 @@ function normalizeAdsb(j) {
 }
 function trafficArea(lat, lon, r) {
   const s = (v) => Math.round(v * 4) / 4;
-  return { lat: Math.max(-89.75, Math.min(89.75, s(lat))), lon: Math.max(-180, Math.min(180, s(lon))), r: Math.max(25, Math.min(250, Math.ceil(r / 25) * 25)) };
+  const centre = { lat: Math.max(-89.75, Math.min(89.75, s(lat))), lon: Math.max(-180, Math.min(180, s(lon))) };
+  const padded = r + distNm(lat, lon, centre.lat, centre.lon);
+  return { ...centre, r: Math.max(25, Math.min(250, Math.ceil(padded / 25) * 25)) };
 }
 var retryUntil = 0;
 var QuotaError = class extends Error {
   constructor(until) {
-    super("adsb.lol daily quota reached");
+    super("adsb.lol rate limit reached");
     this.until = until;
   }
   until;
 };
+function rateLimitUntil(resp) {
+  const now = Date.now(), value = resp.headers.get("retry-after")?.trim();
+  if (value) {
+    const seconds = Number(value);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      const at2 = now + Math.max(1e3, seconds * 1e3);
+      if (Number.isFinite(new Date(at2).getTime())) return at2;
+    }
+    const at = Date.parse(value);
+    if (Number.isFinite(at) && at > now) return at;
+  }
+  return now + 6e4;
+}
 async function traffic(lat, lon, r) {
   const key = env("VIGIE_ADSB_KEY");
   const area = trafficArea(lat, lon, r);
   const source = "adsb.lol \u2014 community ADS-B / MLAT (ODbL 1.0); not ATC surveillance";
-  const now = Date.now();
-  if (now < retryUntil) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(retryUntil).toISOString(), source };
   try {
     const res = await cached(`traffic:${area.lat}:${area.lon}:${area.r}`, TRAFFIC_TTL_MS, async () => {
+      if (Date.now() < retryUntil) throw new QuotaError(retryUntil);
       const url = `${ADSB_BASE}/v2/point/${area.lat}/${area.lon}/${area.r}`;
       const t0 = Date.now();
       let resp;
@@ -7108,21 +7138,23 @@ async function traffic(lat, lon, r) {
         throw new Error(e instanceof Error && e.name === "TimeoutError" ? "adsb.lol: timeout after 8 s" : `adsb.lol: ${e instanceof Error ? e.message : String(e)}`);
       }
       if (resp.status === 429) {
-        const ra = Number(resp.headers.get("retry-after"));
-        const d = /* @__PURE__ */ new Date();
-        const midnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
-        retryUntil = Number.isFinite(ra) && ra > 0 ? Date.now() + ra * 1e3 : midnight;
-        console.log(`[traffic] adsb.lol 429 \u2014 quota reached, next try ${new Date(retryUntil).toISOString()}`);
+        retryUntil = Math.max(retryUntil, rateLimitUntil(resp));
+        console.log(`[traffic] adsb.lol 429 \u2014 rate limited, next try ${new Date(retryUntil).toISOString()}`);
         throw new QuotaError(retryUntil);
       }
       if (!resp.ok) throw new Error(`adsb.lol: HTTP ${resp.status}`);
-      const n = normalizeAdsb(await resp.json());
-      const left = Number(resp.headers.get("x-ratelimit-remaining"));
-      console.log(`[traffic] adsb.lol ${resp.status} ${n.ac.length}/${n.total} aircraft r=${area.r} ${Date.now() - t0} ms key=${key ? "yes" : "no"} left=${Number.isFinite(left) ? left : "?"}`);
-      return { ...n, quotaLeft: resp.headers.get("x-ratelimit-remaining") != null && Number.isFinite(left) ? left : null };
+      const body = await resp.json();
+      const status2 = body;
+      const message = str(status2?.msg)?.toLowerCase();
+      if (!aircraftList(body) || status2?.error || message && message !== "no error") throw new Error("adsb.lol: invalid aircraft response");
+      const n = normalizeAdsb(body), left = remainingQuota(resp);
+      console.log(`[traffic] adsb.lol ${resp.status} ${n.ac.length}/${n.total} aircraft r=${area.r} ${Date.now() - t0} ms key=${key ? "yes" : "no"} left=${left ?? "?"}`);
+      return { ...n, quotaLeft: left };
     }, { staleMaxMs: 12e4 });
-    const quota = retryUntil > Date.now() ? { retryAt: new Date(retryUntil).toISOString() } : {};
-    return { configured: Boolean(key), fetchedAt: new Date(res.fetchedAt).toISOString(), area, ac: res.value.ac, total: res.value.total, quotaLeft: res.value.quotaLeft, stale: res.stale || void 0, error: res.error, source, ...quota };
+    const limited = retryUntil > Date.now();
+    const quota = limited ? { retryAt: new Date(retryUntil).toISOString() } : {};
+    if (res.stale && Date.now() - res.fetchedAt > 12e4) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: res.error, source, ...quota };
+    return { configured: Boolean(key), fetchedAt: new Date(res.fetchedAt).toISOString(), area, ac: res.value.ac, total: res.value.total, quotaLeft: res.value.quotaLeft, stale: res.stale || limited || void 0, error: res.error, source, ...quota };
   } catch (e) {
     if (e instanceof QuotaError) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(e.until).toISOString(), source };
     return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: e instanceof Error ? e.message : String(e), source };
@@ -7143,6 +7175,7 @@ async function traces(hexes) {
     try {
       const r = await cached(`trace:${h}`, TRACE_TTL_MS, async () => {
         const now = Date.now();
+        if (now < retryUntil) throw new QuotaError(retryUntil);
         traceCalls = traceCalls.filter((t) => now - t < 6e4);
         if (traceCalls.length >= TRACE_PER_MIN) throw new SkipError();
         traceCalls.push(now);
@@ -7152,14 +7185,11 @@ async function traces(hexes) {
         } catch (e) {
           throw new Error(e instanceof Error && e.name === "TimeoutError" ? "adsb.lol: timeout after 8 s" : `adsb.lol: ${e instanceof Error ? e.message : String(e)}`);
         }
-        const l = Number(resp.headers.get("x-ratelimit-remaining"));
-        if (resp.headers.get("x-ratelimit-remaining") != null && Number.isFinite(l)) left = left == null ? l : Math.min(left, l);
+        const l = remainingQuota(resp);
+        if (l != null) left = left == null ? l : Math.min(left, l);
         if (resp.status === 429) {
-          const ra = Number(resp.headers.get("retry-after"));
-          const d = /* @__PURE__ */ new Date();
-          const midnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
-          retryUntil = Number.isFinite(ra) && ra > 0 ? Date.now() + ra * 1e3 : midnight;
-          console.log(`[trace] adsb.lol 429 \u2014 quota reached, next try ${new Date(retryUntil).toISOString()}`);
+          retryUntil = Math.max(retryUntil, rateLimitUntil(resp));
+          console.log(`[trace] adsb.lol 429 \u2014 rate limited, next try ${new Date(retryUntil).toISOString()}`);
           throw new QuotaError(retryUntil);
         }
         if (resp.status === 404) return { pts: null, upstream: true };
