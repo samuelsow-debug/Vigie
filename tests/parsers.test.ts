@@ -316,7 +316,7 @@ describe('ARINC D-ATIS real bulletins', () => {
 describe('ATIS source selection (broadcast time, not retrieval time)', () => {
   const mk = (src: string, text: string, retrievedAt: string) => parseAtis(text, { source: src, retrievedAt, ref: REF });
   it('newest broadcast wins even if retrieved earlier', () => {
-    const old = mk('atisguru', 'CYUL ARR ATIS K 2200Z. LDG RWY 24R.', '2026-11-30T01:04:00Z');
+    const old = mk('arinc', 'CYUL ARR ATIS K 2200Z. LDG RWY 24R.', '2026-11-30T01:04:00Z');
     const neu = mk('aeroview', 'CYUL ARR ATIS M 0100Z. LDG RWY 06L.', '2026-11-30T01:01:00Z');
     const s = selectArrivalBulletin([old, neu], { now: REF, staleMin: 75 });
     expect(s.selected?.source).toBe('aeroview');
@@ -331,7 +331,7 @@ describe('ATIS source selection (broadcast time, not retrieval time)', () => {
     expect(s.reason).toMatch(/combined/);
   });
   it('stale bulletins are returned only as stale, failed sources do not make old data new', () => {
-    const stale = mk('atisguru', 'CYUL ARR ATIS K 1800Z. LDG RWY 24R.', REF.toISOString());
+    const stale = mk('arinc', 'CYUL ARR ATIS K 1800Z. LDG RWY 24R.', REF.toISOString());
     const s = selectArrivalBulletin([stale], { now: REF, staleMin: 75 });
     expect(s.reason).toMatch(/stale/);
     expect(s.selected?.broadcastTime).toBe('2026-11-29T18:00:00.000Z');

@@ -1,5 +1,5 @@
 import { aidNames, feet, runwayId, type AidState, type EndAids, type EndRvr } from '../shared/airfield';
-import { aeroStations } from './aeroWind';
+import { aeroEnds } from '../shared/aeroStations';
 
 type Badge = { label: string; color: string };
 type RunwayDisplay = {
@@ -70,7 +70,8 @@ function statusKey(legend:Badge[]) {
 
 export function runwayFromDisplay(icao:string, frame:RunwayDisplay|null, now:number) {
   const result:{rvr:EndRvr[];aids:EndAids[]}={rvr:[],aids:[]};
-  if (!frame || frame.airport!==icao || !aeroStations(icao).length) return result;
+  const known=aeroEnds(icao);
+  if (!frame || frame.airport!==icao || !known.length) return result;
   const {updated,headers,rows,legend}=frame;
   if (!/^\d{4}-\d\d-\d\d \d\d:\d\dZ$/.test(updated) || headers[0]!=='Runway' || rows.length>32) return result;
   const observedAt=updated.slice(0,-1).replace(' ','T')+':00Z';
@@ -81,7 +82,7 @@ export function runwayFromDisplay(icao:string, frame:RunwayDisplay|null, now:num
   const channels=['RVR A','RVR B','RVR C'].map(index);
   for (const row of rows) {
     const runway=row.cells[0];
-    if (!runwayId.test(runway) || row.cells.length!==headers.length || rows.filter(r=>r.cells[0]===runway).length!==1) continue;
+    if (!known.includes(runway) || !runwayId.test(runway) || row.cells.length!==headers.length || rows.filter(r=>r.cells[0]===runway).length!==1) continue;
     const ft=channels.map(i=>{
       if (i<0) return null;
       try { return feet(row.cells[i]); } catch { return null; }

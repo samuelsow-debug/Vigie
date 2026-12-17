@@ -42,6 +42,6 @@ describe('English/French consistency', () => {
     expect(fam('nt.window.', ['tt', '6h', '12h', '24h', '48h', '72h', '7d', 'custom'])).toEqual([]);
     expect(fam('ol.period.', ['full', 'night', 'morning', 'afternoon', 'evening'])).toEqual([]);
     expect(fam('nav.', ['ops', 'wx', 'outlook', 'demand', 'map', 'mail', 'liveatc', 'flightaware'])).toEqual([]);
-    expect(fam('set.atis.', ['arinc', 'aeroview', 'custom', 'atisguru', 'manual'])).toEqual([]);
+    expect(fam('set.atis.', ['arinc', 'aeroview', 'custom', 'manual'])).toEqual([]);
   });
 });

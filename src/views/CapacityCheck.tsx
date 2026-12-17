@@ -14,6 +14,7 @@ import { Disclosure, Icon, Seg, useFmt } from '../ui';
 import { activeUpdate, distanceTrial, publishedTiers, type GdpUpdate } from '../../shared/gdpPolicy';
 import { ScopeComparison, ScopeNotice, useProgramExemptions, useProgramLookup } from './GdpScope';
 import { briefingTmi, programsInHour, inForce, type TmiContext } from '../../shared/canadianTmi';
+import { AnalysisQuestions } from '../components/AnalysisQuestions';
 import { useTmi } from '../components/Tmi';
 import { useTiers } from './GdpModel';
 
@@ -122,7 +123,7 @@ export function CapacityCheck({ icao, d, v, now, tz }: { icao: string; d: Demand
       {(program || scopeError || (update && !distanceTrial(update) && !tiers.tiers[icao]?.length)) && <ScopeNotice icao={icao} update={update} data={exemptions}
         capacity={!!program} applied={[...new Set(scenarios.flatMap(g => g.individual ?? []))]} error={scopeError} incomplete={!tiers.tiers[icao]?.length && !distanceTrial(update)} />}
       {update && icao === 'CYYZ' && <ScopeComparison rows={scenarios} update={update} />}
-      {tmi.health === 'loading' ? <p className="small muted">{t('tm.loading')}</p> : <Briefing key={icao} icao={icao} lang={prefs.lang} payload={payload} cacheKey={`${icao}|${prefs.lang}|${hourStart}|${rowId ?? 'auto'}|${prefs.capHours}|${prefs.capWinter}|${scopeError ? 'unavailable' : update?.id ?? ''}`} demo={prefs.demo} hhmm={hhmm} />}
+      {tmi.health === 'loading' ? <p className="small muted">{t('tm.loading')}</p> : <Briefing period={hhmm(hourStart) + '–' + hhmm(horizon - 60000) + (f.mode === 'utc' ? '' : ' ' + f.zone(new Date(hourStart).toISOString(), tz))} key={icao} icao={icao} lang={prefs.lang} payload={payload} cacheKey={`${icao}|${prefs.lang}|${hourStart}|${rowId ?? 'auto'}|${prefs.capHours}|${prefs.capWinter}|${prefs.demo}|${scopeError ? 'unavailable' : update?.id ?? ''}`} demo={prefs.demo} hhmm={hhmm} />}
       <HourTable tmi={tmi} res={res} hhmm={hhmm} catLabel={catLabel} />
       <Disclosure summary={t('cc.about')}>
         <div className="small cc-about">
@@ -246,7 +247,7 @@ export function BriefText({ text }: { text: string }) {
   return <div className="cc-brief-text" data-cc-brief-text>{blocks}</div>;
 }
 
-function Briefing({ icao, lang, payload, cacheKey, demo, hhmm }: { icao: string; lang: 'en' | 'fr'; payload: ReturnType<typeof checkPayload>; cacheKey: string; demo: boolean; hhmm: (ms: number) => string }) {
+function Briefing({ icao, lang, payload, cacheKey, demo, hhmm, period }: { period: string; icao: string; lang: 'en' | 'fr'; payload: ReturnType<typeof checkPayload>; cacheKey: string; demo: boolean; hhmm: (ms: number) => string }) {
   const t = useT();
   const body = useMemo(() => ({ ...payload, generatedAt: undefined }), [payload]);
   // ages tick every minute: they go to Claude but do not make a briefing out of date
@@ -304,6 +305,10 @@ function Briefing({ icao, lang, payload, cacheKey, demo, hhmm }: { icao: string;
   const stale = brief?.done && brief.sig !== sig;
   const copyText = brief?.text.replace(/^## /gm, '') ?? '';
   return (
+    <>
+    <AnalysisQuestions kind="assess" icao={icao} period={period} scope={cacheKey} demo={demo} dataKey={sig}
+      reference={brief?.done && !stale && briefs.get(cacheKey)?.at === brief.at ? brief : null}
+      prepare={async () => ({ icao, lang, check: body })} />
     <section className="cc-brief" data-cc-brief aria-busy={st.loading}>
       <div className="raw-h">
         <h4>{t('cc.brief')}</h4>
@@ -324,6 +329,7 @@ function Briefing({ icao, lang, payload, cacheKey, demo, hhmm }: { icao: string;
         </p>
       )}
     </section>
+    </>
   );
 }
 

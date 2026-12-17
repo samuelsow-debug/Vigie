@@ -1,4 +1,5 @@
 // API handlers (Web-standard Request -> Response). Used by Vercel functions (api/*.ts) and the Node dev server.
+import { aeroAtisEnabled } from './aeroAccess';
 import { airfieldObservations } from './airfield';
 import { canadianFeed } from './canadianTmi';
 import { parseAtis } from '../shared/atis';
@@ -20,6 +21,8 @@ import sealedAdmFix from '../data/admfix.sealed.json';
 import { gzipSync } from 'node:zlib';
 import { ASSESS_EFFORT, ASSESS_MODEL, assessPrompt, cacheKey, streamClaude, type AssessBody } from './assess';
 import { gatherWx, wxDiscPrompt, type WxDiscBody } from './wxdisc';
+import { answerInquiry } from './inquiry';
+import { parseInquiry } from '../shared/inquiry';
 import { periodError } from '../shared/wxdisc';
 import type { AtfmData } from '../shared/capacity';
 import { traces, traffic } from './traffic';
@@ -136,12 +139,15 @@ export const handleNotam = wrap(async (_req, url) => {
 
 // ---------------------------------------------------------------- ATIS
 
-export const handleAtis = wrap(async (_req, url) => {
+type AeroReader = (ids:string[]) => Promise<Record<string,AtisBulletin|null>>;
+export const makeAtis = (readDisplay?: AeroReader) => wrap(async (_req, url) => {
   const ids = parseIds(url);
   if (!ids.length) return errorJson('ids required');
   const force = url.searchParams.get('fresh') === '1';
   const requested = (url.searchParams.get('src') ?? ATIS_SOURCES.join(',')).split(',').filter((s): s is AtisSourceId => (ATIS_SOURCES as readonly string[]).includes(s));
-  const enabled = requested.filter(atisSourceConfigured);
+  const display = !!readDisplay && aeroAtisEnabled(url);
+  const configured = (s:AtisSourceId) => s === 'aeroview' && display || atisSourceConfigured(s);
+  const enabled = ATIS_SOURCES.filter(s => requested.includes(s) && configured(s));
   const now = new Date();
   const stations: Record<string, { bulletins: AtisBulletin[]; errors: Record<string, string>; notes: Record<string, string> }> = {};
   for (const id of ids) stations[id] = { bulletins: [], errors: {}, notes: {} };
@@ -151,7 +157,8 @@ export const handleAtis = wrap(async (_req, url) => {
       const f = await fetchAtis(s, id, force);
       if (!f) return;
       for (const raw of f.bulletins) {
-        const b = parseAtis(raw, { station: id, source: s, retrievedAt: new Date(Math.min(t0, Date.now())).toISOString(), ref: now });
+        const received = new Date(f.fetchedAt ?? t0);
+        const b = parseAtis(raw, { station: id, source: s, retrievedAt: received.toISOString(), ref: received });
         // Never show a bulletin under the wrong airport: its own header must name the requested station.
         if (b.stationMismatch) {
           stations[id].notes[s] = `${s} returned a bulletin for ${b.headerStation} when ${id} was requested — discarded`;
@@ -166,16 +173,28 @@ export const handleAtis = wrap(async (_req, url) => {
   };
   // ARINC Web D-ATIS is session-based: requests sharing one session are made strictly one at a time.
   const serial = enabled.filter(s => s === 'arinc');
-  const parallel = enabled.filter(s => s !== 'arinc');
+  // Keep a secondary report ready even if the primary stalls or expires between refreshes.
+  const aeroRun = async () => {
+    if (!display || !readDisplay || !enabled.includes('aeroview')) return;
+    const batch:Record<string,AtisBulletin|null> = await readDisplay(ids).catch(()=>({}));
+    for (const id of ids) {
+      const b = batch[id];
+      if (b && b.headerStation===id && b.station===id && b.source==='aeroview' && !b.stationMismatch) stations[id].bulletins.unshift(b);
+      else stations[id].notes.aeroview = 'No verified AeroView arrival ATIS';
+    }
+  };
+  const parallel = enabled.filter(s => s !== 'arinc' && !(display && s==='aeroview'));
   const serialRun = (async () => { for (const id of ids) for (const s of serial) await runOne(id, s); })();
   const tasks: Array<[string, AtisSourceId]> = [];
   for (const id of ids) for (const s of parallel) tasks.push([id, s]);
-  await Promise.all([serialRun, mapLimit(tasks, 5, ([id, s]) => runOne(id, s))]);
-  const sources = ATIS_SOURCES.map(s => ({ source: s, configured: atisSourceConfigured(s), requested: requested.includes(s) }));
+  await Promise.all([serialRun, aeroRun(), mapLimit(tasks, 5, ([id, s]) => runOne(id, s))]);
+  const sources = ATIS_SOURCES.map(s => ({ source: s, configured: configured(s), requested: requested.includes(s) }));
   // Licensed sources (ARINC/AeroView): never let a shared CDN cache them.
   const licensed = enabled.some(s => s === 'arinc' || s === 'aeroview');
   return json({ generatedAt: now.toISOString(), stations, sources }, licensed ? {} : { sMaxAge: 30, swr: 30 });
 });
+
+export const handleAtis = makeAtis();
 
 // ---------------------------------------------------------------- Outlook (hubs)
 
@@ -416,9 +435,13 @@ async function assess(req: Request): Promise<Response> {
   if (raw.length > 300_000) return errorJson('check too large', 413);
   let body: AssessBody = {};
   try { body = JSON.parse(raw); } catch { return errorJson('invalid JSON body'); }
+  if (!body || typeof body !== 'object') return errorJson('invalid request');
+  const inquiry = parseInquiry(body.inquiry);
+  if (body.inquiry !== undefined && !inquiry) return errorJson('invalid question or history');
   const icao = String(body.icao ?? '').toUpperCase();
   if (!data.airports[icao]) return errorJson(`no ATFM table for ${icao || '(none)'}`);
   if (!body.check || typeof body.check !== 'object') return errorJson('check required');
+  if (inquiry && (body.check as { airport?: string }).airport !== icao) return errorJson('airport mismatch');
   const lang = body.lang === 'fr' ? 'fr' : 'en';
   const model = env('ANTHROPIC_ASSESS_MODEL') || ASSESS_MODEL;
   const effort = env('ANTHROPIC_ASSESS_EFFORT') || ASSESS_EFFORT;
@@ -426,12 +449,14 @@ async function assess(req: Request): Promise<Response> {
   const ck = cacheKey([icao, lang, model, effort, body.check]);
   const head = (m: string, at: string, cached: boolean) => ({ 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'private, no-store', 'x-vigie-model': m, 'x-vigie-at': at, 'x-vigie-cached': cached ? '1' : '0' });
   for (const [k, v] of assessCache) if (v.exp < now) assessCache.delete(k);
-  const hit = assessCache.get(ck);
+  const hit = !inquiry && assessCache.get(ck);
   if (hit && !body.fresh) { console.log(`[assess] ${icao} cache ${model}`); return new Response(hit.text, { headers: head(hit.model, hit.at, true) }); }
   while (assessLog.length && now - assessLog[0] > 60_000) assessLog.shift();
   if (assessLog.length >= ASSESS_PER_MIN) return json({ configured: true, error: `Too many requests: at most ${ASSESS_PER_MIN} per minute.` }, { status: 429 });
   assessLog.push(now);
   const user = `Live data and Vigie's capacity check for ${icao} (JSON; times UTC):\n${JSON.stringify(body.check)}`;
+  if (inquiry) return answerInquiry({ key, model, effort, icao, lang, inquiry, at: now, signal: req.signal,
+    rules: data.rules, sources: (inquiry.demo ? 'Simulated' : 'Current') + ' check at ' + new Date(now).toISOString() + '\n' + JSON.stringify(body.check) });
   const r = await streamClaude({ key, model, effort, system: assessPrompt(data, icao, lang), user });
   if (!r.ok) { console.log(`[assess] ${icao} ${r.status} ${model} ${r.error}`); return json({ configured: true, error: r.error }, { status: 502 }); }
   const at = new Date(now).toISOString();
@@ -456,6 +481,9 @@ async function wxDiscussion(req: Request): Promise<Response> {
   if (raw.length > 50_000) return errorJson('request too large', 413);
   let body: WxDiscBody = {};
   try { body = JSON.parse(raw); } catch { return errorJson('invalid JSON body'); }
+  if (!body || typeof body !== 'object') return errorJson('invalid request');
+  const inquiry = parseInquiry(body.inquiry);
+  if (body.inquiry !== undefined && !inquiry) return errorJson('invalid question or history');
   const icao = String(body.icao ?? '').toUpperCase();
   if (!/^[A-Z0-9]{4}$/.test(icao)) return errorJson('a four-letter ICAO code is required');
   const now = Date.now();
@@ -472,12 +500,13 @@ async function wxDiscussion(req: Request): Promise<Response> {
   const ck = cacheKey([icao, lang, model, effort, from, to, g.text.replace(/^Now: .*$/m, ''), g.blocks.filter(b => b.type === 'text')]);
   const head = (m: string, at: string, cachedHit: boolean, src: string) => ({ 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'private, no-store', 'x-vigie-model': m, 'x-vigie-at': at, 'x-vigie-cached': cachedHit ? '1' : '0', 'x-vigie-sources': src });
   for (const [k, v] of wxdCache) if (v.exp < now) wxdCache.delete(k);
-  const hit = wxdCache.get(ck);
+  const hit = !inquiry && wxdCache.get(ck);
   if (hit && !body.fresh) { console.log(`[wxdisc] ${icao} cache ${model}`); return new Response(hit.text, { headers: head(hit.model, hit.at, true, hit.sources) }); }
   while (wxdLog.length && now - wxdLog[0] > 60_000) wxdLog.shift();
   if (wxdLog.length >= WXD_PER_MIN) return json({ configured: true, error: `Too many requests: at most ${WXD_PER_MIN} per minute.` }, { status: 429 });
   wxdLog.push(now);
   const user = [{ type: 'text', text: `Sources for ${icao} (times UTC unless marked local):\n${g.text}` }, ...g.blocks];
+  if (inquiry) return answerInquiry({ key, model, effort, icao, lang, inquiry, at: now, signal: req.signal, sources: user });
   const r = await streamClaude({ key, model, effort, system: wxDiscPrompt(lang), user, timeoutMs: Math.max(60_000, 110_000 - (Date.now() - now)) });
   if (!r.ok) { console.log(`[wxdisc] ${icao} ${r.status} ${model} ${r.error}`); return json({ configured: true, error: r.error }, { status: 502 }); }
   const at = new Date(now).toISOString();
@@ -544,9 +573,9 @@ export const handleWmsTimes = wrap(async (_req, url) => {
 
 // ---------------------------------------------------------------- Health / config (no secrets)
 
-export const handleHealth = wrap(async () => {
+export const handleHealth = wrap(async (_req, url) => {
   const auth = Boolean(env('VIGIE_PASSCODE'));
-  const atis = Object.fromEntries(ATIS_SOURCES.map(s => [s, atisSourceConfigured(s)]));
+  const atis = Object.fromEntries(ATIS_SOURCES.map(s => [s, (s === 'aeroview' && aeroAtisEnabled(url)) || atisSourceConfigured(s)]));
   const warnings: string[] = [];
   if ((atis.arinc || atis.aeroview) && !auth) warnings.push('licensed ATIS source configured without VIGIE_PASSCODE: anyone with the link can read it');
   const arincUrl = env('ARINC_DATIS_URL');

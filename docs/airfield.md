@@ -1,10 +1,22 @@
 # Airfield observations
 
-Runways shows RVR A/B/C, in feet, before you open the details. Expand **RVR · Wind · NAVAID** at CYUL, CYYZ, CYYC or CYVR. Vigie automatically reads the runway table and field winds. Choose **All runways** to inspect the other runway ends or **Try example** to test a simulated scenario. The example uses simulated readings and clears on collapse. **Enter readings** accepts UTC times and keeps input in memory for this tab only. Reloading, locking or entering demo mode clears the inputs. The same panel is available in Weather and Demand. All readings are for situational awareness. No changes are made to raw reports, flight planning, briefing inputs, wind calculations or capacity analysis.
+Runways shows RVR A/B/C, in feet, before you open the details. Expand **RVR · Wind · NAVAID** at CYUL, CYYZ, CYYC, CYVR, CYYT, CYHZ, CYOW, CYWG or CYEG. Vigie automatically reads the runway table and field winds. Choose **All runways** to inspect the other runway ends or **Try example** to test a simulated scenario. The example uses simulated readings and clears on collapse. **Enter readings** accepts UTC times and keeps input in memory for this tab only. Reloading, locking or entering demo mode clears the inputs. The same panel is available in Weather and Demand. All readings are for situational awareness. No changes are made to raw reports, flight planning, briefing inputs, wind calculations or capacity analysis.
 
 ## Feed setup
 
-Automatic website readings are limited to the protected airfield-observations preview and the HTTPS production site at vigieaero.ca (including www). Production requires VIGIE_PASSCODE and a valid Vigie session. Other deployments do not read the website. Set VIGIE_AEROVIEW_DISABLED=1 and redeploy to stop the website reader without changing ordinary weather or ATIS. The server reads displayed wind observations, field assignments, wind components, RVR and aid badges at CYUL, CYYZ, CYYC and CYVR. No sign-in details or private interfaces are used. An explicit provider URL takes precedence. The display is restricted to these four hubs.
+Automatic website readings are limited to the designated, protected airfield and analysis previews and the HTTPS production site at vigieaero.ca (including www). Production requires VIGIE_PASSCODE and a valid Vigie session. Other deployments do not read the website. Set VIGIE_AEROVIEW_DISABLED=1 and redeploy to stop the website reader without changing the ordinary weather sources. The same switch disables the ATIS website reader. The server reads displayed wind observations, field assignments, wind components, RVR and aid badges at the supported airports. No sign-in details or private interfaces are used. An explicit provider URL takes precedence. The default demand view still covers only CYUL, CYYZ, CYYC and CYVR.
+
+### Additional stations
+
+| Airport | Runway ends with field wind | RVR columns on AeroView |
+| --- | --- | --- |
+| CYYT | 10, 16, 28, 34 | A, B, C |
+| CYHZ | 05, 14, 23, 32 | A, B |
+| CYOW | 04, 07, 14, 22, 25, 32 | A |
+| CYWG | 13, 18, 31, 36 | A, B |
+| CYEG | 02, 12, 20, 30 | A |
+
+These columns describe the station display. Each runway end can have fewer readings. When the active ends have no current RVR, the collapsed Runways panel labels any available readings from other ends separately.
 
 AeroView uses a separate update time for its runway table. RVR and NAVAID observations use that time, even when a wind station has a newer update. Channels are matched by name. A missing column or value is unavailable, with no inference from an opposite end or the light setting. Each LOC, GP and DME badge is matched to the current legend. A missing badge is blank. An unmatched colour or ambiguous legend gives Unknown. Not in use, Not applicable and Unknown must stay distinct and must never imply a confirmed outage. Check NOTAMs separately.
 

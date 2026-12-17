@@ -9,7 +9,7 @@ import { around, bedpostLines, framesFor, hhmmZ, parseGfa, parseUpperWind, upper
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export interface WxDiscBody {
-  icao?: string; lang?: 'en' | 'fr'; from?: string; to?: string; tz?: string; fresh?: boolean;
+  icao?: string; lang?: 'en' | 'fr'; from?: string; to?: string; tz?: string; fresh?: boolean; inquiry?: unknown;
   /** what only the browser has: ATIS, runways in use, runway headings, runway surface condition */
   context?: { name?: string; lat?: number; lon?: number; atis?: string | null; arr?: string[]; dep?: string[]; runways?: Array<{ id: string; hdg: number | null }>; rsc?: string[];
     /** the airport's bedposts as the map shows them (NOC list, the user's own, or the AADC fixes), with positions */

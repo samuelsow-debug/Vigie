@@ -3,7 +3,7 @@ import type { AtisFeed } from '../api';
 import { useT } from '../i18n';
 import { useLive, usePersist, type AtisSourceKey } from '../store';
 
-const sources: AtisSourceKey[] = ['arinc', 'aeroview', 'custom', 'atisguru', 'manual'];
+const sources: AtisSourceKey[] = ['aeroview', 'arinc', 'custom', 'manual'];
 
 // A user-opened NAV CANADA page is separate from an authorized automatic feed.
 // Never send a session, return URL or the rest of the watch list to the website.
@@ -82,7 +82,7 @@ export function AtisSettings() {
             <input type="checkbox" checked={configured !== false && enabled} disabled={configured === false}
               onChange={e => patch({ atisSources: { ...prefs.atisSources, [s]: e.target.checked } })} />
             <span style={{ minWidth: 0 }}>
-              {s === 'arinc' ? 'ARINC Web D-ATIS' : t(`set.atis.${s}`)}{' '}
+              {t(`set.atis.${s}`)}{' '}
               {!manual && <span className={`tag ${configured && enabled && !atis.error ? 'tag-ok' : 'muted'}`}
                 style={{ whiteSpace: 'normal', marginLeft: 0 }}>{status}</span>}
               {count && <span className="small muted" style={{ display: 'block' }}>

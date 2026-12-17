@@ -12,7 +12,7 @@ vi.mock('../src/store', async importOriginal => {
   return { ...store, usePersist: current(store.usePersist), useLive: current(store.useLive) };
 });
 
-const available = { arinc: true, aeroview: false, custom: false, atisguru: true };
+const available = { arinc: true, aeroview: false, custom: false };
 const enabled = { ...available, aeroview: true, custom: true, manual: true };
 
 beforeEach(() => {
@@ -36,10 +36,9 @@ it('omits live links for invalid and US stations and in demonstration mode', () 
 
 it('offers only available feed switches while retaining AeroView access and custom setup information', () => {
   const html = render(<AtisSettings />);
-  expect(html.match(/type="checkbox"/g)).toHaveLength(3);
+  expect(html.match(/type="checkbox"/g)).toHaveLength(2);
   const labels = html.match(/<label\b[^>]*>[\s\S]*?<\/label>/g)?.join(' ');
   expect(labels).toMatch(/ARINC/);
-  expect(labels).toMatch(/atis\.guru/);
   expect(labels).toMatch(/paste/i);
   expect(html).toContain('href="https://spaces.navcanada.ca/workspace/aeroview');
   expect(html).toMatch(/custom/i);
@@ -47,10 +46,10 @@ it('offers only available feed switches while retaining AeroView access and cust
   expect(usePersist.getState().prefs.atisSources).toEqual(enabled);
 });
 
-it('restores all five switches when the server has all feeds without changing preferences', () => {
+it('restores all four switches when the server has all feeds without changing preferences', () => {
   useLive.getState().setFeed('health', { data: { atis: { ...available, aeroview: true, custom: true } } });
   const html = render(<AtisSettings />);
-  expect(html.match(/type="checkbox"/g)).toHaveLength(5);
+  expect(html.match(/type="checkbox"/g)).toHaveLength(4);
   expect(usePersist.getState().prefs.atisSources).toEqual(enabled);
 });
 
@@ -66,12 +65,12 @@ it('counts current arrivals and combined reports from the requested provider onl
     CYVR: site('CYVR', 'CYVR DEP ATIS L 0700Z DEP RWY 26R'),
     CYYZ: site('CYYZ', 'CYVR ARR ATIS J 0700Z LDG RWY 26R'),
     CYLW: site('CYLW', 'CYLW ARR ATIS Z 0527Z LDG RWY 16'),
-    CYHZ: site('CYHZ', 'CYHZ ARR ATIS C 0700Z LDG RWY 23', 'atisguru'),
+    CYHZ: site('CYHZ', 'CYHZ ARR ATIS C 0700Z LDG RWY 23', 'aeroview'),
     CYOW: { ...site('CYOW', 'CYOW ARR ATIS E 0700Z LDG RWY 25'), notes: { arinc: 'stale copy (timeout)' } },
   };
   const feed = { stations, generatedAt: ref.toISOString(), sources: [{source: 'arinc', configured: true, requested: true}] };
   expect(currentReports(feed, 'arinc', 75)).toBe('2/7');
-  expect(currentReports(feed, 'atisguru', 75)).toBe('1/7');
+  expect(currentReports(feed, 'aeroview', 75)).toBe('1/7');
   expect(currentReports({ ...feed, stations: {} }, 'arinc', 75)).toBeNull();
   useLive.getState().setFeed('atis', { data: feed });
   usePersist.getState().patchPrefs({ lang: 'fr' });

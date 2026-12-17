@@ -17,7 +17,7 @@ export type View = 'overview' | 'ops' | 'wx' | 'outlook' | 'demand' | 'map' | 'm
 export type HubDraft = Pick<HubMail, 'extras' | 's' | 'to' | 'cc'>;
 export type Lang = 'en' | 'fr';
 export type NotamWindow = TimelineRange;
-export type AtisSourceKey = 'arinc' | 'aeroview' | 'custom' | 'atisguru' | 'manual';
+export type AtisSourceKey = 'arinc' | 'aeroview' | 'custom' | 'manual';
 
 export const NOTAM_CATS: NotamCategory[] = ['RWY_CLOSURE', 'RWY', 'TWY', 'APRON', 'NAV', 'LIGHTING', 'AD', 'PROC', 'AIRSPACE', 'OBST', 'RSC', 'OTHER'];
 const defaultFilters = Object.fromEntries(NOTAM_CATS.map(c => [c, !['OBST', 'RSC', 'OTHER'].includes(c)])) as Record<NotamCategory, boolean>;
@@ -175,8 +175,8 @@ export const defaultPrefs: Prefs = {
   refreshSec: 120,
   staleMetarMin: 70,
   staleAtisMin: 75,
-  atisSources: { arinc: true, aeroview: true, custom: true, atisguru: true, manual: true },
-  atisOrder: ['aeroview', 'arinc', 'custom', 'manual', 'atisguru'],
+  atisSources: { aeroview: true, arinc: true, custom: true, manual: true },
+  atisOrder: ['aeroview', 'arinc', 'custom', 'manual'],
   magnetic: true,
   visMetres: false,
   rvrMetres: false,
@@ -404,7 +404,9 @@ function restorePrefs(saved: Partial<Prefs> = {}): Prefs {
   p.windLimits = restoreFields(DEFAULT_LIMITS, p.windLimits);
   p.notamFilters = restoreFields(defaultFilters, p.notamFilters);
   p.notamRelations = restoreFields(defaultPrefs.notamRelations, p.notamRelations);
-  p.atisSources = restoreFields(defaultPrefs.atisSources, p.atisSources);
+  const providers = restoreFields(defaultPrefs.atisSources, p.atisSources);
+  p.atisOrder = [...defaultPrefs.atisOrder];
+  p.atisSources = Object.fromEntries(p.atisOrder.map(s => [s, providers[s]])) as Prefs['atisSources'];
   p.wxDisc = restoreFields(defaultPrefs.wxDisc, p.wxDisc);
   p.popupPct = restoreFields(defaultPrefs.popupPct, p.popupPct);
   // Temporary graphs never become part of the user's saved airport list.

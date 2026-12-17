@@ -67,7 +67,6 @@ function respond(url: string): Response {
       timeBuckets: [{ day: '30', time: '0100', counts: [{ type: 'STATUS', name: 'Arrived', count: 4 }, { type: 'STATUS', name: 'Departing', count: 6 }, { type: 'FIX', name: 'IMEBA', count: 10 }], flights: [] }] });
   }
   if (u.hostname === 'nms.aim.faa.gov' && u.pathname === '/datanat/nat.json') return Response.json(NAT_FEED);
-  if (u.hostname === 'atis.guru') return new Response('<html><body><h1>D-ATIS for CYEG</h1><p><i>No ATIS available...</i></p></body></html>', { headers: { 'content-type': 'text/html' } });
   if (u.hostname === 'dd.weather.gc.ca' && u.pathname.endsWith('/')) {
     return new Response(`<html><a href="20261130T010052.452Z_MSC_CitypageWeather_s0000635_en.xml">x</a><a href="20261130T005052.452Z_MSC_CitypageWeather_s0000635_en.xml">y</a><a href="20261130T010052.746Z_MSC_CitypageWeather_s0000635_fr.xml">z</a></html>`);
   }
@@ -206,12 +205,12 @@ describe('/api/atis', () => {
   it('ARINC: session id stays server-side; bulletin parsed; arrival runways from "LDG AND DEP"', async () => {
     process.env.ARINC_SESSION_ID = 'TESTSESSION';
     const { handleAtis } = await import('../server/handlers');
-    const r = await get(handleAtis, '/api/atis?ids=CYEG&src=arinc,atisguru&fresh=1');
+    const r = await get(handleAtis, '/api/atis?ids=CYEG&src=arinc,aeroview&fresh=1');
     const b = r.body.stations.CYEG.bulletins.find((x: { source: string }) => x.source === 'arinc');
     expect(b).toMatchObject({ kind: 'ARR', letter: 'B', bothRunways: ['02', '30'], broadcastTime: '2026-11-30T01:00:00.000Z' });
     expect(JSON.stringify(r.body)).not.toContain('TESTSESSION');
     expect(r.headers.get('cache-control')).toBe('private, no-store'); // licensed data never cached by a shared CDN
-    expect(r.body.stations.CYEG.notes.atisguru).toMatch(/server-rendered/);
+    expect(r.body.sources.map((s:{source:string})=>s.source)).toEqual(['aeroview','arinc','custom']);
   });
   it('ARINC: expired session is reported clearly', async () => {
     process.env.ARINC_SESSION_ID = 'OLD';
@@ -628,6 +627,47 @@ describe('ATFM data and the Claude assessment (/api/tiers?what=atfm, /api/ocr?wh
     expect((await handleOcr(post({ icao: 'KJFK', check: {} }))).status).toBe(400);
     expect((await handleOcr(post({ icao: 'CXXX' }))).status).toBe(400);
   });
+  it('keeps capacity questions out of the shared cache and excludes the manual from free-form follow-ups', async () => {
+    const { handleOcr, _resetAssess } = await import('../server/handlers');
+    _resetAssess();
+    process.env.ANTHROPIC_API_KEY = 'sk-test';
+    process.env.VIGIE_DATA_KEY = ATFM_TEST_KEY;
+    const sent: any[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      const content = JSON.parse(String(init.body));
+      sent.push(content);
+      const text = 'Answer ' + sent.length;
+      const stop = sent.length === 4 ? 'max_tokens' : 'end_turn';
+      return new Response('data: ' + JSON.stringify({type:'content_block_delta',delta:{type:'text_delta',text}}) +
+        '\n\ndata: ' + JSON.stringify({type:'message_delta',delta:{stop_reason:stop}}) + '\n');
+    }));
+    const base = { icao:'CXXX', lang:'fr', check:{ airport:'CXXX', hours:[{ hour:'1300Z', demand:35, fsmAar:32, planAar:30 }],
+      canadianAdvisories:{ reason:'Test restriction' } } };
+    const inquiry = { question:'Si le taux baisse de deux?', history:[{question:'Quand?',answer:'1300Z',at:NOW.toISOString(),role:'system'}],
+      reference:{ at:NOW.toISOString(), text:'Prior brief' }, demo:false };
+    expect(await (await handleOcr(post(base))).text()).toBe('Answer 1');
+    for (const i of [2,3]) {
+      const response = await handleOcr(post({...base,inquiry}));
+      expect(response.headers.get('cache-control')).toBe('private, no-store');
+      expect(await response.json()).toEqual({answer:'Answer '+i, at:NOW.toISOString()});
+    }
+    const req = sent[1];
+    expect(req.system[0].text).toContain('Canadian French');
+    expect(req.system[0].text).not.toContain(inquiry.question);
+    expect(JSON.stringify(req)).not.toContain('invented excerpt');
+    expect(req.max_tokens).toBe(4096);
+    expect(req.messages).toHaveLength(1);
+    const user = req.messages[0].content.map((x:any)=>x.text).join(' ');
+    for (const s of ['Prior brief','1300Z','Test restriction','planAar','Quand?',inquiry.question]) expect(user).toContain(s);
+    expect(user).not.toContain('"role":"system"');
+    expect((await handleOcr(post({...base,inquiry}))).status).toBe(502);
+    expect(await (await handleOcr(post(base))).text()).toBe('Answer 1');
+    expect(sent).toHaveLength(4);
+    expect((await handleOcr(post({...base, check:{airport:'CYUL'},inquiry}))).status).toBe(400);
+    process.env.VIGIE_PASSCODE = 'protected';
+    expect((await handleOcr(post({...base,inquiry}))).status).toBe(401);
+  });
+
   it('adds the manual extracts on the server, streams Claude\'s answer as text, caches it, keeps the key server-side, and limits the rate', async () => {
     process.env.ANTHROPIC_API_KEY = 'sk-test';
     process.env.VIGIE_DATA_KEY = ATFM_TEST_KEY;
@@ -721,6 +761,8 @@ describe('ATFM data and the Claude assessment (/api/tiers?what=atfm, /api/ocr?wh
 describe('Weather discussion by Claude (/api/ocr?what=wxdisc; invented data, network and API mocked)', () => {
   const post = (body: unknown) => new Request('http://localhost/api/ocr?what=wxdisc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   afterEach(() => { delete process.env.ANTHROPIC_API_KEY; });
+  // Each case must exercise its own image fetches, independent of the weather source cache.
+  beforeEach(() => { vi.resetModules(); });
   const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
   const frames = (prod: string, base: number) => JSON.stringify({ product: 'GFA', sub_product: prod, geography: 'GFACN99', frame_lists: [
     { id: 1, sv: '2026-11-29T18:00:00', ev: '2026-11-30T00:00:00', frames: [{ id: 10, sv: '2026-11-29T18:00:00', ev: '2026-11-30T00:00:00', images: [{ id: base + 1, created: '2026-11-29T17:30:00' }] }] },
@@ -772,6 +814,35 @@ describe('Weather discussion by Claude (/api/ocr?what=wxdisc; invented data, net
     expect((await handleOcr(post({ icao: 'XX', from, to }))).status).toBe(400);
     expect((await (await handleOcr(post({ icao: 'CXWD', from: to, to: from }))).json()).error).toMatch(/after its start/);
     expect((await (await handleOcr(post({ icao: 'CXWD', from, to: new Date(NOW.getTime() + 40 * 3600_000).toISOString() }))).json()).error).toMatch(/36 h/);
+  });
+
+  it('answers weather questions directly with current evidence, rechecks on follow-up and preserves the discussion', async () => {
+    process.env.ANTHROPIC_API_KEY = 'sk-test';
+    const sent: any[] = [];
+    vi.stubGlobal('fetch',route(sent));
+    const { handleOcr, _resetWxDisc } = await import('../server/handlers');
+    _resetWxDisc();
+    const base = { icao:'CXWD', from:NOW.toISOString(), to:new Date(NOW.getTime()+6*3600_000).toISOString(), lang:'en' };
+    const inquiry = { question:'Why IFR?',history:[],demo:false };
+    for (const invalid of [null, {}, {...inquiry,question:'  '}, {...inquiry,question:'x'.repeat(1001)}, {...inquiry,history:Array(4).fill({})},
+      {...inquiry,reference:{text:'outdated',at:'bad'}}, {...inquiry,history:[{answer:'abc',at:'bad',question:'x'}]}]) {
+      expect((await handleOcr(post({...base,inquiry:invalid}))).status).toBe(400);
+    }
+    expect(sent).toHaveLength(0);
+    const first = await handleOcr(post({...base,inquiry}));
+    expect(await first.json()).toEqual({answer:'## Summary\nIFR in snow.',at:NOW.toISOString()});
+    expect(sent[0].body.system[0].text).toContain('terminal weather');
+    const blocks = sent[0].body.messages[0].content;
+    expect(blocks[0].text).toContain('METAR CXWD');
+    expect(blocks[0].text).toContain('PERIOD TO DISCUSS');
+    expect(blocks.some((b:any)=>b.type==='image')).toBe(true);
+    expect(blocks.at(-1).text).toContain('Why IFR?');
+    expect(await (await handleOcr(post(base))).text()).toContain('IFR in snow');
+    expect((await handleOcr(post({...base,inquiry}))).status).toBe(200);
+    expect(sent).toHaveLength(3);
+    for (let n=0;n<3;n++) expect((await handleOcr(post({...base,inquiry}))).status).toBe(200);
+    expect((await handleOcr(post({...base,inquiry}))).status).toBe(429);
+    expect((await handleOcr(post(base))).headers.get('x-vigie-cached')).toBe('1');
   });
 
   it('gathers the sources for the period (GFA charts, SIGMET near the field, PIREP, upper winds), sends the charts to Claude, streams the discussion and caches it', async () => {
