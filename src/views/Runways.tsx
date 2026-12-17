@@ -1,5 +1,6 @@
 // Runways in use: one card per monitored airport, driven by the selected arrival ATIS.
 // Large runway numbers first; crosswind and the evidence (bulletin, selection, diagnostics) one tap away.
+import { FieldPanel } from '../components/FieldPanel';
 import { TmiBadge } from '../components/Tmi';
 import { AeroViewLink } from '../components/AtisSources';
 import { AdmPanel } from './AdmDiagram';
@@ -236,7 +237,7 @@ function CompactXw({ v, open, onClick }: { v: AirportView; open: boolean; onClic
   const pills = v.windsInUse ? limitPills(v.assess, t) : [];
   return (
     <button className={`rwc-cxw st-${v.windStatus}`} aria-expanded={open} onClick={onClick} title={pills.map(p => p.title).join('\n') || t('xw.title')}>
-      <span className="eyebrow">{t('xw.title')}</span>
+      <span className="eyebrow">{t('xw.title')}{v.metar && ' · METAR'}</span>
       <span><b className="mono">{val}</b>{rw?.sustained ? <small> kt {rw.runway}{rw.sustained.side ? ` ${t(`xw.${rw.sustained.side}`)}` : ''}</small> : null}</span>
       {tw && <span className="tw">TW {tw.kt} {tw.runway}</span>}
       {pills.length > 0 && <span className="lim-pills">{pills.map(p => <span key={p.key} className={`lim-pill st-${p.status}`}>{p.text}</span>)}</span>}
@@ -307,6 +308,7 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
           </>}
         </div>
       </div>
+      <FieldPanel icao={v.icao} v={v} runwayCard />
       {!demo && !detOpen && (!v.atis || v.atisStale) && /^C[A-Z]{3}$/.test(v.icao) && (
         <div style={{ padding: '0 14px 10px' }}><AeroViewLink icao={v.icao} /></div>
       )}

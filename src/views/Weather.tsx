@@ -9,6 +9,7 @@ import { hasTailwind, maxCross, runwayWind } from '../../shared/wind';
 import { rvrText } from '../../shared/rvr';
 import { allEnds, findEnd } from '../airports';
 import { ceilingText, condSummary, coverGlyphs, coverName, feet, isCeilingLayer, metresAfter, oktas, tafNext, visShort, visText, windLong, windShort, wxText } from '../decode';
+import { FieldPanel, CurrentWind } from '../components/FieldPanel';
 import { TmiBadge } from '../components/Tmi';
 import { assessWinds, useNow, type AirportView } from '../derive';
 import { useT } from '../i18n';
@@ -108,12 +109,13 @@ function WxCard({ v, on, onSelect }: { v: AirportView; on: boolean; onSelect: ()
         {m ? <Fresh stale={v.metarStale} label={<>{f.time(m.time, v.tz)} <span className="age">{f.age(v.metarAge)}</span></>} /> : <span className="muted small">{t('wx.noMetar')}</span>}
       </span>
       <span className="wxc-city">{v.ap?.city ?? ''}</span>
+      {!m && <CurrentWind v={v}>{null}</CurrentWind>}
       {m && (
         <>
           <span className="wxc-grid">
             <span className="wxc-cell">
               <span className="k">{t('wx.wind')}</span>
-              <span className="v">{w && !w.missing ? (w.calm || w.speed === 0 ? t('xw.calm') : <><span className="nw">{w.variable || w.dir == null ? 'VRB' : windShort(w, v.ap, magnetic, lang).split(' ')[0]}</span> <span className="nw">{w.speed}{w.gust ? <em>G{w.gust}</em> : null}<small>kt</small></span></>) : '—'}</span>
+              <span className="v"><CurrentWind v={v}>{w && !w.missing ? (w.calm || w.speed === 0 ? t('xw.calm') : <><span className="nw">{w.variable || w.dir == null ? 'VRB' : windShort(w, v.ap, magnetic, lang).split(' ')[0]}</span> <span className="nw">{w.speed}{w.gust ? <em>G{w.gust}</em> : null}<small>kt</small></span></>) : '—'}</CurrentWind></span>
             </span>
             <span className={`wxc-cell${drv('vis')}`}>
               <span className="k">{t('wx.visShort')}</span>
@@ -137,7 +139,7 @@ function WxCard({ v, on, onSelect }: { v: AirportView; on: boolean; onSelect: ()
             {(v.arr.length > 0 || v.dep.length > 0) ? (
               <span className="wxc-rwy"><span className="muted">{t('wx.arrShort')}</span> {v.arr.join(' ') || '—'}{v.dep.length > 0 && <> <span className="muted">{t('wx.depShort')}</span> {v.dep.join(' ')}</>}</span>
             ) : <span className="muted small">{t('rw.noAtis')}</span>}
-            {xw?.sustained && <span className="wxc-xw" title={t('xw.title')}><span className="muted">XW</span> {Math.round(xw.sustained.cross)}{xw.gust && Math.round(xw.gust.cross) > Math.round(xw.sustained.cross) ? `G${Math.round(xw.gust.cross)}` : ''}</span>}
+            {xw?.sustained && <span className="wxc-xw" title={t('xw.title')}><span className="muted">XW · METAR</span> {Math.round(xw.sustained.cross)}{xw.gust && Math.round(xw.gust.cross) > Math.round(xw.sustained.cross) ? `G${Math.round(xw.gust.cross)}` : ''}</span>}
             <RecChip v={v} pick={recommendNow(v, m.wind)} />
             <span className="sp" />
             <span className="muted mono">{m.tempC ?? '—'}/{m.dewC ?? '—'}°{m.altimInHg != null ? ` A${m.altimInHg.toFixed(2)}` : ''}</span>
@@ -468,6 +470,7 @@ function WxDetail({ v, views, onBack }: { v: AirportView; views: AirportView[]; 
           <div style={{ marginTop: 4 }}><SourceTag s={v.wx?.metarSource} /> {taf && v.wx?.tafSource !== v.wx?.metarSource && <SourceTag s={v.wx?.tafSource} />}</div>
         </div>
       </header>
+      {tab === 'metar' && <FieldPanel icao={v.icao} v={v} />}
 
       <div>
         <button className={`xw-bar st-${xw.status}`} aria-expanded={xwOpen} onClick={() => toggle(`wxw:${v.icao}`)}>
@@ -600,14 +603,14 @@ function WxStack({ views }: { views: AirportView[] }) {
             <button className="wxs-main" onClick={() => { setOpen(isOpen ? null : v.icao); if (!isOpen) setPref('selected', v.icao); }} aria-expanded={isOpen} title={t(isOpen ? 'wx.stackClose' : 'wx.stackOpen', { x: v.icao })}>
               <span className="wxs-ap"><b>{v.icao}</b><CatBadge cat={cat} partial={m?.cat.partial} small />{m?.type === 'SPECI' && <span className="tag tag-info">SPECI</span>}<span className="wxs-city">{v.ap?.city ?? ''}</span></span>
               <span className="wxs-obs" data-k={t('wx.stackObs')}>{m ? <Fresh stale={v.metarStale} label={<>{f.time(m.time, v.tz)} <span className="age">{f.age(v.metarAge)}</span></>} /> : <span className="muted">{t('wx.noMetar')}</span>}</span>
-              <span className="wxs-c" data-k={t('wx.wind')}>{m && w && !w.missing ? (w.calm || w.speed === 0 ? t('xw.calm') : <><span className="u">{w.variable || w.dir == null ? 'VRB' : windShort(w, v.ap, prefs.magnetic, lang).split(' ')[0]}</span> <span className="u">{w.speed}{w.gust ? <em>G{w.gust}</em> : null}<small>kt</small></span></>) : '—'}</span>
+              <span className="wxs-c" data-k={t('wx.wind')}><CurrentWind v={v}>{m && w && !w.missing ? (w.calm || w.speed === 0 ? t('xw.calm') : <><span className="u">{w.variable || w.dir == null ? 'VRB' : windShort(w, v.ap, prefs.magnetic, lang).split(' ')[0]}</span> <span className="u">{w.speed}{w.gust ? <em>G{w.gust}</em> : null}<small>kt</small></span></>) : '—'}</CurrentWind></span>
               <span className={`wxs-c${drv('vis')}`} data-k={t('wx.visShort')}>{m ? <>{visShort(m, lang, false)}{visM && m.vis?.sm != null && !m.cavok && <small className="alt">{metresAfter(m.vis.sm, lang, true).trim()}</small>}</> : '—'}</span>
               <span className={`wxs-c${drv('ceiling')}`} data-k={t('wx.cigShort')}>{m ? (m.ceilingFt != null ? <>{new Intl.NumberFormat(lang === 'fr' ? 'fr-CA' : 'en-CA').format(m.ceilingFt)}<small>{lang === 'fr' ? 'pi' : 'ft'}</small></> : <span className="none">{t('wx.none')}</span>) : '—'}</span>
               <span className={`wxs-wx${sig ? ' sig' : ''}`} data-k={t('wx.stackWx')}>{wx || <span className="muted">—</span>}</span>
               <span className="wxs-c mono" data-k={t('wx.stackTemp')}>{m ? <><span className="u">{m.tempC ?? '—'}/{m.dewC ?? '—'}°</span>{m.altimInHg != null ? <> <small className="u">A{m.altimInHg.toFixed(2)}</small></> : null}</> : '—'}</span>
               <span className="wxs-rwy" data-k={t('wx.stackRwy')}>
                 {(v.arr.length > 0 || v.dep.length > 0) ? <><span className="u"><span className="muted">{t('wx.arrShort')}</span> {v.arr.join(' ') || '—'}</span>{v.dep.length > 0 && <> <span className="u"><span className="muted">{t('wx.depShort')}</span> {v.dep.join(' ')}</span></>}</> : <span className="muted">{t('rw.noAtis')}</span>}
-                {xw?.sustained && <> <span className="wxs-xw u">XW {Math.round(xw.sustained.cross)}{xw.gust && Math.round(xw.gust.cross) > Math.round(xw.sustained.cross) ? `G${Math.round(xw.gust.cross)}` : ''}</span></>}
+                {xw?.sustained && <> <span className="wxs-xw">METAR <span className="u">XW {Math.round(xw.sustained.cross)}{xw.gust && Math.round(xw.gust.cross) > Math.round(xw.sustained.cross) ? `G${Math.round(xw.gust.cross)}` : ''}</span></span></>}
               </span>
               <span className="wxs-trend" data-k={t('wx.next6')}>
                 {next ? (next.seq.length > 1 || next.temp || (next.seq[0] && next.seq[0].cat !== cat)) ? (

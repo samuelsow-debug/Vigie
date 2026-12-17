@@ -1,4 +1,5 @@
 import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
+import { FieldProvider } from './components/FieldData';
 import { TmiProvider } from './components/Tmi';
 import { useLiveData } from './api';
 import { useAirportViews } from './derive';
@@ -104,7 +105,7 @@ export default function App() {
     };
   }, [ui.menuOpen, setUi]);
   return (
-    <TmiProvider><div className={`shell ${experience} view-${view}${sidebar ? '' : ' menu-off'}${ui.menuOpen ? ' menu-open' : ''}`}
+    <TmiProvider><FieldProvider><div className={`shell ${experience} view-${view}${sidebar ? '' : ' menu-off'}${ui.menuOpen ? ' menu-open' : ''}`}
       onClick={e => { if (ui.menuOpen && (e.target as HTMLElement).classList.contains('shell')) setUi({ menuOpen: false }); }}>
       <Sidebar views={views} />
       <div className="workspace" inert={ui.menuOpen}>
@@ -147,6 +148,6 @@ export default function App() {
       {ui.modal === 'add' && <AddAirportModal onClose={() => setUi({ modal: null })} />}
       {ui.modal === 'about' && <AboutModal onClose={() => setUi({ modal: null })} />}
       {ui.authRequired && <AuthGate />}
-    </div></TmiProvider>
+    </div></FieldProvider></TmiProvider>
   );
 }
