@@ -121,10 +121,44 @@ function FieldRow({row,v,icao,example,showPeaks}:{row:Row;v?:AirportView;icao:st
   </div>;
 }
 
-export function FieldPanel({icao,v}:{icao:string;v?:AirportView}) {
-  return <AirportPanel key={icao} icao={icao} v={v}/>;
+// One visible line per active end, even when the details are closed. If no
+// current configuration is available, group identical observations by runway name.
+function RunwayRvr({rows,tz,configured}:{rows:Row[];tz:string;configured:boolean}) {
+  const t=useT(), f=useFmt();
+  const groups=new Map<string,Row[]>();
+  const times=new Set<string>();
+  for (const row of rows) {
+    const key=configured ? row.runway : JSON.stringify([row.rvr?.ft,row.rvr?.observedAt,row.rvrOld]);
+    const group=groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key,group);
+    if (row.rvr) times.add(row.rvr.observedAt);
+  }
+  return <span className="af-brief" data-rvr-summary="">
+    <span className="af-brief-label">RVR · {t('field.ft')}
+      {times.size===1 && <time>{f.timeZ([...times][0],tz)}</time>}
+      {!configured && <small>{t('field.ends')}</small>}
+    </span>
+    {times.size===0 ? <span className="muted">{t(rows.some(r=>r.rvrOld)?'field.old':'field.noRvr')}</span> :
+      <span className="af-brief-values">{[...groups].map(([key,ends])=>{
+        const r=ends[0].rvr;
+        return <span className="af-brief-group" key={key}>
+          <b>{ends.map(row=>row.runway).join(' / ')}</b>
+          {r ? <span className="af-positions">
+            {['A','B','C'].map((label,i)=><span key={label}><small>{label}</small>
+              <Reading end={r.runway} value={r.ft[i]}/></span>)}
+          </span> : <span className="muted">{t(ends[0].rvrOld?'field.old':'field.noRvr')}</span>}
+          {r && times.size>1 && <time>{f.timeZ(r.observedAt,tz)}</time>}
+        </span>;
+      })}</span>}
+  </span>;
 }
-function AirportPanel({icao,v}:{icao:string;v?:AirportView}) {
+
+type FieldProps={icao:string;v?:AirportView;runwayCard?:boolean};
+export function FieldPanel(props:FieldProps) {
+  return <AirportPanel key={props.icao} {...props}/>;
+}
+function AirportPanel({icao,v,runwayCard}:FieldProps) {
   const [example,setExample]=useState<FieldReport|null>(null);
   const [all,setAll]=useState(false);
   const [editing,setEditing]=useState(false);
@@ -135,6 +169,7 @@ function AirportPanel({icao,v}:{icao:string;v?:AirportView}) {
   if (!field || !field.runways.length) return null;
   const {mode,rows,local,setLocal,report}=field;
   const aeroView=mode==='feed' && field.aeroView;
+  const brief=runwayCard && aeroView;
   const selected=rows.filter(r=>r.selected);
   const primary=selected.length?selected:rows;
   const shown=all ? rows : primary;
@@ -153,13 +188,14 @@ function AirportPanel({icao,v}:{icao:string;v?:AirportView}) {
     <button type="button" className="af-summary" aria-expanded={expanded} onClick={()=>{if (expanded) setExample(null);setExpanded(!expanded);}}>
       <span className="af-title"><Icon.chevron/> RVR · {t('field.wind')} · NAVAID</span>
       <span className="af-right">
-        {data && single && !example && (end.rvr || preferred || end.aids) && <span className="af-readback"><b>{end.runway}</b>
-          {end.rvr && <span>RVR {end.rvr.ft.map(x=>x ?? '—').join(' / ')} {t('field.ft')} · {f.timeZ(end.rvr.observedAt,tz)}</span>}
+        {data && single && !example && (preferred || (!brief && (end.rvr || end.aids))) && <span className="af-readback"><b>{end.runway}</b>
+          {!brief && end.rvr && <span>RVR {end.rvr.ft.map(x=>x ?? '—').join(' / ')} {t('field.ft')} · {f.timeZ(end.rvr.observedAt,tz)}</span>}
           {preferred && end.wind && <span> {formatWind(end.wind,icao,magnetic,lang)} · {end.wind.station} · {f.timeZ(end.wind.observedAt,tz)}</span>}
           {selected.length>1 && <small>+{selected.length-1}</small>}
         </span>}
         <span className={'af-state'+(blocked||note==='failed'||note==='old'?' af-caution':'')}>{t(`field.${note}`)}</span>
       </span>
+      {brief && !expanded && <RunwayRvr rows={primary} configured={single} tz={tz}/>}
     </button>
     {expanded && <div className="af-content">
       <div className="af-line">

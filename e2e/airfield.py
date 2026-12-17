@@ -49,7 +49,12 @@ with sync_playwright() as pw:
         def fits():
             return panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth+1")
         expect(panel).to_have_attribute('data-mode','feed')
+        brief=panel.locator('[data-rvr-summary]')
+        expect(brief).to_be_visible()
+        check('all active ends and RVR positions visible before expanding', all(x in brief.inner_text() for x in ('06L','06R','>6000','<600')) and brief.locator('.af-positions > span').count()==3 and fits())
+        if os.getenv('VIGIE_TEST_SCREENSHOTS'):panel.screenshot(path='/tmp/shots/brief-'+str(width)+'.png')
         panel.locator('.af-summary').click()
+        expect(brief).to_have_count(0)
         first=panel.locator('[data-end="06L"]')
         expect(first).to_contain_text('Test North')
         check(str(width)+' configuration filters and shows station, gust, thresholds',panel.locator('[data-end]').count()==2 and
@@ -76,6 +81,10 @@ with sync_playwright() as pw:
         press('r')
         expect(panel.locator('[data-end]')).to_have_count(4)
         check('stale ATIS shows all ends',panel.locator('.src-warn').count()>0 and not panel.locator('.af-selected').count())
+        panel.locator('.af-summary').click()
+        expect(brief).to_be_visible()
+        check('RVR remains visible without current ATIS', '>6000' in brief.inner_text() and '24L' in brief.inner_text() and fits())
+        panel.locator('.af-summary').click()
         b0['broadcastTime']=stamp(10)
         press('r')
         expect(panel.locator('[data-end]')).to_have_count(2)

@@ -308,7 +308,7 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
           </>}
         </div>
       </div>
-      <FieldPanel icao={v.icao} v={v} />
+      <FieldPanel icao={v.icao} v={v} runwayCard />
       {!demo && !detOpen && (!v.atis || v.atisStale) && /^C[A-Z]{3}$/.test(v.icao) && (
         <div style={{ padding: '0 14px 10px' }}><AeroViewLink icao={v.icao} /></div>
       )}

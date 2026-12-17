@@ -1,6 +1,6 @@
 # Airfield observations preview
 
-Open Runways and expand **RVR · Wind · NAVAID** at CYUL, CYYZ, CYYC or CYVR. The protected preview automatically reads the runway table and field winds. Choose **All runways** to inspect the other runway ends or **Try example** to test a simulated scenario. The example uses simulated readings and clears on collapse. **Enter readings** accepts UTC times and keeps input in memory for this tab only. Reloading, locking or entering demo mode clears the inputs. The same panel is available in Weather and Demand. All readings are for situational awareness. No changes are made to raw reports, flight planning, briefing inputs, wind calculations or capacity analysis.
+Runways shows RVR A/B/C, in feet, before you open the details. Expand **RVR · Wind · NAVAID** at CYUL, CYYZ, CYYC or CYVR. The protected preview automatically reads the runway table and field winds. Choose **All runways** to inspect the other runway ends or **Try example** to test a simulated scenario. The example uses simulated readings and clears on collapse. **Enter readings** accepts UTC times and keeps input in memory for this tab only. Reloading, locking or entering demo mode clears the inputs. The same panel is available in Weather and Demand. All readings are for situational awareness. No changes are made to raw reports, flight planning, briefing inputs, wind calculations or capacity analysis.
 
 ## Feed setup
 
