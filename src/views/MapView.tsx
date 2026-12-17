@@ -905,6 +905,7 @@ export function MapView({ views }: { views: AirportView[] }) {
     if (key === 'runways') return <p className="muted small bp-panel">{t('map.rw.note', { n: 10, m: 15 })}</p>;
     if (key === 'procs') return <ProcPanel procs={procs} views={views} prefs={lp.proc ?? {}} set={proc => setLayerPrefs({ proc })} t={t} />;
     if (key === 'airsit') return <AirSitPanel layer={air} count={displayed.air.length} t={t}
+      openWebsite={demo || website ? undefined : () => { setPanelOpen(false); setWebsite(true); webButton.current?.focus(); }}
       adsb={!!lp.on.traffic} enableAdsb={() => setLayer('traffic', true)}
       focus={() => { const ap = getAirport(selected); if (ap) map.current?.setView([ap.lat, ap.lon], demo && window.innerWidth < 640 ? 8 : 9); }} />;
     if (key === 'traffic') return <TrafficPanel st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: roles, ap: tfAp, choices: apChoices, shown: tfList, demo, counts: roleCounts, coloured }} pre={trailPre} />;
@@ -968,7 +969,7 @@ export function MapView({ views }: { views: AirportView[] }) {
   return (
     <Panel id="map" title={t('nav.map')} className={`mappanel${website && !demo ? ' with-site' : ''}${wide ? ' site-wide' : ''}`} actions={<>
       {!demo && <button type="button" className="btn btn-sm as-launch" data-site-toggle ref={webButton}
-        aria-expanded={website} aria-controls={website ? 'airsit-website' : undefined} title={t('site.toggle')}
+        aria-expanded={website} aria-controls={website ? 'airsit-website' : undefined} title={t(website ? 'site.close' : 'site.toggle')}
         onClick={() => website ? closeWebsite() : setWebsite(true)}>
         <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
           <rect x="1.5" y="2.5" width="15" height="13" rx="2" /><path d="M9 3v12" />
@@ -979,7 +980,7 @@ export function MapView({ views }: { views: AirportView[] }) {
         {Object.keys(presets).map(k => <option key={k} value={k}>{t(`v2.map.${k}`)}</option>)}
       </select>
       {before && <button className="btn btn-sm" data-undo-preset onClick={() => preset('undo')}><Icon.back />{t('side.undo')}</button>}
-      <button className={`btn${panelOpen ? '' : ' btn-quiet'}`} data-layers-btn onClick={() => setPanelOpen(!panelOpen)} aria-expanded={panelOpen}>{t('map.layers')}{totalOn > 0 && <span className="lp-badge">{totalOn}</span>}</button></>}>
+      <button className={`btn${panelOpen ? '' : ' btn-quiet'}`} data-layers-btn onClick={() => { if (wide) setWide(false); setPanelOpen(wide || !panelOpen); }} aria-expanded={panelOpen}>{t('map.layers')}{totalOn > 0 && <span className="lp-badge">{totalOn}</span>}</button></>}>
       <div className={`mapwrap${panelOpen ? ' lp-open' : ''}`} onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDragging(true); } }}
         onDragLeave={e => { if (e.currentTarget === e.target || !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setDragging(false); }} onDrop={onDrop}>
         <div ref={box} className="mapbox" role="application" aria-label={t('nav.map')} />

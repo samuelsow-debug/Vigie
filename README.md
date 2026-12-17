@@ -13,7 +13,7 @@ Name: *vigie* is the lookout, the tower cab in Canadian French aviation usage. T
 
 ## Protected preview — NC-AirSit
 
-[Try the map layer with simulated tracks](docs/airsit.md). The NC-SPACES shortcut opens the website in a separate tab. The live overlay remains disconnected pending a suitable source of timestamped positions.
+Under **Map → NC-AirSit**, [view the official website alongside Vigie](docs/airsit.md) without a server feed. On a compatible PC, you can also display your signed-in NC-AirSit tab locally. The separate track overlay trial uses simulated aircraft.
 
 ## 2.0.0 — National overview and shift handover
 

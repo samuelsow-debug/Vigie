@@ -148,8 +148,8 @@ export function AirSitBadge({layer, count, t, open}:{layer: Layer; count:number;
   );
 }
 
-export function AirSitPanel({layer, count, t, focus, adsb, enableAdsb}:{
-  layer: Layer; count:number; t:T; focus:()=>void; adsb:boolean; enableAdsb:()=>void;
+export function AirSitPanel({layer, count, t, focus, adsb, enableAdsb, openWebsite}:{
+  layer: Layer; count:number; t:T; focus:()=>void; adsb:boolean; enableAdsb:()=>void; openWebsite?:()=>void;
 }) {
   const {status, airport, time, flow, setFlow} = layer;
   return (
@@ -163,6 +163,7 @@ export function AirSitPanel({layer, count, t, focus, adsb, enableAdsb}:{
         <span className="muted" role="status">{t(status === 'sample' ? 'as.invented' : 'as.age')} · {t('as.count',{n:count})}</span>
       </> : <><span role="status">{t(`as.hint.${status}`)}</span>
         {status !== 'loading' && <>
+          {openWebsite && <button className="btn btn-sm" onClick={openWebsite}>{t('site.heading')}</button>}
           <a className="btn btn-sm" href="?preview=airsit" target="_blank" rel="noopener noreferrer">{t('as.try')} <Icon.ext /></a>
           {adsb ? <span className="muted">{t('as.adsb')}</span> :
             <button className="linkish" onClick={enableAdsb}>{t('as.enable')}</button>}

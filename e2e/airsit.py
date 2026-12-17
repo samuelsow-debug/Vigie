@@ -100,6 +100,11 @@ def live(b):
     page.clock.run_for(80)
     check('Demo opens in separate tab and NC-SPACES uses its own URL',page.locator('.as-panel a').first.get_attribute('target')=='_blank'
           and page.locator('.as-panel a').last.get_attribute('href')=='https://spaces.navcanada.ca/workspace/airsit')
+    page.locator('.as-panel').get_by_role('button',name='AirSit beside Vigie').click()
+    expect(page.locator('.as-site')).to_be_visible()
+    check('Disconnected layer opens website choices without contacting the provider',not page.locator('.as-site iframe').count())
+    page.locator('[data-site-toggle]').click()
+    page.locator('[data-layers-btn]').click()
     switch=page.locator('[data-layer=airsit] input')
     switch.uncheck()
     state['mode']='ok'
