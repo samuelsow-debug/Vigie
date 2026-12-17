@@ -9,6 +9,7 @@ import { hasTailwind, maxCross, runwayWind } from '../../shared/wind';
 import { rvrText } from '../../shared/rvr';
 import { allEnds, findEnd } from '../airports';
 import { ceilingText, condSummary, coverGlyphs, coverName, feet, isCeilingLayer, metresAfter, oktas, tafNext, visShort, visText, windLong, windShort, wxText } from '../decode';
+import { TmiBadge } from '../components/Tmi';
 import { assessWinds, useNow, type AirportView } from '../derive';
 import { useT } from '../i18n';
 import { useLive, usePersist, type Lang } from '../store';
@@ -459,7 +460,7 @@ function WxDetail({ v, views, onBack }: { v: AirportView; views: AirportView[]; 
       <header className="wxd-h">
         <div>
           <button ref={back} className="btn btn-sm btn-quiet back-btn" onClick={onBack}><Icon.back />{t('wx.allAirports')}</button>
-          <div className="name">{v.ap?.name ?? v.icao}</div>
+          <div className="name">{v.ap?.name ?? v.icao} <TmiBadge icao={v.icao} /></div>
           <div className="big">{v.icao}<CatBadge cat={m?.cat.cat} partial={m?.cat.partial} large />{m?.type === 'SPECI' && <span className="tag tag-info">SPECI</span>}</div>
         </div>
         <div className="small" style={{ textAlign: 'right' }}>

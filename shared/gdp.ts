@@ -100,6 +100,8 @@ export interface GdpParams {
   /** pop-ups as a share of each hour's program rate (Low / Medium / High); used instead of `popups` when set */
   popupShare?: number | null;
   scope: Scope;
+  /** Exact dispatch-confirmed callsigns for this program only. They keep their arrival slots. */
+  individual?: (flight: Pick<DemandFlight, 'acid' | 'origin'>) => boolean;
   now: number;
   /** IGTA stand-in: earliest ETA logged per flight (etaKey(acid, origin) → ms); missing flights use their current ETA */
   orderEta?: Record<string, number>;
@@ -118,7 +120,7 @@ export interface GdpParams {
 
 export const UDP_DEFAULTS = { targetMult: 1, delayLimit: 180 } as const;
 
-export type Exempt = 'arrived' | 'airborne' | 'scope' | null;
+export type Exempt = 'arrived' | 'airborne' | 'scope' | 'individual' | null;
 export interface GdpFlight {
   acid: string; type: string; origin: string; center: string; airline: string;
   eta: number; etd: number | null; etdRaw: string; etaRaw: string;
@@ -152,6 +154,7 @@ export interface GdpGroup { name: string; controlled: number; delay: number; avg
 export interface GdpResult {
   flights: GdpFlight[];
   controlled: number;
+  individual: string[];
   exempt: { arrived: number; airborne: number; scope: number };
   inWindow: number;
   totalDelay: number; avgDelay: number | null; maxDelay: number;
@@ -251,15 +254,16 @@ export function modelGdp(d: DemandAirport, p: GdpParams): GdpResult {
       : landedAt != null ? 'airborne' : 'ground';
     const rebuilt = state !== flightState(f);
     const scoped = inScope(f, p.scope);
+    const individual = scoped && eta >= p.start && eta < p.end && p.individual?.(f);
     // time-out: in scope, still on the ground at T, past its departure time (by under 3 h: older is a data gap)
     let erta = eta, timedOut = false;
-    if (state === 'ground' && scoped && cta == null && leftAt == null && etd != null && ete != null && etd < T && T - etd <= 3 * H) {
+    if (state === 'ground' && scoped && !individual && cta == null && leftAt == null && etd != null && ete != null && etd < T && T - etd <= 3 * H) {
       if (T + ete > eta) { erta = Math.ceil((T + ete) / MIN) * MIN; timedOut = true; }
     }
     const logged = p.orderEta?.[key];
     const order = logged ?? erta;
     const inWindow = erta >= p.start && erta < p.end;
-    const exempt: Exempt = state === 'arrived' ? 'arrived' : state === 'airborne' ? 'airborne' : !scoped ? 'scope' : null;
+    const exempt: Exempt = state === 'arrived' ? 'arrived' : state === 'airborne' ? 'airborne' : !scoped ? 'scope' : individual ? 'individual' : null;
     all.push({
       acid: f.acid, type: f.type, origin: f.origin, center: f.center, airline: f.airline, etdRaw: f.etd, etaRaw: f.eta,
       eta, etd, state, inWindow, exempt, controlled: inWindow && exempt == null, slot: null, delay: 0, edct: null,
@@ -394,6 +398,7 @@ export function modelGdp(d: DemandAirport, p: GdpParams): GdpResult {
   return {
     flights: all,
     controlled: ctl.length,
+    individual: all.filter(f => f.inWindow && f.exempt === 'individual').map(f => (f.acid.trim() + ' ' + f.origin.trim()).toUpperCase()),
     exempt: {
       arrived: all.filter(f => f.inWindow && f.exempt === 'arrived').length,
       airborne: all.filter(f => f.inWindow && f.exempt === 'airborne').length,

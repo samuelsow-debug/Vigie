@@ -24,7 +24,7 @@ const defaultFilters = Object.fromEntries(NOTAM_CATS.map(c => [c, !['OBST', 'RSC
 
 export interface GdpEvalForm {
   start: string; end: string; rate: number; byHour: Record<string, number>;
-  tier: string | null; scopeText: string;
+  tier: string | null; scopeText: string; followTier?: boolean;
   source: 'aadc' | 'fsm';
   fsmText: string; hasHeader: boolean; mapping: string[] | null;
   period: 'prev' | 'since' | 'custom'; from: string; to: string;
@@ -45,7 +45,7 @@ export interface GdpForm {
   start: string; end: string;
   /** program rate for every hour, and per-hour changes keyed by hour ISO */
   rate: number; byHour: Record<string, number>;
-  tier: string | null; scopeText: string; popups: number;
+  tier: string | null; scopeText: string; followTier?: boolean; popups: number;
   /** pop-up allowance: a level (share of the program rate) or a custom count per hour */
   popupLevel?: 'none' | 'low' | 'medium' | 'high' | 'custom';
   /** model the program as FSM saw it at this time (the advisory's ADL time, ISO); unset = now */

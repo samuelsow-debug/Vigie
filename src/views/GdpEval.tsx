@@ -6,7 +6,7 @@
 // Policy Manual's (/api/tiers).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DemandAirport } from '../../shared/aadc';
-import { advisoryProgram, parseAdvisory, sameAirport } from '../../shared/advisory';
+import { parseAdvisory, sameAirport } from '../../shared/advisory';
 import { parseScope } from '../../shared/gdp';
 import { aarCapacity, aarText, COL_KEYS, detectColumns, evaluate, flightsFromTable, hourlyLog, parseTable, periodRates, reportText, smallestTier, toCsv, type ColKey, type EvalFlight, type EvalRow, type PeriodBy } from '../../shared/gdpEval';
 import { useT } from '../i18n';
@@ -14,6 +14,8 @@ import { usePersist, type GdpEvalForm } from '../store';
 import { Disclosure, Icon, Seg, useFmt } from '../ui';
 import { AarByHour, programHours } from './AarByHour';
 import { useTiers } from './GdpModel';
+import { activeUpdate, datedAdvisory, distanceTrial, flightRef, isTrialTier, formScope, publishedTiers } from '../../shared/gdpPolicy';
+import { ScopeNotice, useProgramExemptions } from './GdpScope';
 import { TierBuildUp } from './TierBuildUp';
 import { TimeField } from './TimeField';
 
@@ -53,18 +55,18 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   const patch = usePersist(s => s.patchPrefs);
   const demo = prefs.demo;
   const tiersResp = useTiers();
-  const tiers = tiersResp?.tiers?.[icao] ?? [];
+  const original = tiersResp?.tiers?.[icao] ?? [];
 
   // ---------------------------------------------------------------- form (defaults from what is known)
   const model = prefs.gdpForm[icao];
   const stored = prefs.gdpEval[icao];
   const defaults = (): GdpEvalForm => {
-    const tier = tiers[0] ?? null;
+    const tier = publishedTiers(original, icao, activeUpdate(tiersResp?.update, icao, Math.floor(now / H) * H))[0] ?? null;
     let start: number, end: number, rate: number;
     let tierName: string | null = tier?.name ?? null, scopeText: string = tier?.scope ?? "";
     if (model) { start = Date.parse(model.start); end = Date.parse(model.end); rate = model.rate; tierName = model.tier; scopeText = model.scopeText || scopeText; }
     else { start = Math.floor(now / H) * H; end = start + 4 * H; rate = d.defaultAar ?? 30; }
-    return { start: new Date(start).toISOString(), end: new Date(end).toISOString(), rate, byHour: model?.byHour ?? {}, tier: tierName, scopeText, source: 'fsm', fsmText: '', hasHeader: true, mapping: null, period: 'prev', from: new Date(start).toISOString(), to: new Date(start + H).toISOString(), by: 'arr', v: 3, delays: {}, emptyAsZero: false, overrides: {} };
+    return { followTier: model ? (model.followTier ?? (model.adv ? false : undefined)) : true, start: new Date(start).toISOString(), end: new Date(end).toISOString(), rate, byHour: model?.byHour ?? {}, tier: tierName, scopeText, source: 'fsm', fsmText: '', hasHeader: true, mapping: null, period: 'prev', from: new Date(start).toISOString(), to: new Date(start + H).toISOString(), by: 'arr', v: 3, delays: {}, emptyAsZero: false, overrides: {} };
   };
   // set-ups kept from before: 1.48 took the period by CTA (now by arrival time); 1.52 makes the FSM list the source (once)
   const form: GdpEvalForm = stored ? (stored.v === 3 ? stored : { ...stored, by: (stored.v ?? 0) < 2 && (stored.by === 'cta' || stored.by === 'eta') ? 'arr' : stored.by, source: 'fsm', v: 3 }) : defaults();
@@ -73,9 +75,15 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   const setProgram = (p: Partial<GdpEvalForm>) => set({ ...p, programAt: new Date().toISOString() });
   // any minute (typed); the end is exclusive
   const start = Date.parse(form.start), end = Math.max(start + 60_000, Date.parse(form.end));
-  const tierScope = tiers.find(x => x.name === form.tier)?.scope ?? null;
-  const scopeText = form.tier && !stored ? tierScope ?? form.scopeText : form.scopeText;
-  const edited = tierScope != null && scopeText.trim().replace(/\s+/g, ' ') !== tierScope.trim().replace(/\s+/g, ' ');
+  const update = activeUpdate(tiersResp?.update, icao, start);
+  const tiers = publishedTiers(original, icao, update);
+  const { preset: tierScope, text: scopeText, edited, retired, missing } = formScope(form, tiers, original, icao, update);
+  const exemptions = useProgramExemptions(icao, update, start, end);
+  const applyTrial = distanceTrial(update) && isTrialTier(form.tier) && !edited && !missing;
+  const chooseTier = (tier: string | null) => {
+    const preset = tiers.find(x => x.name === tier);
+    setProgram({ tier, scopeText: preset?.scope ?? scopeText, followTier: !!preset });
+  };
   const scope = useMemo(() => parseScope(scopeText), [scopeText]);
 
   // ---------------------------------------------------------------- FSM table
@@ -109,9 +117,10 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
     else setPeriod(clipA, clipB > clipA ? clipB : h + H);
   };
   const delays = form.delays ?? {};
-  const params = { scope, from, to, by, emptyAsZero: form.emptyAsZero, overrides: form.overrides, hasCenter, delays };
-  const r = useMemo(() => evaluate(flights, params), [flights, scopeText, from, to, by, form.emptyAsZero, form.overrides, hasCenter, form.delays]);
-  const hourly = useMemo(() => hourlyLog(flights, { scope, by, emptyAsZero: form.emptyAsZero, overrides: form.overrides, hasCenter, delays }, start, Math.min(Math.max(now, start + H), end)), [flights, scopeText, by, form.emptyAsZero, form.overrides, form.delays, start, end, Math.floor(now / 60_000)]);
+  const individual = applyTrial ? { matches: exemptions.matches, start, end } : undefined;
+  const params = { scope, individual, from, to, by, emptyAsZero: form.emptyAsZero, overrides: form.overrides, hasCenter, delays };
+  const r = useMemo(() => evaluate(flights, params), [flights, scopeText, applyTrial, exemptions.matches, start, end, from, to, by, form.emptyAsZero, form.overrides, hasCenter, form.delays]);
+  const hourly = useMemo(() => hourlyLog(flights, { scope, individual, by, emptyAsZero: form.emptyAsZero, overrides: form.overrides, hasCenter, delays }, start, Math.min(Math.max(now, start + H), end)), [flights, scopeText, applyTrial, exemptions.matches, start, end, by, form.emptyAsZero, form.overrides, form.delays, start, end, Math.floor(now / 60_000)]);
   /** a typed delay replaces the flight's figure; an empty box, or the same number, goes back to it */
   const typeDelay = (x: EvalRow, v: string) => {
     const next = { ...delays };
@@ -144,11 +153,12 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   const runs = periodRates(from, to, form.rate, form.byHour);
   const rates = runs.map(x => x.rate);
   const aarShort = rates.length ? (Math.min(...rates) === Math.max(...rates) ? String(rates[0]) : `${Math.min(...rates)}–${Math.max(...rates)}`) : '—';
-  const tierLabel = form.tier ? `${form.tier}${edited ? ` (${t('gdp.edited')})` : ''}` : t('gdp.custom');
+  const tierLabel = form.tier && !retired && !missing ? `${form.tier}${edited ? ` (${t('gdp.edited')})` : ''}` : t('gdp.custom');
   const figName = (k: 'typed' | 'fsm' | 'zero') => t(`ge.fig.${k}`);
   const figParts = (['fsm', 'typed', 'zero'] as const).filter(k => r.bySource[k] > 0).map(k => `${figName(k)} ${r.bySource[k]}`).concat(r.noFigure ? [`${t('ge.fig.unknown')} ${r.noFigure}`] : []);
   const sourceLabel = `${t('ge.src.fsm')}${figParts.length ? ` · ${t('ge.figs')}: ${figParts.join(', ')}` : ''}`;
-  const report = reportText({ icao, tier: tierLabel, scopeText, start, end, from, to, by, source: sourceLabel, r, fmt: ms => z(ms), levelName: n => t(`gdp.lvl.${n}`), aar: aarText(runs, ms => z(ms)) });
+  const matched = r.rows.filter(x => x.individual).map(flightRef);
+  const report = reportText({ icao, tier: tierLabel, scopeText, start, end, from, to, by, source: sourceLabel, r, fmt: ms => z(ms), levelName: n => t(`gdp.lvl.${n}`), aar: aarText(runs, ms => z(ms)) }) + (matched.length ? '\n' + t('sc.count', { n: matched.length }) : '');
   const [reportEdit, setReportEdit] = useState<string | null>(null);
   useEffect(() => setReportEdit(null), [report]);
   const [copied, setCopied] = useState(false);
@@ -195,7 +205,8 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   // "Clear all": the evaluation work goes (period, FSM list, typed delays, ticks, report edits); the program stays
   const doClear = () => {
     const s0 = Math.floor(now / H) * H;
-    const blank: GdpEvalForm = { start: form.start, end: form.end, rate: form.rate, byHour: form.byHour, tier: form.tier, scopeText, programAt: form.programAt, adv: form.adv ?? null,
+    exemptions.save([]);
+    const blank: GdpEvalForm = { followTier: form.followTier, start: form.start, end: form.end, rate: form.rate, byHour: form.byHour, tier: form.tier, scopeText, programAt: form.programAt, adv: form.adv ?? null,
       source: 'fsm', fsmText: '', hasHeader: true, mapping: null, period: 'prev', from: iso(s0), to: iso(s0 + H), by: 'arr', v: 3, delays: {}, emptyAsZero: false, overrides: {} };
     patch({ gdpEval: { ...prefs.gdpEval, [icao]: blank } });
     setReportEdit(null); setOcrMsg(null); setSortBy('time'); setCopied(false);
@@ -204,8 +215,10 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   // "New program": the program goes (an empty one at the current hour, not taken from the model); the evaluation stays
   const [newAsk, setNewAsk] = useState(false);
   const doNewProgram = () => {
-    const tier = tiers[0] ?? null, s0 = Math.floor(now / H) * H;
-    set({ start: iso(s0), end: iso(s0 + 4 * H), rate: d.defaultAar ?? 30, byHour: {}, tier: tier?.name ?? null, scopeText: tier?.scope ?? '', programAt: undefined, adv: null });
+    exemptions.save([]);
+    const s0 = Math.floor(now / H) * H;
+    const tier = publishedTiers(original, icao, activeUpdate(tiersResp?.update, icao, s0))[0] ?? null;
+    set({ followTier: true, start: iso(s0), end: iso(s0 + 4 * H), rate: d.defaultAar ?? 30, byHour: {}, tier: tier?.name ?? null, scopeText: tier?.scope ?? '', programAt: undefined, adv: null });
     setNewAsk(false); setAdvOpen(false);
   };
   // the program from a pasted advisory: window, AAR of each hour, scope
@@ -216,7 +229,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
     const a = parseAdvisory(advText, new Date(now));
     if (!a) { setAdvMsg(t('gdp.adv.bad')); return; }
     if (!sameAirport(a, icao)) { setAdvMsg(t('ge.prog.advOther', { a: a.airport ?? '?', b: icao })); return; }
-    setProgram({ ...advisoryProgram(a, tiers), adv: { number: a.number, proposed: a.proposed, avg: a.avgDelay } });
+    setProgram({ ...datedAdvisory(a, original, icao, tiersResp?.update), followTier: false, adv: { number: a.number, proposed: a.proposed, avg: a.avgDelay } });
     setAdvOpen(false); setAdvText(''); setAdvMsg(null); setNewAsk(false);
   };
   useEffect(() => { setNewAsk(false); setAdvOpen(false); setAdvMsg(null); }, [icao]);
@@ -246,7 +259,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
         {form.programAt && now >= end && <p className="note warn small" data-ge-ended>{t('ge.prog.ended', { t: zEnd(end) })}</p>}
         <div className="row-gap gde-prog-btns">
           <button className={`btn btn-sm${advOpen ? ' on' : ''}`} data-ge-adv-open aria-expanded={advOpen} onClick={() => { setAdvOpen(o => !o); setAdvMsg(null); setNewAsk(false); }}>{t('gdp.adv.paste')}</button>
-          {model && <button className="btn btn-sm" data-ge-use-model onClick={() => setProgram({ start: model.start, end: model.end, rate: model.rate, byHour: model.byHour, tier: model.tier, scopeText: model.scopeText, adv: model.adv ? { number: model.adv.number, proposed: model.adv.proposed, avg: model.adv.avg } : null })}>{t('ge.useModel')}</button>}
+          {model && <button className="btn btn-sm" data-ge-use-model onClick={() => setProgram({ start: model.start, end: model.end, rate: model.rate, byHour: model.byHour, tier: model.tier, scopeText: model.scopeText, followTier: model.followTier, adv: model.adv ? { number: model.adv.number, proposed: model.adv.proposed, avg: model.adv.avg } : null })}>{t('ge.useModel')}</button>}
           <button className="btn btn-sm btn-quiet" data-ge-new aria-expanded={newAsk} onClick={() => { setNewAsk(a => !a); setAdvOpen(false); }}>{t('ge.prog.new')}</button>
         </div>
         {advOpen && (
@@ -276,7 +289,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
             <input type="number" min={1} max={120} inputMode="numeric" value={form.rate} data-ge-rate onChange={e => { const n = Number(e.target.value); if (n > 0) setProgram({ rate: n }); }} />
           </label>
           <label className="gdp-f"><span>{t('gdp.tier')}</span>
-            <select value={form.tier ?? ''} onChange={e => { const name = e.target.value || null; const tr = tiers.find(x => x.name === name); setProgram({ tier: name, scopeText: tr?.scope ?? scopeText }); }}>
+            <select value={retired ? '' : form.tier ?? ''} onChange={e => chooseTier(e.target.value || null)}>
               {tiers.map(x => <option key={x.name} value={x.name}>{x.name}</option>)}
               <option value="">{t('gdp.custom')}</option>
             </select>
@@ -285,12 +298,14 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
         <div className="gdp-scope">
           <label>
             <span className="small">{t('gdp.facilities')}{edited && <span className="tag tag-warn">{t('gdp.edited')}</span>}</span>
-            <textarea rows={2} value={scopeText} onChange={e => setProgram({ scopeText: e.target.value })} spellCheck={false} aria-label={t('gdp.facilities')} />
+            <textarea rows={2} value={scopeText} onChange={e => setProgram({ scopeText: e.target.value, followTier: false })} spellCheck={false} aria-label={t('gdp.facilities')} />
           </label>
-          {edited && <button className="btn btn-sm" onClick={() => setProgram({ scopeText: tierScope! })}>{t('gdp.resetTier')}</button>}
-          <TierBuildUp tiers={tiers} selected={form.tier} onSelect={name => { const tr = tiers.find(x => x.name === name); if (tr) setProgram({ tier: name, scopeText: tr.scope }); }} />
-          <p className="small muted">{tiersResp == null ? t('loading') : tiersResp.configured ? t('gdp.tiersSource') : t('gdp.tiersMissing')}</p>
+          {edited && <button className="btn btn-sm" onClick={() => setProgram({ scopeText: tierScope!, followTier: true })}>{t('gdp.resetTier')}</button>}
+          <TierBuildUp tiers={tiers} selected={form.tier} onSelect={chooseTier} />
+          <p className="small muted">{tiersResp == null ? t('loading') : update ? t('sc.source') : tiersResp.configured ? t('gdp.tiersSource') : t('gdp.tiersMissing')}</p>
         </div>
+        <ScopeNotice icao={icao} update={update} tier={edited && !missing ? 'custom' : form.tier} data={exemptions} applied={matched}
+          missing={missing} retired={retired} error={!!(tiersResp?.updateError || tiersResp?.error)} incomplete={!original.length && !distanceTrial(update)} />
         <AarByHour start={start} end={end} rate={form.rate} byHour={form.byHour} onChange={byHour => setProgram({ byHour })} z={ms => z(ms)} />
         <p className="small muted">{t('ge.timeHint', { z: f.mode === 'utc' ? 'UTC' : t('ge.localTime') })}</p>
       </section>
@@ -412,7 +427,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
                     {x.captured ? <DelayCell row={x} label={t('ge.delayFor', { a: x.acid })} onCommit={v => typeDelay(x, v)} /> : <span className="muted">{x.delayEff ?? '—'}</span>}
                     {(x.captured || x.delayEff != null) && <small className={`gde-fig f-${x.fig ?? 'none'}`} data-fig={x.fig ?? 'none'}>{figLabel(x)}</small>}
                   </td>
-                  <td><label className="gde-in"><input type="checkbox" checked={x.inScope} onChange={e => { const ov = { ...form.overrides }; if (e.target.checked === x.auto) delete ov[x.id]; else ov[x.id] = e.target.checked; set({ overrides: ov }); }} aria-label={t('ge.inScopeFor', { a: x.acid })} />{x.manual && <span className="tag tag-warn">{t('ge.manual')}</span>}</label></td>
+                  <td><label className="gde-in"><input type="checkbox" checked={x.inScope} disabled={x.individual} onChange={e => { const ov = { ...form.overrides }; if (e.target.checked === x.auto) delete ov[x.id]; else ov[x.id] = e.target.checked; set({ overrides: ov }); }} aria-label={t('ge.inScopeFor', { a: x.acid })} />{x.individual && <span className="tag tag-info">{t('sc.individual')}</span>}{x.manual && <span className="tag tag-warn">{t('ge.manual')}</span>}</label></td>
                 </tr>
               ))}
               {!r.rows.length && <tr><td colSpan={7} className="muted" data-ge-norows>{t(fsmEmpty ? 'ge.fsmEmpty' : 'ge.noRows')}</td></tr>}

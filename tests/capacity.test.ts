@@ -1,6 +1,7 @@
 // Capacity check. The ATFM Policy Manual's tables and criteria are NOT in this repository: every rate, threshold and
 // rule below is invented for the tests (airport CXXX does not exist), so each result can be worked out by hand.
 import { describe, expect, it } from 'vitest';
+import { revision } from './fixtures/gdpUpdate';
 import { parseAadc } from '../shared/aadc';
 import {
   categoryOf, holdingModel, hourWeather, isAdverse, isWinterWx, matchConfig, parseCell, rateFor, runCheck, surfaceLater, xwLimits,
@@ -179,6 +180,23 @@ describe('airborne holding model (slot − ETA)', () => {
 });
 
 describe('capacity check', () => {
+  it('applies updated scenarios only to the correct program and leaves the no-TMI calculation alone', () => {
+    const d = demand([5,5,5,5,13,13,13,13,13,13,13,13,4,4,4,4]);
+    const baseline = runCheck(input({ demand: d }))!.assessment!;
+    const data = { ...DATA, airports: { CYUL: AP, CYYZ: AP } };
+    const common = { data, demand: d, scopeUpdate: revision };
+    const yz = runCheck(input({ ...common, icao: 'CYYZ' }))!.assessment!;
+    expect(yz.gdpByTier.map(g => g.scopeName)).toEqual(['Tier 2','Tier 2.1','Tier 2.2','Tier 2.3','Tier 2.4','Tier 2.5','ALL']);
+    expect(yz.gdp).toBeNull();
+    expect(yz.noTmi).toEqual(baseline.noTmi);
+    const ul = runCheck(input({ ...common, icao: 'CYUL', individualFor: (s, e) => {
+      expect([s, e]).toEqual([baseline.gdp!.start, baseline.gdp!.end]);
+      return f => f.acid === 'T41';
+    } }))!.assessment!;
+    expect(ul.gdpByTier.map(g => g.individual?.length)).toEqual([1,1,0]);
+    expect(ul.noTmi).toEqual(baseline.noTmi);
+    expect(runCheck(input({ ...common, icao: 'CYUL', scopeError: true }))!.assessment!.gdpByTier).toEqual([]);
+  });
   it('starts from the FSM AAR, keeps the ATIS configuration while the wind allows it, and flags an AAR under the manual', () => {
     const r = runCheck(input({ demand: demand(Array(16).fill(5), '1100', 38) }))!;
     expect(r.start).toMatchObject({ why: 'atis' });

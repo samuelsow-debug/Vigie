@@ -11,6 +11,10 @@ import { condFor, type AirportView } from '../derive';
 import { useT } from '../i18n';
 import { useLive, usePersist } from '../store';
 import { Disclosure, Icon, Seg, useFmt } from '../ui';
+import { activeUpdate, distanceTrial, publishedTiers, type GdpUpdate } from '../../shared/gdpPolicy';
+import { ScopeComparison, ScopeNotice, useProgramExemptions, useProgramLookup } from './GdpScope';
+import { briefingTmi, programsInHour, inForce, type TmiContext } from '../../shared/canadianTmi';
+import { useTmi } from '../components/Tmi';
 import { useTiers } from './GdpModel';
 
 const H = 3600_000;
@@ -41,7 +45,10 @@ export function CapacityCheck({ icao, d, v, now, tz }: { icao: string; d: Demand
   const t = useT();
   const f = useFmt();
   const atfm = useAtfm();
+  const tmi = useTmi(icao, d.control);
   const tiers = useTiers();
+  const lookup = useProgramLookup(icao, tiers?.update);
+  const scopeError = !!(tiers?.updateError || tiers?.error) && ['CYUL', 'CYYZ'].includes(icao);
   const prefs = usePersist(s => s.prefs);
   const patch = usePersist(s => s.patchPrefs);
   const notam = useLive(s => s.feeds.notam.data) as NotamFeed | null;
@@ -51,7 +58,7 @@ export function CapacityCheck({ icao, d, v, now, tz }: { icao: string; d: Demand
   const closures = useMemo(() => (notam?.notams ?? []).filter(n => n.locations.includes(icao) && n.relation === 'AD' && n.category === 'RWY_CLOSURE'), [notam, icao]);
   const hourStart = Math.floor(now / H) * H;
   const res: CheckResult | null = useMemo(() => {
-    if (!data || !ap || !v) return null;
+    if (!data || !ap || !v || !tiers) return null;
     const apDb = getAirport(icao);
     const ends = (subject: string) => subject.replace(/^RWY\s+/, '').split('/');
     const rvr = v.rvr.filter(r => !v.arr.length || v.arr.includes(r.rwy)).map(r => toFt(r.min, r.unit));
@@ -65,21 +72,30 @@ export function CapacityCheck({ icao, d, v, now, tz }: { icao: string; d: Demand
       closed: (rwy, from, to) => closures.some(n => n.subjects.some(s => s.startsWith('RWY') && ends(s).some(e => e.replace(/^0/, '') === rwy.replace(/^0/, '')))
         && n.intervals.some(iv => Date.parse(iv.start) < to && (iv.end == null || Date.parse(iv.end) > from))),
       vigie: { contam: v.limits.contam, tail: v.limits.tail },
-      demand: d, winter: prefs.capWinter, tiers: tiers?.tiers[icao] ?? [],
+      demand: d, winter: prefs.capWinter, tiers: tiers.tiers[icao] ?? [],
+      scopeUpdate: tiers.update, individualFor: lookup, scopeError,
     });
     // the check moves with the hour, not with every clock tick
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, ap, v, d, hourStart, prefs.capHours, prefs.capWinter, rowId, closures, tiers, icao]);
+  }, [data, ap, v, d, hourStart, prefs.capHours, prefs.capWinter, rowId, closures, tiers, icao, lookup, scopeError]);
+  const scenarios = res?.assessment?.gdpByTier ?? [];
+  const program = scenarios[0];
+  const update = activeUpdate(tiers?.update, icao, program?.start ?? hourStart);
+  const exemptions = useProgramExemptions(icao, update, program?.start ?? hourStart, program?.end ?? hourStart + H);
   const catLabel = (c: CatKey | null) => (c ? t(`cc.cat.${c}`) : '—');
-  const payload = useMemo(() => (res && v ? checkPayload(icao, res, v, closures.map(n => n.text), tiers?.tiers[icao] ?? [], catLabel) : null),
+  const payload = useMemo(() => (res && v ? checkPayload(icao, res, v, closures.map(n => n.text), publishedTiers(tiers?.tiers[icao] ?? [], icao, update), catLabel, update, scopeError, tmi) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [res, v, closures, tiers, icao, prefs.lang]);
+    [res, v, closures, tiers, icao, prefs.lang, update, scopeError, tmi]);
 
-  if (!atfm) return <p className="empty">{t('loading')}</p>;
+  if (!atfm || !tiers) return <p className="empty">{t('loading')}</p>;
   if (!atfm.configured || !data) return <p className="note warn">{t('cc.notConfigured')}{atfm.error ? ` (${atfm.error})` : ''}</p>;
   if (!ap) return <p className="note">{t('cc.noTable', { x: Object.keys(data.airports).sort().join(', ') })}</p>;
   if (!v) return <p className="note">{t('cc.notMonitored', { x: icao })}</p>;
   if (!res || !payload) return null;
+  const horizon = hourStart + H * prefs.capHours;
+  const programs = tmi.notices.filter(n => inForce(n) && Date.parse(n.start) < horizon);
+  const affected = tmi.conflict || programs.length > 0 || tmi.restrictions.some(r =>
+    r.phase === 'active' || (r.phase === 'scheduled' && Date.parse(r.start) < horizon));
   const hhmm = (ms: number) => (f.mode === 'utc' ? z(ms)! : f.time(new Date(ms).toISOString(), tz));
   return (
     <div className="cc">
@@ -93,9 +109,21 @@ export function CapacityCheck({ icao, d, v, now, tz }: { icao: string; d: Demand
         </label>
         <Seg label={t('cc.hours')} small value={prefs.capHours} onChange={x => patch({ capHours: x })} options={[3, 6, 9, 12].map(n => ({ v: n as 3 | 6 | 9 | 12, label: `${n} h` }))} />
       </div>
-      <p className="cc-headline" data-cc-headline>{headline(res, t, hhmm, catLabel)}</p>
-      <Briefing icao={icao} lang={prefs.lang} payload={payload} cacheKey={`${icao}|${prefs.lang}|${hourStart}|${rowId ?? 'auto'}|${prefs.capHours}|${prefs.capWinter}`} demo={prefs.demo} hhmm={hhmm} />
-      <HourTable res={res} hhmm={hhmm} catLabel={catLabel} />
+      <p className="cc-headline" data-cc-headline>{headline(res, t, hhmm, catLabel, affected)}</p>
+      {programs.map(n => <p className="tm-hint" key={n.url}>
+        <strong>{n.kind} #{n.number} · {t(`tm.${n.phase}`)} · {hhmm(Date.parse(n.start))}–{hhmm(Date.parse(n.until) - (n.kind === 'GDP' ? 60_000 : 0))}</strong>
+        {' '}{n.kind === 'GS' ? t('tm.gsHint') : t('tm.gdpHint', { r: n.rates.join('/') })}
+        {n.average != null && ' · ' + t('tm.avg', { n: n.average })}
+        {n.maximum != null && ' · ' + t('tm.max', { n: n.maximum })}
+        {n.extension && ' · ' + t('tm.extension', { x: n.extension })}
+      </p>)}
+      {tmi.restrictions.map((r,i) => <p className="tm-hint" key={i}><b>NOC · {t(`tm.${r.phase}`)}</b> · {r.text}</p>)}
+      {tmi.conflict && <p className="src-warn">{t('tm.conflict')}</p>}
+      {(program || scopeError || (update && !distanceTrial(update) && !tiers.tiers[icao]?.length)) && <ScopeNotice icao={icao} update={update} data={exemptions}
+        capacity={!!program} applied={[...new Set(scenarios.flatMap(g => g.individual ?? []))]} error={scopeError} incomplete={!tiers.tiers[icao]?.length && !distanceTrial(update)} />}
+      {update && icao === 'CYYZ' && <ScopeComparison rows={scenarios} update={update} />}
+      {tmi.health === 'loading' ? <p className="small muted">{t('tm.loading')}</p> : <Briefing key={icao} icao={icao} lang={prefs.lang} payload={payload} cacheKey={`${icao}|${prefs.lang}|${hourStart}|${rowId ?? 'auto'}|${prefs.capHours}|${prefs.capWinter}|${scopeError ? 'unavailable' : update?.id ?? ''}`} demo={prefs.demo} hhmm={hhmm} />}
+      <HourTable tmi={tmi} res={res} hhmm={hhmm} catLabel={catLabel} />
       <Disclosure summary={t('cc.about')}>
         <div className="small cc-about">
           <p>{t('cc.aboutText', { src: data.source })}</p>
@@ -116,7 +144,7 @@ export function CapacityCheck({ icao, d, v, now, tz }: { icao: string; d: Demand
 }
 
 /** One to three plain sentences from Vigie's own reading (above the briefing, and alone when Claude is unavailable). */
-function headline(res: CheckResult, t: T, hhmm: (ms: number) => string, catLabel: (c: CatKey | null) => string): string {
+function headline(res: CheckResult, t: T, hhmm: (ms: number) => string, catLabel: (c: CatKey | null) => string, affected: boolean): string {
   const a = res.assessment;
   if (!a) return t('cc.h.noDemand');
   const parts: string[] = [];
@@ -127,9 +155,9 @@ function headline(res: CheckResult, t: T, hhmm: (ms: number) => string, catLabel
     parts.push(t(a.status === 'spike' ? 'cc.h.spike' : 'cc.h.sustained', { s: `${hhmm(m.from)}–${hhmm(m.to)}`, n: m.excess, d: t(`cc.deg.${a.degree}`) }));
     const others = a.periods.filter(p => p !== m).slice(0, 2);
     if (others.length) parts.push(t('cc.h.also', { x: others.map(p => `${hhmm(p.from)}–${hhmm(p.to)} (+${p.excess})`).join(', ') }));
-    parts.push(m.maxDelay < 5 ? t('cc.h.holdNone')
+    if (!affected) parts.push(m.maxDelay < 5 ? t('cc.h.holdNone')
       : a.holdingFits ? t('cc.h.holdOk', { max: m.maxDelay, t: m.clearsAt ? hhmm(m.clearsAt) : '—' })
-      : t('cc.h.holdNo', { max: m.maxDelay, avg: m.avgDelay }) + (a.gdp ? ` ${t('cc.h.gdp', { x: a.gdp.scopeName, a: hhmm(a.gdp.start), b: hhmm(a.gdp.end), n: a.gdp.controlled, avg: a.gdp.avgDelay ?? 0, max: a.gdp.maxDelay })}` : ''));
+      : t('cc.h.holdNo', { max: m.maxDelay, avg: m.avgDelay }) + (a.gdp ? ` ${t('cc.h.gdp', { x: a.gdp.scopeName, a: hhmm(a.gdp.start), b: hhmm(a.gdp.end), n: a.gdp.controlled, avg: Math.round(a.gdp.avgDelay ?? 0), max: a.gdp.maxDelay })}` : ''));
   }
   const ch = a.configChanges[0];
   if (ch) {
@@ -139,11 +167,12 @@ function headline(res: CheckResult, t: T, hhmm: (ms: number) => string, catLabel
   }
   const c = a.capped[0];
   if (c != null) { const h = res.hours[c]; parts.push(t('cc.h.capped', { t: hhmm(h.start), a: h.fsm ?? '—', r: h.config ? range(h.config.lo, h.config.hi) : '—', c: catLabel(h.config?.col ?? null) })); }
-  else if (a.below.length) { const h = res.hours[a.below[0]]; parts.push(t('cc.h.below', { t: hhmm(h.start), a: h.fsm ?? '—', r: h.config ? range(h.config.lo, h.config.hi, h.config.open) : '—' })); }
+  else if (!affected && a.below.length) { const h = res.hours[a.below[0]]; parts.push(t('cc.h.below', { t: hhmm(h.start), a: h.fsm ?? '—', r: h.config ? range(h.config.lo, h.config.hi, h.config.open) : '—' })); }
+  if (affected) parts.push(t('tm.scenario'));
   return parts.join(' ');
 }
 
-function HourTable({ res, hhmm, catLabel }: { res: CheckResult; hhmm: (ms: number) => string; catLabel: (c: CatKey | null) => string }) {
+function HourTable({ res, hhmm, catLabel, tmi }: { tmi: TmiContext; res: CheckResult; hhmm: (ms: number) => string; catLabel: (c: CatKey | null) => string }) {
   const t = useT();
   return (
     <div className="scroll">
@@ -153,20 +182,24 @@ function HourTable({ res, hhmm, catLabel }: { res: CheckResult; hhmm: (ms: numbe
           <th className="num">{t('cc.fsm')}</th><th className="num">{t('cc.manual')}</th><th className="num">{t('cc.plan')}</th>
           <th className="num">{t('dc.demand')}</th><th className="num">±</th>
         </tr></thead>
-        <tbody>{res.hours.map(h => <HourRow key={h.start} h={h} res={res} hhmm={hhmm} catLabel={catLabel} />)}</tbody>
+        <tbody>{res.hours.map(h => <HourRow tmi={tmi} key={h.start} h={h} res={res} hhmm={hhmm} catLabel={catLabel} />)}</tbody>
       </table>
     </div>
   );
 }
 
-function HourRow({ h, res, hhmm, catLabel }: { h: HourCheck; res: CheckResult; hhmm: (ms: number) => string; catLabel: (c: CatKey | null) => string }) {
+function HourRow({ h, res, hhmm, catLabel, tmi }: { tmi: TmiContext; h: HourCheck; res: CheckResult; hhmm: (ms: number) => string; catLabel: (c: CatKey | null) => string }) {
   const t = useT();
   const worst = h.rwys.reduce<HourCheck['rwys'][number] | null>((w, c) => (c.cross != null && (!w || c.cross / c.limit > (w.cross ?? 0) / w.limit) ? c : w), null);
   const q = res.assessment?.noTmi.byHour.find(x => x.start === h.start);
   const over = h.plan != null && h.over > 0;
   return (
     <tr className={over ? 'over' : ''} data-cc-hour={new Date(h.start).toISOString().slice(11, 13)}>
-      <td className="mono">{hhmm(h.start)}</td>
+      <td className="mono">{hhmm(h.start)}
+        {programsInHour(tmi, h.start).map(p => <div className="small src-warn" data-published-program={p.kind} key={p.kind}>
+          {p.kind}{p.rate != null ? ' ' + p.rate : ''}{p.partial && ' · ' + t('tm.partial')}
+        </div>)}
+      </td>
       <td>
         <span className={`cc-cat cc-${h.wx.cat ?? 'none'}`}>{catLabel(h.wx.cat)}</span>
         {h.wx.risk && <span className="small muted"> · {h.wx.risk.label}{h.wx.risk.cat ? ` ${catLabel(h.wx.risk.cat)}` : ''}</span>}
@@ -192,7 +225,7 @@ function HourRow({ h, res, hhmm, catLabel }: { h: HourCheck; res: CheckResult; h
 
 // ---------------------------------------------------------------- Claude's briefing
 
-interface Brief { text: string; model: string; at: string; sig: string; done: boolean }
+interface Brief { tmiSig: string; text: string; model: string; at: string; sig: string; done: boolean }
 const briefs = new Map<string, Brief>();
 let claudeOff: string | null = null;
 
@@ -218,7 +251,10 @@ function Briefing({ icao, lang, payload, cacheKey, demo, hhmm }: { icao: string;
   const body = useMemo(() => ({ ...payload, generatedAt: undefined }), [payload]);
   // ages tick every minute: they go to Claude but do not make a briefing out of date
   const sig = useMemo(() => hash(JSON.stringify({ ...body, metarAgeMin: undefined, atis: { ...body.atis, ageMin: undefined } })), [body]);
-  const [brief, setBrief] = useState<Brief | null>(() => briefs.get(cacheKey) ?? null);
+  const tmiSig = JSON.stringify(body.canadianAdvisories ?? null);
+  const [storedBrief, setBrief] = useState<Brief | null>(() => briefs.get(cacheKey) ?? null);
+  const changed = !!storedBrief && storedBrief.tmiSig !== tmiSig;
+  const brief = changed ? null : storedBrief;
   const [st, setSt] = useState<{ loading: boolean; error?: string }>({ loading: false });
   const [copied, setCopied] = useState(false);
   const ctl = useRef<AbortController | null>(null);
@@ -238,7 +274,7 @@ function Briefing({ icao, lang, payload, cacheKey, demo, hhmm }: { icao: string;
         setSt({ loading: false, error: j.error ?? `HTTP ${r.status}` });
         return;
       }
-      const b: Brief = { text: '', model: r.headers.get('x-vigie-model') ?? '', at: r.headers.get('x-vigie-at') ?? new Date().toISOString(), sig: s, done: false };
+      const b: Brief = { tmiSig, text: '', model: r.headers.get('x-vigie-model') ?? '', at: r.headers.get('x-vigie-at') ?? new Date().toISOString(), sig: s, done: false };
       setBrief({ ...b });
       const reader = r.body.getReader();
       const dec = new TextDecoder();
@@ -276,6 +312,7 @@ function Briefing({ icao, lang, payload, cacheKey, demo, hhmm }: { icao: string;
           <button className={`btn btn-sm${st.loading ? ' spin' : ''}`} data-cc-ask disabled={st.loading} onClick={() => run(Boolean(brief))}><Icon.refresh />{brief ? t('cc.regenerate') : t('cc.generate')}</button>
         </span>
       </div>
+      {changed && !st.loading && <p className="src-warn">{t('tm.changed')}</p>}
       {st.loading && !brief?.text && <p className="small muted cc-thinking">{t('cc.thinking')}</p>}
       {!st.loading && !brief && !st.error && (demo ? <p className="small muted">{t('cc.demoNoAuto')}</p> : claudeOff ? <p className="small muted">{claudeOff}</p> : null)}
       {st.error && <p className="note warn" role="alert">{st.error}</p>}
@@ -291,17 +328,18 @@ function Briefing({ icao, lang, payload, cacheKey, demo, hhmm }: { icao: string;
 }
 
 /** What goes to Claude: the live data used and the check, compact (no manual text: the server adds it). */
-export function checkPayload(icao: string, res: CheckResult, v: AirportView, closures: string[], tiers: Array<{ name: string; scope: string }>, catLabel: (c: CatKey | null) => string) {
+export function checkPayload(icao: string, res: CheckResult, v: AirportView, closures: string[], tiers: Array<{ name: string; scope: string }>, catLabel: (c: CatKey | null) => string, update?: GdpUpdate, scopeError = false, tmi?: TmiContext) {
   const a = res.assessment;
+  const program = a?.gdpByTier[0];
   return {
     airport: icao, generatedAt: new Date().toISOString() as string | undefined,
     atis: { arrival: v.arr, departure: v.dep, ageMin: v.atisAge, stale: v.atisStale, cat23Reported: v.atis?.cat23.reported ?? false, text: v.atis?.raw?.slice(0, 700) ?? null },
     metar: v.metar?.raw ?? null, metarAgeMin: v.metarAge, taf: v.taf?.raw ?? null,
     rvr: v.rvr.map(r => r.raw), rsc: v.rsc.map(r => ({ rwy: r.rwy, codes: r.codes })), runwayClosureNotams: closures.slice(0, 8).map(s => s.slice(0, 240)),
-    tiers,
+    tiers: update ? tiers.map(({ name }) => ({ name })) : tiers,
     configNow: { row: res.start.row ? rowLabel(res.start.row) : null, from: res.start.why, exactAtisMatch: res.match.exact, sameRunwaysAlso: res.match.alternates.map(rowLabel) },
     hours: res.hours.map(h => ({
-      hour: z(h.start),
+      hour: z(h.start), publishedPrograms: tmi?.health === 'ok' ? programsInHour(tmi, h.start) : undefined,
       weather: { from: h.wx.source, category: catLabel(h.wx.cat), risk: h.wx.risk ? `${h.wx.risk.label}${h.wx.risk.cat ? ` ${catLabel(h.wx.risk.cat)}` : ''}${h.wx.risk.wx.length ? ` ${h.wx.risk.wx.join(' ')}` : ''}` : null, wind: h.wx.winds.map(windText), wx: h.wx.wx, winterStorm: h.winter, adverse: h.adverse },
       config: h.config ? rowLabel(h.config.row) : null, why: h.why, changedFrom: h.changedFrom ? rowLabel(h.changedFrom) : null, blockedBy: h.blockedBy,
       runways: h.rwys.map(c => ({ rwy: c.rwy, surface: c.cond, crosswind: c.cross, xwLimit: c.limit, tailwind: c.tail, tailLimit: c.tailLimit, over: c.over || c.tailOver, tempoOver: c.risk, closed: c.closed })),
@@ -311,7 +349,14 @@ export function checkPayload(icao: string, res: CheckResult, v: AirportView, clo
       noTmiDelay: a?.noTmi.byHour.find(x => x.start === h.start) ?? null,
     })),
     noTmi: a ? { maxDelay: a.noTmi.maxDelay, avgDelayOfDelayed: a.noTmi.avgDelay, delayedFlights: a.noTmi.delayed, queue: a.noTmi.queueFrom ? `${z(a.noTmi.queueFrom)}–${z(a.noTmi.queueTo)}` : null, unserved: a.noTmi.unserved, airborneOnlyMaxDelay: a.airborneOnly.maxDelay } : null,
-    gdpEstimate: a?.gdp ? { window: `${z(a.gdp.start)}–${z(a.gdp.end)}`, ratesByHour: a.gdp.rates, tier: a.gdp.scopeName, byTier: a.gdpByTier.map(g => ({ tier: g.scopeName, scope: g.scope, controlled: g.controlled, avgDelay: g.avgDelay, maxDelay: g.maxDelay, airborneExempt: g.airborneExempt, landingAfterWindow: g.spill })) } : null,
+    canadianAdvisories: tmi && tmi.health !== 'demo' ? briefingTmi(tmi) : undefined,
+    scopeReview: scopeError ? { unavailable: true } : !update ? undefined : icao === 'CYYZ'
+      ? { targetAverageMinutes: update.target, firstInRange: a?.gdp?.scopeName ?? null, scenarioOnly: true }
+      : { tier1ManualAddition: update.extra, distanceTrial: distanceTrial(update), northOf: distanceTrial(update) ? update.ul.north : undefined, standingTableMissing: !tiers.length },
+    gdpEstimate: a && program ? { window: `${z(program.start)}–${z(program.end)}`, ratesByHour: program.rates, tier: a.gdp?.scopeName ?? null,
+      byTier: a.gdpByTier.map(g => ({ tier: g.scopeName, scope: update ? undefined : g.scope, controlled: g.controlled,
+        avgDelay: g.incomplete ? null : g.avgDelay, maxDelay: g.incomplete ? null : g.maxDelay, individualExempt: g.individual?.length ?? 0,
+        airborneExempt: g.airborneExempt, landingAfterWindow: g.spill })) } : null,
     excessPeriods: a ? a.periods.map(p => ({ window: `${z(p.from)}–${z(p.to)}`, excessFlights: p.excess, hoursWithRealExcess: p.significant, noTmiMaxDelay: p.maxDelay, noTmiAvgDelay: p.avgDelay, delayedFlights: p.delayed, queueClearsAt: z(p.clearsAt), clearsWithinData: p.cleared, main: p === a.main })) : [],
     vigieReading: a ? { status: a.status, demandOverCapacity: a.degree, mainPeriod: a.main ? `${z(a.main.from)}–${z(a.main.to)}` : null, excessFlightsMain: a.excess, excessFlightsAll: a.totalExcess, longestExcessMin: a.longestMin, recovers: a.recovers, holdingWithinManualRange: a.holdingFits, apreqCriteriaMet: a.apreqFits, constraintMin: a.constraintMin, advisoryRequired: a.advisory } : null,
   };

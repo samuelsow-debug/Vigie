@@ -3,9 +3,11 @@
 // reserved slots, "as of" the advisory's ADL time; an advisory can be pasted to set it up and compare. Impact uses
 // the GDP evaluator's table. A planning model — FSM remains the system of record.
 import { useEffect, useMemo, useState } from 'react';
+import { activeUpdate, datedAdvisory, comparePrograms, distanceTrial, isTrialTier, formScope, publishedTiers, type GdpUpdate } from '../../shared/gdpPolicy';
+import { ScopeNotice, ScopeComparison, useProgramExemptions } from './GdpScope';
 import { capacityBetween, hasOwnRate, ownRateAt, periods, type AarSpec, type DemandAirport } from '../../shared/aadc';
 import { calibratePopups, impactOf, modelGdp, modelPeriods, parseScope, parseTiers, popupsFor, UDP_DEFAULTS, type GdpParams, type GdpResult, type GdpTiers } from '../../shared/gdp';
-import { advisoryProgram, parseAdvisory, sameAirport } from '../../shared/advisory';
+import { parseAdvisory, sameAirport } from '../../shared/advisory';
 import { modelTimes } from '../../shared/etaLog';
 import { loadEtaLog, useEtaLogs } from '../etaStore';
 import { useT } from '../i18n';
@@ -17,7 +19,7 @@ import { TierBuildUp } from './TierBuildUp';
 import { TimeField } from './TimeField';
 
 const H = 3600_000;
-export interface TiersResp { configured: boolean; tiers: GdpTiers; error?: string }
+export interface TiersResp { configured: boolean; tiers: GdpTiers; update?: GdpUpdate; updateError?: boolean; error?: string }
 let tiersReq: Promise<TiersResp> | null = null;
 const loadTiers = (fresh = false) => {
   if (!tiersReq || fresh) {
@@ -25,7 +27,7 @@ const loadTiers = (fresh = false) => {
       .then(async r => {
         if (!r.ok) return { configured: false, tiers: {}, error: `HTTP ${r.status}` };
         const j = await r.json();
-        return { configured: Boolean(j.configured), tiers: parseTiers(j.tiers ?? {}), error: j.error };
+        return { configured: Boolean(j.configured), tiers: parseTiers(j.tiers ?? {}), update: j.update, updateError: j.updateError, error: j.error };
       })
       .catch(e => ({ configured: false, tiers: {}, error: e instanceof Error ? e.message : String(e) }));
   }
@@ -45,7 +47,7 @@ function popupDelayText(r: GdpResult, z: (ms: number) => string) {
 }
 
 /** Starting point: the first hour from now above the arrival rate, until demand drops back (at least 2 h), at the AAR. */
-function defaultForm(d: DemandAirport, now: number, spec: AarSpec, tiers: GdpTiers | null, icao: string): GdpForm {
+function defaultForm(d: DemandAirport, now: number, spec: AarSpec, response: TiersResp | null, icao: string): GdpForm {
   const hrs = periods(d, 60, spec);
   const nowH = Math.floor(now / H) * H;
   const future = hrs.filter(p => Date.parse(p.start) >= nowH);
@@ -54,8 +56,9 @@ function defaultForm(d: DemandAirport, now: number, spec: AarSpec, tiers: GdpTie
   let endMs = startMs + 2 * H;
   if (i0 >= 0) { let j = i0; while (j + 1 < future.length && future[j + 1].over > 0) j++; endMs = Math.max(endMs, Date.parse(future[j].start) + H); }
   const aar = hrs.find(p => Date.parse(p.start) === startMs)?.cap ?? ownRateAt(spec, startMs) ?? d.defaultAar ?? 30;
-  const tier = tiers?.[icao]?.[0] ?? null;
-  return { start: new Date(startMs).toISOString(), end: new Date(endMs).toISOString(), rate: Math.round(aar), byHour: {}, tier: tier?.name ?? null, scopeText: tier?.scope ?? '', popups: 0 };
+  const update = activeUpdate(response?.update, icao, startMs);
+  const tier = publishedTiers(response?.tiers[icao] ?? [], icao, update)[0] ?? null;
+  return { followTier: true, start: new Date(startMs).toISOString(), end: new Date(endMs).toISOString(), rate: Math.round(aar), byHour: {}, tier: tier?.name ?? null, scopeText: tier?.scope ?? '', popups: 0 };
 }
 
 export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: DemandAirport; tz: string; now: number; spec: AarSpec; gran: 15 | 30 | 60 }) {
@@ -64,9 +67,9 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
   const prefs = usePersist(s => s.prefs);
   const patch = usePersist(s => s.patchPrefs);
   const tiersResp = useTiers();
-  const tiers = tiersResp?.tiers?.[icao] ?? [];
+  const original = tiersResp?.tiers?.[icao] ?? [];
   const stored = prefs.gdpForm[icao];
-  const form: GdpForm = stored ?? defaultForm(d, now, spec, tiersResp?.tiers ?? null, icao);
+  const form: GdpForm = useMemo(() => stored ?? defaultForm(d, now, spec, tiersResp, icao), [stored, d, Math.floor(now / H), spec, tiersResp, icao]);
   const set = (p: Partial<GdpForm>) => patch({ gdpForm: { ...prefs.gdpForm, [icao]: { ...form, ...p } } });
   const [picked, setPicked] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
@@ -88,9 +91,15 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
   const faaAt = (h: number) => d.rates.find(r => Date.parse(r.start) === h)?.aar ?? d.defaultAar ?? null;
   // after the program: the user's rates (by period, to the minute, rounded per hour) else the FAA AAR
   const aarAt = (h: number) => (hasOwnRate(spec) ? (c => (c == null ? null : Math.round(c)))(capacityBetween(d, spec, h, h + H)) : faaAt(h));
-  const tierScope = tiers.find(x => x.name === form.tier)?.scope ?? null;
-  const scopeText = form.tier && !stored ? tierScope ?? form.scopeText : form.scopeText;
-  const edited = tierScope != null && scopeText.trim().replace(/\s+/g, ' ') !== tierScope.trim().replace(/\s+/g, ' ');
+  const update = useMemo(() => activeUpdate(tiersResp?.update, icao, start), [tiersResp, icao, start]);
+  const tiers = publishedTiers(original, icao, update);
+  const { preset: tierScope, text: scopeText, edited, retired, missing } = formScope(form, tiers, original, icao, update);
+  const exemptions = useProgramExemptions(icao, update, start, end);
+  const applyTrial = distanceTrial(update) && isTrialTier(form.tier) && !edited && !missing;
+  const chooseTier = (tier: string | null) => {
+    const preset = tiers.find(x => x.name === tier);
+    set({ tier, scopeText: preset?.scope ?? scopeText, followTier: !!preset });
+  };
   const scope = useMemo(() => parseScope(scopeText), [scopeText]);
   const level = form.popupLevel ?? (form.popups > 0 ? 'custom' : 'none');
   const lv = prefs.popupPctBy?.[icao] ?? prefs.popupPct; // this airport's levels, else the general ones
@@ -103,16 +112,18 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
   const afterAt = (h: number) => (afterMode === 'aar' ? aarAt(h) : lastRate);
   const asOf = form.asOf ? Date.parse(form.asOf) : null;
   const targetMult = form.targetMult ?? UDP_DEFAULTS.targetMult, delayLimit = form.delayLimit ?? UDP_DEFAULTS.delayLimit;
-  const params: GdpParams = { start, end, rates: progHours.map(rateAt), afterRate: afterAt, popups: level === 'custom' ? form.popups : 0, popupShare: pct != null ? pct / 100 : null, scope, now,
+  const params: GdpParams = { individual: applyTrial ? exemptions.matches : undefined, start, end, rates: progHours.map(rateAt), afterRate: afterAt, popups: level === 'custom' ? form.popups : 0, popupShare: pct != null ? pct / 100 : null, scope, now,
     orderEta: times.order, preEta: times.pre, asOf, targetMult, delayLimit, afterProgramOnly: afterMode === 'program' };
-  const r: GdpResult | null = useMemo(() => (end > start && scopeText.trim() ? modelGdp(d, params) : null), [d, form, scopeText, spec, lv, times, Math.floor(now / 60_000)]);
+  const r: GdpResult | null = useMemo(() => (end > start && !missing && scopeText.trim() ? modelGdp(d, params) : null), [d, form, scopeText, spec, lv, times, missing, applyTrial, exemptions.matches, Math.floor(now / 60_000)]);
+  const comparisons = useMemo(() => update && icao === 'CYYZ' && end > start ? comparePrograms(d, params, tiers) : [],
+    [d, form, spec, lv, times, update, icao, Math.floor(now / 60_000)]);
   const adv = form.adv ?? null;
   const applyAdv = () => {
     const a = parseAdvisory(advText, new Date(now));
     if (!a) { setAdvMsg(t('gdp.adv.bad')); return; }
     if (!sameAirport(a, icao)) { setAdvMsg(t('gdp.adv.other', { a: a.airport ?? '?', b: icao })); return; }
     set({
-      ...advisoryProgram(a, tiers),
+      ...datedAdvisory(a, original, icao, tiersResp?.update), followTier: false,
       asOf: a.adl, delayLimit: a.delayLimit ?? form.delayLimit,
       adv: { number: a.number, proposed: a.proposed, adl: a.adl, mode: a.mode, avg: a.avgDelay, max: a.maxDelay, limit: a.delayLimit, start: a.start, end: a.end },
     });
@@ -134,7 +145,7 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
   const series = seriesFor('status', d, list, t).map(s => (s.key === 'edct' ? { ...s, label: t('gdp.st.controlled') } : s));
   const pickedP = picked != null ? list[picked] : null;
 
-  const tierLabel = form.tier ? `${form.tier}${edited ? ` (${t('gdp.edited')})` : ''}` : t('gdp.custom');
+  const tierLabel = form.tier && !retired && !missing ? `${form.tier}${edited ? ` (${t('gdp.edited')})` : ''}` : t('gdp.custom');
   const rateText = (() => {
     const segs: Array<{ from: number; to: number; rate: number }> = [];
     for (const h of progHours) {
@@ -147,7 +158,7 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
   const summary = r ? t('gdp.summary', {
     a: icao, tier: tierLabel, s: z(start), e: zEnd(end), z: zone ? ` ${zone}` : '', rate: rateText, n: r.controlled,
     avg: r.avgDelay != null ? Math.round(r.avgDelay) : 0, lvl: impact ? t(`gdp.lvl.${impact.name}`) : '—', max: r.maxDelay,
-  }) + ` ${t('gdp.summaryPopups', { x: popupText })}` + (r.spill ? ` ${t('gdp.summarySpill', { n: r.spill, e: zEnd(end) })}` : '') + ` ${t('gdp.summaryModel')}` : '';
+  }) + ` ${t('gdp.summaryPopups', { x: popupText })}` + (r.spill ? ` ${t('gdp.summarySpill', { n: r.spill, e: zEnd(end) })}` : '') + (r.individual.length ? ' ' + t('sc.count', { n: r.individual.length }) + '.' : '') + ` ${t('gdp.summaryModel')}` : '';
 
   const shown = r ? r.flights.filter(x => x.controlled).filter(x => !pickedP || ((x.slot ?? x.erta) >= Date.parse(pickedP.start) && (x.slot ?? x.erta) < Date.parse(pickedP.start) + pickedP.minutes * 60_000)) : [];
   shown.sort((a, b) => (sortBy === 'delay' ? b.delay - a.delay || a.erta - b.erta : a.erta - b.erta));
@@ -179,7 +190,7 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
         </label>
         <label className="gdp-f">
           <span>{t('gdp.tier')}</span>
-          <select value={form.tier ?? ''} onChange={e => { const name = e.target.value || null; const tr = tiers.find(x => x.name === name); set({ tier: name, scopeText: tr?.scope ?? scopeText }); }}>
+          <select value={retired ? '' : form.tier ?? ''} onChange={e => chooseTier(e.target.value || null)}>
             {tiers.map(x => <option key={x.name} value={x.name}>{x.name}</option>)}
             <option value="">{t('gdp.custom')}</option>
           </select>
@@ -214,20 +225,24 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
           </select>
         </label>
         {asOf != null && <TimeField id="asof" label={t('gdp.asOf.time')} value={asOf} tz={tz} now={now} onChange={v => set({ asOf: new Date(v).toISOString() })} />}
-        <button className="btn btn-sm btn-quiet" onClick={() => patch({ gdpForm: Object.fromEntries(Object.entries(prefs.gdpForm).filter(([k]) => k !== icao)) })}>{t('gdp.resetForm')}</button>
+        <button className="btn btn-sm btn-quiet" onClick={() => { exemptions.save([]); patch({ gdpForm: Object.fromEntries(Object.entries(prefs.gdpForm).filter(([k]) => k !== icao)) }); }}>{t('gdp.resetForm')}</button>
       </div>
       <div className="gdp-scope">
         <label>
           <span className="small">{t('gdp.facilities')}{edited && <span className="tag tag-warn">{t('gdp.edited')}</span>}</span>
-          <textarea rows={2} value={scopeText} onChange={e => set({ scopeText: e.target.value })} spellCheck={false} aria-label={t('gdp.facilities')} />
+          <textarea rows={2} value={scopeText} onChange={e => set({ scopeText: e.target.value, followTier: false })} spellCheck={false} aria-label={t('gdp.facilities')} />
         </label>
-        {edited && <button className="btn btn-sm" onClick={() => set({ scopeText: tierScope! })}>{t('gdp.resetTier')}</button>}
-        <TierBuildUp tiers={tiers} selected={form.tier} onSelect={name => { const tr = tiers.find(x => x.name === name); if (tr) set({ tier: name, scopeText: tr.scope }); }} />
+        {edited && <button className="btn btn-sm" onClick={() => set({ scopeText: tierScope!, followTier: true })}>{t('gdp.resetTier')}</button>}
+        <TierBuildUp tiers={tiers} selected={form.tier} onSelect={chooseTier} />
         <p className="small muted">
-          {tiersResp == null ? t('loading') : tiersResp.configured ? t('gdp.tiersSource') : t('gdp.tiersMissing')}
+          {tiersResp == null ? t('loading') : update ? t('sc.source') : tiersResp.configured ? t('gdp.tiersSource') : t('gdp.tiersMissing')}
           {tiersResp?.error ? ` (${tiersResp.error})` : ''} {t('gdp.scopeHelp')}
         </p>
       </div>
+      <ScopeNotice icao={icao} update={update} tier={edited && !missing ? 'custom' : form.tier} data={exemptions} applied={r?.individual ?? []}
+        missing={missing} retired={retired} error={!!(tiersResp?.updateError || tiersResp?.error)} incomplete={!original.length && !distanceTrial(update)} />
+      {update && icao === 'CYYZ' && end > start && <ScopeComparison rows={comparisons}
+        update={update} selected={edited || retired ? null : form.tier} choose={chooseTier} />}
       <p className="small muted">{t('ge.timeHint', { z: f.mode === 'utc' ? 'UTC' : t('ge.localTime') })}</p>
       <AarByHour start={start} end={end} rate={form.rate} byHour={form.byHour} onChange={byHour => set({ byHour })} z={z} />
       <Disclosure summary={t('gdp.pu.levels')}>
@@ -255,7 +270,7 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
         <p className="small muted">{t('gdp.pu.help')}</p>
         <p className="small muted">{t('gdp.after.help')}</p>
       </Disclosure>
-      {!r && <p className="note warn">{t('gdp.needScope')}</p>}
+      {!r && !missing && <p className="note warn">{t('gdp.needScope')}</p>}
       {r && (
         <div className="d-body">
           <div className="d-chartbox">
@@ -308,6 +323,7 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
               </div>
             )}
             <ul className="d-points">
+              {r.individual.length > 0 && <li>{t('sc.count', { n: r.individual.length })}</li>}
               <li>{t('gdp.exempt', { a: r.exempt.airborne, s: r.exempt.scope, l: r.exempt.arrived })}</li>
               {r.avgAll != null && <li className="muted">{t('gdp.avgAll', { n: r.inWindow, a: Math.round(r.avgAll) })}</li>}
               <li data-gdp-order>{r.byLog > 0 ? t('gdp.order.log', { n: r.byLog, m: r.byEta }) : t('gdp.order.eta')}</li>

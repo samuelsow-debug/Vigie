@@ -5,6 +5,7 @@ import 'leaflet/dist/leaflet.css';
 import { kmlWithFolders } from '@tmcw/togeojson';
 import { del, get, set } from 'idb-keyval';
 import type { AirportView } from '../derive';
+import { useMapTmis } from '../components/Tmi';
 import { useT } from '../i18n';
 import { useLive, usePersist } from '../store';
 import { refreshDemand } from '../api';
@@ -475,6 +476,7 @@ export function MapView({ views }: { views: AirportView[] }) {
     return () => clearInterval(id);
   }, [playing, times.obs.length]);
 
+  const tmiMap = useMapTmis();
   // airports markers
   useEffect(() => {
     const m = map.current;
@@ -485,14 +487,15 @@ export function MapView({ views }: { views: AirportView[] }) {
     for (const v of views) {
       if (!v.ap) continue;
       const cat = v.metar?.cat.cat ?? 'none';
+      const tmi = tmiMap.get(v.icao);
       L.circleMarker([v.ap.lat, v.ap.lon], { radius: 7, className: `apm cat-${cat}`, weight: 2 })
-        .bindTooltip(v.icao, { permanent: true, direction: 'right', className: 'ap-label', offset: [8, 0] })
-        .bindPopup(`<b>${v.icao}</b> ${cat}<br>${v.arr.length ? 'ARR ' + v.arr.join(' ') : ''}${v.dep.length ? ' · DEP ' + v.dep.join(' ') : ''}`)
+        .bindTooltip(tmi ? v.icao + ' · ' + tmi : v.icao, { permanent: true, direction: 'right', className: tmi ? 'ap-label ap-tmi' : 'ap-label', offset: [8, 0] })
+        .bindPopup(`<b>${v.icao}</b> ${cat}${tmi ? ' · ' + tmi : ''}<br>${v.arr.length ? 'ARR ' + v.arr.join(' ') : ''}${v.dep.length ? ' · DEP ' + v.dep.join(' ') : ''}`)
         .addTo(g);
     }
     g.addTo(m);
     layers.current.__ap = g;
-  }, [views, lp.on.airports]);
+  }, [views, lp.on.airports, tmiMap]);
 
   // arrival fixes (bedposts) of the airports in scope, with the AADC count for the next hour
   const demandFeed = useLive(s => s.feeds.demand);

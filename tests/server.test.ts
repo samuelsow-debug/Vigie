@@ -2,6 +2,7 @@
 // (AWC JSON fields, CFPS {meta,data[]} with JSON-encoded NOTAM text, ECCC directory listing + citypage XML,
 // ARINC plain-text D-ATIS). These are SIMULATED network tests, not live verification.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { revision } from './fixtures/gdpUpdate';
 import { NAT_FEED } from './fixtures/nat-feed';
 
 // The real data/atfm.sealed.json holds NAV CANADA proprietary tables under a key the tests do not have: here it is
@@ -447,6 +448,18 @@ describe('Tracks endpoint (FAA NMS NAT feed, mocked network)', () => {
 });
 
 describe('GDP tiers endpoint', () => {
+  it('withholds restricted updates without protection and never echoes malformed configuration', async () => {
+    const { handleTiers } = await import('../server/handlers');
+    try {
+      vi.stubEnv('VIGIE_GDP_UPDATE', JSON.stringify(revision));
+      vi.stubEnv('VERCEL_ENV', 'production');
+      expect((await get(handleTiers, '/api/tiers')).body.updateError).toBe(true);
+      vi.stubEnv('VERCEL_ENV', 'preview');
+      expect((await get(handleTiers, '/api/tiers')).body.update).toEqual(revision);
+      vi.stubEnv('VIGIE_GDP_UPDATE', 'broken-private-content');
+      expect((await get(handleTiers, '/api/tiers')).body).toEqual({ configured: false, tiers: {}, updateError: true });
+    } finally { vi.unstubAllEnvs(); }
+  });
   it('says when no tiers are configured', async () => {
     const { handleTiers } = await import('../server/handlers');
     const r = await get(handleTiers, '/api/tiers');
