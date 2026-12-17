@@ -218,7 +218,7 @@ function parseAtis(rawIn, opts) {
 
 // server/aeroBrowser.ts
 var origin = "https://spaces.navcanada.ca";
-async function withAeroBrowser(read, batch = false) {
+async function withAeroBrowser(read, timeout = 18500) {
   const [{ default: binary }, { chromium }] = await Promise.all([import("@sparticuz/chromium"), import("playwright-core")]);
   const executablePath = await binary.executablePath();
   const browser = await chromium.launch({
@@ -235,27 +235,13 @@ async function withAeroBrowser(read, batch = false) {
     }
   });
   const timer = setTimeout(() => void browser.close().catch(() => {
-  }), batch ? 22400 : 18500);
+  }), timeout);
   try {
     const context = await browser.newContext({ locale: "en-CA", viewport: { width: 1600, height: 1e3 }, acceptDownloads: false, serviceWorkers: "block" });
-    const files = /* @__PURE__ */ new Map();
-    await context.route("**/*", async (route) => {
-      const req = route.request(), u = new URL(req.url());
+    await context.route("**/*", (route) => {
+      const u = new URL(route.request().url());
       const allowed = u.protocol === "https:" && (u.hostname === "navcanada.ca" || u.hostname.endsWith(".navcanada.ca"));
-      if (!allowed || ["font", "media", "image"].includes(req.resourceType())) return route.abort();
-      if (batch && u.origin === origin && req.method() === "GET" && ["script", "stylesheet"].includes(req.resourceType()) && /\.(?:m?js|css)$/.test(u.pathname) && !u.search && (files.has(u.href) || files.size < 100)) {
-        let download = files.get(u.href);
-        if (!download) {
-          download = route.fetch({ timeout: 6500, maxRedirects: 0 }).then((res) => {
-            const hdr = res.headers();
-            return res.ok() && !hdr["set-cookie"] && /javascript|text\/css/i.test(hdr["content-type"] ?? "") && !/no-store|private/i.test(hdr["cache-control"] ?? "") ? res : null;
-          }).catch(() => null);
-          files.set(u.href, download);
-        }
-        const response = await download;
-        if (response) return route.fulfill({ response });
-      }
-      return route.continue();
+      return allowed && !["font", "media", "image"].includes(route.request().resourceType()) ? route.continue() : route.abort();
     });
     await read(context);
   } finally {
@@ -8363,20 +8349,37 @@ function fromAeroDisplay(icao, text, now) {
   if (!b.letter || b.headerStation !== icao || !b.broadcastTime || b.kind === "DEP" || Date.parse(b.broadcastTime) > Math.min(+now, +update) + 6e4) return null;
   return b;
 }
-async function readPage(context, id) {
-  const page = await context.newPage();
-  try {
-    const response = await page.goto(origin + "/en/workspace/aeroview/" + id, { waitUntil: "commit", timeout: 9e3 });
-    if (!response?.ok() || new URL(page.url()).origin !== origin) return null;
-    const ready = await page.waitForFunction((icao) => {
-      const text = document.body?.innerText ?? "";
-      return text.includes(icao + " - ") && text.includes("ATIS Message") && /\bATIS\s+[A-Z]\s+\d{4}Z\b/.test(text) && /\nRunway\s*\n/.test(text) ? text : "";
-    }, id, { polling: 150, timeout: 11500 });
-    return fromAeroDisplay(id, await ready.jsonValue(), /* @__PURE__ */ new Date());
-  } finally {
-    await page.close().catch(() => {
-    });
+async function readPage(page, id) {
+  if (page.url() !== "about:blank") {
+    const switched = await (async () => {
+      await page.locator('main a[href="/workspace/aeroview"]').first().click({ timeout: 2e3 });
+      const link = page.getByRole("link", { name: id, exact: true });
+      const href = await link.getAttribute("href", { timeout: 2500 });
+      if (!href || new URL(href, origin).href !== origin + "/en/workspace/aeroview/" + id) return false;
+      await link.click({ timeout: 2e3 });
+      return true;
+    })().catch(() => false);
+    if (!switched) return direct(page, id);
+  } else return direct(page, id);
+  return readStation(page, id);
+}
+async function direct(page, id) {
+  const response = await page.goto(origin + "/en/workspace/aeroview/" + id, { waitUntil: "domcontentloaded", timeout: 1e4 });
+  if (!response?.ok() || new URL(page.url()).origin !== origin) return null;
+  return readStation(page, id);
+}
+async function readStation(page, id) {
+  await page.getByText("NC-Aeroview - " + id, { exact: true }).first().waitFor({ state: "visible", timeout: 9500 });
+  await page.getByRole("row").nth(1).waitFor({ state: "visible", timeout: 4500 });
+  const url = new URL(page.url());
+  if (url.origin !== origin || !["/workspace/aeroview/" + id, "/en/workspace/aeroview/" + id].includes(url.pathname)) return null;
+  for (let i = 0; i < 6; i++) {
+    const text = await page.evaluate(() => document.body.innerText);
+    const bulletin = fromAeroDisplay(id, text, /* @__PURE__ */ new Date());
+    if (bulletin) return bulletin;
+    if (i < 5) await page.waitForTimeout(250);
   }
+  return null;
 }
 var cache = /* @__PURE__ */ new Map();
 var active;
@@ -8386,10 +8389,15 @@ async function readAeroAtis(ids) {
   if (needed.length && !active) {
     const collected = /* @__PURE__ */ new Map();
     active = withAeroBrowser(async (context) => {
-      await mapLimit(needed, 5, async (id) => {
-        collected.set(id, await readPage(context, id).catch(() => null));
-      });
-    }, true).catch(() => {
+      const queue = needed.slice();
+      await Promise.allSettled(needed.slice(0, 3).map(async () => {
+        const page = await context.newPage();
+        while (queue.length && !page.isClosed()) {
+          const id = queue.shift();
+          collected.set(id, await readPage(page, id).catch(() => null));
+        }
+      }));
+    }, 22e3).catch(() => {
     }).finally(() => {
       for (const id of needed) cache.set(id, { at: now, value: collected.get(id) ?? null });
       active = void 0;
