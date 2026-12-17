@@ -1,5 +1,6 @@
 // Runways in use: one card per monitored airport, driven by the selected arrival ATIS.
 // Large runway numbers first; crosswind and the evidence (bulletin, selection, diagnostics) one tap away.
+import { FieldPanel } from '../components/FieldPanel';
 import { TmiBadge } from '../components/Tmi';
 import { AeroViewLink } from '../components/AtisSources';
 import { AdmPanel } from './AdmDiagram';
@@ -307,6 +308,7 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
           </>}
         </div>
       </div>
+      <FieldPanel icao={v.icao} v={v} />
       {!demo && !detOpen && (!v.atis || v.atisStale) && /^C[A-Z]{3}$/.test(v.icao) && (
         <div style={{ padding: '0 14px 10px' }}><AeroViewLink icao={v.icao} /></div>
       )}

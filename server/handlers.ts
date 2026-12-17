@@ -1,4 +1,5 @@
 // API handlers (Web-standard Request -> Response). Used by Vercel functions (api/*.ts) and the Node dev server.
+import { airfieldObservations } from './airfield';
 import { canadianFeed } from './canadianTmi';
 import { parseAtis } from '../shared/atis';
 import { parseMetar } from '../shared/metar';
@@ -92,6 +93,7 @@ export async function buildWx(ids: string[], force = false) {
 export const handleWx = wrap(async (_req, url) => {
   const ids = parseIds(url);
   if (!ids.length) return errorJson('ids required');
+  if (url.searchParams.get('what') === 'airfield') return json(await airfieldObservations(ids, url.searchParams.get('fresh') === '1'));
   return json(await buildWx(ids, url.searchParams.get('fresh') === '1'), { sMaxAge: 30, swr: 30 });
 });
 

@@ -103,7 +103,10 @@ export function atisSourcesParam() {
 }
 
 export async function refreshAll(force = false) {
-  if (force && typeof window !== 'undefined') window.dispatchEvent(new Event('vigie-refresh-tmi'));
+  if (force && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('vigie-refresh-tmi'));
+    window.dispatchEvent(new Event('vigie-refresh-field'));
+  }
   const { prefs } = usePersist.getState();
   const list = activeAirports(prefs);
   const ids = list.join(',');
@@ -137,7 +140,10 @@ export async function refreshOutlook(force = false) {
 }
 
 export async function refreshDemand(force = false) {
-  if (force && typeof window !== 'undefined') window.dispatchEvent(new Event('vigie-refresh-tmi'));
+  if (force && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('vigie-refresh-tmi'));
+    window.dispatchEvent(new Event('vigie-refresh-field'));
+  }
   // the monitored airports (map, GDP tabs, ETA log) and the Demand page's own graphs
   const prefs = usePersist.getState().prefs;
   const list = [...new Set([...activeAirports(prefs), ...demandAirports(prefs)])];
