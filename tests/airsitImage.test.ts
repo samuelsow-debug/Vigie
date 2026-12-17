@@ -31,6 +31,8 @@ describe('AirSit image overlay',()=>{
     const blank=new Uint8Array(1600);
     expect(matchingPatches([blank,blank,blank],[blank,blank,blank])).toBe(false);
     expect(matchingPatches([a,a,a],[b,a,a])).toBe(true);
+    expect(matchingPatches([a,a,a],[b,a,a],3)).toBe(false);
+    expect(matchingPatches([a,a,a],[blank,blank,blank].map(p=>p.fill(80)))).toBe(false);
     expect(matchingPatches([a,a,a],[a,b,b])).toBe(false);
   });
 });

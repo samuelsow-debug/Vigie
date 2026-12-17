@@ -72,20 +72,26 @@ export type Registration = NonNullable<ReturnType<typeof registerImage>>;
 
 // Compare local luminance around selected runway ends, keeping no frame history.
 // Ignore modest compression noise and tolerate a tag briefly crossing one landmark.
-export function matchingPatches(original:Uint8Array[], next:Uint8Array[]) {
+export function matchingPatches(original:Uint8Array[], next:Uint8Array[], required:2|3=2) {
   if (original.length!==3 || next.length!==3) return false;
   let matches=0;
   for (let i=0;i<3;i++) {
     const a=original[i], b=next[i];
     if (!a.length || a.length!==b.length) return false;
     const avg=a.reduce((s,n)=>s+n,0)/a.length;
-    let detail=0, changes=0;
+    const avgB=b.reduce((s,n)=>s+n,0)/b.length;
+    let detail=0, changes=0, energyA=0, energyB=0, correlation=0;
     for (let j=0;j<a.length;j++) {
-      if (Math.abs(a[j]-avg)>9) detail++;
+      const u=a[j]-avg, v=b[j]-avgB;
+      energyA+=u*u; energyB+=v*v; correlation+=u*v;
+      if (Math.abs(u)>9) detail++;
       if (Math.abs(a[j]-b[j])>12) changes++;
     }
     if (detail<a.length*.025) return false;
-    if (changes<=Math.max(detail*.38,a.length*.024)) matches++;
+    // A blank frame in the background colour can match most pixels even after
+    // the runway disappears. Require the actual contrast pattern to remain.
+    if (changes<=Math.max(detail*.38,a.length*.024) && energyB>0 &&
+        correlation>.78*Math.sqrt(energyA*energyB)) matches++;
   }
-  return matches>=2;
+  return matches>=required;
 }

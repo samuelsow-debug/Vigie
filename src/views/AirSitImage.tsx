@@ -1,3 +1,5 @@
+import { checkAlignment } from './airSitAuto';
+import { getProfile, saveProfile, forgetProfile } from './airSitProfile';
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject, type MouseEvent } from 'react';
 import type L from 'leaflet';
 import { useT } from '../i18n';
@@ -25,6 +27,12 @@ export function AirSitImage({video,site,map,base,paused,onError,split}:MapTarget
   const refData=useMemo(()=>referenceFor(site),[site]);
   const [enabled,setEnabled]=useState(false);
   const [align,setAlign]=useState(false);
+  const [checking,setChecking]=useState(true);
+  const [suggested,setSuggested]=useState(false);
+  const [memory,setMemory]=useState<'none'|'saved'|'restored'|'unavailable'>('none');
+  const resume=useRef(false);
+  const splitView=useRef(split);
+  useLayoutEffect(()=>{splitView.current=split;},[split]);
   const [points,setPoints]=useState<XY[]>([]);
   const [warning,warn]=useState('');
   const [active,setActive]=useState<AlignedImage|null>(null);
@@ -34,6 +42,12 @@ export function AirSitImage({video,site,map,base,paused,onError,split}:MapTarget
   const [size,setSize]=useState({w:0,h:0});
   const clear=()=>{
     setPoints([]); warn(''); setActive(null); probe.current=[]; setAlign(false);
+    setChecking(false); setSuggested(false); resume.current=false;
+  };
+  const retry=()=>{clear();setChecking(true);};
+  const forget=()=>{
+    if(!forgetProfile(site)) {warn('forgetFailed');return;}
+    clear(); setMemory('none');
   };
   const begin=()=>{
     const v=video.current;
@@ -47,10 +61,45 @@ export function AirSitImage({video,site,map,base,paused,onError,split}:MapTarget
     map.invalidateSize({animate:false,pan:false});
     map.fitBounds(refData.ends.map(p=>[p.lat,p.lon] as [number,number]),{padding:[60,72],maxZoom:16,animate:false});
   };
-  useLayoutEffect(()=>{clear();},[site,paused]);
+  useLayoutEffect(()=>{
+    clear();
+    setMemory(getProfile(site)?'saved':'none');
+    setChecking(!paused);
+  },[site,paused]);
+
+  useLayoutEffect(()=>{
+    const visible=()=>{
+      if (!document.hidden && resume.current) retry();
+    };
+    document.addEventListener('visibilitychange',visible);
+    return ()=>document.removeEventListener('visibilitychange',visible);
+  },[]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useLayoutEffect(()=>{
+    if(!checking || !refData || !enabled || !map || paused || !video.current) return;
+    if(document.hidden) {resume.current=true;setChecking(false);return;}
+    return checkAlignment(video.current,site,result=>{
+      setChecking(false);
+      if(result.mode==='reuse'){
+        setMemory('restored'); setActive(result.image); splitView.current();
+      } else if(result.mode==='review') {
+        const {fit,marks,samples}=result.image;
+        geometry.current={w:fit.width,h:fit.height};
+        setSize(geometry.current);
+        setPoints(marks); probe.current=samples;
+        setSuggested(true); setAlign(true);
+      } else {
+        resume.current=result.mode==='manual';
+        warn(result.mode==='unreadable'?'unreadable':getProfile(site)?'different':'missing');
+      }
+    });
+  },[site,map,refData,enabled,paused,checking]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(()=>{
     if (!active || !map || !video.current || active.site!==site || paused) return;
-    const fail=(reason:string)=>{ clear(); warn(reason); };
+    const fail=(reason:string)=>{
+      clear(); warn(reason);
+      resume.current=reason==='stalled' && document.hidden;
+    };
     try {
       const remove=placeImage(map,video.current,active,base,fail);
       const tick=requestAnimationFrame(focus);
@@ -87,7 +136,15 @@ export function AirSitImage({video,site,map,base,paused,onError,split}:MapTarget
   const apply=()=>{
     const fit=refData && registerImage(refData.marks,points,size.w,size.h);
     if (!fit || !map || !video.current || !refData || paused) return;
-    setActive({fit,site,marks:points,samples:probe.current}); setAlign(false); split();
+    const player=video.current;
+    try {
+      if (document.hidden || player.paused || player.videoWidth!==size.w || player.videoHeight!==size.h ||
+          !matchingPatches(probe.current,patches(player,points),3)) {
+        clear(); warn('moved'); return;
+      }
+      setMemory(saveProfile(site,size.w,size.h,points,probe.current)?'saved':'unavailable');
+      setActive({fit,site,marks:points,samples:probe.current}); setAlign(false); split();
+    } catch { clear();warn('unreadable'); }
   };
   const resize=()=>{
     const v=video.current;
@@ -95,6 +152,8 @@ export function AirSitImage({video,site,map,base,paused,onError,split}:MapTarget
     if (align) {clear();warn('moved');}
   };
 
+  const remembered=memory==='saved' || memory==='restored';
+  const forgetButton=remembered && <button className="linkish as-forget" onClick={forget}>{t('image.forget',{site})}</button>;
   return <>
     <div className={'as-screen'+(active?' as-minimized':'')+(align?' as-register':'')}>
       <video ref={video} muted autoPlay playsInline disablePictureInPicture disableRemotePlayback
@@ -112,28 +171,34 @@ export function AirSitImage({video,site,map,base,paused,onError,split}:MapTarget
       </svg>}
     </div>
     {active ? <footer className="as-image-controls">
-      <span role="status"><b>{site} · {t('image.visual')}</b> {t('image.limit')}</span>
+      <span role="status"><b>{site} · {t('image.visual')}</b> {t('image.limit')}
+        {memory!=='none' && <span className="as-memory">{t(`image.memory.${memory}`)}</span>}
+      </span>
       <label>{t('map.opacity')} <input type="range" min={15} max={92} value={opacity} onChange={ev=>setOpacity(+ev.target.value)}/></label>
       <button className="btn btn-sm" onClick={focus}>{t('image.center')}</button>
       <button className="btn btn-sm" onClick={clear}>{t('image.remove')}</button>
     </footer> : align && refData ? <footer className="as-steps">
       <Guide refData={refData} index={points.length}/>
       <div aria-live="polite">
-        <b>{site} · {points.length<3?t('image.pick',{n:points.length+1,id:refData.marks[points.length].id}):t('image.review')}</b>
-        <div>{warning?t(`image.${warning}`):points.length<3?t('image.instruct'):t('image.limit')}</div>
+        <b>{site} · {points.length<3?t('image.pick',{n:points.length+1,id:refData.marks[points.length].id}):t(suggested?'image.suggested':'image.review')}</b>
+        <div>{warning?t(`image.${warning}`):points.length<3?t('image.instruct'):t('image.remember')}</div>
       </div>
       <div className="as-choices">
         {points.length===3 && <button className="btn btn-sm as-select" onClick={apply}>{t('image.place')}</button>}
-        {points.length>0 && <button className="btn btn-sm" onClick={()=>{setPoints(points.slice(0,-1));probe.current.pop();warn('');}}>{t('image.undo')}</button>}
+        {suggested ? <button className="btn btn-sm" onClick={begin}>{t('image.manual')}</button> : points.length>0 && <button className="btn btn-sm" onClick={()=>{setPoints(points.slice(0,-1));probe.current.pop();warn('');}}>{t('image.undo')}</button>}
         <button className="btn btn-sm" onClick={clear}>{t('image.cancel')}</button>
       </div>
     </footer> : <footer>
       {warning && <span role="status" className="as-err">{t(`image.${warning}`)}</span>}
-      <span>{t('site.controlling')} {t('site.independent')}</span>
       {refData && enabled && map ? <>
+        {checking && !paused && <b role="status">{t('image.checking',{site})}</b>}
         <span>{t('image.setup',{site})}</span>
-        <button className="btn btn-sm as-select" disabled={paused} onClick={begin}>{t('image.align',{site})}</button>
-      </> : !refData && <span>{t('image.site')}</span>}
+        <div className="as-choices">
+          {!checking && <button className="btn btn-sm as-select" disabled={paused} onClick={retry}>{t('image.retry')}</button>}
+          <button className="btn btn-sm" disabled={paused} onClick={begin}>{t('image.align',{site})}</button>
+          {forgetButton}
+        </div>
+      </> : <span>{t('site.controlling')} {t(refData?'site.independent':'image.site')}</span>}
     </footer>}
   </>;
 }

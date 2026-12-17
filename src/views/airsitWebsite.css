@@ -72,3 +72,5 @@
 .as-image-controls label { display:flex; align-items:center; gap:6px; }
 .as-image-controls input { width:88px; accent-color:var(--accent); }
 @media print { .as-raster { display:none; } }
+.as-image-controls .as-memory { display:block; color:var(--ink); }
+.as-site .as-forget { color:var(--muted); font-size:12px; text-decoration:underline; text-underline-offset:3px; }

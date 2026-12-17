@@ -25,12 +25,15 @@ FIXTURE = """(() => {
     function paint() {
       if(!f.runways) return;
       g.fillStyle='#223842';g.fillRect(0,0,640,360);
+      g.save();
+      g.translate(f.offset||0,0);
       g.strokeStyle='#a5b9c9';g.lineWidth=9;
       g.beginPath();g.moveTo(140,308);g.lineTo(335,95);
       g.moveTo(299,341);g.lineTo(469,155);g.stroke();
       g.fillStyle='#fff';g.font='11px sans-serif';
       for(const [x,y,id] of [[140,308,'06L'],[335,95,'24R'],[469,155,'24L'],[299,341,'06R']])g.fillText(id,x+3,y+4);
       g.fillStyle='#ffb340';g.fillRect(190+(tick++%70),156,10,9);
+      g.restore();
     }
     paint();
     const s=canvas.captureStream(5);
@@ -155,7 +158,7 @@ def overlay(browser):
     panel.get_by_role('button',name='Black map? Check WebGL').click()
     expect(panel.locator('[role=status]')).to_contain_text('WebGL')
     panel.get_by_role('button',name='Show tab in Vigie').click()
-    align=panel.get_by_role('button',name='Align CYUL on map')
+    align=panel.get_by_role('button',name='Align CYUL manually')
     apply=panel.get_by_role('button',name='Overlay on map')
     target=panel.locator('.as-target')
     layer=pg.locator('.as-raster')
@@ -168,7 +171,12 @@ def overlay(browser):
           ctx.drawImage(document.querySelector('.as-screen video'),-138,-304);
           return ctx.getImageData(4,2,1,1).data[2]>135 && ctx.getImageData(25,20,1,1).data[0]<75;
         }""")
-        align.click()
+        if first:
+            expect(panel.locator('.as-steps')).to_contain_text('suggested')
+            check('Three CYUL runway ends proposed, waiting for approval',target.locator('circle').count()==6 and not layer.count())
+            panel.get_by_role('button',name='Choose points manually').click()
+        else:
+            align.click()
         expect(target).to_be_visible()
         if first:
             point(10,10)
@@ -211,7 +219,8 @@ def overlay(browser):
     expect(layer).to_have_count(0)
     check('Muting immediately removes the image',panel.locator('.as-paused').is_visible())
     pg.evaluate("fixture.runways=true;fixture.streams.at(-1).getVideoTracks()[0].dispatchEvent(new Event('unmute'))")
-    place()
+    expect(layer).to_be_visible()
+    check('User-chosen points verified again after unmute', 'reapplied' in panel.inner_text())
     pg.evaluate("fixture.streams.at(-1).getVideoTracks()[0].canvas.getContext('2d').fillRect(0,0,640,360);fixture.runways=false")
     expect(layer).to_have_count(0)
     check('Loss of reference disables overlay', 'landmarks' in panel.inner_text())
@@ -228,13 +237,58 @@ def overlay(browser):
     place()
     pg.locator('[data-work-tools] select').select_option('CYOW')
     expect(layer).to_have_count(0)
-    expect(panel.get_by_role('button',name='Align CYOW on map')).to_be_visible()
+    expect(panel.locator('footer')).to_contain_text('not recognized')
+    expect(panel.get_by_role('button',name='Align CYOW manually')).to_be_visible()
     check('Changing airport removes the old registration',not layer.count())
     pg.locator('[data-work-tools] select').select_option('CYUL')
-    place()
+    expect(layer).to_be_visible()
+    check('Back to CYUL with no clicks', 'reapplied' in panel.inner_text())
     pg.keyboard.press('2')
     expect(layer).to_have_count(0)
     check('Leaving map clears image and stops the tab',pg.evaluate("fixture.streams[0].getVideoTracks()[0].readyState==='ended'"))
+    ctx.close()
+
+
+def automatic(browser):
+    ctx,pg=open_map(browser,1366,880,'fr')
+    panel=pg.locator('#airsit-website')
+    layer=pg.locator('.as-raster')
+    share=panel.get_by_role('button',name='Afficher l’onglet dans Vigie')
+    stop=panel.locator('.as-stop')
+    key='vigie.airsit.align.v1.CYUL'
+    def saved():
+        return pg.evaluate('key=>localStorage.getItem(key)',key)
+    def start(offset=0):
+        pg.evaluate('n=>{fixture.runways=true;fixture.offset=n}',offset)
+        share.click()
+    start()
+    expect(panel.locator('.as-steps')).to_contain_text('proposées')
+    check('First use requires approval before saving',not saved() and not layer.count())
+    panel.get_by_role('button',name='Superposer sur la carte').click()
+    expect(layer).to_be_visible()
+    original=saved()
+    check('A compact airport profile without a saved screenshot',original and len(original)<1600
+          and set(json.loads(original))=={'layout','site','w','h','points','keys'})
+    stop.click()
+    pg.reload()
+    start()
+    expect(layer).to_be_visible()
+    check('Reopened preview reuses approved alignment on two fresh frames','réappliqué automatiquement' in panel.inner_text())
+    stop.click()
+    start(35)
+    expect(panel.locator('.as-steps')).to_contain_text('proposées')
+    check('Changed framing requires review and preserves previous profile',not layer.count() and saved()==original)
+    stop.click()
+    pg.evaluate('fixture.runways=false')
+    share.click()
+    expect(panel.locator('footer')).to_contain_text('ne correspondent plus')
+    check('A blank tab cannot reactivate a saved layer',not layer.count())
+    panel.get_by_role('button',name='Oublier l’alignement de CYUL').click()
+    check('Forget removes only this profile',not saved())
+    stop.click()
+    start()
+    expect(panel.locator('.as-steps')).to_contain_text('proposées')
+    check('Forgetting requires review again',not layer.count())
     ctx.close()
 
 
@@ -263,6 +317,7 @@ def fallback(browser,w,h):
 
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'),args=['--no-sandbox'])
+    automatic(browser)
     overlay(browser)
     desktop(browser)
     for w,h in [(1024,768),(820,1180),(390,844)]:

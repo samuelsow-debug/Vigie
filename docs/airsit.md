@@ -18,12 +18,17 @@ This experimental overlay is for visual evaluation only. Do not use it for separ
 
 1. On a PC that displays the original moving map, select the same airport in both tabs. The AirSit selector showed CYYT, CYHZ, CYQB, CYUL, CYOW, CYYZ, CYWG, CYYC and CYVR during testing. Access can depend on the account.
 2. Keep AirSit north up and level. Zoom to show the whole airfield clearly, away from the edges. Close menus. Start viewing the tab in Vigie as above.
-3. Choose **Align** in Vigie. Follow the three runway prompts. Click the centre of the end of pavement, including any portion preceding a displaced threshold. A diagram highlights each target. At CYUL use 06L, 24L and 24R in that order.
-4. Check that the marks, airport and time match, then choose **Overlay on map**. Pan and zoom in Vigie only. The slider adjusts transparency. Use **Remove overlay** to return to the original tab view or **Stop viewing** to end capture.
+3. Vigie looks for the selected airport’s runway layout. On first use, check the three proposed ends and the AirSit clock, then choose **Overlay on map**. The browser remembers that alignment for this airport.
+4. If the proposal looks wrong or runways are missing, choose manual alignment. Click the centre of the end of pavement, including any portion preceding a displaced threshold. A diagram highlights each target. At CYUL use 06L, 24L and 24R in that order. Check the result before confirming.
+5. On subsequent visits share the AirSit tab again. Vigie reuses the saved alignment only after matching all three landmarks across two new video frames. If the framing changes, check the new proposal or choose **Check again** after recentering the source. A rejected proposal leaves the previous alignment intact.
+
+Pan and zoom in Vigie only. The slider adjusts transparency. Use **Remove overlay** to return to the original tab view. Select **Forget** to clear that airport’s alignment, or **Stop viewing** to end capture. Each browser and deployment has separate storage. If browser storage is unavailable, the overlay can still work for the current session.
+
+Runway detection runs locally in a worker on a reduced grayscale image. It looks for opposite pavement edges along the expected headings and requires the whole layout to fit one scale and translation. A detection never activates a new alignment on its own. Obstructions, a rotated map, a distant airport or low contrast can prevent detection. The detector checks geometry, not airport identity or the age of the underlying tracks.
 
 The fit uses the bundled airport reference coordinates and a planar similarity transform in Web Mercator. Registration uses two widely spaced points and verifies a third before fitting all three. Control geometry, local image detail, frame delivery and changes in the cropped image are checked. The top fifth and outer edges are excluded. Overlays are removed on detected drift, changes in source dimensions, a hidden Vigie tab, a source pause, an airport change, roughly 6 seconds without a frame or 30 seconds without detectable map changes. Stationary traffic can trigger removal. A moving label or other animation can mask stale traffic. Small shifts and wrong airports can escape detection. These checks cannot verify a track timestamp. Recheck the source whenever there is doubt.
 
-No extension, server configuration or extra credentials are needed. The browser keeps calibration and small image samples in memory for this view. Nothing from the shared image is uploaded or saved.
+No extension, server configuration or extra credentials are needed. Each approved profile stores three anchor coordinates, the source dimensions, a reference layout identifier and three compact contrast signatures in local browser storage. Video frames and pixel samples stay in memory only. No video, images or signatures are uploaded.
 
 ## Separate trial with simulated tracks
 
