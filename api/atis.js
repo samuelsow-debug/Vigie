@@ -8334,7 +8334,7 @@ var handleHealth = wrap(async () => {
 var listed = new Set("CYAM CYBW CYCD CYEG CYFB CYFC CYHC CYHM CYHU CYHZ CYKF CYLW CYMM CYMX CYNJ CYOO CYOW CYPK CYQB CYQF CYQG CYQM CYQR CYQT CYQX CYRC CYSB CYTZ CYUL CYVR CYWG CYWH CYXE CYXS CYXU CYXX CYXY CYYB CYYC CYYJ CYYT CYYZ CYZF CZBB CZVL".split(" "));
 function fromAeroDisplay(icao, text, now) {
   const page = text.replace(/\u00a0/g, " ");
-  if (!listed.has(icao) || !page.includes("\nNC-Aeroview - " + icao + "\n") || !page.includes("\n" + icao + " - ")) return null;
+  if (!listed.has(icao) || !new RegExp("(?:^|\\n)NC-Aeroview - " + icao + "\\s*\\n").test(page) || !page.includes("\n" + icao + " - ")) return null;
   const sections = page.split(/\nATIS Message\s*\n/);
   if (sections.length !== 2) return null;
   const match = /^\s*Last Updated\s+(\d{4}-\d\d-\d\d \d\d:\d\dZ)\s+([\s\S]{1,12000}?)\nRunway\s*\n/.exec(sections[1]);
@@ -8354,10 +8354,14 @@ async function readPage(context, id) {
   try {
     const response = await page.goto(origin + "/en/workspace/aeroview/" + id, { waitUntil: "domcontentloaded", timeout: 8e3 });
     if (!response?.ok() || new URL(page.url()).origin !== origin) return null;
-    await page.getByText("ATIS Message", { exact: true }).first().waitFor({ state: "visible", timeout: 6500 });
-    await page.getByText(new RegExp("^" + id + "\\s+(?:ARR(?:IVAL)?\\s+)?(?:D-?)?ATIS\\s+", "i")).first().waitFor({ state: "visible", timeout: 1900 }).catch(() => {
-    });
-    return fromAeroDisplay(id, await page.locator("body").innerText({ timeout: 1200 }), /* @__PURE__ */ new Date());
+    await page.getByRole("row").nth(1).waitFor({ state: "visible", timeout: 9500 });
+    for (let i = 0; i < 6; i++) {
+      const text = await page.evaluate(() => document.body.innerText);
+      const b = fromAeroDisplay(id, text, /* @__PURE__ */ new Date());
+      if (b) return b;
+      if (i < 5) await page.waitForTimeout(200);
+    }
+    return null;
   } finally {
     await page.close().catch(() => {
     });
@@ -8371,7 +8375,7 @@ async function readAeroAtis(ids) {
   if (needed.length && !active) {
     const collected = /* @__PURE__ */ new Map();
     active = withAeroBrowser(async (context) => {
-      await mapLimit(needed, 4, async (id) => {
+      await mapLimit(needed, 5, async (id) => {
         collected.set(id, await readPage(context, id).catch(() => null));
       });
     }).catch(() => {

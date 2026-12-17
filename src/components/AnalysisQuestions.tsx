@@ -141,7 +141,7 @@ function Conversation({ kind, icao, period, id, dataKey, demo, reference, prepar
         </button>}
     </form>
     {tips && !draft && !busy && !latest && <div className="aq-suggestions">
-      {[1,2,3].map(i => <button type="button" key={i} onClick={() => { setDraft(t(`ask.${kind}.${i}`)); box.current?.focus(); }}>{t(`ask.${kind}.${i}`)}</button>)}
+      {[1,2,3].map(i => <button type="button" key={i} onMouseDown={e => e.preventDefault()} onClick={() => { setDraft(t(`ask.${kind}.${i}`)); box.current?.focus(); }}>{t(`ask.${kind}.${i}`)}</button>)}
     </div>}
     {busy && <div role="status" className="small cc-thinking">{t('ask.busy')}</div>}
     {error && <div className="src-warn" role="alert">{t(`ask.${error}`)}</div>}

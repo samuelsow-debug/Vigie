@@ -13,7 +13,7 @@ const listed = new Set((
 
 export function fromAeroDisplay(icao:string, text:string, now:Date):AtisBulletin|null {
   const page=text.replace(/\u00a0/g,' ');
-  if (!listed.has(icao) || !page.includes('\nNC-Aeroview - '+icao+'\n') || !page.includes('\n'+icao+' - ')) return null;
+  if (!listed.has(icao) || !new RegExp('(?:^|\\n)NC-Aeroview - '+icao+'\\s*\\n').test(page) || !page.includes('\n'+icao+' - ')) return null;
   const sections=page.split(/\nATIS Message\s*\n/);
   if (sections.length!==2) return null;
   const match=/^\s*Last Updated\s+(\d{4}-\d\d-\d\d \d\d:\d\dZ)\s+([\s\S]{1,12000}?)\nRunway\s*\n/.exec(sections[1]);
@@ -36,10 +36,16 @@ async function readPage(context:BrowserContext,id:string) {
   try {
     const response=await page.goto(origin+'/en/workspace/aeroview/'+id,{waitUntil:'domcontentloaded',timeout:8000});
     if (!response?.ok() || new URL(page.url()).origin!==origin) return null;
-    await page.getByText('ATIS Message',{exact:true}).first().waitFor({state:'visible',timeout:6500});
-    await page.getByText(new RegExp('^'+id+'\\s+(?:ARR(?:IVAL)?\\s+)?(?:D-?)?ATIS\\s+','i')).first()
-      .waitFor({state:'visible',timeout:1900}).catch(()=>{});
-    return fromAeroDisplay(id,await page.locator('body').innerText({timeout:1200}),new Date());
+    // The heading, time and bulletin can share one container. Wait for the displayed
+    // text and table together, independent of the site's element nesting.
+    await page.getByRole('row').nth(1).waitFor({state:'visible',timeout:9500});
+    for (let i=0;i<6;i++) {
+      const text=await page.evaluate(()=>document.body.innerText);
+      const b=fromAeroDisplay(id,text,new Date());
+      if (b) return b;
+      if (i<5) await page.waitForTimeout(200);
+    }
+    return null;
   } finally { await page.close().catch(()=>{}); }
 }
 
@@ -53,7 +59,7 @@ export async function readAeroAtis(ids:string[]) {
   if (needed.length && !active) {
     const collected = new Map<string,AtisBulletin|null>();
     active=withAeroBrowser(async context=>{
-      await mapLimit(needed,4,async id=>{collected.set(id,await readPage(context,id).catch(()=>null));});
+      await mapLimit(needed,5,async id=>{collected.set(id,await readPage(context,id).catch(()=>null));});
     }).catch(()=>{}).finally(()=>{
       for (const id of needed) cache.set(id,{at:now,value:collected.get(id) ?? null});
       active=undefined;

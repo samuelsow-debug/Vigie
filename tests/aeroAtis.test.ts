@@ -16,6 +16,8 @@ describe('AeroView and ARINC arrival selection',()=>{
   afterEach(()=>vi.unstubAllEnvs());
   it('uses only the displayed ATIS, dates the broadcast across midnight and never substitutes a page time',()=>{
     expect(av.raw).toBe(text);
+    const nested=page(text).replace('Home\n','').replace('Runway\t','Runway\n\t').replace('Last Updated 2026','Last Updated\u00a02026');
+    expect(fromAeroDisplay('CYUL',nested,now)?.raw).toBe(text);
     expect(av.broadcastTime).toBe('2026-12-17T23:55:00.000Z');
     expect(arrivalRunways(av)).toEqual(['24R','24L']);
     expect(departureRunways(av)).toEqual(['24L']);
