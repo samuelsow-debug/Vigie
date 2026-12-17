@@ -15,6 +15,8 @@ Name: *vigie* is the lookout, the tower cab in Canadian French aviation usage. T
 
 New users start on the National overview. Returning users keep their saved workspace. Select the Vigie logo or press **0** to return to the overview. **Changes** shows differences observed by this browser in the last 24 hours, up to 800 entries. Gaps can occur while the app is closed or a feed is unavailable.
 
+On the protected site, the Runways cards show [RVR, sensor winds and NAVAID status](docs/airfield.md) from NC-AeroView for CYUL, CYYZ, CYYC and CYVR. These observations are for situational awareness only. The ATIS source, raw weather and capacity analysis remain separate.
+
 Demand focuses on CYUL, CYYZ, CYYC and CYVR by default. Choose **All airports** on the overview or select another airport on Demand to see additional coverage. Existing custom airport lists are preserved. Weather, runway and NOTAM monitoring continue across all monitored airports.
 
 **Essential** and **Advanced** appear where the display changes. Runways, airport weather, hub outlook and the main demand chart offer additional detail. In the weather stack, open an airport to use these controls. On wider maps they control the Layers panel until you choose its state manually. Map presets support Undo. Email drafts preserve manual edits when suggested fields are filled.

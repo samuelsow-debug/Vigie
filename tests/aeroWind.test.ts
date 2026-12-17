@@ -1,6 +1,7 @@
 import { describe,it,expect,vi,afterEach } from 'vitest';
 import { windFromDisplay } from '../server/aeroWind';
-import { approvedPreview, handleWx } from '../server/previewWeather';
+import { useAeroView, handleWx } from '../server/airfieldWeather';
+import { sessionToken } from '../server/http';
 import { arrivalWinds, fieldRows, trueWind } from '../shared/airfield';
 
 const now=Date.parse('2026-12-17T17:58:00Z');
@@ -47,15 +48,54 @@ describe('NC-AeroView wind display',()=>{
     expect(wind('South field',south.replace('180° 05kts G13kts','VRB 04kts'))?.from).toBe('VRB');
   });
 });
-describe('approved preview only',()=>{
-  afterEach(()=>{vi.unstubAllEnvs();});
-  it('will not connect from production or unrelated deployments',async()=>{
-    vi.stubEnv('VIGIE_AIRFIELD_URL','');vi.stubEnv('VERCEL_ENV','production');
-    vi.stubEnv('VERCEL_BRANCH_URL','vigie-git-feature-airfield-observations-samuel-sows-projects.vercel.app');
-    expect(approvedPreview()).toBe(false);
-    vi.stubEnv('VERCEL_ENV','preview');expect(approvedPreview()).toBe(true);
+describe('AeroView deployment scope',()=>{
+  const live=new URL('https://vigieaero.ca/api/wx?what=airfield&ids=CYYZ');
+  const preview='vigie-git-feature-airfield-observations-samuel-sows-projects.vercel.app';
+  function production() {
+    vi.stubEnv('VERCEL_ENV','production');
+    vi.stubEnv('VIGIE_AIRFIELD_URL','');
+    vi.stubEnv('VIGIE_AEROVIEW_DISABLED','');
     vi.stubEnv('VIGIE_PASSCODE','test-scope');
-    expect((await handleWx(new Request('https://example.org/api/wx?what=airfield&ids=CYYZ'))).status).toBe(401);
-    vi.stubEnv('VERCEL_BRANCH_URL','unrelated.vercel.app');expect(approvedPreview()).toBe(false);
+  }
+  afterEach(()=>{vi.unstubAllEnvs();});
+  it('limits production to the protected site and respects an explicit provider and the off switch',()=>{
+    production();
+    expect(useAeroView(live)).toBe(true);
+    expect(useAeroView(new URL('https://www.vigieaero.ca'))).toBe(true);
+    for (const url of ['https://unrelated.vercel.app','https://vigieaero.ca.example.org','http://vigieaero.ca']) {
+      expect(useAeroView(new URL(url))).toBe(false);
+    }
+    vi.stubEnv('VIGIE_AIRFIELD_URL','https://feed.example.org/{icao}');
+    expect(useAeroView(live)).toBe(false);
+    vi.stubEnv('VIGIE_AIRFIELD_URL','');
+    vi.stubEnv('VIGIE_AEROVIEW_DISABLED','1');
+    expect(useAeroView(live)).toBe(false);
+  });
+  it('never reads from an unprotected site or an unrelated deployment',async()=>{
+    production();
+    vi.stubEnv('VIGIE_PASSCODE','');
+    expect(useAeroView(live)).toBe(false);
+    expect(await (await handleWx(new Request(live))).json()).toEqual({configured:false,airports:{}});
+    vi.stubEnv('VERCEL_ENV','development');
+    vi.stubEnv('VIGIE_PASSCODE','test-scope');
+    expect(useAeroView(live)).toBe(false);
+    vi.stubEnv('VERCEL_ENV','preview');
+    vi.stubEnv('VERCEL_BRANCH_URL','unrelated.vercel.app');
+    expect(useAeroView(live)).toBe(false);
+    vi.stubEnv('VERCEL_BRANCH_URL',preview);
+    expect(useAeroView(new URL('https://'+preview))).toBe(true);
+    expect((await handleWx(new Request(live))).status).toBe(401);
+  });
+  it('guards even cached observations and returns no data for unsupported airports',async()=>{
+    production();
+    for (const cookie of ['', 'vigie_session='+'0'.repeat(64)]) {
+      const response=await handleWx(new Request(live,{headers:{cookie}}));
+      expect(response.status).toBe(401);
+      expect(response.headers.get('cache-control')).toBe('private, no-store');
+    }
+    const cookie='vigie_session='+await sessionToken('test-scope');
+    const response=await handleWx(new Request(live.href.replace('CYYZ','CYEG,CYHZ'),{headers:{cookie}}));
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(await response.json()).toEqual({aeroView:true,configured:false,airports:{}});
   });
 });

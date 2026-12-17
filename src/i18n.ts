@@ -1376,7 +1376,7 @@ export const DICT: Record<string, Entry> = {
   'field.unknown': ['Unknown','Inconnu'],
   'field.unknownRef': ['True or magnetic reference unknown','Référence vraie ou magnétique inconnue'],
   'field.loading': ['Checking sensors…','Vérification des capteurs…'],
-  'field.offline': ['Preview · Feed offline','Aperçu · Flux hors ligne'],
+  'field.offline': ['Manual only','Saisie manuelle'],
   'field.failed': ['Feed unavailable','Flux indisponible'],
   'field.offlineInfo': ['The automatic feed is not connected. Check AeroView, enter readings or try an example.','Le flux automatique n’est pas connecté. Consultez AeroView, saisissez les relevés ou essayez un exemple.'],
   'field.failInfo': ['No verified sensor report. Check AeroView for current readings.','Aucun relevé de capteur vérifié. Consultez AeroView pour les valeurs actuelles.'],

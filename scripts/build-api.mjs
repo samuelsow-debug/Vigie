@@ -7,7 +7,7 @@ const routes = { wx: 'handleWx', notam: 'handleNotam', atis: 'handleAtis', outlo
 fs.mkdirSync('api', { recursive: true });
 for (const [route, fn] of Object.entries(routes)) {
   const entry = `server/entries/${route}.ts`;
-  const module = route === 'wx' ? 'previewWeather' : 'handlers';
+  const module = route === 'wx' ? 'airfieldWeather' : 'handlers';
   fs.writeFileSync(entry, `import { ${fn} } from '../${module}';\nexport const GET = (req: Request) => ${fn}(req);\n${route === 'auth' || route === 'ocr' ? `export const POST = (req: Request) => ${fn}(req);\n` : ''}`);
   await build({
     external: ['@sparticuz/chromium', 'playwright-core'],

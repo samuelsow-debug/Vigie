@@ -8364,10 +8364,14 @@ function runwayFromDisplay(icao, frame, now) {
   return result;
 }
 
-// server/previewWeather.ts
+// server/airfieldWeather.ts
 var origin = "https://spaces.navcanada.ca";
 var branch = "vigie-git-feature-airfield-observations-samuel-sows-projects.vercel.app";
-var approvedPreview = () => env("VERCEL_ENV") === "preview" && env("VERCEL_BRANCH_URL") === branch && !env("VIGIE_AIRFIELD_URL");
+function useAeroView(url) {
+  if (env("VIGIE_AIRFIELD_URL") || env("VIGIE_AEROVIEW_DISABLED") === "1") return false;
+  if (env("VERCEL_ENV") === "preview") return env("VERCEL_BRANCH_URL") === branch;
+  return env("VERCEL_ENV") === "production" && !!env("VIGIE_PASSCODE")?.trim() && (url.origin === "https://vigieaero.ca" || url.origin === "https://www.vigieaero.ca");
+}
 async function readStation(page, icao, name) {
   const tab = page.getByRole("tab", { name: name.toUpperCase(), exact: true });
   if (icao !== name && await tab.getAttribute("aria-selected") !== "true") await tab.click();
@@ -8455,7 +8459,7 @@ async function getObservations(ids) {
       for (const id of needed) reports.set(id, { at: now, report: data[id] ?? null });
     }).catch(() => {
       for (const id of needed) reports.set(id, { at: now, report: null });
-      console.warn("AeroView preview airfield display unavailable");
+      console.warn("AeroView airfield display unavailable");
     }).finally(() => {
       active = void 0;
     });
@@ -8468,7 +8472,7 @@ async function getObservations(ids) {
 }
 async function handleWx2(req) {
   const url = new URL(req.url);
-  if (!approvedPreview() || url.searchParams.get("what") !== "airfield") return handleWx(req);
+  if (url.searchParams.get("what") !== "airfield" || !useAeroView(url)) return handleWx(req);
   const denied = await guard(req);
   if (denied) return denied;
   const ids = parseIds(url).filter((id) => aeroStations(id).length);
