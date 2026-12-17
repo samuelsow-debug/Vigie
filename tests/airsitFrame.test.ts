@@ -15,8 +15,37 @@ describe('NC-AirSit integrated frame',()=>{
     expect(store.size).toBe(0);
     const fit=frameFit(ref,p.points)!;
     const fourth=framePoint(fit,ref.ends.find(x=>x.id==='06R')!);
-    expect(Math.hypot(fourth.x-582,fourth.y-847)).toBeLessThan(6);
+    expect(Math.hypot(fourth.x-577,fourth.y-838)).toBeLessThan(2);
     expect(frameProposal('CYVR').points).toEqual([]);
+  });
+  it('offers updated CYUL points for the original preset only and never silently saves',()=>{
+    const original=[{x:255,y:780},{x:932,y:463},{x:655,y:345}];
+    expect(saveFrame('CYUL',original)).toBe(true);
+    const before=[...store.values()];
+    const offered=frameProposal('CYUL');
+    expect(offered.kind).toBe('guide');
+    expect(offered.points).not.toEqual(original);
+    expect([...store.values()]).toEqual(before);
+    expect(saveFrame('CYUL',offered.points)).toBe(true);
+    expect(frameProposal('CYUL')).toEqual({kind:'saved',points:offered.points});
+    original[1].x+=1;
+    expect(saveFrame('CYUL',original)).toBe(true);
+    expect(frameProposal('CYUL')).toEqual({kind:'saved',points:original});
+  });
+  it('follows both CYUL centrelines near either end in the embedded reference view',()=>{
+    const ref=referenceFor('CYUL')!, fit=frameFit(ref,frameProposal('CYUL').points)!;
+    // Independent centreline samples in frame units. Compare across the axis,
+    // since AirSit and Vigie can depict different pavement lengths.
+    for(const [id,ax,ay,bx,by] of [
+      ['06L',251.17,770.51,649.41,337.53], ['06R',576.84,837.54,928.47,455.27]
+    ] as const) {
+      const line=ref.lines.find(ends=>ends.some(e=>e.id===id))!;
+      const dx=bx-ax,dy=by-ay;
+      for(const end of line) {
+        const p=framePoint(fit,end);
+        expect(Math.abs(dx*(p.y-ay)-dy*(p.x-ax))/Math.hypot(dx,dy)).toBeLessThan(1);
+      }
+    }
   });
   it.each(airSitSites)('persists only reviewed points for %s',site=>{
     const ref=referenceFor(site)!;

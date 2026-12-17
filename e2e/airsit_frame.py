@@ -14,7 +14,7 @@ header{background:#064d92;padding:20px}svg{position:absolute;top:0;left:0;pointe
 <header>NC-AirSit · TEST · CYUL<br><button id="choose" onclick="this.innerText='OK'">CYUL</button></header>
 <svg width="1100" height="1088">
 <path d="M60 738L604 278L1012 425L629 928L217 955Z" fill="#626262"/>
-<path d="M256 781L655 346 M582 847L930 461" stroke="black" stroke-width="13"/>
+<path d="M251 771L653 334 M577 838L928 456" stroke="black" stroke-width="13"/>
 <path d="M280 802L685 370 M551 811L890 450" stroke="#aaa" stroke-width="12"/>
 <g id="plane" fill="#f5d230"><text x="375" y="601">TEST01</text><circle cx="395" cy="629" r="10"/></g>
 </svg>"""
@@ -82,29 +82,30 @@ def run(browser,w,h,fr):
         return a && b && a.width>250 && Math.abs(a.x-b.x)+Math.abs(a.y-b.y)+Math.abs(a.height-b.height)+Math.abs(a.width-b.width)<3 &&
           document.querySelector('.as-plane').style.transform.startsWith('matrix') && getComputedStyle(document.querySelector('.as-plane')).visibility==='visible'}""")
     def alignment(zoomed=False):
-        # Compare the actual Leaflet pavement endpoint with the corresponding
-        # point under the outer CSS matrix. No access to the embedded document.
+        # Compare both independent pavement lines with Leaflet vectors. When
+        # zoomed the ends are clipped, so compare interior samples instead.
         page.wait_for_function("""zoomed=>{
-          let rw=document.querySelector('.rwb-CYUL-06L'), node=document.querySelector('.as-plane');
-          if(!rw || !rw.getScreenCTM() || !node)return false;
-          let matrix=new DOMMatrix(getComputedStyle(node).transform);
-          let b=document.querySelector('.as-frame-layer').getBoundingClientRect();
-          let pt=rw.getPointAtLength(0).matrixTransform(rw.getScreenCTM());
-          let end=rw.getPointAtLength(rw.getTotalLength()).matrixTransform(rw.getScreenCTM());
-          let dx=end.x-pt.x,dy=end.y-pt.y;
-          if(!dx || !dy) return false;
-          // When magnified Leaflet clips the ends of the visible SVG path.
-          // Compare two points on the visible centreline in that case.
-          return (zoomed?[.45,.65]:[0,1]).every(f=>{
-            let orig=new DOMPoint(255+400*f,780-435*f).matrixTransform(matrix);
-            let x=b.x+orig.x-pt.x,y=b.y+orig.y-pt.y;
-            let u=zoomed?(dx*x+dy*y)/(dx*dx+dy*dy):f;
-            return u>=0 && u<=1 && Math.hypot(x-u*dx,y-u*dy)<Math.hypot(matrix.a,matrix.b)*5+2;
+          const node=document.querySelector('.as-plane');
+          const matrix=new DOMMatrix(getComputedStyle(node).transform);
+          const b=document.querySelector('.as-frame-layer').getBoundingClientRect();
+          return [['06L',251,771,653,334],['06R',577,838,928,456]].every(([id,x0,y0,x1,y1])=>{
+            const rw=document.querySelector('.rwb-CYUL-'+id);
+            if(!rw || !rw.getScreenCTM())return false;
+            const pt=rw.getPointAtLength(0).matrixTransform(rw.getScreenCTM());
+            const end=rw.getPointAtLength(rw.getTotalLength()).matrixTransform(rw.getScreenCTM());
+            const dx=end.x-pt.x,dy=end.y-pt.y;
+            if(!dx || !dy)return false;
+            return (zoomed?[.45,.60]:[0,1]).every(f=>{
+              const orig=new DOMPoint(x0+(x1-x0)*f,y0+(y1-y0)*f).matrixTransform(matrix);
+              const x=b.x+orig.x-pt.x,y=b.y+orig.y-pt.y;
+              const u=zoomed?(dx*x+dy*y)/(dx*dx+dy*dy):f;
+              return u>=0 && u<=1 && Math.hypot(x-u*dx,y-u*dy)<Math.hypot(matrix.a,matrix.b)*2+1.5;
+            });
           });
         }""",arg=zoomed)
     placed()
     alignment()
-    check('Runway endpoint aligned to the projected Vigie map', True)
+    check('Both runway axes aligned to the projected Vigie map', True)
     shot('placed')
     check('Visible over map, pointer falls through to Leaflet',layer.evaluate("""el=>{
         let b=el.getBoundingClientRect(),t=document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);

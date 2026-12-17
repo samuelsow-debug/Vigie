@@ -41,6 +41,15 @@ export function saveFrame(site:string, points:XY[]) {
   } catch {forgetFrame(site);return false;}
 }
 
+// Calibrated in the embedded 1100 × 1088 viewport, in 06L / 24L / 24R order.
+// The original external reference had different insets. Offer a new review only
+// for that exact preset, leaving manual points intact until explicitly replaced.
+const oldCYUL=[{x:255,y:780},{x:932,y:463},{x:655,y:345}];
+const embeddedCYUL=[{x:251,y:771},{x:927,y:456},{x:654,y:334}];
+function previousGuide(site:string, points:XY[]) {
+  return site==='CYUL' && oldCYUL.every((p,i)=>p.x===points[i].x && p.y===points[i].y);
+}
+
 // A proposal never authorizes application. We cannot read the foreign frame to
 // verify the selected airport, clock, movement, or current camera position.
 export function frameProposal(site:string):{points:XY[]; kind:'saved'|'guide'|'manual'} {
@@ -50,14 +59,13 @@ export function frameProposal(site:string):{points:XY[]; kind:'saved'|'guide'|'m
       const raw=localStorage.getItem(prefix+site);
       if(raw && raw.length<1024) {
         const data=JSON.parse(raw);
-        if(data?.site===site && data.layout===layout(ref) && Array.isArray(data.points) && frameFit(ref,data.points))
+        if(data?.site===site && data.layout===layout(ref) && Array.isArray(data.points) && frameFit(ref,data.points) &&
+            !previousGuide(site,data.points))
           return {points:data.points.map(({x,y}:XY)=>({x,y})),kind:'saved'};
       }
     } catch { /* A browser can disable storage. Manual registration still works. */ }
-    // CYUL example framing, 06L / 24L / 24R. No source image or aircraft data.
-    const guide=[{x:255,y:780},{x:932,y:463},{x:655,y:345}];
-    if(site==='CYUL' && ref.marks.map(m=>m.id).join()==='06L,24L,24R' && frameFit(ref,guide))
-      return {points:guide,kind:'guide'};
+    if(site==='CYUL' && ref.marks.map(m=>m.id).join()==='06L,24L,24R' && frameFit(ref,embeddedCYUL))
+      return {points:embeddedCYUL.map(p=>({...p})),kind:'guide'};
   }
   return {points:[],kind:'manual'};
 }
