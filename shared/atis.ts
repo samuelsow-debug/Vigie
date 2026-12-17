@@ -177,20 +177,22 @@ export interface Selection {
 
 /**
  * Pick the newest valid ARRIVAL bulletin by its own broadcast time (not retrieval time).
- * A combined bulletin is used only when no usable separate arrival bulletin exists.
+ * Compare current AeroView and ARINC arrivals by issue time, including combined reports with explicit arrivals.
  */
 export function selectArrivalBulletin(list: AtisBulletin[], opts: { now?: Date; staleMin: number; sourceOrder?: string[] }): Selection {
   const now = (opts.now ?? new Date()).getTime();
-  const order = opts.sourceOrder ?? [];
+  const order = ['aeroview','arinc',...(opts.sourceOrder ?? [])];
+  const automatic = (b:AtisBulletin) => b.source === 'aeroview' || b.source === 'arinc';
   const considered: Selection['considered'] = [];
   const usable: AtisBulletin[] = [];
   for (const b of list) {
     let why: string | undefined;
     if (b.stationMismatch) why = `bulletin is for ${b.headerStation}, not ${b.station}`;
     else if (b.kind === 'DEP') why = 'departure bulletin';
-    else if (!b.broadcastTime) why = 'no broadcast time';
-    else if (Date.parse(b.broadcastTime) - now > 15 * 60000) why = 'broadcast time in the future';
+    else if (!b.broadcastTime || !Number.isFinite(Date.parse(b.broadcastTime))) why = 'no broadcast time';
+    else if (Date.parse(b.broadcastTime) - now > (automatic(b) ? 0 : 15 * 60000)) why = 'broadcast time in the future';
     else if (!b.letter) why = 'no ATIS letter';
+    else if (automatic(b) && !arrivalRunways(b).length) why = 'no arrival runways';
     considered.push({ source: b.source, kind: b.kind, letter: b.letter, broadcastTime: b.broadcastTime, usable: !why, ...(why ? { why } : {}) });
     if (!why) usable.push(b);
   }
@@ -199,13 +201,19 @@ export function selectArrivalBulletin(list: AtisBulletin[], opts: { now?: Date; 
     xs.slice().sort((a, b) => {
       const d = Date.parse(b.broadcastTime!) - Date.parse(a.broadcastTime!);
       if (d !== 0) return d;
-      return (order.indexOf(a.source) + 99) % 100 - (order.indexOf(b.source) + 99) % 100;
+      const rank = (s:string) => order.includes(s) ? order.indexOf(s) : order.length;
+      return rank(a.source) - rank(b.source);
     })[0] ?? null;
-  const arr = usable.filter(b => b.kind === 'ARR');
-  const comb = usable.filter(b => b.kind === 'COMBINED');
+  // Compare the two providers before applying the legacy separate/combined preference to
+  // optional feeds. Never construct a configuration from parts of different bulletins.
+  const pair = usable.filter(automatic);
+  const best = newest(pair);
+  const candidates = usable.filter(b => !automatic(b) || b === best);
+  const arr = candidates.filter(b => b.kind === 'ARR');
+  const comb = candidates.filter(b => b.kind === 'COMBINED');
   const arrFresh = arr.filter(fresh), combFresh = comb.filter(fresh);
   if (arrFresh.length) return { selected: newest(arrFresh), reason: 'newest current arrival bulletin', considered };
-  if (combFresh.length) return { selected: newest(combFresh), reason: 'no current separate arrival bulletin — combined bulletin used', considered };
+  if (combFresh.length) return { selected: newest(combFresh), reason: 'newest current combined bulletin', considered };
   if (arr.length) return { selected: newest(arr), reason: 'stale arrival bulletin (no current bulletin)', considered };
   if (comb.length) return { selected: newest(comb), reason: 'stale combined bulletin (no current bulletin)', considered };
   return { selected: null, reason: list.length ? 'no usable arrival bulletin' : 'no bulletin from enabled sources', considered };

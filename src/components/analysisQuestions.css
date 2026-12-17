@@ -1,0 +1,42 @@
+.aq {
+  container-type: inline-size;
+  width: 100%;
+  padding: 12px 14px;
+  background: color-mix(in srgb, var(--accent) 4%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  border-radius: 12px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.aq-line, .aq-head label, .aq-suggestions, .aq-form { display: flex; align-items: center; gap: 6px 10px; }
+.aq-line, .aq-suggestions { flex-wrap: wrap; }
+.aq-head { margin-bottom: 8px; }
+.aq-head label { font-size: 14px; font-weight: 600; color: var(--ink); cursor: text; }
+.aq-head svg { color: var(--accent); flex: none; }
+.aq-scope { color: var(--ink-2); font: 500 12px/1.45 var(--mono); }
+.aq-line .btn { margin-left: auto; min-height: 32px; font-size: 12px; }
+.aq-form { background: var(--bg); padding: 4px 5px 4px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.aq-form:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.aq-form textarea { min-height: 38px; resize: none; flex: 1; padding: 7px 0; font: 400 15px/1.45 var(--font); background: transparent; border: 0; outline: none; color: var(--ink); }
+.aq-form textarea::placeholder { color: var(--muted); opacity: 1; }
+.aq-form .btn { flex: none; min-height: 36px; }
+.aq-form .primary { background: var(--accent); color: var(--accent-ink); border: none; font-weight: 600; }
+.aq-suggestions { margin-top: 8px; gap: 6px; }
+.aq-suggestions button { color: var(--ink-2); font-size: 13px; line-height: 1.33; text-align: left; border-radius: 8px; padding: 6px 9px; border: 1px solid var(--line); background: var(--panel); min-height: 34px; }
+.aq-suggestions button:hover, .aq-suggestions button:focus-visible { color: var(--accent); border-color: var(--accent); }
+.aq-hint, .aq > [role] { margin-top: 7px; font-size: 12px; }
+.aq-hint { color: var(--muted); }
+.aq details { font-size: 13px; }
+.aq summary { cursor: pointer; color: var(--accent); padding-block: 5px; }
+.aq-turn { border-top: 1px solid var(--line); padding: 10px 0; font-size: 15px; line-height: 1.5; }
+.aq-turn strong { color: var(--accent); font-size: 14px; }
+.aq-turn p { margin: 6px 0; max-width: 86ch; white-space: pre-line; }
+.aq-turn .src-warn { font-size: 13px; }
+@container (max-width: 490px) {
+  .aq-head label { flex-basis: 100%; }
+  .aq-form textarea { font-size: 16px; }
+  .aq-form .btn { padding-inline: 10px; min-height: 40px; }
+  .aq-form .btn svg { display: none; }
+  .aq-suggestions button { flex: 1 1 100%; min-height: 38px; }
+}
+@media print { .aq { display: none; } }

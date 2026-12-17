@@ -7,14 +7,10 @@ import { captureRunwayDisplay, runwayFromDisplay } from './aeroRunway';
 import { aeroStations, windFromDisplay } from './aeroWind';
 import type { FieldReport, FieldResponse } from '../shared/airfield';
 
-const origin = 'https://spaces.navcanada.ca';
-const branch = 'vigie-git-feature-airfield-observations-samuel-sows-projects.vercel.app';
-export function useAeroView(url:URL) {
-  if (env('VIGIE_AIRFIELD_URL') || env('VIGIE_AEROVIEW_DISABLED') === '1') return false;
-  if (env('VERCEL_ENV') === 'preview') return env('VERCEL_BRANCH_URL') === branch;
-  return env('VERCEL_ENV') === 'production' && !!env('VIGIE_PASSCODE')?.trim() &&
-    (url.origin === 'https://vigieaero.ca' || url.origin === 'https://www.vigieaero.ca');
-}
+import { origin, withAeroBrowser } from './aeroBrowser';
+import { permittedSite } from './aeroAccess';
+
+export const useAeroView = (url:URL) => !env('VIGIE_AIRFIELD_URL') && permittedSite(url);
 
 async function readStation(page:Page, icao:string, name:string) {
   const tab = page.getByRole('tab',{ name:name.toUpperCase(), exact:true });
@@ -63,26 +59,9 @@ export async function readAirport(context:BrowserContext, icao:string):Promise<F
 
 async function collect(ids:string[]) {
   const airports:FieldResponse['airports']={};
-  const [{default:binary},{chromium}]=await Promise.all([import('@sparticuz/chromium'),import('playwright-core')]);
-  const executablePath=await binary.executablePath();
-  const browser=await chromium.launch({
-    executablePath,headless:true,timeout:6000,args:['--no-zygote','--disable-gpu','--disable-webgl'],
-    env:{PATH:process.env.PATH??'',LD_LIBRARY_PATH:process.env.LD_LIBRARY_PATH??'',
-      FONTCONFIG_PATH:process.env.FONTCONFIG_PATH??'',HOME:'/tmp',LANG:'en_US.UTF-8'},
-  });
-  const timer=setTimeout(()=>void browser.close().catch(()=>{}),18500);
-  try {
-    const context=await browser.newContext({locale:'en-CA',viewport:{width:1600,height:1000},acceptDownloads:false,serviceWorkers:'block'});
-    await context.route('**/*',route=>{
-      const u=new URL(route.request().url());
-      const allowed=u.protocol==='https:' && (u.hostname==='navcanada.ca' || u.hostname.endsWith('.navcanada.ca'));
-      return allowed && !['font','media','image'].includes(route.request().resourceType()) ? route.continue() : route.abort();
-    });
+  await withAeroBrowser(async context=>{
     await Promise.all(ids.map(async id=>{ airports[id]=await readAirport(context,id).catch(()=>null); }));
-  } finally {
-    clearTimeout(timer);
-    await browser.close().catch(()=>{});
-  }
+  });
   return airports;
 }
 

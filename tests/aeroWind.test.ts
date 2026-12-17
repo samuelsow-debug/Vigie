@@ -82,6 +82,8 @@ describe('AeroView deployment scope',()=>{
     vi.stubEnv('VERCEL_ENV','preview');
     vi.stubEnv('VERCEL_BRANCH_URL','unrelated.vercel.app');
     expect(useAeroView(live)).toBe(false);
+    vi.stubEnv('VERCEL_BRANCH_URL','vigie-git-feature-analysis-questions-samuel-sows-projects.vercel.app');
+    expect(useAeroView(live)).toBe(true);
     vi.stubEnv('VERCEL_BRANCH_URL',preview);
     expect(useAeroView(new URL('https://'+preview))).toBe(true);
     expect((await handleWx(new Request(live))).status).toBe(401);

@@ -216,9 +216,9 @@ export async function ecccCity(icao: string, lang: 'en' | 'fr', force = false) {
 }
 
 // ---------------------------------------------------------------- ATIS adapters
-// None of these are assumed to work without configuration except atis.guru (public site).
+// Server-configured providers. The displayed AeroView bulletin is handled by the ATIS entry.
 
-export interface AtisFetch { source: string; bulletins: string[]; note?: string; url?: string; }
+export interface AtisFetch { fetchedAt?: number; source: string; bulletins: string[]; note?: string; url?: string; }
 
 function headersFromEnv(name: string): Record<string, string> {
   const v = env(name);
@@ -250,26 +250,10 @@ async function templateSource(source: string, envUrl: string, envHeaders: string
   if (!tpl) return null;
   const url = tpl.replace('{icao}', icao).replace('{ICAO}', icao);
   const r = await cached(`atis:${source}:${icao}`, 60_000, async () => (await fetchUpstream(url, { headers: headersFromEnv(envHeaders), timeoutMs: 8000 })).text, { force, staleMaxMs: 3 * 3600_000 });
-  return { source, bulletins: extractBulletins(r.value), url: new URL(url).origin, ...(r.stale ? { note: `stale copy (${r.error})` } : {}) };
+  return { source, fetchedAt:r.fetchedAt, bulletins: extractBulletins(r.value), url: new URL(url).origin, ...(r.stale ? { note: `stale copy (${r.error})` } : {}) };
 }
 
-export async function atisGuru(icao: string, force = false): Promise<AtisFetch> {
-  const url = `https://atis.guru/atis/${icao}`;
-  const r = await cached(`atis:atisguru:${icao}`, 90_000, async () => (await fetchUpstream(url, { timeoutMs: 8000, accept: 'text/html' })).text, { force, staleMaxMs: 3 * 3600_000 });
-  const html = r.value;
-  // Bulletins are only extractable when present in the server-rendered HTML.
-  const texts: string[] = [];
-  for (const m of html.matchAll(/<(pre|code|p|div)[^>]*>([^<]{40,})<\/\1>/g)) {
-    const t = m[2].replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').trim();
-    if (/\b(ATIS|INFO|INFORMATION)\b/.test(t) && /\b(RWY|RUNWAY)/.test(t)) texts.push(t);
-  }
-  const note = texts.length ? undefined : /No ATIS available/i.test(html)
-    ? 'atis.guru page has no bulletin in its server-rendered HTML (content loads in the browser); none extracted'
-    : 'no bulletin found in page';
-  return { source: 'atisguru', bulletins: [...new Set(texts)], url, ...(note ? { note } : {}) };
-}
-
-export const ATIS_SOURCES = ['aeroview', 'arinc', 'custom', 'atisguru'] as const;
+export const ATIS_SOURCES = ['aeroview', 'arinc', 'custom'] as const;
 export type AtisSourceId = (typeof ATIS_SOURCES)[number];
 
 // ARINC Web D-ATIS (subscription). The session id is a credential: it is read from the server
@@ -290,22 +274,20 @@ export async function arincDatis(icao: string, force = false): Promise<AtisFetch
       ? 'ARINC rejected the session (expired or invalid) — update ARINC_SESSION_ID'
       : text ? `no D-ATIS bulletin in ARINC response: "${text.slice(0, 80)}"` : 'empty ARINC response';
   }
-  return { source: 'arinc', bulletins: looksAtis ? [text] : [], url: 'https://webdatis.arinc.net', ...(r.stale ? { note: `stale copy (${r.error})` } : note ? { note } : {}) };
+  return { source: 'arinc', fetchedAt:r.fetchedAt, bulletins: looksAtis ? [text] : [], url: 'https://webdatis.arinc.net', ...(r.stale ? { note: `stale copy (${r.error})` } : note ? { note } : {}) };
 }
 
 export function atisSourceConfigured(s: AtisSourceId): boolean {
   if (s === 'aeroview') return Boolean(env('AEROVIEW_ATIS_URL'));
   if (s === 'arinc') return Boolean(env('ARINC_SESSION_ID') || env('ARINC_DATIS_URL'));
-  if (s === 'custom') return Boolean(env('ATIS_CUSTOM_URL'));
-  return env('ATISGURU_DISABLED') !== '1';
+  return s === 'custom' && Boolean(env('ATIS_CUSTOM_URL'));
 }
 
 export async function fetchAtis(s: AtisSourceId, icao: string, force = false): Promise<AtisFetch | null> {
   if (s === 'aeroview') return templateSource('aeroview', 'AEROVIEW_ATIS_URL', 'AEROVIEW_HEADERS', icao, force);
   if (s === 'arinc') return arincDatis(icao, force);
   if (s === 'custom') return templateSource('custom', 'ATIS_CUSTOM_URL', 'ATIS_CUSTOM_HEADERS', icao, force);
-  if (env('ATISGURU_DISABLED') === '1') return null;
-  return atisGuru(icao, force);
+  return null;
 }
 
 // ---------------------------------------------------------------- FAA ATCSCC Airport Arrival Demand Chart (public JSON)

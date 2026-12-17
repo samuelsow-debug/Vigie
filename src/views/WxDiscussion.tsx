@@ -12,6 +12,7 @@ import { useT } from '../i18n';
 import { useLive, usePersist, type WxDiscPrefs } from '../store';
 import { Icon, Seg, useFmt } from '../ui';
 import { BriefText } from './CapacityCheck';
+import { AnalysisQuestions } from '../components/AnalysisQuestions';
 import { TimeField } from './TimeField';
 
 const H = 3600_000;
@@ -45,7 +46,7 @@ export function WxDiscussion({ v, views, now }: { v: AirportView; views: Airport
   const ap = view?.ap ?? getAirport(icao) ?? null;
   const tz = view?.tz ?? ap?.tz ?? 'UTC';
   const [from, to] = presetPeriod(p.preset, now, p);
-  const key = `${icao}|${from}|${to}|${lang}`;
+  const key = `${icao}|${from}|${to}|${lang}|${demo}`;
   const [disc, setDisc] = useState<Disc | null>(() => discs.get(key) ?? null);
   const [st, setSt] = useState<{ loading: boolean; error?: string }>({ loading: false });
   const [copied, setCopied] = useState(false);
@@ -59,33 +60,39 @@ export function WxDiscussion({ v, views, now }: { v: AirportView; views: Airport
   const hours = Math.round(((to - from) / H) * 10) / 10;
   const tooLong = to - from > 36 * H;
 
-  const run = async (fresh: boolean) => {
-    ctl.current?.abort();
-    const ac = new AbortController();
-    ctl.current = ac;
-    setSt({ loading: true });
+  const prepare = async (signal: AbortSignal, question = false) => {
     // the airport's bedposts as the map shows them, with positions (NOC positions are on the server, behind the
     // passcode): the briefing speaks of the weather near them
     let bedposts: Array<{ name: string; dir?: string; point: string; lat: number; lon: number }> = [];
     if (ap) {
       let noc: Record<string, { lat: number; lon: number }> = {};
-      try { const r = await fetch('/api/tiers?what=bedposts', { signal: ac.signal }); if (r.ok) noc = (await r.json()).positions ?? {}; } catch { /* none */ }
+      try { const r = await fetch('/api/tiers?what=bedposts', { signal }); if (r.ok) noc = (await r.json()).positions ?? {}; } catch { /* none */ }
       const lp = usePersist.getState().layerPrefs;
       const dem = (useLive.getState().feeds.demand.data as { airports?: Record<string, { ok: boolean; data?: DemandAirport }> } | null)?.airports;
       const [a] = bedpostAirports([{ icao, ap }], dem, lp.fixPos ?? {}, noc, lp.bpLists ?? {}, !demo, Date.now());
       bedposts = a ? a.points.flatMap(pt => pt.bedposts.map(b => ({ name: b.name, ...(b.dir ? { dir: b.dir } : {}), point: pt.point, lat: pt.lat, lon: pt.lon }))) : [];
     }
-    if (ac.signal.aborted) return;
+    signal.throwIfAborted();
+    const current = question && (demo || view?.atisStale) ? null : view;
     const context = {
       bedposts,
       name: ap?.name ?? undefined, lat: ap?.lat, lon: ap?.lon,
       runways: ap ? allEnds(ap).map(e => ({ id: e.end.id, hdg: e.end.hdgTrue })) : [],
       limits: (({ dry, wet, contam, tail }) => ({ dry, wet, contam, tail }))(view?.limits ?? limitsFor(icao, wl, wlAp)),
-      ...(view ? { atis: view.atis?.raw ?? null, arr: view.arr, dep: view.dep, rsc: view.rsc.map(r => `${r.rwy} ${r.codes} ${r.desc}`.trim()) } : {}),
+      ...(current ? { atis: current.atis?.raw ?? null, arr: current.arr, dep: current.dep, rsc: current.rsc.map(r => `${r.rwy} ${r.codes} ${r.desc}`.trim()) } : {}),
     };
+    return { icao, lang, from: new Date(from).toISOString(), to: new Date(to).toISOString(), tz, context };
+  };
+
+  const run = async (fresh: boolean) => {
+    ctl.current?.abort();
+    const ac = new AbortController();
+    ctl.current = ac;
+    setSt({ loading: true });
     const k = key;
     try {
-      const r = await fetch('/api/ocr?what=wxdisc', { method: 'POST', signal: ac.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ icao, lang, from: new Date(from).toISOString(), to: new Date(to).toISOString(), tz, fresh, context }) });
+      const body = await prepare(ac.signal);
+      const r = await fetch('/api/ocr?what=wxdisc', { method: 'POST', signal: ac.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body, fresh }) });
       if (!r.ok || !(r.headers.get('content-type') ?? '').startsWith('text/plain') || !r.body) {
         const j = await r.json().catch(() => ({}));
         if (r.status === 501) claudeOff = j.error ?? `HTTP ${r.status}`;
@@ -146,6 +153,11 @@ export function WxDiscussion({ v, views, now }: { v: AirportView; views: Airport
         </div>
         <p className="small muted">{t('wd.periodIs', { a: span, h: hours })}{tooLong && <span className="src-warn"> · {t('wd.tooLong')}</span>}</p>
       </div>
+
+      {!tooLong && <AnalysisQuestions kind="wxdisc" icao={icao} period={span} scope={key} demo={demo}
+        dataKey={JSON.stringify([view?.metar?.raw, view?.taf?.raw, view?.atis?.raw, view?.atisStale, view?.limits])}
+        reference={disc?.done && discs.get(key)?.at === disc.at && !demo ? disc : null}
+        prepare={signal => prepare(signal, true)} />}
 
       <div className="raw-h">
         <h4>{t('wd.title', { a: icao, p: span })}</h4>

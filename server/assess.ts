@@ -12,7 +12,7 @@ const FSM_NOTES = `FSM notions (FAA Flight Schedule Monitor User's Guide v13, pa
 - GDP (glossary, ch. 15–17): ground delay (EDCTs) before departure, rationed by original ETA; airborne flights are exempt; revision and compression adjust it as conditions change.
 - Ground Stop (ch. 19–20): holds flights at their departure airports; can be followed by a GDP when the constraint lasts.`;
 
-export interface AssessBody { lang?: 'en' | 'fr'; icao?: string; check?: unknown; fresh?: boolean }
+export interface AssessBody { lang?: 'en' | 'fr'; icao?: string; check?: unknown; fresh?: boolean; inquiry?: unknown }
 
 function rowsText(data: AtfmData, icao: string): string {
   const ap = data.airports[icao];
@@ -83,15 +83,15 @@ export interface StreamDone { text: string; stop: string | null; error: string |
 
 /** Calls the Messages API with streaming. Returns the upstream error, or a plain-text stream of the answer and a
  *  promise of the whole result (for the log and the cache). Thinking runs first (adaptive; not shown). */
-export async function streamClaude(o: { key: string; model: string; effort: string; system: string; user: string | Array<Record<string, unknown>>; timeoutMs?: number }):
+export async function streamClaude(o: { key: string; model: string; effort: string; system: string; user: string | Array<Record<string, unknown>>; timeoutMs?: number; maxTokens?: number; signal?: AbortSignal }):
   Promise<{ ok: false; status: number; error: string } | { ok: true; stream: ReadableStream<Uint8Array>; done: Promise<StreamDone> }> {
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'x-api-key': o.key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    signal: AbortSignal.timeout(o.timeoutMs ?? 115_000),
+    signal: o.signal ? AbortSignal.any([o.signal, AbortSignal.timeout(o.timeoutMs ?? 115_000)]) : AbortSignal.timeout(o.timeoutMs ?? 115_000),
     body: JSON.stringify({
       model: o.model,
-      max_tokens: ASSESS_MAX_TOKENS,
+      max_tokens: o.maxTokens ?? ASSESS_MAX_TOKENS,
       stream: true,
       output_config: { effort: o.effort },
       system: [{ type: 'text', text: o.system, cache_control: { type: 'ephemeral' } }],

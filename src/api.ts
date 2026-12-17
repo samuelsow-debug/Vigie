@@ -99,7 +99,7 @@ async function load(key: FeedKey, path: string, demoArgs?: { ids: string[] }) {
 
 export function atisSourcesParam() {
   const s = usePersist.getState().prefs.atisSources;
-  return (['aeroview', 'arinc', 'custom', 'atisguru'] as const).filter(k => s[k]).join(',');
+  return (['aeroview', 'arinc', 'custom'] as const).filter(k => s[k]).join(',');
 }
 
 export async function refreshAll(force = false) {
@@ -246,7 +246,7 @@ export function manualAtisFor(icao: string, entries: ManualAtis[], demo: boolean
 /** All bulletins for an airport, including a manually pasted one when enabled. */
 export function bulletinsFor(icao: string, feed: AtisFeed | null): AtisBulletin[] {
   const { prefs, manualAtis } = usePersist.getState();
-  const list = (feed?.stations[icao]?.bulletins ?? []).filter(b => prefs.atisSources[b.source as keyof typeof prefs.atisSources] !== false);
+  const list = (feed?.stations[icao]?.bulletins ?? []).filter(b => b.source === 'fixture' || (Object.hasOwn(prefs.atisSources,b.source) && prefs.atisSources[b.source as keyof typeof prefs.atisSources]));
   if (prefs.atisSources.manual) {
     const m = manualAtisFor(icao, manualAtis, prefs.demo);
     // HHMMZ has no date. Resolve it once against the paste time so yesterday's

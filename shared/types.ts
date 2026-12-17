@@ -188,7 +188,7 @@ export interface RscReport {
 
 export interface AtisBulletin {
   station: string;
-  source: string; // aeroview | arinc | atisguru | manual | fixture
+  source: string; // aeroview | arinc | custom | manual | fixture
   kind: 'ARR' | 'DEP' | 'COMBINED';
   letter: string | null;
   broadcastTime: string | null; // ISO, from the bulletin text itself
