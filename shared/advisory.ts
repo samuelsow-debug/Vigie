@@ -89,9 +89,9 @@ export function parseAdvisory(raw: string, fallback = new Date()): Advisory | nu
 
 /** "2NDTIER" → the configured tier whose name carries the same number ("Tier 2"), if any. */
 export function tierFor(label: string | null, names: string[]): string | null {
-  const n = label ? /(\d+)/.exec(label)?.[1] : null;
+  const n = label?.match(/\d+(?:\.\d+)?/)?.[0];
   if (!n) return null;
-  return names.find(x => new RegExp(`(^|\\D)${n}(\\D|$)`).test(x)) ?? null;
+  return names.find(x => x.match(/\d+(?:\.\d+)?/)?.[0] === n) ?? null;
 }
 
 /** Same airport? Advisories name US airports by their 3-letter id (EWR = KEWR). */

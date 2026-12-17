@@ -183,6 +183,7 @@ export function mergeFsm(log: EvalFlight[], fsm: EvalFlight[]): { flights: EvalF
 /** Which time puts a flight in the period: 'arr' = when it arrives (actual once landed, else CTA, else ETA). */
 export type PeriodBy = 'arr' | 'cta' | 'eta' | 'ctd' | 'etd' | 'all';
 export interface EvalParams {
+  individual?: { matches: (flight: EvalFlight) => boolean; start: number; end: number };
   scope: Scope; from: number; to: number; by: PeriodBy;
   /** a captured flight with no delay figure had no program delay: count it as a known 0 */
   emptyAsZero: boolean;
@@ -196,6 +197,7 @@ export interface EvalParams {
 /** Where a row's delay figure comes from; null = no figure. */
 export type Figure = 'typed' | 'fsm' | 'measured' | 'notctl' | 'zero' | null;
 export interface EvalRow extends EvalFlight {
+  individual: boolean;
   at: number | null; auto: boolean; inScope: boolean; manual: boolean; emptyCenter: boolean;
   /** within the scope and not cancelled: part of the average */
   captured: boolean;
@@ -235,12 +237,16 @@ export function evaluate(flights: EvalFlight[], p: EvalParams, impactTable?: Imp
     const emptyCenter = p.hasCenter && !f.center.trim();
     const auto = !f.cancelled && (p.hasCenter ? inScope({ center: f.center, origin: f.origin }, p.scope) : inScope({ center: f.origin, origin: f.origin }, p.scope));
     const ov = p.overrides[f.id];
-    const manual = ov != null && ov !== auto;
-    const scoped = manual ? ov! : auto;
+    const arrival = arrivalOf(f);
+    const individual = !!p.individual && (auto || ov === true) && !f.cancelled && arrival != null
+      && arrival >= p.individual.start && arrival < p.individual.end
+      && p.individual.matches(f);
+    const manual = !individual && ov != null && ov !== auto;
+    const scoped = !individual && (manual ? ov! : auto);
     const key = flightKey(f);
     const typed = p.delays?.[key];
     const fig: Figure = typed != null ? 'typed' : f.delay != null ? (f.source === 'fsm' ? 'fsm' : f.controlled ? 'measured' : 'notctl') : p.emptyAsZero ? 'zero' : null;
-    rows.push({ ...f, at, auto, inScope: scoped, manual, emptyCenter, captured: scoped && !f.cancelled, key, delayEff: typed ?? f.delay ?? (p.emptyAsZero ? 0 : null), fig });
+    rows.push({ ...f, individual, at, auto, inScope: scoped, manual, emptyCenter, captured: scoped && !f.cancelled, key, delayEff: typed ?? f.delay ?? (p.emptyAsZero ? 0 : null), fig });
   }
   rows.sort((a, b) => (a.at ?? 0) - (b.at ?? 0) || a.acid.localeCompare(b.acid));
   const cap = rows.filter(r => r.captured);
@@ -339,6 +345,6 @@ const FIG_TEXT: Record<string, string> = { typed: 'typed', fsm: 'FSM list', meas
 export function toCsv(r: EvalResult, tierOf: (f: EvalFlight) => string | null, fmt: (ms: number | null) => string): string {
   const esc = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   const head = ['Arrival', 'ACID', 'Origin', 'DCENTR', 'Smallest tier', 'Program delay (min)', 'Delay source', 'Captured', 'Manual'];
-  const body = r.rows.map(x => [fmt(x.at), x.acid, x.origin, x.center, tierOf(x) ?? '', x.delayEff == null ? '' : String(x.delayEff), x.fig ? FIG_TEXT[x.fig] : 'no figure', x.cancelled ? 'cancelled' : x.captured ? 'yes' : 'no', x.manual ? 'yes' : ''].map(esc).join(','));
+  const body = r.rows.map(x => [fmt(x.at), x.acid, x.origin, x.center, tierOf(x) ?? '', x.delayEff == null ? '' : String(x.delayEff), x.fig ? FIG_TEXT[x.fig] : 'no figure', x.cancelled ? 'cancelled' : x.captured ? 'yes' : 'no', x.individual ? 'individual exemption' : x.manual ? 'yes' : ''].map(esc).join(','));
   return [head.join(','), ...body].join('\n');
 }

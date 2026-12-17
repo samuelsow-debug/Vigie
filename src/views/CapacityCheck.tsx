@@ -11,6 +11,8 @@ import { condFor, type AirportView } from '../derive';
 import { useT } from '../i18n';
 import { useLive, usePersist } from '../store';
 import { Disclosure, Icon, Seg, useFmt } from '../ui';
+import { activeUpdate, distanceTrial, publishedTiers, type GdpUpdate } from '../../shared/gdpPolicy';
+import { ScopeComparison, ScopeNotice, useProgramExemptions, useProgramLookup } from './GdpScope';
 import { useTiers } from './GdpModel';
 
 const H = 3600_000;
@@ -42,6 +44,8 @@ export function CapacityCheck({ icao, d, v, now, tz }: { icao: string; d: Demand
   const f = useFmt();
   const atfm = useAtfm();
   const tiers = useTiers();
+  const lookup = useProgramLookup(icao, tiers?.update);
+  const scopeError = !!(tiers?.updateError || tiers?.error) && ['CYUL', 'CYYZ'].includes(icao);
   const prefs = usePersist(s => s.prefs);
   const patch = usePersist(s => s.patchPrefs);
   const notam = useLive(s => s.feeds.notam.data) as NotamFeed | null;
@@ -51,7 +55,7 @@ export function CapacityCheck({ icao, d, v, now, tz }: { icao: string; d: Demand
   const closures = useMemo(() => (notam?.notams ?? []).filter(n => n.locations.includes(icao) && n.relation === 'AD' && n.category === 'RWY_CLOSURE'), [notam, icao]);
   const hourStart = Math.floor(now / H) * H;
   const res: CheckResult | null = useMemo(() => {
-    if (!data || !ap || !v) return null;
+    if (!data || !ap || !v || !tiers) return null;
     const apDb = getAirport(icao);
     const ends = (subject: string) => subject.replace(/^RWY\s+/, '').split('/');
     const rvr = v.rvr.filter(r => !v.arr.length || v.arr.includes(r.rwy)).map(r => toFt(r.min, r.unit));
@@ -65,17 +69,22 @@ export function CapacityCheck({ icao, d, v, now, tz }: { icao: string; d: Demand
       closed: (rwy, from, to) => closures.some(n => n.subjects.some(s => s.startsWith('RWY') && ends(s).some(e => e.replace(/^0/, '') === rwy.replace(/^0/, '')))
         && n.intervals.some(iv => Date.parse(iv.start) < to && (iv.end == null || Date.parse(iv.end) > from))),
       vigie: { contam: v.limits.contam, tail: v.limits.tail },
-      demand: d, winter: prefs.capWinter, tiers: tiers?.tiers[icao] ?? [],
+      demand: d, winter: prefs.capWinter, tiers: tiers.tiers[icao] ?? [],
+      scopeUpdate: tiers.update, individualFor: lookup, scopeError,
     });
     // the check moves with the hour, not with every clock tick
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, ap, v, d, hourStart, prefs.capHours, prefs.capWinter, rowId, closures, tiers, icao]);
+  }, [data, ap, v, d, hourStart, prefs.capHours, prefs.capWinter, rowId, closures, tiers, icao, lookup, scopeError]);
+  const scenarios = res?.assessment?.gdpByTier ?? [];
+  const program = scenarios[0];
+  const update = activeUpdate(tiers?.update, icao, program?.start ?? hourStart);
+  const exemptions = useProgramExemptions(icao, update, program?.start ?? hourStart, program?.end ?? hourStart + H);
   const catLabel = (c: CatKey | null) => (c ? t(`cc.cat.${c}`) : '—');
-  const payload = useMemo(() => (res && v ? checkPayload(icao, res, v, closures.map(n => n.text), tiers?.tiers[icao] ?? [], catLabel) : null),
+  const payload = useMemo(() => (res && v ? checkPayload(icao, res, v, closures.map(n => n.text), publishedTiers(tiers?.tiers[icao] ?? [], icao, update), catLabel, update, scopeError) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [res, v, closures, tiers, icao, prefs.lang]);
+    [res, v, closures, tiers, icao, prefs.lang, update, scopeError]);
 
-  if (!atfm) return <p className="empty">{t('loading')}</p>;
+  if (!atfm || !tiers) return <p className="empty">{t('loading')}</p>;
   if (!atfm.configured || !data) return <p className="note warn">{t('cc.notConfigured')}{atfm.error ? ` (${atfm.error})` : ''}</p>;
   if (!ap) return <p className="note">{t('cc.noTable', { x: Object.keys(data.airports).sort().join(', ') })}</p>;
   if (!v) return <p className="note">{t('cc.notMonitored', { x: icao })}</p>;
@@ -94,7 +103,10 @@ export function CapacityCheck({ icao, d, v, now, tz }: { icao: string; d: Demand
         <Seg label={t('cc.hours')} small value={prefs.capHours} onChange={x => patch({ capHours: x })} options={[3, 6, 9, 12].map(n => ({ v: n as 3 | 6 | 9 | 12, label: `${n} h` }))} />
       </div>
       <p className="cc-headline" data-cc-headline>{headline(res, t, hhmm, catLabel)}</p>
-      <Briefing icao={icao} lang={prefs.lang} payload={payload} cacheKey={`${icao}|${prefs.lang}|${hourStart}|${rowId ?? 'auto'}|${prefs.capHours}|${prefs.capWinter}`} demo={prefs.demo} hhmm={hhmm} />
+      {(program || scopeError || (update && !distanceTrial(update) && !tiers.tiers[icao]?.length)) && <ScopeNotice icao={icao} update={update} data={exemptions}
+        capacity={!!program} applied={[...new Set(scenarios.flatMap(g => g.individual ?? []))]} error={scopeError} incomplete={!tiers.tiers[icao]?.length && !distanceTrial(update)} />}
+      {update && icao === 'CYYZ' && <ScopeComparison rows={scenarios} update={update} />}
+      <Briefing icao={icao} lang={prefs.lang} payload={payload} cacheKey={`${icao}|${prefs.lang}|${hourStart}|${rowId ?? 'auto'}|${prefs.capHours}|${prefs.capWinter}|${scopeError ? 'unavailable' : update?.id ?? ''}`} demo={prefs.demo} hhmm={hhmm} />
       <HourTable res={res} hhmm={hhmm} catLabel={catLabel} />
       <Disclosure summary={t('cc.about')}>
         <div className="small cc-about">
@@ -129,7 +141,7 @@ function headline(res: CheckResult, t: T, hhmm: (ms: number) => string, catLabel
     if (others.length) parts.push(t('cc.h.also', { x: others.map(p => `${hhmm(p.from)}–${hhmm(p.to)} (+${p.excess})`).join(', ') }));
     parts.push(m.maxDelay < 5 ? t('cc.h.holdNone')
       : a.holdingFits ? t('cc.h.holdOk', { max: m.maxDelay, t: m.clearsAt ? hhmm(m.clearsAt) : '—' })
-      : t('cc.h.holdNo', { max: m.maxDelay, avg: m.avgDelay }) + (a.gdp ? ` ${t('cc.h.gdp', { x: a.gdp.scopeName, a: hhmm(a.gdp.start), b: hhmm(a.gdp.end), n: a.gdp.controlled, avg: a.gdp.avgDelay ?? 0, max: a.gdp.maxDelay })}` : ''));
+      : t('cc.h.holdNo', { max: m.maxDelay, avg: m.avgDelay }) + (a.gdp ? ` ${t('cc.h.gdp', { x: a.gdp.scopeName, a: hhmm(a.gdp.start), b: hhmm(a.gdp.end), n: a.gdp.controlled, avg: Math.round(a.gdp.avgDelay ?? 0), max: a.gdp.maxDelay })}` : ''));
   }
   const ch = a.configChanges[0];
   if (ch) {
@@ -291,14 +303,15 @@ function Briefing({ icao, lang, payload, cacheKey, demo, hhmm }: { icao: string;
 }
 
 /** What goes to Claude: the live data used and the check, compact (no manual text: the server adds it). */
-export function checkPayload(icao: string, res: CheckResult, v: AirportView, closures: string[], tiers: Array<{ name: string; scope: string }>, catLabel: (c: CatKey | null) => string) {
+export function checkPayload(icao: string, res: CheckResult, v: AirportView, closures: string[], tiers: Array<{ name: string; scope: string }>, catLabel: (c: CatKey | null) => string, update?: GdpUpdate, scopeError = false) {
   const a = res.assessment;
+  const program = a?.gdpByTier[0];
   return {
     airport: icao, generatedAt: new Date().toISOString() as string | undefined,
     atis: { arrival: v.arr, departure: v.dep, ageMin: v.atisAge, stale: v.atisStale, cat23Reported: v.atis?.cat23.reported ?? false, text: v.atis?.raw?.slice(0, 700) ?? null },
     metar: v.metar?.raw ?? null, metarAgeMin: v.metarAge, taf: v.taf?.raw ?? null,
     rvr: v.rvr.map(r => r.raw), rsc: v.rsc.map(r => ({ rwy: r.rwy, codes: r.codes })), runwayClosureNotams: closures.slice(0, 8).map(s => s.slice(0, 240)),
-    tiers,
+    tiers: update ? tiers.map(({ name }) => ({ name })) : tiers,
     configNow: { row: res.start.row ? rowLabel(res.start.row) : null, from: res.start.why, exactAtisMatch: res.match.exact, sameRunwaysAlso: res.match.alternates.map(rowLabel) },
     hours: res.hours.map(h => ({
       hour: z(h.start),
@@ -311,7 +324,13 @@ export function checkPayload(icao: string, res: CheckResult, v: AirportView, clo
       noTmiDelay: a?.noTmi.byHour.find(x => x.start === h.start) ?? null,
     })),
     noTmi: a ? { maxDelay: a.noTmi.maxDelay, avgDelayOfDelayed: a.noTmi.avgDelay, delayedFlights: a.noTmi.delayed, queue: a.noTmi.queueFrom ? `${z(a.noTmi.queueFrom)}–${z(a.noTmi.queueTo)}` : null, unserved: a.noTmi.unserved, airborneOnlyMaxDelay: a.airborneOnly.maxDelay } : null,
-    gdpEstimate: a?.gdp ? { window: `${z(a.gdp.start)}–${z(a.gdp.end)}`, ratesByHour: a.gdp.rates, tier: a.gdp.scopeName, byTier: a.gdpByTier.map(g => ({ tier: g.scopeName, scope: g.scope, controlled: g.controlled, avgDelay: g.avgDelay, maxDelay: g.maxDelay, airborneExempt: g.airborneExempt, landingAfterWindow: g.spill })) } : null,
+    scopeReview: scopeError ? { unavailable: true } : !update ? undefined : icao === 'CYYZ'
+      ? { targetAverageMinutes: update.target, firstInRange: a?.gdp?.scopeName ?? null, scenarioOnly: true }
+      : { tier1ManualAddition: update.extra, distanceTrial: distanceTrial(update), northOf: distanceTrial(update) ? update.ul.north : undefined, standingTableMissing: !tiers.length },
+    gdpEstimate: a && program ? { window: `${z(program.start)}–${z(program.end)}`, ratesByHour: program.rates, tier: a.gdp?.scopeName ?? null,
+      byTier: a.gdpByTier.map(g => ({ tier: g.scopeName, scope: update ? undefined : g.scope, controlled: g.controlled,
+        avgDelay: g.incomplete ? null : g.avgDelay, maxDelay: g.incomplete ? null : g.maxDelay, individualExempt: g.individual?.length ?? 0,
+        airborneExempt: g.airborneExempt, landingAfterWindow: g.spill })) } : null,
     excessPeriods: a ? a.periods.map(p => ({ window: `${z(p.from)}–${z(p.to)}`, excessFlights: p.excess, hoursWithRealExcess: p.significant, noTmiMaxDelay: p.maxDelay, noTmiAvgDelay: p.avgDelay, delayedFlights: p.delayed, queueClearsAt: z(p.clearsAt), clearsWithinData: p.cleared, main: p === a.main })) : [],
     vigieReading: a ? { status: a.status, demandOverCapacity: a.degree, mainPeriod: a.main ? `${z(a.main.from)}–${z(a.main.to)}` : null, excessFlightsMain: a.excess, excessFlightsAll: a.totalExcess, longestExcessMin: a.longestMin, recovers: a.recovers, holdingWithinManualRange: a.holdingFits, apreqCriteriaMet: a.apreqFits, constraintMin: a.constraintMin, advisoryRequired: a.advisory } : null,
   };

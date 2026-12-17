@@ -5,6 +5,7 @@ import { extractRsc, parseNotam, resolveNotamSet } from '../shared/notam';
 import { parseTaf } from '../shared/taf';
 import { ADM_SOURCE, admV1 } from '../shared/aerodrome';
 import { parseTiers } from '../shared/gdp';
+import { parseUpdate } from '../shared/gdpPolicy';
 import { parseUtcLoose } from '../shared/time';
 import { GANDER_SOURCE_LONG, withGander } from '../shared/ganderFir';
 import { parseNocPositions } from '../shared/arrivalFixes';
@@ -306,9 +307,15 @@ export const handleTiers = wrap(async (_req, url) => {
   if (url.searchParams.get('what') === 'sectors') return sectors(_req);
   if (url.searchParams.get('what') === 'admfix') return admFix();
   const raw = env('VIGIE_GDP_TIERS');
-  if (!raw) return json({ configured: false, tiers: {} });
-  try { return json({ configured: true, tiers: parseTiers(JSON.parse(raw)) }); }
-  catch (e) { return json({ configured: false, tiers: {}, error: `VIGIE_GDP_TIERS is not valid: ${e instanceof Error ? e.message : String(e)}` }); }
+  const revision = env('VIGIE_GDP_UPDATE');
+  let tiers;
+  try { tiers = raw ? parseTiers(JSON.parse(raw)) : {}; }
+  catch { return json({ configured: false, tiers: {}, error: 'VIGIE_GDP_TIERS is not valid' }); }
+  if (!revision) return json({ configured: Boolean(raw), tiers });
+  // Production uses the application passcode. The preview has team-only deployment protection.
+  if (!env('VIGIE_PASSCODE') && env('VERCEL_ENV') !== 'preview') return json({ configured: false, tiers: {}, updateError: true });
+  try { return json({ configured: Boolean(raw), tiers, update: parseUpdate(JSON.parse(revision)) }); }
+  catch { return json({ configured: false, tiers: {}, updateError: true }); }
 });
 
 /** NOC bedpost positions read from NAV CANADA charts (CAP / CFS), served at /api/tiers?what=bedposts. Licensed

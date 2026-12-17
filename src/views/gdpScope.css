@@ -1,0 +1,28 @@
+.scope-guide, .scope-table {
+  min-width: 0; margin: 12px 0; padding: 12px 15px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  overflow-wrap: anywhere; font-size: 14px; line-height: 1.5;
+}
+.scope-guide { border-left: 3px solid var(--accent); }
+.scope-ref, .scope-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 12px; }
+.scope-ref { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.scope-ref b, .scope-table summary span { color: var(--accent); }
+.scope-guide p, .scope-table p { margin: 6px 0 0; }
+.scope-guide summary, .scope-table summary { font-weight: 600; cursor: pointer; padding-block: 4px; }
+.scope-dispatch { margin-top: 6px; }
+.scope-dispatch label { display: grid; gap: 5px; margin-block: 12px; }
+.scope-dispatch .scope-confirm { display: flex; gap: 8px; align-items: center; }
+.scope-dispatch textarea { resize: vertical; box-sizing: border-box; min-width: 0; width: 100%; font: 15px var(--mono); padding: 9px 12px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+.scope-warn { color: var(--warn); font-weight: 500; }
+.scope-table .scroll { max-width: 100%; overflow-x: auto; }
+.scope-table table { width: 100%; margin-block: 8px; font-variant-numeric: tabular-nums; }
+.scope-table :is(td, th) { text-align: right; white-space: nowrap; }
+.scope-table th:first-child { text-align: left; }
+.scope-table .scope-match { background: var(--accent-soft); }
+.scope-table button[aria-pressed=true] { color: var(--accent); border-color: currentColor; }
+.scope-table [data-range=inside] td:last-child { color: var(--accent); }
+@media (max-width: 600px) {
+  .scope-guide, .scope-table { padding: 10px; }
+  .scope-table :is(td, th) { padding-inline: 5px; }
+  .scope-table button, .scope-buttons button { min-height: 40px; }
+}

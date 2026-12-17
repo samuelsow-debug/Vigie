@@ -1389,6 +1389,31 @@ function parseTiers(raw) {
   return out;
 }
 
+// shared/gdpPolicy.ts
+function parseUpdate(raw) {
+  const v = raw;
+  const fail = () => {
+    throw Error("Invalid GDP update configuration");
+  };
+  const unique = (a, re) => Array.isArray(a) && a.length > 0 && a.every((s) => typeof s === "string" && re.test(s)) && new Set(a).size === a.length;
+  const utc = (s) => typeof s === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s) && Number.isFinite(Date.parse(s)) && new Date(s).toISOString() === s.replace("Z", ".000Z");
+  const center = /^(?:CZ[A-Z]|Z[A-Z]{2})$/;
+  if (!v || typeof v.id !== "string" || !/^[A-Z0-9-]{3,42}$/.test(v.id) || !utc(v.from) || !utc(v.until) || v.until <= v.from || !unique([v.extra], center) || !unique(v.operators, /^[A-Z]{3}$/) || !unique(v.base, center) || !Array.isArray(v.steps) || v.steps.length !== 5 || !v.steps.every((g) => unique(g, center)) || !unique([...v.base, ...v.steps.flat()], center) || !Array.isArray(v.target) || v.target.length !== 2 || !v.target.every(Number.isSafeInteger) || v.target[0] <= 0 || v.target[0] > v.target[1]) fail();
+  const { id, from, until, extra, operators, base, steps, target, ul } = v;
+  if (!ul || typeof ul.id !== "string" || !/^[A-Z0-9-]{3,42}$/.test(ul.id) || ul.id === id || !utc(ul.from) || !utc(ul.until) || ul.until <= ul.from || !Number.isFinite(ul.north) || ul.north <= 0 || ul.north >= 90 || !unique(ul.one, center) || !unique(ul.two, center) || !ul.one.includes(extra) || !ul.one.every((c) => ul.two.includes(c))) fail();
+  return {
+    id,
+    from,
+    until,
+    extra,
+    operators,
+    base,
+    steps,
+    target,
+    ul: { id: ul.id, from: ul.from, until: ul.until, north: ul.north, one: ul.one, two: ul.two }
+  };
+}
+
 // shared/ganderFir.ts
 var GANDER_SOURCE = "NAV CANADA DAH (TP 1820), 29 OCT 2026";
 var GANDER_SOURCE_LONG = "Transport Canada / NAV CANADA \u2014 Designated Airspace Handbook (TP 1820E), effective 0901Z 29 OCT 2026 to 0901Z 24 DEC 2026, \xA73.7.1-1 and \xA73.7.2-1";
@@ -1548,7 +1573,8 @@ function assessPrompt(data, icao, lang) {
     `1. Capacity. Start from the FSM AAR (set by NTMU; the "fsmAar" values, as published in the FAA AADC). Check it against the manual's table for the runway configuration and weather category of each hour ("config" and "manual" in the data). Say plainly whether the AAR fits, and when and why it should change: TAF category changes (TEMPO/PROB are risks, not the plan), a wind shift that forces a runway change (the configuration follows the wind: it stays while crosswind and tailwind allow, then turns to the opposite direction), runway closures, runway surface condition (RSC) and winter operations. Vigie's "planAar" is the FSM AAR capped at the top of the manual range; question it if the data says otherwise. The manual's rates are for estimating purposes only.`,
     "2. Demand. AADC arrivals per hour and per 15 minutes; how firm they are (airborne or landed vs not yet departed); where the peaks are.",
     `3. Demand against capacity. Find the periods over the planning AAR. Separate spikes (look for recovery in the following 15-minute periods) from sustained excess (over ${R.sustainedMin} min). Use the delay estimates in the data as given ("excessPeriods" and "noTmi" = delay to absorb if nothing is done, in ETA order at the planning AAR; "gdpEstimate.byTier" = a GDP at the planning AAR over the main excess period on each scope tier, airborne flights exempt \u2014 a narrow tier with few flights on the ground gives very long delays). Never invent figures.`,
-    `4. Decision, per the manual: the least restrictive initiative consistent with safety. Short spikes: no TMI, or ${R.holdMin}\u2013${R.holdMax} min of airborne holding communicated by advisory, with APREQs to limit holding. APREQ when the expected maximum delay is ${R.apreqMaxDelayMin} min or less and the constraint ${hrs(R.apreqMaxConstraintMin)} h or less. Demand over capacity continuously for a prolonged period: GDP \u2014 give the program rate by hour, the start (the manual suggests considering the hour before the first excess hour), the end and the scope tier (use the tiers given: the smallest one that holds enough flights still on the ground). Marginal excess: say whether a program is needed at all, a liberal program, airborne holding instead of a GDP, or APREQ. A Ground Stop is the most restrictive TMI: bring it up only if the data shows arrivals cannot be accepted or holding would saturate; otherwise do not mention it.`,
+    `4. Decision, per the manual: the least restrictive initiative consistent with safety. Short spikes: no TMI, or ${R.holdMin}\u2013${R.holdMax} min of airborne holding communicated by advisory, with APREQs to limit holding. APREQ when the expected maximum delay is ${R.apreqMaxDelayMin} min or less and the constraint ${hrs(R.apreqMaxConstraintMin)} h or less. Demand over capacity continuously for a prolonged period: GDP \u2014 give the program rate by hour, the start (the manual suggests considering the hour before the first excess hour), the end and the scope tier (use the tiers given: follow scopeReview when present, otherwise the smallest one that holds enough flights still on the ground). Marginal excess: say whether a program is needed at all, a liberal program, airborne holding instead of a GDP, or APREQ. A Ground Stop is the most restrictive TMI: bring it up only if the data shows arrivals cannot be accepted or holding would saturate; otherwise do not mention it.`,
+    "When scopeReview applies, an unavailable or missing table means leave scope to FSM. For targetAverageMinutes, use firstInRange only as a scenario for CDM validation in FSM and Power Run by Graph. The average is over controlled flights. It never triggers a TMI. With no match, report that review is required. Never substitute ALL. For tier1ManualAddition remind NTMU to include it manually in FSM. Only during distanceTrial, apply the modelled northern origin exemption to Tier 1 and Tier 2. The counts are estimates. NTMU must reconcile with dispatch and exempt individual flights manually in FSM. Never infer dispatch confirmation or FSM action.",
     "5. Advisories are required when demand is projected to exceed capacity at CYUL, CYYZ, CYYC and CYVR.",
     "",
     'Write exactly these sections, each title on its own line starting with "## ":',
@@ -7641,11 +7667,19 @@ var handleTiers = wrap(async (_req, url) => {
   if (url.searchParams.get("what") === "sectors") return sectors(_req);
   if (url.searchParams.get("what") === "admfix") return admFix();
   const raw = env("VIGIE_GDP_TIERS");
-  if (!raw) return json({ configured: false, tiers: {} });
+  const revision = env("VIGIE_GDP_UPDATE");
+  let tiers;
   try {
-    return json({ configured: true, tiers: parseTiers(JSON.parse(raw)) });
-  } catch (e) {
-    return json({ configured: false, tiers: {}, error: `VIGIE_GDP_TIERS is not valid: ${e instanceof Error ? e.message : String(e)}` });
+    tiers = raw ? parseTiers(JSON.parse(raw)) : {};
+  } catch {
+    return json({ configured: false, tiers: {}, error: "VIGIE_GDP_TIERS is not valid" });
+  }
+  if (!revision) return json({ configured: Boolean(raw), tiers });
+  if (!env("VIGIE_PASSCODE") && env("VERCEL_ENV") !== "preview") return json({ configured: false, tiers: {}, updateError: true });
+  try {
+    return json({ configured: Boolean(raw), tiers, update: parseUpdate(JSON.parse(revision)) });
+  } catch {
+    return json({ configured: false, tiers: {}, updateError: true });
   }
 });
 function procedures() {

@@ -10,7 +10,8 @@ import { useNow } from '../derive';
 import { useT } from '../i18n';
 import { aarSpecOf, DEMAND_MAX, demandAirports, useLive, usePersist, type Lang } from '../store';
 import { CatBadge, Disclosure, Fresh, Icon, Panel, Seg, useFmt } from '../ui';
-import { GdpModel } from './GdpModel';
+import { GdpModel, useTiers } from './GdpModel';
+import { activeUpdate, distanceTrial } from '../../shared/gdpPolicy';
 import { GdpEval } from './GdpEval';
 import { CapacityCheck } from './CapacityCheck';
 import { AarPeriods, AarPeriodsToggle, AarSingle, useOwnRateLabel } from './AarRates';
@@ -402,6 +403,8 @@ export function DemandView({ views }: { views: AirportView[] }) {
   const extra = prefs.demandContext === prefs.demandSel && !shown.includes(prefs.demandSel) && views.some(v => v.icao === prefs.demandSel) && !!feed?.airports[prefs.demandSel]?.ok;
   const sel = extra ? prefs.demandSel : covered.find(i => i === prefs.demandSel) ?? covered[0] ?? null;
   const entry = sel ? feed?.airports[sel] : null;
+  const scopes = useTiers();
+  const policy = activeUpdate(scopes?.update, sel ?? '', now);
   const d = entry?.data ?? null;
   const tz = f.mode === 'utc' ? 'UTC' : getAirport(sel ?? '')?.tz ?? 'UTC';
   // the user's rates for this airport: one for all hours and/or by period (1.39)
@@ -460,6 +463,11 @@ export function DemandView({ views }: { views: AirportView[] }) {
                   <b>{sel}</b><span>{getAirport(sel)?.name ?? ''}</span>
                   {v?.metar && <CatBadge cat={v.metar.cat.cat} small />}
                   <span className={`tag ${/no gdp|none/i.test(d.control ?? '') ? 'tag-ok' : 'tag-warn'}`}>{d.control ?? '—'}</span>
+                  {prefs.demandMode === 'demand' && policy && (sel === 'CYYZ' || distanceTrial(policy)) && (
+                    <button type="button" className="btn btn-sm" data-open-scope onClick={() => patch({ demandMode: 'gdp' })}>
+                      {sel === 'CYYZ' ? t('sc.openYz') : t('sc.openUl', { n: policy.ul.north })} →
+                    </button>
+                  )}
                 </div>
                 <span className="small muted">{t('dc.window', { a: f.timeDay(hourly[0]?.start, tz, null), b: f.timeDay(hourly.length ? new Date(Date.parse(hourly[hourly.length - 1].start) + H).toISOString() : null, tz, hourly[0]?.start), z: f.zone(hourly[0]?.start ?? new Date().toISOString(), tz) })}{d.cancelled ? ` · ${t('dc.cancelled', { n: d.cancelled })}` : ''}</span>
               </div>

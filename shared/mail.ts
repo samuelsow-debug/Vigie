@@ -110,7 +110,7 @@ export function gdpFromModel(apt: string, m: { start: string; end: string; rate:
   const changes: GdpMail['changes'] = [];
   let prev = rateAt(s);
   for (let h = Math.floor(s / H) * H + H; h < e; h += H) { const r = rateAt(h); if (r !== prev) { changes.push({ at: hhmm(h), rate: String(r) }); prev = r; } }
-  return { kind: 'gdp', apt, from: hhmm(s), to: hhmm(e - 60_000), rate: String(rateAt(s)), changes, tier: m.tier?.match(/\d+\+?/)?.[0] ?? '', ...(avgDelay != null ? { delay: String(Math.round(avgDelay)) } : {}) };
+  return { kind: 'gdp', apt, from: hhmm(s), to: hhmm(e - 60_000), rate: String(rateAt(s)), changes, tier: m.tier?.match(/\d+(?:\.\d+)?\+?/)?.[0] ?? (m.tier?.trim().toUpperCase() === 'ALL' ? 'ALL' : ''), ...(avgDelay != null ? { delay: String(Math.round(avgDelay)) } : {}) };
 }
 
 // ---------------------------------------------------------------- emergency (1.42: wording of the NOC's in-flight

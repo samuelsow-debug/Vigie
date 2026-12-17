@@ -52,6 +52,13 @@ describe('evaluation', () => {
   const flights = flightsFromTable(t, detectColumns(t.headers), REF);
   const base: EvalParams = { scope: parseScope('CZM CZY ZOB CZU'), from: T('19:00'), to: T('20:00'), by: 'cta', emptyAsZero: false, overrides: {}, hasCenter: true };
 
+  it('keeps individually exempt arrivals in the total but out of the average and annotates the export', () => {
+    const individual = { matches: (f: {acid: string}) => f.acid === 'ACA101', start: REF, end: T('20:00') };
+    const r = evaluate(flights, { ...base, individual, overrides: { fsm0: true } });
+    expect(r).toMatchObject({ arrivals: 5, captured: 2, total: 45, avg: 22.5 });
+    expect(toCsv(r, () => null, String)).toContain('individual exemption');
+    expect(evaluate(flights, { ...base, individual: { ...individual, end: T('19:05') } }).captured).toBe(3);
+  });
   it('counts the arrivals, the captured flights, the total delay, and divides: total ÷ captured', () => {
     const r = evaluate(flights, base);
     expect(r.arrivals).toBe(5);          // 6 rows in the hour, the cancelled one left out

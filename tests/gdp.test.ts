@@ -47,6 +47,17 @@ describe('scope', () => {
 });
 
 describe('model', () => {
+  it('an individual exemption occupies a slot without receiving ground delay or changing demand', () => {
+    const d = aadc({ '1200': [
+      { acid: 'ABC1', etd: 'P30/1100', eta: 'E30/1200', c: 'CZY' },
+      { acid: 'ABC2', etd: 'P30/1100', eta: 'E30/1200', c: 'CZY' },
+    ] });
+    const r = modelGdp(d, base({ individual: f => f.acid === 'ABC2' }));
+    expect(r).toMatchObject({ inWindow: 2, controlled: 1, individual: ['ABC2 CYYZ'], avgDelay: 15 });
+    expect(r.flights.find(f => f.acid === 'ABC2')).toMatchObject({ exempt: 'individual', edct: null, controlled: false });
+    expect(r.flights.find(f => f.acid === 'ABC1')?.slot).toBe(T('1215'));
+    expect(modelGdp(d, base()).controlled).toBe(2);
+  });
   it('rations slots by original ETA; exempt flights use capacity first', () => {
     const d = aadc({ '1200': [
       { acid: 'G1', etd: 'P30/1100', eta: 'E30/1200', c: 'CZY' },

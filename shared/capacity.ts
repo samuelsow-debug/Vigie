@@ -5,6 +5,7 @@
 // the passcode); the tests use invented values. A planning aid — the ODM / NOC decide (CDM).
 import type { DemandAirport } from './aadc';
 import { modelGdp, parseScope, type GdpTier } from './gdp';
+import { activeUpdate, publishedTiers, distanceTrial, firstMatch, isTrialTier, type GdpUpdate } from './gdpPolicy';
 import { CAT1_FT, CAT2_FT } from './rvr';
 import type { Conditions, Metar, Taf, Wind } from './types';
 import { checkRunwayWind, runwayWind, type LimitSettings, type SurfaceCond } from './wind';
@@ -352,8 +353,11 @@ export interface CheckInput {
   vigie: { contam: number; tail: number };
   demand: DemandAirport | null;
   winter: 'auto' | 'on' | 'off';
-  /** scope tiers for the GDP estimate (the first one is used; ALL when none) */
+  /** Standing tiers and any dated change, applied at the modelled program start. */
   tiers?: GdpTier[];
+  scopeUpdate?: GdpUpdate;
+  individualFor?: (start: number, end: number) => ((f: { acid: string; origin: string }) => boolean) | undefined;
+  scopeError?: boolean;
 }
 
 export type ConfigWhy = 'manual' | 'atis' | 'wind0' | 'kept' | 'wind' | 'closed' | 'cat' | 'none';
@@ -386,7 +390,7 @@ export interface HourCheck {
 }
 
 export type Status = 'ok' | 'peaks' | 'spike' | 'sustained';
-export interface GdpEstimate { start: number; end: number; rates: number[]; scope: string; scopeName: string; controlled: number; avgDelay: number | null; maxDelay: number; airborneExempt: number; spill: number; lastSlot: number | null }
+export interface GdpEstimate { individual?: string[]; incomplete?: boolean; start: number; end: number; rates: number[]; scope: string; scopeName: string; controlled: number; avgDelay: number | null; maxDelay: number; airborneExempt: number; spill: number; lastSlot: number | null }
 
 export interface Assessment {
   status: Status;
@@ -631,7 +635,7 @@ function assess(inp: CheckInput, hours: HourCheck[], flights: Array<Omit<ModelFl
   // GDP estimate at the planning AAR for the main period (FSM ration by ETA; airborne flights exempt)
   let gdp: GdpEstimate | null = null;
   const gdpByTier: GdpEstimate[] = [];
-  if (main && inp.demand && !holdingFits) {
+  if (main && inp.demand && !holdingFits && !(inp.scopeError && ['CYUL', 'CYYZ'].includes(inp.icao))) {
     // the program runs until the queue clears (Appendix J: not only while demand exceeds); when it does not clear
     // within the hours shown, to the end of the AADC data, at the last planning AAR
     const b = inp.demand.buckets;
@@ -639,13 +643,21 @@ function assess(inp: CheckInput, hours: HourCheck[], flights: Array<Omit<ModelFl
     const end = main.cleared && main.clearsAt != null ? Math.max(main.to, Math.ceil(main.clearsAt / H) * H) : Math.max(main.to + H, dataEnd);
     const rates: number[] = [];
     for (let h = main.from; h < end; h += H) rates.push(rateAt(h) ?? 0);
-    const tiers = inp.tiers?.length ? inp.tiers : [{ name: 'ALL', scope: 'ALL' }];
+    const update = activeUpdate(inp.scopeUpdate, inp.icao, main.from);
+    const comparison = update && inp.icao === 'CYYZ' ? update : undefined;
+    const revised = publishedTiers(inp.tiers ?? [], inp.icao, update);
+    const tiers = revised.length || update ? revised : [{ name: 'ALL', scope: 'ALL' }];
+    const confirmed = distanceTrial(update) && inp.icao === 'CYUL' ? inp.individualFor?.(main.from, end) : undefined;
     for (const tier of tiers) {
-      const r = modelGdp(inp.demand, { start: main.from, end, rates, afterRate: ms => rateAt(ms), popups: 0, scope: parseScope(tier.scope), now: inp.now });
-      gdpByTier.push({ start: main.from, end, rates, scope: tier.scope, scopeName: tier.name, controlled: r.controlled, avgDelay: r.avgDelay == null ? null : Math.round(r.avgDelay), maxDelay: r.maxDelay, airborneExempt: r.exempt.airborne, spill: r.spill, lastSlot: r.lastSlot });
+      const r = modelGdp(inp.demand, { start: main.from, end, rates, afterRate: ms => rateAt(ms), popups: 0, scope: parseScope(tier.scope), now: inp.now,
+        individual: isTrialTier(tier.name) ? confirmed : undefined });
+      gdpByTier.push({ start: main.from, end, rates, scope: tier.scope, scopeName: tier.name, controlled: r.controlled,
+        individual: r.individual, incomplete: r.warnings.some(w => w.code === 'unplaced'),
+        avgDelay: comparison || r.avgDelay == null ? r.avgDelay : Math.round(r.avgDelay), maxDelay: r.maxDelay, airborneExempt: r.exempt.airborne, spill: r.spill, lastSlot: r.lastSlot });
     }
-    // the smallest tier with enough flights still on the ground to spread the excess (twice as many), else the widest
-    gdp = gdpByTier.find(g => g.controlled >= 2 * main.excess) ?? gdpByTier[gdpByTier.length - 1];
+    // The comparison target informs scope only. It never triggers a TMI.
+    gdp = comparison ? firstMatch(gdpByTier, comparison.target)
+      : gdpByTier.find(g => g.controlled >= 2 * main.excess) ?? gdpByTier.at(-1) ?? null;
   }
   const configChanges = hours.filter(h => h.changedFrom || (h.why === 'none' && h.start > start0)).map(h => ({ at: h.start, from: h.changedFrom, to: h.config?.row ?? null, why: h.why, blockedBy: h.blockedBy }));
   return {
