@@ -11,6 +11,14 @@ Name: *vigie* is the lookout, the tower cab in Canadian French aviation usage. T
 
 ---
 
+## 2.0.0 — National overview and shift handover
+
+New users start on the National overview. Returning users keep their saved workspace. Select the Vigie logo or press **0** to return to the overview. **Changes** shows differences observed by this browser in the last 24 hours, up to 800 entries. Gaps can occur while the app is closed or a feed is unavailable.
+
+Demand focuses on CYUL, CYYZ, CYYC and CYVR by default. Choose **All airports** on the overview or select another airport on Demand to see additional coverage. Existing custom airport lists are preserved. Weather, runway and NOTAM monitoring continue across all monitored airports.
+
+**Essential** and **Advanced** appear where the display changes. Runways, airport weather, hub outlook and the main demand chart offer additional detail. In the weather stack, open an airport to use these controls. On wider maps they control the Layers panel until you choose its state manually. Map presets support Undo. Email drafts preserve manual edits when suggested fields are filled.
+
 ## 1.61.1 — steadier ADS-B traffic on the map
 
 Aircraft markers are updated in place when positions or trails refresh, preserving the map's aircraft and their tooltips. A newer map request supersedes an older one, including while panning, zooming or returning to the tab. Requests have a timeout, and all refresh triggers respect the source's retry time.

@@ -4,7 +4,6 @@ import { usePersist, type Lang } from './store';
 type Entry = [en: string, fr: string];
 export const DICT: Record<string, Entry> = {
   'app.tagline': ['Operational awareness', 'Veille opérationnelle'],
-  'v2.preview': ['Preview', 'Aperçu'],
   'v2.mode': ['View mode', 'Mode d’affichage'],
   'v2.simple': ['Essential', 'Essentiel'],
   'v2.advanced': ['Advanced', 'Avancé'],
