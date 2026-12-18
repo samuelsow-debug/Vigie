@@ -1,10 +1,13 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useUpmeet } from './useUpmeet';
 import { useLive } from '../store';
 import type { WebinarDraft } from '../../shared/webinar';
 import { initial, transcribe, type Input, type Progress } from './audio';
 import { cleanTranscript, readText } from './text';
 
 function useSession(active:boolean) {
+  const up=useUpmeet(active);
+  const [recap,isRecap]=useState(false);
   const [source,setSource]=useState('');
   const [notes,setNotes]=useState('');
   const [draft,setDraft]=useState<WebinarDraft>();
@@ -20,7 +23,7 @@ function useSession(active:boolean) {
     control.current?.cancel.abort(); control.current=null; busy('');
   };
   function clear() {
-    cancel();setSource('');setNotes('');edit('');remember('');setDraft(undefined);report('');update(initial);
+    cancel();up.clearSelection();isRecap(false);setSource('');setNotes('');edit('');remember('');setDraft(undefined);report('');update(initial);
   }
   useEffect(()=>{
     if (!active) clear();
@@ -51,7 +54,7 @@ function useSession(active:boolean) {
         const result:WebinarDraft=await response.json();
         signal.throwIfAborted();
         if (!result.body || !result.evidence?.length) throw Error('draft');
-        setDraft(result); remember(input); edit(result.body);
+        setDraft(result); isRecap(false); remember(input); edit(result.body);
       } else if (item instanceof File && kind==='text') append(await readText(item));
       else {
         await transcribe(item,language,signal,ctl.stop.signal,p=>{if (!signal.aborted) update(p);},append);
@@ -63,7 +66,11 @@ function useSession(active:boolean) {
       if (control.current===ctl) { control.current=null; busy(''); }
     }
   }
-  return {source,setSource,notes,setNotes,input,draft,body,edit,language,chooseLanguage,error,report,job,progress,
+  const useRecap=(text:string)=>{
+    if (!text.trim() || control.current) return;
+    report(''); setDraft(undefined); remember(''); edit(text); isRecap(true);
+  };
+  return {up,recap,useRecap,source,setSource,notes,setNotes,input,draft,body,edit,language,chooseLanguage,error,report,job,progress,
     start,cancel,stop:()=>control.current?.stop.abort(),clear,stale:!!draft && original!==input,
     live:job==='mic'||job==='tab'};
 }

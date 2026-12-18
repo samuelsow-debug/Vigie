@@ -4,6 +4,7 @@ import { useShift } from '../shift/Provider';
 import { usePersist } from '../store';
 import { Icon } from '../ui';
 import { saveText } from './text';
+import { Upmeet } from './Upmeet';
 import { useWebinar } from './session';
 import './webinar.css';
 
@@ -35,11 +36,13 @@ function Progress() {
   </>;
 }
 export function WebinarStatus() {
-  const {tab,callScope,ready}=useShift();
+  const {tab,callScope,ready,l}=useShift();
   const view=usePersist(s=>s.prefs.view);
-  const {job}=useWebinar();
-  if (!ready || !job || (view==='shift' && tab==='brief' && callScope==='webinar')) return null;
-  return <div className="web-banner"><WebinarLink/><Progress/></div>;
+  const {job,up}=useWebinar();
+  const inWebinar=view==='shift' && tab==='brief' && callScope==='webinar';
+  if (!ready || (!job && !up.tracking && up.job!=='create') || inWebinar) return null;
+  return <div className="web-banner"><WebinarLink/><Progress/>
+    {(up.tracking || up.job==='create') && <b>Upmeet · {up.live?l('Recording requested','Enregistrement demandé'):l('Processing','Traitement en cours')}</b>}</div>;
 }
 
 export function Webinar() {
@@ -84,7 +87,12 @@ export function Webinar() {
         <button className="btn" disabled={busy} onClick={()=>{s.clear();ask('');copy('');}}>{l('Confirm clear','Confirmer')}</button>
         <button className="btn" onClick={()=>ask('')}>{l('Cancel','Annuler')}</button>
       </div>}
-      <div className="web-input" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();importFile(e.dataTransfer.files[0]);}}>
+      <div className="web-row up-method" role="group" aria-label={l('Recording source','Source de l’enregistrement')}>
+        <button className="btn" aria-pressed={s.up.shown} disabled={busy} onClick={()=>s.up.show(true)}>Upmeet{s.up.live?' ●':''}</button>
+        <button className="btn" aria-pressed={!s.up.shown} disabled={s.up.live || !!s.up.job} onClick={()=>s.up.show(false)}>
+          {l('On this device','Sur cet appareil')}</button>
+      </div>
+      {s.up.shown?<Upmeet applied={()=>{ask('');copy('');}}/>:<div className="web-input" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();importFile(e.dataTransfer.files[0]);}}>
         <div className="web-row">
           <b>{l('Listen live','Écoute en direct')}</b>
           <select aria-label={l('Spoken language','Langue parlée')} value={s.language} disabled={busy} onChange={e=>s.chooseLanguage(e.target.value)}>
@@ -110,7 +118,7 @@ export function Webinar() {
         {busy && s.job!=='email' && <div className="web-row web-progress"><Progress/></div>}
         {s.error && !draftError && <p role="alert" className="web-warn">{messages[s.error]||l('Unable to read this source. Try another format or paste text.',
           'Lecture impossible. Essayez un autre format ou collez du texte.')}</p>}
-      </div>
+      </div>}
       <div className="web-row">
         <label htmlFor="web-transcript">{l('Transcript','Transcription')}</label>
         {s.source && <button className="btn btn-sm" onClick={()=>saveText(s.source)}>{l('Save TXT','Enregistrer TXT')}</button>}
@@ -124,16 +132,18 @@ export function Webinar() {
         onChange={e=>s.setNotes(e.target.value)}/>
     </div>
     <div className="web-draft">
-      <div className="web-row"><h2>{l('Email draft','Brouillon')}</h2><span>EN · NOC</span></div>
-      <p>{l('Check airport codes, rates and times. Generate email sends only your transcript and notes to Claude. No live data is added.',
-        'Vérifiez les codes, taux et heures. Générer envoie uniquement la transcription et les notes à Claude. Aucune donnée en direct n’est ajoutée.')}</p>
+      <div className="web-row"><h2>{l('Email draft','Brouillon')}</h2><span>{s.recap?'Upmeet':'EN · NOC'}</span></div>
+      <p>{s.up.shown?l('Use an Upmeet recap directly. Only Generate email sends your transcript and notes to Claude for a new draft.',
+        'Utilisez le résumé Upmeet tel quel. Seul le bouton Générer le courriel envoie la transcription et les notes à Claude pour un autre brouillon.'):
+        l('Check airport codes, rates and times. Generate email sends only your transcript and notes to Claude. No live data is added.',
+          'Vérifiez les codes, taux et heures. Générer envoie uniquement la transcription et les notes à Claude. Aucune donnée en direct n’est ajoutée.')}</p>
       {(s.input.length>webinarLimit || draftError) && <p role="alert" className="web-warn">{s.input.length>webinarLimit?messages.long:messages[s.error]}</p>}
       {s.job==='email' && <div className="web-row web-progress"><Progress/></div>}
-      <div className="web-row">
+      {(!s.up.shown || !!s.input) && <div className="web-row">
         <button className="btn web-primary" disabled={busy || !s.input || s.input.length>webinarLimit} onClick={generate}>
           {confirm==='replace'?l('Replace current draft','Remplacer le brouillon'):l('Generate email','Générer le courriel')}</button>
         {confirm==='replace' && <button className="btn" onClick={()=>ask('')}>{l('Cancel','Annuler')}</button>}
-      </div>
+      </div>}
       {s.stale && <p className="web-warn" role="status">{l('Source changed. The draft reflects earlier text.','Source modifiée. Ce brouillon reflète le texte précédent.')}</p>}
       {!!s.draft?.withheld && <p className="web-warn" role="status">{s.draft.withheld}
         {s.draft.withheld===1?l(' item omitted. Check the transcript.',' élément écarté. Vérifiez la transcription.'):
@@ -149,8 +159,8 @@ export function Webinar() {
         <button className="btn" disabled={!s.body.trim()||s.job==='email'} onClick={()=>saveText(s.body,true)}>{l('Save .eml','Enregistrer .eml')}</button>
         <span role="status">{copied}</span>
       </div>
-      <p>{l('Review before use. Nothing is sent by email. Text clears on reload or lock.',
-        'À vérifier. Aucun courriel envoyé. Texte effacé au rechargement ou au verrouillage.')}</p>
+      <p>{l('Verify airports, rates and times. Vigie does not send email. Text clears on reload or lock.',
+        'Vérifiez les aéroports, taux et heures. Vigie n’envoie aucun courriel. Texte effacé au rechargement ou au verrouillage.')}</p>
       {s.draft && <details>
         <summary>{l('Source excerpts for the generated draft','Extraits du brouillon généré')} ({s.draft.evidence.length})</summary>
         {s.draft.evidence.map((x,i)=><div className="web-proof" key={i}><b>{x.station} · {x.line}</b><p>{x.quote}</p></div>)}

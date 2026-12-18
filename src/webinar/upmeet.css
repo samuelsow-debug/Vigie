@@ -1,0 +1,24 @@
+.up-method { background:var(--panel-2); padding:4px; border-radius:11px; gap:4px; }
+.up-method .btn { flex:1; background:transparent; border-color:transparent; }
+.up-method .btn[aria-pressed=true],.up-modes .btn[aria-pressed=true] { color:var(--accent-ink); background:var(--accent); border-color:var(--accent); }
+.up-panel { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:14px; background:var(--panel-2); border:1px solid var(--line); border-radius:12px; }
+.up-panel .web-row>b:first-child { margin-right:auto; }
+.up-panel a { color:var(--accent); font-size:14px; font-weight:600; justify-self:start; }
+.up-panel p { font-size:14px; }
+.up-panel :is(input:not([type="checkbox"]),label:not(.up-check)) { display:grid; gap:6px; font-size:14px; width:100%; min-width:0; }
+.up-panel input:is([type=password],[type=url],[type=text]) { background:var(--panel); color:var(--ink); min-height:44px; min-width:0; padding:9px; font:400 16px var(--font); border:1px solid var(--line); border-radius:9px; }
+.up-panel .web-row input[type=password] { width:0; flex:1 1 190px; }
+.up-check { display:flex; font-size:14px; gap:9px; align-items:flex-start; cursor:pointer; }
+.up-check input[type=checkbox] { flex-shrink:0; width:19px; height:19px; min-height:19px; accent-color:var(--accent); margin:1px 0; }
+.up-modes .btn { flex:auto; padding-inline:10px; }
+.up-list { display:grid; grid-template-columns:minmax(0,1fr); max-height:325px; overflow-y:auto; gap:5px; }
+.up-list button { padding:10px; display:grid; gap:3px; text-align:left; color:var(--ink); font:inherit; background:var(--panel); border:1px solid var(--line); border-radius:8px; cursor:pointer; overflow-wrap:anywhere; }
+.up-list button:hover { border-color:var(--accent); }
+.up-list button span { color:var(--ink-2); font:13px var(--mono); }
+.up-title { overflow-wrap:anywhere; }
+.up-panel textarea { background:var(--panel); }
+.up-panel .btn { white-space:normal; }
+@container (max-width:500px) {
+  .up-panel { padding:10px; }
+  .up-method .btn { padding-inline:6px; min-width:0; }
+}
