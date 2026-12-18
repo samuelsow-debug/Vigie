@@ -95,6 +95,20 @@ const RWY_SUBJECTS = new Set(['MR', 'MT', 'MD', 'MS', 'MU', 'MW', 'MB']);
 const TWY_SUBJECTS = new Set(['MX', 'MY', 'MG']);
 const APRON_SUBJECTS = new Set(['MN', 'MP', 'MK']);
 
+/** E) can describe taxi limits and intersections after naming the closed runway(s).
+ * Share the same explicit identifiers between the diagram and the briefing. */
+export function explicitClosedRunways(text: string): string[] {
+  const named = new Set<string>();
+  const list = /\bRWYS?\s+(\d{2}[LRC]?(?:\/\d{2}[LRC]?)?(?:\s*(?:,|&|\bAND\b)\s*(?:RWY\s+)?\d{2}[LRC]?(?:\/\d{2}[LRC]?)?)*)\s+(?:CLSD|CLOSED)\b/g;
+  const T = text.toUpperCase().replace(/\b(?:HOLDING|TURNING|TURN)\s+BAY\s+RWY\b/g, 'BAY');
+  for (const m of T.matchAll(list)) {
+    for (const rwy of m[1].match(/\d{2}[LRC]?(?:\/\d{2}[LRC]?)?/g) ?? []) named.add(rwy);
+  }
+  return [...named];
+}
+
+export const withoutTaxiProhibition = (text: string) => text.replace(/\bNOT\s+AVBL\s+FOR\s+TAXI\b/g, ' ');
+
 export function classify(qcode: string | null, text: string): { category: NotamCategory; subjects: string[] } {
   const subjects = extractSubjects(text);
   const subj = qcode?.slice(0, 2) ?? '';
@@ -103,7 +117,9 @@ export function classify(qcode: string | null, text: string): { category: NotamC
   let category: NotamCategory = 'OTHER';
   if (/^RSC\b|\bRSC\s+\d{2}[LRC]?\s+\d\/\d\/\d/.test(T)) category = 'RSC';
   else if (RWY_SUBJECTS.has(subj) || (subj === 'XX' && /\bRWY\b/.test(T) && !/\bTWY\b/.test(T))) {
-    category = isFullRunwayClosure(T, cond) ? 'RWY_CLOSURE' : 'RWY';
+    // LC closes the *named facility*. Only MR identifies the runway itself.
+    // In particular, CNOP §5.2.7 uses MULC for a holding bay.
+    category = subj !== 'MU' && isFullRunwayClosure(T, subj === 'MR' && cond === 'LC') ? 'RWY_CLOSURE' : 'RWY';
   } else if (TWY_SUBJECTS.has(subj)) category = 'TWY';
   else if (APRON_SUBJECTS.has(subj)) category = 'APRON';
   else if (subj.startsWith('M')) category = 'AD';
@@ -117,16 +133,27 @@ export function classify(qcode: string | null, text: string): { category: NotamC
   else if (/\bRWY\s+\d{2}[LRC]?(?:\/\d{2}[LRC]?)?\s+CLSD\b/.test(T)) category = 'RWY_CLOSURE';
   else if (/\bTWY\b.*\bCLSD\b/.test(T)) category = 'TWY';
   else if (/\bCRANE|OBST/.test(T)) category = 'OBST';
+  if (category === 'RWY_CLOSURE') {
+    const named = explicitClosedRunways(T);
+    return { category, subjects: named.length ? named.map(r => 'RWY ' + r) : subjects.filter(s => s.startsWith('RWY ')) };
+  }
+  if (subj === 'MU') {
+    const bay = /\b(HOLDING|TURNING|TURN)\s+BAY(?:\s+(?:RWY\s+)?(\d{2}[LRC]?))?\b/.exec(T);
+    if (bay) return { category, subjects: [bay[1] + ' BAY' + (bay[2] ? ' ' + bay[2] : '')] };
+  }
   return { category, subjects };
 }
 
-function isFullRunwayClosure(T: string, cond: string): boolean {
-  const closedPhrase = /\bRWY\s+\d{2}[LRC]?(?:\/\d{2}[LRC]?)?\s+(?:CLSD|CLOSED)\b/.test(T);
-  if (!closedPhrase && cond !== 'LC') return false;
-  // "CLSD TO ACFT ...", "CLSD EXC ..." with operational exceptions are restrictions, not closures
-  if (/\bCLSD\s+(TO|FOR)\b/.test(T)) return false;
-  if (/\bAVBL\s+FOR\b/.test(T)) return false;
-  return closedPhrase || cond === 'LC';
+export function isBayClosure(n: Notam): boolean {
+  return n.category === 'RWY' && n.qcode === 'MULC' && /^(?:HOLDING|TURNING|TURN) BAY\b/.test(n.subjects[0] ?? '')
+    && !/\b(?:CLSD|CLOSED)\s+(?:TO|FOR)\b/i.test(n.text);
+}
+
+function isFullRunwayClosure(T: string, runwayClosed: boolean): boolean {
+  if (!runwayClosed && !explicitClosedRunways(T).length) return false;
+  if (/\b(?:CLSD|CLOSED)\s+(TO|FOR)\b/.test(T)) return false;
+  if (/\bAVBL\s+FOR\b/.test(withoutTaxiProhibition(T))) return false;
+  return true;
 }
 
 export function extractSubjects(text: string): string[] {
@@ -136,7 +163,7 @@ export function extractSubjects(text: string): string[] {
   for (const m of T.matchAll(NAV)) out.add(`${m[1]} ${m[2]}`);
   T = T.replace(NAV, ' ');
   for (const m of T.matchAll(/\bRWY\s+(\d{2}[LRC]?(?:\/\d{2}[LRC]?)?)/g)) out.add(`RWY ${m[1]}`);
-  for (const m of T.matchAll(/\bTWY\s+((?:[A-Z]{1,2}\d{0,2})(?:\s*(?:,|AND)\s*[A-Z]{1,2}\d{0,2})*)/g)) {
+  for (const m of T.matchAll(/\bTWY\s+([A-Z]{1,2}(?:\d{1,2}[A-Z]?)?\b(?:\s*(?:,|AND)\s*[A-Z]{1,2}(?:\d{1,2}[A-Z]?)?\b)*)/g)) {
     for (const t of m[1].split(/\s*(?:,|AND)\s*/)) if (t && !/^(BTN|AND|FM|TO|EXC|CLSD|NOT|ON|AT|S|N|E|W)$/.test(t)) out.add(`TWY ${t}`);
   }
   for (const m of T.matchAll(/\b(VOR|NDB|DME|ILS)\b(?!\s+RWY)/g)) out.add(m[1]);

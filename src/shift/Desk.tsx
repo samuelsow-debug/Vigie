@@ -5,7 +5,7 @@ import { HOUR } from '../overview';
 import { tabs, useShift } from './Provider';
 import { callWindow, currentPrograms, when, z, outstanding } from './model';
 import { WorkTools } from '../components/WorkTools';
-import { outlook, eventText, Brief, gaps, situation, programs, follow } from './Brief';
+import { activeClosures, outlook, eventText, Brief, gaps, situation, programs, follow } from './Brief';
 import { Journal } from './Journal';
 import { Alerts, Post } from './Review';
 import { Scenario } from './Scenario';
@@ -32,13 +32,10 @@ function Now() {
   const scores = sites
     .map((r) => {
       const id = r.v.icao,
-        issues = r.issues.map((a) =>
-          a.code === 'CLSD' && r.v.closuresNow.some((n) => n.schedule && !n.scheduleParsed)
-            ? l('NOTAM · check schedule', 'NOTAM · vérifier l’horaire')
-            : [t(`att.${a.code}`), a.detail].filter(Boolean).join(' '),
-        );
+        issues = r.issues.filter(a => a.code !== 'CLSD')
+          .map(a => [t(`att.${a.code}`), a.detail].filter(Boolean).join(' '));
       const load = r.excess ? 'AADC ' + r.d.current!.total + ' / ' + r.d.current!.cap : '';
-      const pressure = [load, ...programs(r, l), ...issues].filter(Boolean);
+      const pressure = [load, ...programs(r, l), ...issues, ...activeClosures(r, now, l)].filter(Boolean);
       const next = events.find((c) => c.row.v.icao === id);
       const priority =
         r.critical || currentPrograms(r).some((n) => n.phase === 'active')
@@ -64,6 +61,7 @@ function Now() {
       ms: Date.parse(c.at),
       site: c.row.v.icao,
       text: eventText(c, l),
+      notamId: 'n' in c ? c.n.id : null,
       view: (c.kind === 'demand' ? 'demand' : c.kind === 'taf' ? 'wx' : 'notams') as 'demand' | 'wx' | 'notams',
     })),
     ...sites.flatMap((r) =>
@@ -75,6 +73,7 @@ function Now() {
           ' · ' +
           (n.phase === 'scheduled' ? l('Scheduled start', 'Début prévu') : l('Scheduled end', 'Fin prévue')),
         view: 'demand' as const,
+        notamId: null,
       })),
     ),
   ]
@@ -93,7 +92,7 @@ function Now() {
           </p>
         )}
         {scores.map(({ id, priority, r, pressure, next }) => {
-          const missing = gaps(r);
+          const missing = gaps(r, l);
           const due = actions.find((a) => a.due && a.site.includes(id));
           return (
             <article key={id} className="sd-item">
@@ -165,7 +164,10 @@ function Now() {
             </p>
           )}
           {upcoming.map((e, i) => (
-            <button key={i} className="sd-time" onClick={() => go(e.site, e.view)}>
+            <button key={i} className="sd-time" title={e.notamId ?? undefined} onClick={() => {
+              go(e.site, e.view);
+              if (e.notamId) useLive.getState().setUi({ drawer: { kind: 'notam', id: e.notamId } });
+            }}>
               <time>
                 {z(e.ms)}
                 {Math.floor(e.ms / 86400000) > Math.floor(now / 86400000) ? ' +1' : ''}

@@ -5,7 +5,7 @@ import { WorkTools } from '../components/WorkTools';
 import { findEnd } from '../airports';
 import { useNow, type AirportView } from '../derive';
 import { useT } from '../i18n';
-import { summarize, upcoming, type Summary, type Change } from '../overview';
+import { closureSubject, summarize, upcoming, type Summary, type Change } from '../overview';
 import { aarSpecOf, HUBS, useLive, usePersist } from '../store';
 import { CatBadge, Drawer, Icon, NavIcon, Seg, useFmt } from '../ui';
 
@@ -103,14 +103,14 @@ function issueText({ issues, excess, d, v }: Summary, t: T) {
   return labels.join('  ·  ');
 }
 
-function describe(change: Change, t: T) {
+function describe(change: Change, t: T, lang: 'en' | 'fr') {
   if (change.kind === 'demand') return t('ov.over', { d: change.demand, c: capacity(change.capacity) });
   if (change.kind === 'taf') {
     const g = change.group;
     return ['TAF', g.kind === 'BASE' ? '' : g.kind + (g.prob ?? ''), g.probTempo && 'TEMPO', g.cat.cat + (g.cat.partial ? '?' : '')].filter(Boolean).join(' ');
   }
-  const rwys = change.n.subjects.filter(s => s.startsWith('RWY')).join(', ');
-  return t(`ov.${change.kind}`) + ' · ' + (rwys || change.n.id);
+  const subject = closureSubject(change.n, lang);
+  return t(`ov.${change.kind}`) + ' · ' + (subject || change.n.id);
 }
 
 function List({ children, limit, empty }: { children: ReactNode[]; limit: number; empty: string }) {
@@ -143,14 +143,14 @@ function timeline(changes: Change[], f: ReturnType<typeof useFmt>, t: T) {
       return [<div className="ov-item ov-bank" key={c.at + time}>
         <time dateTime={c.at}>{time}</time>
         <div><span>{t('ov.above')}</span><div className="ov-flows">{group.map(g =>
-          <button key={g.row.v.icao} title={describe(g, t)} onClick={() => inspect(g.row.v.icao)}>
+          <button key={g.row.v.icao} title={describe(g, t, f.lang)} onClick={() => inspect(g.row.v.icao)}>
             {g.row.v.icao} <b>{excessLabel(g.demand - g.capacity)}</b>
           </button>)}</div></div>
       </div>];
     }
     return [<button key={i} className="ov-item" onClick={() => 'n' in c ? showNotam(c.n.id) : inspect(c.row.v.icao)}>
       <time dateTime={c.at}>{time}</time><b>{c.row.v.icao}</b>
-      <span>{describe(c, t)}{'n' in c && c.row.old.includes('NOTAM') && <small> · {t('ov.stale')}</small>}</span><Icon.chevron />
+      <span>{describe(c, t, f.lang)}{'n' in c && c.row.old.includes('NOTAM') && <small> · {t('ov.stale')}</small>}</span><Icon.chevron />
     </button>];
   });
 }
@@ -208,7 +208,7 @@ function Detail({ row, now }: { row: Summary; now: number }) {
         {changes.map((c, i) => <button className="ov-item" key={i}
           onClick={() => 'n' in c ? showNotam(c.n.id) : go(c.kind === 'taf' ? 'wx' : 'demand', c)}
           disabled={c.kind === 'demand' && !d.available}>
-          <b>{f.timeZ(c.at, v.tz)}</b><span>{describe(c, t)}</span><Icon.chevron />
+          <b>{f.timeZ(c.at, v.tz)}</b><span>{describe(c, t, f.lang)}</span><Icon.chevron />
         </button>)}
       </section>}
       <section><h3>{t('nav.demand')}</h3>

@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { summary } from '../components/WorkTools';
 import { useT } from '../i18n';
 import { HUBS, usePersist } from '../store';
-import { upcoming, type Change, HOUR } from '../overview';
+import { upcoming, closureNotices, closureSubject, type Change, HOUR } from '../overview';
+import { isActiveAt } from '../../shared/notam';
 import { useShift } from './Provider';
 import { callWindow, calls, currentPrograms, fresh, when, z, type Site, type L, type Note } from './model';
 
@@ -16,8 +17,18 @@ export function eventText(c: Change, l: L) {
         ? l('Estimated end', 'Fin estimée')
         : l('Scheduled end', 'Fin prévue')) +
     ' · ' +
-    (c.n.subjects.join(', ') || c.n.id)
+    (l(closureSubject(c.n), closureSubject(c.n, 'fr')) || c.n.id)
   );
+}
+export function activeClosures(r: Site, now: number, l: L, withId = false) {
+  if (!fresh(r, 'NOTAM')) return [];
+  return closureNotices(r.v).filter(n => isActiveAt(n, now)).map(n => {
+    const subject = l(closureSubject(n), closureSubject(n, 'fr'));
+    const state = n.schedule && !n.scheduleParsed
+      ? l('Check schedule', 'Horaire à vérifier')
+      : 'CLSD';
+    return [subject, state, (withId || !subject) && n.id].filter(Boolean).join(' ');
+  });
 }
 export function outlook(sites: Site[], now: number, hours: number) {
   return upcoming(sites, now, hours).filter((c) => !('n' in c) || fresh(c.row, 'NOTAM'));
@@ -44,12 +55,13 @@ export function programs(r: Site, l: L) {
     ...r.tmi.restrictions.map((n) => n.kind + ' ' + names[n.phase] + ' · ' + n.text),
   ];
 }
-export function gaps(r: Site) {
+export function gaps(r: Site, l: L) {
   return [
     ...new Set([
       ...r.missing,
       ...r.old,
-      ...(r.tmi.health !== 'ok' || r.tmi.reportGap || r.tmi.conflict ? ['TMI'] : []),
+      ...(r.tmi.health !== 'ok' || r.tmi.conflict ? ['TMI'] : []),
+      ...(r.tmi.reportGap ? [l('NOC restrictions', 'restrictions NOC')] : []),
     ]),
   ].join(', ');
 }
@@ -112,19 +124,11 @@ export function Brief() {
         lines.push('• ' + id + ' · ARR — · DEP — · AAR — · ' + l('Not monitored', 'Hors suivi'));
         return;
       }
-      const { v, d } = r,
-        missing = gaps(r);
+      const { d } = r,
+        missing = gaps(r, l);
       const impacts = [
         ...programs(r, l),
-        ...(fresh(r, 'NOTAM')
-          ? v.closuresNow.map(
-              (n) =>
-                (n.schedule && !n.scheduleParsed ? l('Check schedule ', 'Horaire à vérifier ') : 'CLSD ') +
-                n.subjects.join(', ') +
-                ' ' +
-                n.id,
-            )
-          : []),
+        ...activeClosures(r, now, l, true),
         ...(r.excess ? ['AADC ' + d.current!.total + ' / ' + d.current!.cap] : []),
         ...r.issues
           .filter((a) => !['CLSD', 'IFR', 'LIFR'].includes(a.code))

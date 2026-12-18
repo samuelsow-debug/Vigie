@@ -101,7 +101,7 @@ def open_page(browser, width=1440, lang='en', time_mode='utc', show=False, multi
         }
         page.route('**/api/**', lambda route: route.fulfill(json=feeds.get(route.request.url.split('/api/')[1].split('?')[0], {})))
     state = {'version': 2, 'state': {'prefs': {
-        'demo': not multipart, 'lang': lang, 'theme': 'dark', 'view': 'ops', 'timeMode': time_mode,
+        'demo': not multipart, 'lang': lang, 'theme': 'dark', 'view': 'notams', 'timeMode': time_mode,
         'homeTz': 'America/Toronto', 'airports': AIRPORTS, 'selected': 'CYUL',
         'notamDiagram': show, 'notamWindow': 'tt', 'refreshSec': 0,
     }}}

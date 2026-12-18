@@ -1,5 +1,6 @@
 import { ownRateAt, periods, rateAt, type AarPlan, type DemandAirport } from '../shared/aadc';
 import type { Notam, TafGroup } from '../shared/types';
+import { isBayClosure } from '../shared/notam';
 import type { AirportView } from './derive';
 import type { Feed, FeedKey } from './store';
 
@@ -57,6 +58,20 @@ export function summarize(v: AirportView, feeds: Record<FeedKey, Feed<any>>, pla
 }
 export type Summary = ReturnType<typeof summarize>;
 
+// Keep bays in the operational outlook, outside the runway availability calculations.
+export function closureNotices(v: AirportView) {
+  return [...v.closures, ...(v.movement ?? []).filter(isBayClosure)];
+}
+
+export function closureSubject(n: Notam, lang: 'fr' | 'en' = 'en') {
+  if (isBayClosure(n)) {
+    return lang === 'fr' ? n.subjects[0].replace(/^HOLDING BAY/, 'AIRE D’ATTENTE')
+      .replace(/^TURN(?:ING)? BAY/, 'AIRE DE DEMI-TOUR') : n.subjects[0];
+  }
+  // Cached responses can still list taxiways referenced in the availability clause.
+  return n.subjects.filter(s => s.startsWith('RWY ')).join(', ');
+}
+
 export type Change = { at: string; row: Summary } & (
   { kind: 'start' | 'end' | 'estimate'; n: Notam } |
   { kind: 'taf'; group: TafGroup } |
@@ -68,7 +83,7 @@ export function upcoming(rows: Summary[], now: number, hours: number) {
   const within = (iso: string) => Date.parse(iso) > now && Date.parse(iso) <= now + hours * HOUR;
   for (const row of rows) {
     const { v, old, d } = row;
-    for (const n of v.closures) {
+    for (const n of closureNotices(v)) {
       if (n.schedule && !n.scheduleParsed) continue;
       for (const iv of n.intervals) {
         if (within(iv.start)) changes.push({ at: iv.start, row, kind: 'start', n });

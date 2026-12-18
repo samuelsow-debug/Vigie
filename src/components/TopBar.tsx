@@ -21,7 +21,7 @@ function useFeedState() {
   const oldest = Math.min(...feeds.map(f => f.lastOk ?? 0)), newest = Math.max(...feeds.map(f => f.lastOk ?? 0));
   const fmt = (ms: number) => { const d = new Date(ms); return `${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}Z`; };
   const state: FeedState = failed ? 'failed' : !oldest ? 'none' : 'ok';
-  const label = failed ? (oldest ? t('refresh.failedShort', { t: fmt(oldest) }) : t('refresh.failedNone')) : !oldest ? t('refresh.never') : `${t('updated')} ${fmt(newest)}`;
+  const label = failed ? (oldest ? t('refresh.failedShort', { t: fmt(oldest) }) : t('refresh.failedNone')) : !oldest ? (loading || newest ? t('loading') : t('refresh.never')) : `${t('updated')} ${fmt(newest)}`;
   const title = failed ? (oldest ? t('refresh.failed', { t: fmt(oldest) }) : t('refresh.failedNoneLong')) : label;
   // which feeds failed, and why (the server's or the browser's own words, except when it is the sources behind a feed)
   const why = ([['wx', wx], ['atis', atis], ['notam', notam]] as const).filter(([, f]) => f.error && f.error !== 'authentication required')

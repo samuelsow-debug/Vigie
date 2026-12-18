@@ -1,6 +1,6 @@
 import { periods, type DemandAirport } from '../../shared/aadc';
 import type { TmiContext } from '../../shared/canadianTmi';
-import { HOUR, type Summary } from '../overview';
+import { HOUR, closureNotices, closureSubject, type Summary } from '../overview';
 
 export type L = (en: string, fr: string) => string;
 export const z = (ms: number | string) => new Date(ms).toISOString().slice(11, 16).replace(':', '') + 'Z';
@@ -166,7 +166,7 @@ export function sample(b: Book, sites: Site[], now: number, data: Record<string,
     }
     if (fresh(r, 'NOTAM')) {
       const ends: Record<string, number> = {};
-      for (const n of v.closures)
+      for (const n of closureNotices(v))
         if (n.end) {
           const old = base.ends?.[n.id] ?? (n.ref ? base.ends?.[n.ref] : undefined);
           const end = Date.parse(n.end);
@@ -175,7 +175,7 @@ export function sample(b: Book, sites: Site[], now: number, data: Record<string,
               key,
               'closure',
               key + n.id + end,
-              n.subjects.join(', ') + ' · ' + n.id + ' · ' + when(old) + ' → ' + when(end) + (n.endEst ? ' EST' : ''),
+              [closureSubject(n), n.id, when(old) + ' → ' + when(end) + (n.endEst ? ' EST' : '')].filter(Boolean).join(' · '),
             );
           ends[n.id] = end;
         }

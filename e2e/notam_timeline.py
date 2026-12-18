@@ -16,7 +16,7 @@ def open_page(b, now=NOW, vw=1366, vh=1024, alerts=None, **prefs):
     errs = []
     page.on('pageerror', lambda e: errs.append(str(e)))
     page.clock.set_fixed_time(now)
-    st = {'state': {'prefs': {'demo': True, 'lang': 'en', 'theme': 'dark', 'view': 'ops', 'timeMode': 'utc', **prefs}, 'alerts': alerts or []}, 'version': 2}
+    st = {'state': {'prefs': {'demo': True, 'lang': 'en', 'theme': 'dark', 'view': 'notams', 'timeMode': 'utc', **prefs}, 'alerts': alerts or []}, 'version': 2}
     page.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ localStorage.setItem('vigie.v1', {json.dumps(json.dumps(st))}); sessionStorage.setItem('seeded', '1'); }}")
     page.goto(BASE + '/', wait_until='networkidle'); time.sleep(1.2)
     return page, errs
