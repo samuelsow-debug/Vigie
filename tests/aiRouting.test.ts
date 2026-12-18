@@ -112,6 +112,19 @@ it('charges each continuation and stops before a second call can overrun the lim
   expect((await send('',input,'openai')).status).toBe(402);
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+it('recognizes the production Fable 5.2 overrides and prices Claude without an OpenAI key',async()=>{
+  vi.stubEnv('OPENAI_API_KEY','');
+  vi.stubEnv('ANTHROPIC_WXDISC_MODEL','claude-fable-5-2');
+  vi.stubEnv('ANTHROPIC_ASSESS_MODEL','claude-fable-5-2');
+  const {providers}=await (await status()).json();
+  expect(providers).toMatchObject({openai:{configured:false},claude:{configured:true,model:'claude-fable-5-2'}});
+  const req:AIRequest={provider:'claude',model:providers.claude.model,key:'mock',system:'',user:'',maxTokens:1000};
+  expect(reservationUSD(req)).toBeCloseTo(.05024,6);
+  expect(costUSD(req,{input:1000,cacheWrite:1000,cacheRead:1000,output:1000})).toBeCloseTo(.0582,6);
+  vi.stubEnv('ANTHROPIC_WXDISC_MODEL','unpriced');
+  expect((await (await status()).json()).providers.claude.configured).toBe(false);
+  expect(fetch).not.toHaveBeenCalled();
+});
 it('bounds images, cache writes and output and refuses unpriced models',()=>{
   const req:AIRequest={provider:'claude',model:'claude-opus-5-5',key:'mock',system:'test',user:[{type:'image'}],maxTokens:4096};
   expect(reservationUSD(req)).toBeGreaterThan(0.15);

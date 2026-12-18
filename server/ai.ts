@@ -15,6 +15,7 @@ const rates = {
   'gpt-5.4-mini':      { provider:'openai', input:0.75, output:4.5, write:0.75, read:0.075 },
   'claude-sonnet-5-5': { provider:'claude', input:2, output:10, write:2.5, read:0.1 },
   'claude-opus-5-5':   { provider:'claude', input:4, output:20, write:5, read:0.2 },
+  'claude-fable-5-2':  { provider:'claude', input:8, output:40, write:10, read:0.2 },
 } as const;
 const rateFor = (provider:Provider, model:string) => {
   if (!Object.hasOwn(rates, model)) return null;
