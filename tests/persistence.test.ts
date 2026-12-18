@@ -26,6 +26,44 @@ async function boot(state: unknown, version = 2, full = false) {
   return { ...module, current: module.usePersist.getState, storage };
 }
 
+describe('Section menu', () => {
+  const ids = ['shift', 'ops', 'notams', 'wx', 'outlook', 'demand', 'map', 'mail', 'liveatc', 'flightaware'];
+
+  it('keeps the original menu and shortcuts on upgrade', async () => {
+    const { current } = await boot({ prefs: { lang: 'fr', view: 'ops' } });
+    const { sectionForKey } = await import('../src/sections');
+    expect(current().prefs).toMatchObject({ sectionOrder: ids, hiddenSections: [], lang: 'fr', view: 'ops' });
+    expect([...'s192345678'].map(sectionForKey)).toEqual(ids);
+    expect(sectionForKey('S')).toBe('shift');
+    expect(sectionForKey('r')).toBeUndefined();
+  });
+
+  it('discards unknown and duplicate ids and appends missing sections without changing the active page', async () => {
+    const { current } = await boot({ prefs: {
+      view: 'wx', sectionOrder: ['map', null, 'ops', 'map', 'removed', 'overview'],
+      hiddenSections: ['wx', 'wx', 'overview', {}, 'invalid'],
+    } });
+    expect(current().prefs).toMatchObject({
+      sectionOrder: ['map', 'ops', ...ids.filter(x => !['map', 'ops'].includes(x))], hiddenSections: ['wx'], view: 'wx',
+    });
+  });
+
+  it('remembers a fully hidden menu and restores entries in their chosen positions', async () => {
+    const { current, usePersist } = await boot({ prefs: {
+      sectionOrder: {}, hiddenSections: null, airports: ['CYVR', 'CYYC'], selected: 'CYVR',
+    } });
+    expect(current().prefs.sectionOrder).toEqual(ids);
+    expect(current().prefs.hiddenSections).toEqual([]);
+    const order = current().prefs.sectionOrder.slice().reverse();
+    current().patchPrefs({ sectionOrder: order, hiddenSections: order });
+    await usePersist.persist.rehydrate();
+    expect(current().prefs.hiddenSections).toEqual(order);
+    current().setPref('hiddenSections', []);
+    await usePersist.persist.rehydrate();
+    expect(current().prefs).toMatchObject({ sectionOrder: order, hiddenSections: [], selected: 'CYVR', airports: ['CYVR', 'CYYC'] });
+  });
+});
+
 describe('Monitoring scope', () => {
   it('keeps the selected airport aligned with the visible weather and NOTAMs, including after a pause or removal', async () => {
     const { current } = await boot({ prefs: { airports: ['CYUL', 'CYYZ', 'CYVR'], selected: 'CYUL' } });

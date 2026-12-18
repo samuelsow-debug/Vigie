@@ -1,4 +1,5 @@
 // Application state: persisted preferences + acknowledgements, and non-persisted live data / UI state.
+import { defaultSections, restoreSections, type Section } from './sections';
 import { append, emptyJournal, type Journal } from './handover';
 import type { IlsLevel } from '../shared/ils';
 import { create } from 'zustand';
@@ -12,7 +13,7 @@ import type { AarPeriod, AarPlan } from '../shared/aadc';
 
 export const DEFAULT_AIRPORTS = ['CYUL', 'CYYZ', 'CYYC', 'CYVR', 'CYYT', 'CYQM', 'CYHZ', 'CYOW', 'CYWG', 'CYEG', 'CYLW'];
 export const HUBS = ['CYUL', 'CYYZ', 'CYYC', 'CYVR'];
-export type View = 'overview' | 'shift' | 'notams' | 'ops' | 'wx' | 'outlook' | 'demand' | 'map' | 'mail' | 'liveatc' | 'flightaware';
+export type View = 'overview' | Section;
 /** Emails section: hub update fields kept between visits (the call and date are set when the page opens) */
 export type HubDraft = Pick<HubMail, 'extras' | 's' | 'to' | 'cc'>;
 export type Lang = 'en' | 'fr';
@@ -101,6 +102,8 @@ export interface Prefs {
   paused: string[];
   /** desktop: side menu shown */
   sidebar: boolean;
+  sectionOrder: Section[];
+  hiddenSections: Section[];
   /** weather detail tab */
   wxTab: 'metar' | 'taf' | 'disc';
   /** weather discussion by Claude: period preset (or custom times) and another airport than the selected one */
@@ -194,6 +197,8 @@ export const defaultPrefs: Prefs = {
   outlookPeriod: 'full',
   paused: [],
   sidebar: true,
+  sectionOrder: defaultSections,
+  hiddenSections: [],
   wxTab: 'metar',
   wxDisc: { preset: 'n12', from: '', to: '', other: '' },
   notamCollapsed: [],
@@ -392,7 +397,8 @@ function restorePrefs(saved: Partial<Prefs> = {}): Prefs {
   p.paused = codes(p.paused).filter(a => p.airports.includes(a));
   p.selected = codes([p.selected])[0] ?? '';
   p.demandAirports = Array.isArray(p.demandAirports) ? codes(p.demandAirports) : undefined;
-  if (!['overview', 'shift', 'notams', 'ops', 'wx', 'outlook', 'demand', 'map', 'mail', 'liveatc', 'flightaware'].includes(p.view)) p.view = 'ops'; // legacy workspaces with an obsolete section
+  Object.assign(p, restoreSections(p.sectionOrder, p.hiddenSections));
+  if (p.view !== 'overview' && !defaultSections.includes(p.view)) p.view = 'ops'; // legacy workspaces with an obsolete section
   if (!['en', 'fr'].includes(p.lang)) p.lang = defaultPrefs.lang;
   if (!['utc', 'local'].includes(p.timeMode)) p.timeMode = defaultPrefs.timeMode;
   if (!Number.isInteger(p.refreshSec) || p.refreshSec < 0 || p.refreshSec * 1000 > 2 ** 31 - 1) p.refreshSec = defaultPrefs.refreshSec;

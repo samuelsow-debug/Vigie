@@ -7,6 +7,7 @@ import { useLiveData } from './api';
 import { useAirportViews } from './derive';
 import { useT } from './i18n';
 import { airSitTrial, useLive, usePersist, useStorageIssue } from './store';
+import { sectionForKey } from './sections';
 import { installTouchTips } from './touchTips';
 import { Sidebar } from './components/Sidebar';
 import { FeedBanner, TopBar } from './components/TopBar';
@@ -84,9 +85,8 @@ export default function App() {
       if (document.querySelector('dialog[open]') || useLive.getState().ui.menuOpen) return;
       const el = e.target as HTMLElement | null;
       if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
-      const views = ['overview', 'ops', 'wx', 'outlook', 'demand', 'map', 'mail', 'liveatc', 'flightaware', 'notams'] as const;
-      if (e.key.toLowerCase() === 's') { patch({ view: 'shift' }); return; }
-      if (/^[0-9]$/.test(e.key)) { patch({ view: views[Number(e.key)] }); return; }
+      const target = e.key === '0' ? 'overview' : sectionForKey(e.key);
+      if (target) { patch({ view: target }); return; }
       if (e.key === 'r' || e.key === 'R') {
         refreshAll(true);
         const v = usePersist.getState().prefs.view;

@@ -7,6 +7,8 @@ import { getAirport } from '../airports';
 import type { AirportView } from '../derive';
 import { useT } from '../i18n';
 import { useLive, usePersist, type View } from '../store';
+import { sectionKeys } from '../sections';
+import { SectionEditor, SectionSettingsIcon } from './SectionEditor';
 import { BrandMark, Icon, NavIcon } from '../ui';
 
 function ScopeItem({ icao, v, selected, editing, canRemove, onRemove }: { icao: string; v: AirportView | undefined; selected: boolean; editing: boolean; canRemove: boolean; onRemove: () => void }) {
@@ -61,18 +63,11 @@ export function Sidebar({ views }: { views: AirportView[] }) {
     move(prefs.airports.indexOf(String(e.active.id)), prefs.airports.indexOf(String(e.over.id)));
   };
   const go = (view: View) => { patch({ view }); setUi({ menuOpen: false }); };
-  const nav: Array<{ v: View; on: boolean; icon: keyof typeof NavIcon; label: string; badge?: number }> = [
-    { v: 'shift', on: prefs.view === 'shift', icon: 'shift', label: t('nav.shift') },
-    { v: 'ops', on: prefs.view === 'ops', icon: 'ops', label: t('nav.ops') },
-    { v: 'notams', on: prefs.view === 'notams', icon: 'notams', label: t('nav.notams') },
-    { v: 'wx', on: prefs.view === 'wx', icon: 'wx', label: t('nav.wx') },
-    { v: 'outlook', on: prefs.view === 'outlook', icon: 'outlook', label: t('nav.outlook') },
-    { v: 'demand', on: prefs.view === 'demand', icon: 'demand', label: t('nav.demand') },
-    { v: 'map', on: prefs.view === 'map', icon: 'map', label: t('nav.map') },
-    { v: 'mail', on: prefs.view === 'mail', icon: 'mail', label: t('nav.mail') },
-    { v: 'liveatc', on: prefs.view === 'liveatc', icon: 'liveatc', label: t('nav.liveatc') },
-    { v: 'flightaware', on: prefs.view === 'flightaware', icon: 'flightaware', label: t('nav.flightaware') },
-  ];
+  const [editSections, setEditSections] = useState(false);
+  const nav = prefs.sectionOrder.filter(id => !prefs.hiddenSections.includes(id)).map(id => ({
+    id, label: t(`nav.${id}`), key: sectionKeys[id], Glyph: NavIcon[id],
+    current: prefs.view === id ? 'page' as const : undefined,
+  }));
   const monitored = prefs.airports.length - prefs.paused.filter(p => prefs.airports.includes(p)).length;
   // remove airports: an Edit mode shows a remove button per airport; the last removal can be undone
   const removeAirport = usePersist(s => s.removeAirport);
@@ -97,10 +92,10 @@ export function Sidebar({ views }: { views: AirportView[] }) {
     <>
     {!prefs.sidebar && prefs.view !== 'overview' && <nav className="icon-rail" aria-label={t('side.sections')}>
       <button onClick={() => go('overview')} title={t('nav.overview')} aria-label={t('nav.overview')}><BrandMark /></button>
-      {nav.map(n => {
-        const Glyph = NavIcon[n.icon];
-        return <button key={n.v} aria-label={n.label} title={n.label} aria-current={n.on ? 'page' : undefined} onClick={() => go(n.v)}><Glyph /></button>;
-      })}
+      {nav.map(({ id, label, Glyph, current, key }) => (
+        <button key={id} aria-label={label} title={label} aria-current={current} aria-keyshortcuts={key} onClick={() => go(id)}><Glyph /></button>
+      ))}
+      <button aria-haspopup="dialog" aria-label={t('side.customize')} title={t('side.customize')} onClick={() => setEditSections(true)}><SectionSettingsIcon /></button>
       <button title={t('settings')} aria-label={t('settings')} onClick={() => setUi({ modal: 'settings' })}><NavIcon.gear /></button>
     </nav>}
     <aside id="sidebar" className="sidebar" aria-label={t('side.menu')}>
@@ -112,16 +107,17 @@ export function Sidebar({ views }: { views: AirportView[] }) {
           <span className="brand-sub">{t('nav.overview')}</span>
         </span>
       </button>
+      <button className="edit-sections" aria-haspopup="dialog" aria-label={t('side.customize')} onClick={() => setEditSections(true)}>
+        <SectionSettingsIcon />{t('side.customize')}
+        <span aria-hidden>{nav.length}/{prefs.sectionOrder.length}</span>
+      </button>
       <nav className="nav" aria-label={t('side.sections')}>
-        {nav.map((n, i) => {
-          const I = NavIcon[n.icon];
-          const key = 'S192345678'[i];
-          return (
-            <button key={n.v} className={n.on ? 'on' : ''} aria-current={n.on ? 'page' : undefined} onClick={() => go(n.v)} title={`${n.label} (${key})`} aria-keyshortcuts={String(key)}>
-              <I />{n.label}<kbd className="nav-key" aria-hidden>{key}</kbd>
-            </button>
-          );
-        })}
+        {nav.map(({ id, label, Glyph, current, key }) => (
+          <button key={id} className={current ? 'on' : ''} aria-current={current} onClick={() => go(id)}
+            title={`${label} (${key})`} aria-keyshortcuts={key}>
+            <Glyph />{label}<kbd className="nav-key" aria-hidden>{key}</kbd>
+          </button>
+        ))}
       </nav>
       <div className="side-sep" />
       <div className="side-scroll">
@@ -162,6 +158,7 @@ export function Sidebar({ views }: { views: AirportView[] }) {
         <a className="side-link" href="https://plan.navcanada.ca/" target="_blank" rel="noreferrer" title={t('side.cfps')}><NavIcon.ext /><span>CFPS</span></a>
       </div>
     </aside>
+    {editSections && <SectionEditor onClose={() => setEditSections(false)} />}
     </>
   );
 }
