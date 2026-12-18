@@ -199,7 +199,7 @@ function Now() {
 }
 
 export default function Shift() {
-  const { l, tab, open, b, now, ready, volatile, hub, sites } = useShift();
+  const { l, tab, open, openNextCall, b, now, ready, volatile, hub, sites } = useShift();
   const [visited, visit] = useState<Set<string>>(new Set());
   useEffect(() => {
     visit((old) => (old.has(tab) ? old : new Set([...old, tab])));
@@ -228,7 +228,7 @@ export default function Shift() {
       <header className="sd-row">
         <h1>{l('Shift desk', 'Quart NOC')}</h1>
         <WorkTools views={sites.map((s) => s.v)} />
-        <button className="btn" onClick={() => open('brief')}>
+        <button className="btn" onClick={openNextCall}>
           {l('Next call', 'Prochain appel')} · {z(callWindow(now).next)} →
         </button>
       </header>

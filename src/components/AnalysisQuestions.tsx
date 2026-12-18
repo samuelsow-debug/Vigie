@@ -6,7 +6,8 @@ import { Icon } from '../ui';
 import './analysisQuestions.css';
 
 interface Props {
-  kind: 'wxdisc' | 'assess';
+  kind: 'wxdisc' | 'assess' | 'briefing';
+  onAppend?: (text: string) => void;
   icao: string;
   period: string;
   scope: string;
@@ -26,7 +27,7 @@ export function AnalysisQuestions(props: Props) {
   return locked ? null : <Conversation key={id} {...props} id={id} />;
 }
 
-function Conversation({ kind, icao, period, id, dataKey, demo, reference, prepare }: Props & { id: string }) {
+function Conversation({ kind, onAppend, icao, period, id, dataKey, demo, reference, prepare }: Props & { id: string }) {
   const t = useT();
   const inputId = useId();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -38,7 +39,7 @@ function Conversation({ kind, icao, period, id, dataKey, demo, reference, prepar
   const [copied, setCopied] = useState('');
   const [tips, setTips] = useState(false);
   const latest = turns.at(-1);
-  const mode = demo ? t(kind === 'assess' ? 'ask.sim' : 'ask.liveWx') : '';
+  const mode = demo ? t(kind === 'wxdisc' ? 'ask.liveWx' : 'ask.sim') : '';
   useEffect(() => () => active.current?.abort(), []);
   useEffect(() => {
     const el = box.current;
@@ -110,6 +111,8 @@ function Conversation({ kind, icao, period, id, dataKey, demo, reference, prepar
       <span>{t('wd.by', { t: new Date(turn.at).toISOString().slice(11,16).replace(':','') + 'Z' })}</span>
       <button type="button" className="btn btn-sm btn-quiet" onClick={() => copy(turn)}>
         <Icon.copy/>{t(copied === turn.at ? 'gdp.copied' : 'ask.copy')}</button>
+      {onAppend && <button className="btn btn-sm" type="button" onClick={() =>
+        onAppend(turn.answer.replace(/\*\*([^*\n]+)\*\*/g,'$1'))}>{t('ask.append')}</button>}
     </div>
     {turn.dataKey !== dataKey && <div className="src-warn">{t('ask.changed')}</div>}
   </article>;
@@ -130,7 +133,7 @@ function Conversation({ kind, icao, period, id, dataKey, demo, reference, prepar
     {copied === 'failed' && <span role="status">{t('ask.failedCopy')}</span>}
     <form className="aq-form" onSubmit={e => { e.preventDefault(); void send(); }}>
       <textarea id={inputId} ref={box} rows={1} maxLength={questionLimit} readOnly={busy} value={draft}
-        placeholder={t(latest ? 'ask.next' : 'ask.question')} aria-describedby={inputId+'-hint'}
+        placeholder={t(latest ? 'ask.next' : kind === 'briefing' ? 'ask.briefPlaceholder' : 'ask.question')} aria-describedby={inputId+'-hint'}
         onFocus={() => setTips(true)} onChange={e => { setDraft(e.target.value); setError(''); }}
         onKeyDown={e => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
@@ -146,7 +149,7 @@ function Conversation({ kind, icao, period, id, dataKey, demo, reference, prepar
     </div>}
     {busy && <div role="status" className="small cc-thinking">{t('ask.busy')}</div>}
     {error && <div className="src-warn" role="alert">{t(`ask.${error}`)}</div>}
-    <div id={inputId+'-hint'} className={tips || draft || latest ? 'aq-hint' : 'sr'}>{t('ask.hint')}
+    <div id={inputId+'-hint'} className={tips || draft || latest ? 'aq-hint' : 'sr'}>{t(kind === 'briefing' ? 'ask.briefHint' : 'ask.hint')}
       {draft.length >= questionLimit - 100 && <span> · {draft.length}/{questionLimit}</span>}</div>
   </section>;
 }

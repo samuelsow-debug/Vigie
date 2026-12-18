@@ -6,15 +6,7 @@ export type L = (en: string, fr: string) => string;
 export const z = (ms: number | string) => new Date(ms).toISOString().slice(11, 16).replace(':', '') + 'Z';
 export const when = (ms: number | string) => new Date(ms).toISOString().slice(5, 10) + ' ' + z(ms);
 export const isoInput = (ms: number) => new Date(ms).toISOString().slice(0, 16);
-export const calls = ['1145', '1445', '1745', '1900', '2000', '2245'];
-export function callWindow(now: number) {
-  const day = Math.floor(now / (24 * HOUR)) * 24 * HOUR;
-  const times = calls.map((s) => day + Number(s.slice(0, 2)) * HOUR + Number(s.slice(2)) * 60000);
-  return {
-    last: times.filter((t) => t <= now).at(-1) ?? times.at(-1)! - 24 * HOUR,
-    next: times.find((t) => t > now) ?? times[0] + 24 * HOUR,
-  };
-}
+export { callWindow } from './schedule';
 export type Site = Summary & { tmi: TmiContext };
 export const kinds = ['decision', 'action', 'staff', 'sector', 'weather', 'route', 'border'] as const;
 export type Note = {

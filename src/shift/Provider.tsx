@@ -19,6 +19,7 @@ import {
   outstanding,
   isNote,
 } from './model';
+import { planningDay, type Morning } from './schedule';
 import { exchange, type Pair } from './pair';
 import './shift.css';
 
@@ -63,7 +64,16 @@ function useDesk(views: AirportView[]) {
   const storage = 'vigie.shift.v3.' + (demo ? 'demo' : 'live');
   const [b, set] = useState(() => read(storage)),
     [volatile, warn] = useState(false);
-  const [tab, open] = useState<Tab>('now'),
+  const [callDrafts, setCallDrafts] = useState<Record<string, { text: string; at: number }>>({});
+  useEffect(() => { if (locked) setCallDrafts({}); }, [locked]);
+  const [callScope, selectCall] = useState<Morning | 'general' | null>(() => {
+    const requested = new URLSearchParams(window.location.search).get('brief');
+    return requested === 'east' || requested === 'national' ? requested : null;
+  });
+  const [tab, open] = useState<Tab>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('view') === 'shift' && ['east','national'].includes(params.get('brief') ?? '') ? 'brief' : 'now';
+  }),
     [draft, edit] = useState<Note>(blank);
   const [hub, choose] = useState(HUBS.includes(prefs.selected) ? prefs.selected : HUBS[0]);
   const [pair, connect] = useState<Pair | null>(null),
@@ -101,6 +111,7 @@ function useDesk(views: AirportView[]) {
       connect(null);
       edit(blank());
       set(book());
+      setCallDrafts({});
       open('now');
       try {
         for (const mode of ['demo', 'live']) localStorage.removeItem('vigie.shift.v3.' + mode);
@@ -146,6 +157,7 @@ function useDesk(views: AirportView[]) {
         connect(null);
         edit(blank());
         set(book());
+        setCallDrafts({});
         open('now');
         return;
       }
@@ -220,6 +232,12 @@ function useDesk(views: AirportView[]) {
   };
   return {
     l,
+    callDrafts, setCallDrafts, callScope, selectCall,
+    openNextCall: () => {
+      const { today } = planningDay(now);
+      selectCall(now < today[0].at ? 'east' : now < today[1].at ? 'national' : 'general');
+      open('brief');
+    },
     now,
     sites,
     demo,

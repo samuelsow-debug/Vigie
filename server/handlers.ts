@@ -284,6 +284,7 @@ const OCR_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']
  *  When the answer is cut off at max_tokens, the last partial row is dropped and the rest is requested again
  *  from the last complete row, up to five times. */
 export const handleOcr = wrap(async (req, url) => {
+  if (url.searchParams.get('what') === 'briefing') return briefingQuestion(req);
   // "Ask Claude" capacity assessment rides on this function (Hobby plan: 12 functions): POST /api/ocr?what=assess
   if (url.searchParams.get('what') === 'assess') return assess(req);
   // weather discussion by Claude rides on it too: POST /api/ocr?what=wxdisc
@@ -422,6 +423,34 @@ const ASSESS_PER_MIN = 6;
 const assessLog: number[] = [];
 const assessCache = new Map<string, { text: string; model: string; at: string; exp: number }>();
 export function _resetAssess(): void { assessLog.length = 0; assessCache.clear(); }
+// The Shift desk only sends a question on explicit submit. No log, sealed
+// tables, credentials or prior background generations are added here.
+async function briefingQuestion(req: Request) {
+  if (req.method !== 'POST') return errorJson('POST a question', 405);
+  const key = env('ANTHROPIC_API_KEY');
+  if (!env('VIGIE_PASSCODE')?.trim() || !key) return json({ configured: false }, { status: 501 });
+  const raw = await req.text();
+  if (raw.length > 50000) return errorJson('Request too large', 413);
+  let body: { scope?: string; lang?: string; context?: string; inquiry?: unknown };
+  try { body = JSON.parse(raw); } catch { return errorJson('Invalid request'); }
+  const inquiry = parseInquiry(body?.inquiry);
+  if (!inquiry || (body.scope !== 'east' && body.scope !== 'national') ||
+      typeof body.context !== 'string' || !body.context.trim() || body.context.length > 24000)
+    return errorJson('Invalid call or question');
+  const now = Date.now();
+  while (assessLog.length && now - assessLog[0] > 60000) assessLog.shift();
+  if (assessLog.length >= ASSESS_PER_MIN) return errorJson('Rate limited', 429);
+  assessLog.push(now);
+  return answerInquiry({
+    key, model: env('ANTHROPIC_ASSESS_MODEL') || ASSESS_MODEL,
+    effort: env('ANTHROPIC_ASSESS_EFFORT') || ASSESS_EFFORT,
+    icao: body.scope === 'east' ? 'Eastern operations' : 'National operations',
+    lang: body.lang === 'fr' ? 'fr' : 'en', briefing: true, inquiry, at: now, signal: req.signal,
+    sources: 'Call snapshot supplied by the user interface, received ' + new Date(now).toISOString() +
+      '\n' + JSON.stringify({ context: body.context }),
+  });
+}
+
 /** Capacity briefing by Claude (Anthropic Messages API, streamed as plain text) from the check the browser sends; the
  *  manual's extracts are added here from the sealed file. The same check within 15 min is answered from the cache. */
 async function assess(req: Request): Promise<Response> {

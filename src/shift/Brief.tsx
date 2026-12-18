@@ -2,85 +2,13 @@ import { useState } from 'react';
 import { summary } from '../components/WorkTools';
 import { useT } from '../i18n';
 import { HUBS, usePersist } from '../store';
-import { upcoming, closureNotices, closureSubject, type Change, HOUR } from '../overview';
-import { isActiveAt } from '../../shared/notam';
 import { useShift } from './Provider';
-import { callWindow, calls, currentPrograms, fresh, when, z, type Site, type L, type Note } from './model';
+import { when, z, type L, type Note } from './model';
+import { planningDay } from './schedule';
+import { activeClosures, eventText, gaps, outlook, programs, situation } from './facts';
+import { CallBrief } from './CallBrief';
+export { activeClosures, eventText, gaps, outlook, programs, situation } from './facts';
 
-export function eventText(c: Change, l: L) {
-  if (c.kind === 'taf') return 'TAF ' + c.group.kind + (c.group.prob ?? '') + ' · ' + c.group.cat.cat;
-  if (c.kind === 'demand') return l('Demand', 'Demande') + ' ' + c.demand + ' / ' + c.capacity;
-  return (
-    (c.kind === 'start'
-      ? l('Closure', 'Fermeture')
-      : c.kind === 'estimate'
-        ? l('Estimated end', 'Fin estimée')
-        : l('Scheduled end', 'Fin prévue')) +
-    ' · ' +
-    (l(closureSubject(c.n), closureSubject(c.n, 'fr')) || c.n.id)
-  );
-}
-export function activeClosures(r: Site, now: number, l: L, withId = false) {
-  if (!fresh(r, 'NOTAM')) return [];
-  return closureNotices(r.v).filter(n => isActiveAt(n, now)).map(n => {
-    const subject = l(closureSubject(n), closureSubject(n, 'fr'));
-    const state = n.schedule && !n.scheduleParsed
-      ? l('Check schedule', 'Horaire à vérifier')
-      : 'CLSD';
-    return [subject, state, (withId || !subject) && n.id].filter(Boolean).join(' ');
-  });
-}
-export function outlook(sites: Site[], now: number, hours: number) {
-  return upcoming(sites, now, hours).filter((c) => !('n' in c) || fresh(c.row, 'NOTAM'));
-}
-export function programs(r: Site, l: L) {
-  const names = {
-    active: l('active', 'en vigueur'),
-    scheduled: l('scheduled', 'prévu'),
-    conditional: l('conditional', 'conditionnel'),
-    reported: l('reported', 'signalé'),
-  };
-  return [
-    ...currentPrograms(r).map(
-      (n) =>
-        n.kind +
-        ' ' +
-        names[n.phase as 'active' | 'scheduled'] +
-        ' ' +
-        z(n.start) +
-        '–' +
-        when(n.until) +
-        (n.reason ? ' · ' + n.reason : ''),
-    ),
-    ...r.tmi.restrictions.map((n) => n.kind + ' ' + names[n.phase] + ' · ' + n.text),
-  ];
-}
-export function gaps(r: Site, l: L) {
-  return [
-    ...new Set([
-      ...r.missing,
-      ...r.old,
-      ...(r.tmi.health !== 'ok' || r.tmi.conflict ? ['TMI'] : []),
-      ...(r.tmi.reportGap ? [l('NOC restrictions', 'restrictions NOC')] : []),
-    ]),
-  ].join(', ');
-}
-export function situation(r: Site, l: L) {
-  const { v, d } = r;
-  const rwy = fresh(r, 'ATIS')
-    ? 'ARR ' + (v.arr.join('/') || '—') + ' · DEP ' + (v.dep.join('/') || '—')
-    : 'ARR — · DEP —';
-  const metar = fresh(r, 'METAR') ? v.metar : null;
-  const wx = metar ? [metar.cat.cat, metar.wx.join(' '), metar.vis?.raw].filter(Boolean).join(' ') : 'WX —';
-  return (
-    rwy +
-    ' · AAR ' +
-    (d.stale && !d.manual ? '—' : (d.rate ?? '—')) +
-    (d.manual ? l(' (manual)', ' (manuel)') : '') +
-    ' · ' +
-    wx
-  );
-}
 export function follow(n: Note, l: L) {
   return [
     n.fir,
@@ -95,7 +23,7 @@ export function follow(n: Note, l: L) {
     .filter(Boolean)
     .join(' · ');
 }
-export function Brief() {
+function GeneralBrief() {
   const { l, sites, now, b, demo } = useShift(),
     t = useT();
   const journal = usePersist((s) => s.journal);
@@ -103,8 +31,8 @@ export function Brief() {
     [cut, select] = useState('auto'),
     [draft, edit] = useState<string | null>(null),
     [copied, copy] = useState('');
-  const previous = callWindow(now).last,
-    day = Math.floor(now / (24 * HOUR)) * 24 * HOUR;
+  const { history } = planningDay(now);
+  const previous = history.at(-1)!.at;
   const since = cut === 'auto' ? previous : Number(cut);
   function generate() {
     const changes = journal.entries.filter((e) => Date.parse(e.at) >= since && Date.parse(e.at) <= now);
@@ -212,15 +140,7 @@ export function Brief() {
             }}
           >
             <option value="auto">Auto · {z(previous)}</option>
-            {calls.map((c) => {
-              const at = day + Number(c.slice(0, 2)) * HOUR + Number(c.slice(2)) * 60000;
-              const ms = at > now ? at - 24 * HOUR : at;
-              return (
-                <option key={c} value={ms}>
-                  {when(ms)}
-                </option>
-              );
-            })}
+            {history.map(({ at }) => <option key={at} value={at}>{when(at)}</option>)}
           </select>
         </label>
         <button
@@ -268,4 +188,26 @@ export function Brief() {
       )}
     </section>
   );
+}
+
+export function Brief() {
+  const { l, now, callScope, selectCall } = useShift();
+  const { date, today } = planningDay(now);
+  // Keep the chosen brief stable while a call is in progress.
+  const [initial] = useState<NonNullable<typeof callScope>>(() => now < today[0].at + 30 * 60000 ? 'east' :
+    now < today[1].at + 30 * 60000 ? 'national' : 'general');
+  const scope = callScope ?? initial;
+  const options = [
+    ['east', l('Eastern', 'Est'), today[0]],
+    ['national', l('National', 'National'), today[1]],
+    ['general', l('General / handover', 'Général / relève'), null],
+  ] as const;
+  return <>
+    <div className="sd-row call-scopes" role="group" aria-label={l('Planning call', 'Téléconférence')}>
+      {options.map(([id, label, call]) => <button className="btn" key={id} aria-pressed={scope === id}
+        onClick={() => selectCall(id)}>{label}{call && ' · ' + call.et + ' ET / ' + z(call.at)}</button>)}
+    </div>
+    {scope !== 'general' && <CallBrief scope={scope} date={date} call={today[scope === 'east' ? 0 : 1]} />}
+    <div hidden={scope !== 'general'}><GeneralBrief /></div>
+  </>;
 }

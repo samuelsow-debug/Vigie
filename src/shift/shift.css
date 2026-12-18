@@ -322,3 +322,28 @@
   display: flex;
   flex: 0 0 auto;
 }
+
+/* Call material and private coordination prompts stay separate when copied. */
+.call-scopes { margin: 8px 0 14px; gap: 6px; }
+.call-scopes .btn { font-size: 14px; min-height: 42px; }
+.call-brief .seg { margin-right: auto; }
+.call-brief .seg button { padding: 7px 12px; }
+.call-brief .call-asof { color: var(--muted); margin-block: 10px 14px; }
+.call-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(335px, 1fr); gap: 18px; }
+.call-tools { display: flex; flex-direction: column; gap: 12px; }
+.sd .call-text {
+  display: block; width: 100%; height: clamp(340px, 55dvh, 760px); padding: 16px;
+  font: 400 16px/1.6 var(--font); resize: vertical; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.call-prep { padding: 13px 15px; background: var(--panel-2); border-radius: 12px; }
+.call-prep p:last-child { margin-bottom: 0; }
+.sd .aq .aq-form textarea { flex: 1; border: 0; padding: 8px 0; min-height: 38px; background: transparent; font: 400 16px/1.4 var(--font); }
+.sd .aq-turn p { font-size: 15px; }
+@container (max-width: 840px) {
+  .call-layout { grid-template-columns: 1fr; gap: 12px; }
+  .sd .call-text { height: clamp(265px, 40dvh, 440px); }
+}
+@container (max-width: 480px) {
+  .call-scopes .btn { width: 100%; }
+  .call-brief .sd-row { gap: 8px; }
+}
