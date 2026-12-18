@@ -3,13 +3,75 @@
   "framework": "vite",
   "buildCommand": "node scripts/check-data-key.mjs && (npx tsx scripts/adm-snapshot.ts --build || true) && npx vite build",
   "outputDirectory": "dist",
-  "functions": { "api/wx.js": { "maxDuration": 30, "includeFiles": "node_modules/{@sparticuz/chromium/bin,playwright-core}/**/*" }, "api/atis.js": { "maxDuration": 30, "includeFiles": "node_modules/{@sparticuz/chromium/bin,playwright-core}/**/*" }, "api/ocr.js": { "maxDuration": 120 }, "api/*.js": { "maxDuration": 30 } },
+  "functions": {
+    "api/capture.js": {
+      "maxDuration": 90,
+      "includeFiles": "node_modules/{@sparticuz/chromium/bin,playwright-core}/**/*",
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ]
+    },
+    "api/wx.js": {
+      "maxDuration": 30,
+      "includeFiles": "node_modules/{@sparticuz/chromium/bin,playwright-core}/**/*"
+    },
+    "api/atis.js": {
+      "maxDuration": 30,
+      "includeFiles": "node_modules/{@sparticuz/chromium/bin,playwright-core}/**/*"
+    },
+    "api/ocr.js": {
+      "maxDuration": 120
+    },
+    "api/*.js": {
+      "maxDuration": 30
+    }
+  },
   "headers": [
-    { "source": "/(.*)", "headers": [
-      { "key": "X-Content-Type-Options", "value": "nosniff" },
-      { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
-      { "key": "Permissions-Policy", "value": "geolocation=(), camera=(), microphone=(self), display-capture=(self)" }
-    ] },
-    { "source": "/assets/(.*)", "headers": [ { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" } ] }
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "geolocation=(), camera=(), microphone=(self), display-capture=(self)"
+        }
+      ]
+    },
+    {
+      "source": "/assets/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    }
+  ],
+  "schedules": {
+    "vigie-watch": {
+      "schedule": "0,30 * * * *",
+      "timezone": "America/Toronto",
+      "function": "api/capture"
+    },
+    "vigie-afternoon": {
+      "schedule": "45 14 * * *",
+      "timezone": "America/Toronto",
+      "function": "api/capture"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/wms-times",
+      "destination": "/api/health?what=wms-times"
+    }
   ]
 }

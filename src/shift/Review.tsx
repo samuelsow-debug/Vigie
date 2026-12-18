@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { HUBS } from '../store';
 import { HOUR } from '../overview';
 import { useShift } from './Provider';
+import { ArchiveReview } from './ArchiveReview';
 import { codes, enabled, outstanding, when, type Rules, type Signal, isoInput } from './model';
 
 export function Alerts() {
@@ -166,6 +167,7 @@ export function Post() {
     .reverse();
   return (
     <div className="sd-stack">
+      <ArchiveReview site={site} onSiteChange={select}/>
       <section className="sd-box">
         <div className="sd-row">
           <h2>{l('Forecast and arrivals', 'Prévisions et arrivées')}</h2>

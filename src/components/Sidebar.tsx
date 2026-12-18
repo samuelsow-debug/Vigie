@@ -106,7 +106,7 @@ export function Sidebar({ views }: { views: AirportView[] }) {
         title={t('nav.overview') + ' (0)'} aria-current={prefs.view === 'overview' ? 'page' : undefined}>
         <BrandMark />
         <span>
-          <span className="brand-name">Vigie <small>3.0</small></span>
+          <span className="brand-name">Vigie <small>4.0</small></span>
           <span className="brand-sub">{t('nav.overview')}</span>
         </span>
       </button>
