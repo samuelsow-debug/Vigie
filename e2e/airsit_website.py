@@ -12,7 +12,15 @@ events = []
 FIXTURE = """(() => {
   if (window !== window.top) return;
   if (!navigator.mediaDevices) Object.defineProperty(navigator,'mediaDevices',{value:{}});
-  const f=window.fixture={mode:'browser',streams:[],options:[]};
+  const f=window.fixture={mode:'browser',streams:[],options:[],paints:0,frames:new Set()};
+  // Count distinct native frames delivered before an overlay is attached, not subsequent draws.
+  const request=HTMLVideoElement.prototype.requestVideoFrameCallback;
+  HTMLVideoElement.prototype.requestVideoFrameCallback=function(callback) {
+    return request.call(this,(now,meta)=>{
+      if(!document.querySelector('.as-raster')) f.frames.add(meta.presentedFrames);
+      callback.call(this,now,meta);
+    });
+  };
   Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{configurable:true,value:async options=>{
     f.options.push(options);
     const mode=f.mode;
@@ -23,10 +31,14 @@ FIXTURE = """(() => {
     g.fillStyle='#123'; g.fillRect(0,0,640,360);
     let tick=0;
     function paint() {
+      f.paints++;
       if(!f.runways) return;
       g.fillStyle='#223842';g.fillRect(0,0,640,360);
+      if(f.blank) return;
       g.save();
-      g.translate(f.offset||0,0);
+      g.translate(320+(f.offset||0),180);
+      g.scale(f.scale||1,f.scale||1);
+      g.translate(-320,-180);
       g.strokeStyle='#a5b9c9';g.lineWidth=9;
       g.beginPath();g.moveTo(140,308);g.lineTo(335,95);
       g.moveTo(299,341);g.lineTo(469,155);g.stroke();
@@ -38,7 +50,7 @@ FIXTURE = """(() => {
     paint();
     const s=canvas.captureStream(5);
     const t=s.getVideoTracks()[0];
-    const loop=setInterval(()=>{if(t.readyState==='ended') clearInterval(loop); else {paint();g.fillRect(0,0,2,2)}},100);
+    const loop=setInterval(()=>{if(t.readyState==='ended') clearInterval(loop); else if(!f.drop) {paint();g.fillRect(0,0,2,2)}},100);
     t.getSettings=()=>({displaySurface:mode==='pending'?'browser':mode});
     if (mode==='extra') s.addTrack(t.clone());
     f.streams.push(s);
@@ -72,7 +84,7 @@ def open_map(browser, w=1366, h=860, lang='en', capture=True, query='?view=airsi
 
     ctx.route('**/*',route)
     data={'version':2,'state':{'prefs':{'view':'overview','lang':lang,'demo':False,'refreshSec':0},
-          'layerPrefs':{'base':'aviation','panel':False,'on':{'airports':True}}}}
+          'layerPrefs':{'base':'aviation','panel':False,'on':{'airports':True,'runways':True}}}}
     pg.add_init_script("if (window === top) localStorage.setItem('vigie.v1',"+json.dumps(json.dumps(data))+")")
     pg.add_init_script(FIXTURE if capture else """if (navigator.mediaDevices)
         Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{value:undefined})""")
@@ -151,6 +163,39 @@ def desktop(browser):
     ctx.close()
 
 
+def verify_projection(pg, offset=0, scale=1):
+    # Compare the captured thresholds to Leaflet's independently rendered runways.
+    # 06R is a holdout, unused by the three-point fit. Allow 3 capture pixels plus
+    # rounding in Leaflet's projected SVG coordinates, at any Vigie map zoom.
+    pg.wait_for_function("""([offset,scale])=>{
+      const canvas=document.querySelector('.as-raster');
+      if(!canvas || canvas.hidden) return false;
+      const t=new DOMMatrix(getComputedStyle(canvas).transform);
+      const pane=canvas.parentElement.getBoundingClientRect();
+      const tolerance=3*Math.hypot(t.a,t.b)+1.5;
+      const camera=(x,y)=>new DOMPoint(320+offset+(x-320)*scale,180+(y-180)*scale);
+      return [['06L',140,308,335,95],['06R',299,341,469,155]].every(([id,x0,y0,x1,y1])=>{
+        const rw=document.querySelector('.rwb-CYUL-'+id);
+        if(!rw || !rw.getScreenCTM() || !rw.getTotalLength()) return false;
+        const mid=camera((x0+x1)/2,(y0+y1)/2);
+        if(canvas.getContext('2d').getImageData(mid.x,mid.y,1,1).data[2]<140) return false;
+        return [[x0,y0],[x1,y1]].every(([x,y],end)=>{
+          const mark=camera(x,y).matrixTransform(t);
+          const threshold=rw.getPointAtLength(end*rw.getTotalLength()).matrixTransform(rw.getScreenCTM());
+          return Math.hypot(mark.x+pane.x-threshold.x,mark.y+pane.y-threshold.y)<=tolerance;
+        });
+      });
+    }""",arg=[offset,scale],timeout=11000)
+    expect(pg.locator('.as-raster')).to_be_visible()
+
+
+def stays_removed(pg, name):
+    # Leave several incoming frames available to any unwanted automatic retry.
+    pg.wait_for_function("n=>fixture.paints>=n+18 || !!document.querySelector('.as-raster')",
+                         arg=pg.evaluate('fixture.paints'))
+    check(name,not pg.locator('.as-raster').count())
+
+
 def overlay(browser):
     ctx,pg=open_map(browser)
     panel=pg.locator('#airsit-website')
@@ -172,8 +217,9 @@ def overlay(browser):
           return ctx.getImageData(4,2,1,1).data[2]>135 && ctx.getImageData(25,20,1,1).data[0]<75;
         }""")
         if first:
+            panel.locator('.as-inspect').click()
             expect(panel.locator('.as-steps')).to_contain_text('suggested')
-            check('Three CYUL runway ends proposed, waiting for approval',target.locator('circle').count()==6 and not layer.count())
+            check('Manual review exposes the three detected ends',target.locator('circle').count()==6 and not layer.count())
             panel.get_by_role('button',name='Choose points manually').click()
         else:
             align.click()
@@ -192,7 +238,10 @@ def overlay(browser):
             print('Current alignment prompt',panel.locator('footer').inner_text())
             pg.screenshot(path='/tmp/shots/alignment-fail.png')
         apply.click()
-        expect(layer).to_be_visible()
+        verify_projection(pg)
+    verify_projection(pg)
+    check('CYUL auto-placed on two distinct frames without saving',
+          pg.evaluate("fixture.frames.size>=2 && !localStorage.getItem('vigie.airsit.align.v1.CYUL')"))
     place(True)
     expect(panel.locator('.as-image-controls')).to_contain_text('Approximate video')
     check('Registration adds one non-interactive canvas and no aircraft records',
@@ -211,30 +260,51 @@ def overlay(browser):
     initial=layer.bounding_box()
     pg.locator('.leaflet-control-zoom-in').click()
     pg.wait_for_function("(w)=>{const l=document.querySelector('.as-raster');return l&&!l.hidden && l.getBoundingClientRect().width>w*1.9}",arg=initial['width'])
-    check('Follows Leaflet zoom',abs(layer.bounding_box()['width']/initial['width']-2)<.02)
+    verify_projection(pg)
+    check('Both runways follow Leaflet zoom',abs(layer.bounding_box()['width']/initial['width']-2)<.02)
     panel.locator('input[type=range]').fill('46')
+    expect(layer).to_have_css('opacity','0.46')
+    compare=panel.locator('.as-contrast button')
+    compare.click()
+    expect(layer).to_have_css('opacity','0')
+    compare.click()
     expect(layer).to_have_css('opacity','0.46')
     pg.evaluate('fixture.runways=false')
     pg.evaluate("document.querySelector('.as-screen video').srcObject.getVideoTracks()[0].dispatchEvent(new Event('mute'))")
     expect(layer).to_have_count(0)
     check('Muting immediately removes the image',panel.locator('.as-paused').is_visible())
     pg.evaluate("fixture.runways=true;fixture.streams.at(-1).getVideoTracks()[0].dispatchEvent(new Event('unmute'))")
-    expect(layer).to_be_visible()
-    check('User-chosen points verified again after unmute', 'reapplied' in panel.inner_text())
-    pg.evaluate("fixture.streams.at(-1).getVideoTracks()[0].canvas.getContext('2d').fillRect(0,0,640,360);fixture.runways=false")
+    verify_projection(pg)
+    expect(layer).to_have_css('opacity','0.46')
+    check('User-chosen points, zoom and opacity restored after unmute',
+          'reapplied' in panel.inner_text() and abs(layer.bounding_box()['width']/initial['width']-2)<.02)
+    pg.evaluate('fixture.blank=true')
     expect(layer).to_have_count(0)
-    check('Loss of reference disables overlay', 'landmarks' in panel.inner_text())
-    pg.evaluate("fixture.runways=true")
-    place()
+    expect(panel.locator('footer')).to_contain_text('landmarks',timeout=10000)
+    stays_removed(pg,'Loss of reference keeps overlay removed')
+    pg.evaluate('fixture.blank=false')
+    verify_projection(pg)
     panel.get_by_role('button',name='Remove overlay').click()
     expect(layer).to_have_count(0)
+    stays_removed(pg,'Remove overlay suspends auto-placement even with live runways')
     check('Unpin returns to the same tab',pg.evaluate('fixture.options.length===1'))
     place()
+    pg.evaluate('fixture.runways=false')
+    # Let the last frame reach the overlay before the source goes silent.
+    pg.wait_for_function('n=>fixture.paints>=n+8',arg=pg.evaluate('fixture.paints'))
+    pg.evaluate('fixture.drop=true')
+    expect(layer).to_have_count(0,timeout=9500)
+    expect(panel.locator('footer')).to_contain_text('monitoring paused')
+    pg.evaluate('fixture.drop=false')
+    stays_removed(pg,'Missing frames followed by the same frozen map cannot reactivate the overlay')
+    pg.evaluate('fixture.runways=true')
+    verify_projection(pg)
     pg.evaluate("fixture.runways=false")
     expect(layer).to_have_count(0,timeout=36000)
-    check('Unchanging map removed even though corner frames still update', 'monitoring paused' in panel.inner_text())
+    expect(panel.locator('footer')).to_contain_text('monitoring paused')
+    stays_removed(pg,'Unchanging map stays removed even though corner frames still update')
     pg.evaluate('fixture.runways=true')
-    place()
+    verify_projection(pg)
     pg.locator('[data-work-tools] select').select_option('CYOW')
     expect(layer).to_have_count(0)
     expect(panel.locator('footer')).to_contain_text('not recognized')
@@ -262,8 +332,10 @@ def automatic(browser):
         pg.evaluate('n=>{fixture.runways=true;fixture.offset=n}',offset)
         share.click()
     start()
+    verify_projection(pg)
+    check('Live match does not implicitly save a profile',not saved())
+    panel.locator('.as-inspect').click()
     expect(panel.locator('.as-steps')).to_contain_text('proposées')
-    check('First use requires approval before saving',not saved() and not layer.count())
     panel.get_by_role('button',name='Superposer sur la carte').click()
     expect(layer).to_be_visible()
     original=saved()
@@ -272,23 +344,36 @@ def automatic(browser):
     stop.click()
     pg.reload()
     start()
-    expect(layer).to_be_visible()
-    check('Reopened preview reuses approved alignment on two fresh frames','réappliqué automatiquement' in panel.inner_text())
+    verify_projection(pg)
+    check('Reopened preview reuses approved alignment on two fresh frames',
+          'réappliqué automatiquement' in panel.inner_text() and pg.evaluate('fixture.frames.size>=2'))
+    pg.evaluate('fixture.offset=35')
+    verify_projection(pg,offset=35)
+    check('Live camera pan automatically realigns without altering the saved profile',saved()==original)
+    pg.evaluate('fixture.scale=0.86')
+    verify_projection(pg,offset=35,scale=.86)
+    check('Live camera zoom automatically realigns without replacing the capture',
+          pg.evaluate('fixture.options.length===1') and saved()==original)
     stop.click()
     start(35)
-    expect(panel.locator('.as-steps')).to_contain_text('proposées')
-    check('Changed framing requires review and preserves previous profile',not layer.count() and saved()==original)
+    verify_projection(pg,offset=35,scale=.86)
+    check('New capture with changed framing preserves the approved profile',saved()==original)
+    panel.get_by_role('button',name='Retirer la couche').click()
+    expect(panel.get_by_role('button',name='Oublier l’alignement de CYUL')).to_be_visible()
+    panel.get_by_role('button',name='Relancer la détection').click()
+    verify_projection(pg,offset=35,scale=.86)
+    check('Explicit retry leaves the previous profile available',saved()==original)
     stop.click()
     pg.evaluate('fixture.runways=false')
     share.click()
-    expect(panel.locator('footer')).to_contain_text('ne correspondent plus')
-    check('A blank tab cannot reactivate a saved layer',not layer.count())
+    expect(panel.locator('footer')).to_contain_text('ne correspondent plus',timeout=10000)
+    stays_removed(pg,'A blank tab cannot reactivate a saved layer')
     panel.get_by_role('button',name='Oublier l’alignement de CYUL').click()
     check('Forget removes only this profile',not saved())
     stop.click()
     start()
-    expect(panel.locator('.as-steps')).to_contain_text('proposées')
-    check('Forgetting requires review again',not layer.count())
+    verify_projection(pg,scale=.86)
+    check('Fresh detection after forgetting does not restore the old profile',not saved())
     ctx.close()
 
 

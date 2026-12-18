@@ -2,6 +2,8 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEven
 import { AIRSIT_URL } from '../extLinks';
 import { useT } from '../i18n';
 import { Guide, type MapTarget } from './AirSitImage';
+import { AirSitContrast } from './AirSitContrast';
+import { detectSnapshot } from './airSitSnapshot';
 import { referenceFor, type XY } from './airSitRegistration';
 import { forgetFrame, frameCrop, frameFit, frameHeight, framePoint, frameProposal, frameWidth, insideFrame, placeFrame, saveFrame } from './airSitFrameFit';
 import './airSitFrame.css';
@@ -16,9 +18,13 @@ export function AirSitFrame({site,map,base,mode,change,link}:Props) {
   const source=useRef<HTMLIFrameElement>(null);
   const [loaded,ready]=useState(false);
   const [points,setPoints]=useState<XY[]>([]);
-  const [kind,kindOf]=useState<'guide'|'manual'|'saved'>('manual');
+  const [kind,kindOf]=useState<'guide'|'manual'|'saved'|'snapshot'>('manual');
+  const [scan,showScan]=useState<boolean|null>(null);
+  const [reading,setReading]=useState(false);
+  const capture=useRef<HTMLInputElement>(null);
+  const generation=useRef(0);
   const [warning,warn]=useState('');
-  const [opacity,setOpacity]=useState(74);
+  const [opacity,setOpacity]=useState(68);
   const [saveFailed,setSaveFailed]=useState(false);
   const [airport,confirmSite]=useState('');
   const fit=useMemo(()=>ref && frameFit(ref,points),[ref,points]);
@@ -28,9 +34,18 @@ export function AirSitFrame({site,map,base,mode,change,link}:Props) {
   // are isolated, so leave AirSit interactive until the user chooses to overlay it.
   const proposal=useMemo(()=>mode==='setup' && ref ? frameProposal(site) : null,[mode,ref,site]);
   const autoFit=useMemo(()=>ref && proposal && frameFit(ref,proposal.points),[ref,proposal]);
-  const axes=checking ? fit : loaded ? autoFit : null;
+  // Never include the Vigie runway guides in an image used for detection.
+  // The four registration marks belong to the outside frame only.
+  const scanning=!!(ref && loaded && mode==='setup' && (scan ?? !autoFit));
+  const axes=checking ? fit : loaded && !scanning ? autoFit : null;
+
+  useLayoutEffect(()=>{
+    showScan(null);setReading(false);
+    return ()=>{generation.current++;};
+  },[site,mode,map]);
 
   const reset=useCallback((reason='')=>{
+    generation.current++;showScan(null);setReading(false);
     setPoints([]); confirmSite(''); warn(reason); kindOf('manual'); change('setup');
   },[change]);
   useLayoutEffect(()=>{
@@ -70,6 +85,19 @@ export function AirSitFrame({site,map,base,mode,change,link}:Props) {
     return ()=>{watch.disconnect();node.style.removeProperty('transform');};
   },[browse,placed,map,base,fit,focus]);
 
+  const read=async(file:File)=>{
+    if(!scanning || !ref || !map || reading) return;
+    const id=++generation.current;
+    setReading(true);warn('');
+    const result=await detectSnapshot(file,site).catch(()=>null);
+    if(id!==generation.current) return;
+    setReading(false);
+    if(document.hidden || !navigator.onLine || !result || !frameFit(ref,result)){
+      warn(!navigator.onLine?'frame.disconnected':'frame.scanError');return;
+    }
+    confirmSite(site);setPoints(result);kindOf('snapshot');
+    setSaveFailed(false);change('placed');
+  };
   const begin=(automatic:boolean)=>{
     if(!loaded || !ref || !map || !proposal || document.hidden) return;
     if(!navigator.onLine) {warn('frame.disconnected');return;}
@@ -100,7 +128,11 @@ export function AirSitFrame({site,map,base,mode,change,link}:Props) {
       <div ref={plane} className="as-plane" style={browse?undefined:{width:frameWidth,height:frameHeight,opacity:placed?opacity/100:1,clipPath:placed?clip:undefined}}>
         <iframe ref={source} title={t('site.source')} src={AIRSIT_URL} referrerPolicy="no-referrer"
           sandbox="allow-scripts allow-same-origin allow-forms" allow="camera 'none'; microphone 'none'; geolocation 'none'; display-capture 'none'"
-          inert={fixed} tabIndex={fixed?-1:undefined} onLoad={()=>{ready(true);if(fixed) reset('frame.reset');}} />
+          inert={fixed || reading} tabIndex={fixed || reading?-1:undefined}
+          onLoad={()=>{ready(true);if(fixed || reading) reset('frame.reset');}} />
+        {scanning && <div aria-hidden="true" className="as-corners">
+          {[192,1040].map(y=>[24,1076].map(x=><i key={x+'-'+y} style={{left:x-8,top:y-8}}/>))}
+        </div>}
         {(checking || axes) && ref && <svg viewBox={'0 0 '+frameWidth+' '+frameHeight} className={checking?'as-frame-target':'as-frame-axes'} role="img"
           aria-label={t('frame.target')} onClick={checking?mark:undefined}>
           {checking && <>
@@ -124,7 +156,10 @@ export function AirSitFrame({site,map,base,mode,change,link}:Props) {
     : placed ? <footer className="as-frame-tools">
       <div role="status"><b>{site} · {t('frame.visual')}</b>
         {t('frame.limit')} {saveFailed && t('image.memory.unavailable')}</div>
-      <label>{t('map.opacity')} <input type="range" min="15" max="95" value={opacity} onChange={e=>setOpacity(+e.target.value)}/></label>
+      <AirSitContrast onLevel={setOpacity}/>
+      {kind==='snapshot' && <button type="button" className="btn btn-sm as-save-scan" onClick={()=>{
+        if(saveFrame(site,points)){kindOf('saved');setSaveFailed(false);}else setSaveFailed(true);
+      }}>{t('frame.keep')}</button>}
       <button className="btn btn-sm" onClick={focus}>{t('image.center')}</button>
       <button className="btn btn-sm as-select" onClick={()=>reset()}>{t('frame.return')}</button>
     </footer>
@@ -143,14 +178,28 @@ export function AirSitFrame({site,map,base,mode,change,link}:Props) {
       </div>
     </footer>
     : <footer className="as-frame-tools">
-      <div role="status"><b>{site} · {t(autoFit?'frame.auto':'frame.source')}</b>
+      <div role="status"><b>{site} · {t(scanning?'frame.scan':autoFit?'frame.auto':'frame.source')}</b>
         {warning && <span className="as-err">{t(warning)} </span>}
-        {t(autoFit?'frame.autoHelp':ref?'frame.prepare':'frame.site',{site})}
+        {t(scanning?'frame.scanHelp':autoFit?'frame.autoHelp':ref?'frame.prepare':'frame.site',{site})}
       </div>
-      {ref && <button className="btn btn-sm as-select" disabled={!map || !loaded} onClick={()=>begin(true)}>
+      {scanning && <>
+        <input type="file" ref={capture} className="as-file" hidden accept="image/png,image/jpeg,image/webp"
+          aria-label={t('frame.import')} onChange={e=>{
+            const file=e.currentTarget.files?.[0];e.currentTarget.value='';
+            if(file) void read(file);
+          }}/>
+        <button type="button" className="btn btn-sm as-select as-import" disabled={!map || reading}
+          onClick={()=>capture.current?.click()}>{t(reading?'frame.processing':'frame.import')}</button>
+      </>}
+      {ref && (!scanning || !autoFit) && <button className={'btn btn-sm '+(scanning?'as-align-manual':'as-select')} disabled={!map || !loaded || reading} onClick={()=>begin(true)}>
         {t(autoFit?'frame.overlay':'frame.align',{site})}
       </button>}
-      {autoFit && <button className="btn btn-sm as-frame-edit" disabled={!map || !loaded} onClick={()=>begin(false)}>{t('frame.edit')}</button>}
+      {autoFit && loaded && <>
+        <button type="button" className="btn btn-sm as-scan" disabled={reading} onClick={()=>{showScan(!scanning);warn('');}}>
+          {t(scanning?'frame.guides':'frame.scan')}
+        </button>
+        {!scanning && <button className="btn btn-sm as-frame-edit" disabled={!map} onClick={()=>begin(false)}>{t('frame.edit')}</button>}
+      </>}
       <button className="btn btn-sm" onClick={()=>change('browse')}>{t('site.split')}</button>
     </footer>}
   </>;

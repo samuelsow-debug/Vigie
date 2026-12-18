@@ -74,3 +74,12 @@
 @media print { .as-raster { display:none; } }
 .as-image-controls .as-memory { display:block; color:var(--ink); }
 .as-site .as-forget { color:var(--muted); font-size:12px; text-decoration:underline; text-underline-offset:3px; }
+.as-site .as-contrast { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; }
+.as-site .as-contrast input { width:92px; min-height:36px; max-width:100%; }
+.as-site .as-contrast button[aria-pressed=true] { color:var(--accent); border-color:var(--accent); background:var(--accent-soft); }
+.as-intro.as-desktop .as-detect { background:var(--accent-soft); border-color:var(--accent); }
+.as-detect b { color:var(--accent); }
+.as-site .as-intro p.as-local { color:var(--muted); font-size:12px; line-height:1.4; }
+@media (pointer:coarse) {
+  .as-site .as-contrast input,.as-site .as-image-controls button,.as-site .as-frame-tools button { min-height:44px; }
+}

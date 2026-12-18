@@ -268,14 +268,16 @@ export function MapView({ views }: { views: AirportView[] }) {
     return () => { document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', escape); };
   }, [extOpen]);
   const [website, setWebsite] = useState(() => !demo && new URLSearchParams(location.search).get('view') === 'airsit');
+  const [directSite, setDirectSite] = useState(false);
   const [wide, setWide] = useState(false);
   const webButton = useRef<HTMLButtonElement>(null);
   const closeWebsite = () => {
     setWebsite(false);
+    setDirectSite(false);
     setWide(false);
     webButton.current?.focus();
   };
-  useEffect(() => { if (demo) { setWebsite(false); setWide(false); } }, [demo]);
+  useEffect(() => { if (demo) { setDirectSite(false); setWebsite(false); setWide(false); } }, [demo]);
   const baseTiles = useRef<L.TileLayer | null>(null);
   const aviLayer = useRef<L.LayerGroup | null>(null);
   const [mapReady, setMapReady] = useState(false);
@@ -1057,7 +1059,11 @@ export function MapView({ views }: { views: AirportView[] }) {
     <Panel id="map" title={t('nav.map')} className={`mappanel${website && !demo ? ' with-site' : ''}${wide ? ' site-wide' : ''}`} actions={<>
       {!demo && <button type="button" className="btn btn-sm as-launch" data-site-toggle ref={webButton}
         aria-expanded={website} aria-controls={website ? 'airsit-website' : undefined} title={t(website ? 'site.close' : 'site.toggle')}
-        onClick={() => website ? closeWebsite() : setWebsite(true)}>
+        onClick={() => {
+          if (website) return closeWebsite();
+          setDirectSite(true);
+          setWebsite(true);
+        }}>
         <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
           <rect x="1.5" y="2.5" width="15" height="13" rx="2" /><path d="M9 3v12" />
         </svg>NC-AirSit
@@ -1244,7 +1250,7 @@ export function MapView({ views }: { views: AirportView[] }) {
         )}
         {cur?.k === 'fcst' && (lp.on.radar || lp.on.radarSnow) && <p className="map-note">{t('map.radarRange')}</p>}
       </div>
-      {website && !demo && <AirSitWebsite map={mapReady?map.current:null} base={baseTiles.current} site={selected} wide={wide} toggle={() => setWide(!wide)} close={closeWebsite} />}
+      {website && !demo && <AirSitWebsite direct={directSite} map={mapReady?map.current:null} base={baseTiles.current} site={selected} wide={wide} toggle={() => setWide(!wide)} close={closeWebsite} />}
     </Panel>
   );
 }

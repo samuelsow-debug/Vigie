@@ -9,9 +9,10 @@ function buffer(w:number,h:number,read=false) {
   return ctx;
 }
 
-export function patches(video:HTMLVideoElement,points:XY[]) {
+export function patches(video:HTMLVideoElement|HTMLCanvasElement,points:XY[]) {
   const ctx=buffer(40,40,true);
-  const side=Math.max(48,Math.min(video.videoWidth,video.videoHeight)*.078);
+  const shorter='videoWidth' in video?Math.min(video.videoWidth,video.videoHeight):Math.min(video.width,video.height);
+  const side=Math.max(48,shorter*.078);
   return points.map(({x,y})=>{
     ctx.drawImage(video,x-side/2,y-side/2,side,side,0,0,40,40);
     const data=ctx.getImageData(0,0,40,40).data;
@@ -24,10 +25,47 @@ export function patches(video:HTMLVideoElement,points:XY[]) {
 export type AlignedImage = { fit:Registration; marks:XY[]; samples:Uint8Array[]; site:string };
 export type Failure = 'moved'|'stalled'|'unreadable';
 
+// Keep one small sample across retries, in memory only. A new decoder frame or
+// a fresh registration alone cannot bring a frozen image back onto the map.
+type Crop = [number,number,number,number];
+export type MapWatch = {
+  last?:{pixels:Uint8ClampedArray; crop:Crop; at:number; width:number; height:number};
+  stalled?:boolean;
+};
+function cropFor(f:Registration):Crop {
+  const x=Math.max(.02*f.width,f.src.x-1.5*f.span), y=Math.max(.2*f.height,f.src.y-1.5*f.span);
+  return [x,y,Math.min(.98*f.width,f.src.x+1.5*f.span)-x,Math.min(.98*f.height,f.src.y+1.5*f.span)-y];
+}
+function monitor(watch:MapWatch, video:HTMLVideoElement, crop:Crop, check:CanvasRenderingContext2D) {
+  const now=performance.now();
+  const last=watch.last;
+  check.drawImage(video,...crop,0,0,240,135);
+  const pixels=check.getImageData(0,0,240,135).data;
+  let changed=0;
+  if (last) for(let i=0;i<pixels.length && changed<4;i+=4) {
+    if (Math.abs(last.pixels[i]-pixels[i])+Math.abs(last.pixels[i+1]-pixels[i+1])+Math.abs(last.pixels[i+2]-pixels[i+2])>46) changed++;
+  }
+  if (!last || changed>=4) {
+    watch.last={pixels,crop,at:now,width:video.videoWidth,height:video.videoHeight};
+    if(last) watch.stalled=false;
+  } else if(now-last.at>=30000) watch.stalled=true;
+  return !watch.stalled;
+}
+export function canResume(watch:MapWatch,video:HTMLVideoElement,fit:Registration) {
+  if(!watch.stalled && (!watch.last || performance.now()-watch.last.at<30000)) return true;
+  // A resized frame can shift the toolbar into the old sample. In that case
+  // establish a new baseline and require motion inside the new map crop.
+  watch.stalled=true;
+  if(watch.last && (watch.last.width!==fit.width || watch.last.height!==fit.height)) watch.last=undefined;
+  // Compare the same portion of the map, even if new marks differ by a pixel.
+  const crop=watch.last?.crop??cropFor(fit);
+  return monitor(watch,video,crop,buffer(240,135,true));
+}
+
 // Only the map image is drawn, below Vigie's vector layers. Never parse or publish video
 // labels as aircraft. Hide while zooming and whenever a source check fails.
 export function placeImage(m:L.Map, video:HTMLVideoElement, image:AlignedImage,
-    base:L.TileLayer|null, fail:(reason:Failure)=>void) {
+    base:L.TileLayer|null, fail:(reason:Failure)=>void, watch:MapWatch) {
   const {fit:f,marks,samples}=image;
   const {width:w,height:h}=f;
   const factor=Math.min(1,2048/w,1440/h);
@@ -37,10 +75,8 @@ export function placeImage(m:L.Map, video:HTMLVideoElement, image:AlignedImage,
   node.setAttribute('aria-hidden','true');
   node.style.width=w+'px'; node.style.height=h+'px';
   const check=buffer(240,135,true);
-  const x=Math.max(.02*w,f.src.x-1.5*f.span), y=Math.max(.2*h,f.src.y-1.5*f.span);
-  const cw=Math.min(.98*w,f.src.x+1.5*f.span)-x,ch=Math.min(.98*h,f.src.y+1.5*f.span)-y;
-  let zooming=false, closed=false, frame=0, lastDraw=-Infinity, lastChange=performance.now(), lastFrame=lastChange;
-  let last:Uint8ClampedArray|undefined;
+  const crop=cropFor(f), [x,y,cw,ch]=crop;
+  let zooming=false, closed=false, frame=0, lastDraw=-Infinity, lastFrame=performance.now();
   const prevMax=m.options.maxZoom;
   const baseMax=base?.options.maxZoom;
   const baseNative=base?.options.maxNativeZoom;
@@ -61,6 +97,7 @@ export function placeImage(m:L.Map, video:HTMLVideoElement, image:AlignedImage,
   const show=()=>{zooming=false;locate();};
   const halt=(reason:Failure)=>{
     if (closed) return;
+    if(reason==='stalled') watch.stalled=true;
     closed=true; node.remove(); fail(reason);
   };
   const onHide=()=>{ if(document.hidden) halt('stalled'); };
@@ -70,19 +107,13 @@ export function placeImage(m:L.Map, video:HTMLVideoElement, image:AlignedImage,
     lastFrame=now;
     if (video.videoWidth!==w || video.videoHeight!==h) return halt('moved');
     if (now-lastDraw>180) {
+      const first=lastDraw===-Infinity;
       lastDraw=now;
       try {
-        if (!matchingPatches(samples,patches(video,marks))) return halt('moved');
+        if (!matchingPatches(samples,patches(video,marks),first?3:2)) return halt('moved');
         // A new video frame does not imply new traffic. Test for frozen map content
         // separately, excluding the NC-SPACES toolbar and its clock.
-        check.drawImage(video,x,y,cw,ch,0,0,240,135);
-        const current=check.getImageData(0,0,240,135).data;
-        let changed=0;
-        if (last) for(let i=0;i<current.length;i+=4) {
-          if (Math.abs(last[i]-current[i])+Math.abs(last[i+1]-current[i+1])+Math.abs(last[i+2]-current[i+2])>46) changed++;
-        }
-        if (!last || changed>=4) { last=current; lastChange=now; }
-        if (now-lastChange>=30000) return halt('stalled');
+        if (!monitor(watch,video,crop,check)) return halt('stalled');
         if (!zooming) {
           out.drawImage(video,x,y,cw,ch,x*factor,y*factor,cw*factor,ch*factor);
           node.hidden=false;

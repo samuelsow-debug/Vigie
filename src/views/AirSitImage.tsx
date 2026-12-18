@@ -1,10 +1,11 @@
+import { AirSitContrast } from './AirSitContrast';
 import { checkAlignment } from './airSitAuto';
 import { getProfile, saveProfile, forgetProfile } from './airSitProfile';
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject, type MouseEvent } from 'react';
 import type L from 'leaflet';
 import { useT } from '../i18n';
 import { matchingPatches, referenceFor, registerImage, type XY } from './airSitRegistration';
-import { patches, placeImage, type AlignedImage } from './airSitVideo';
+import { canResume, patches, placeImage, type AlignedImage, type MapWatch } from './airSitVideo';
 
 export type MapTarget = { map:L.Map|null; base:L.TileLayer|null; site:string };
 
@@ -25,12 +26,18 @@ export function AirSitImage({video,site,map,base,paused,onError,split}:MapTarget
 }) {
   const t=useT();
   const refData=useMemo(()=>referenceFor(site),[site]);
-  const [enabled,setEnabled]=useState(false);
+  const [source,setSource]=useState({w:0,h:0});
+  const enabled=!!source.w && !!source.h;
   const [align,setAlign]=useState(false);
   const [checking,setChecking]=useState(true);
   const [suggested,setSuggested]=useState(false);
-  const [memory,setMemory]=useState<'none'|'saved'|'restored'|'unavailable'>('none');
-  const resume=useRef(false);
+  const [memory,setMemory]=useState<'none'|'saved'|'restored'|'automatic'|'unavailable'>('none');
+  const [hidden,setHidden]=useState(document.hidden);
+  // A null search means the operator took control. Visibility, unmute and
+  // resize can resume a pending search, never undo an explicit stop.
+  const [search,setSearch]=useState<{delay:number}|null>({delay:0});
+  const watch=useRef<MapWatch>({});
+  const viewport=useRef<{center:L.LatLng;zoom:number}|null>(null);
   const splitView=useRef(split);
   useLayoutEffect(()=>{splitView.current=split;},[split]);
   const [points,setPoints]=useState<XY[]>([]);
@@ -42,19 +49,30 @@ export function AirSitImage({video,site,map,base,paused,onError,split}:MapTarget
   const [size,setSize]=useState({w:0,h:0});
   const clear=()=>{
     setPoints([]); warn(''); setActive(null); probe.current=[]; setAlign(false);
-    setChecking(false); setSuggested(false); resume.current=false;
+    setChecking(false); setSuggested(false); setSearch(null);
   };
-  const retry=()=>{clear();setChecking(true);};
+  const retry=()=>{clear(); watch.current={}; setSearch({delay:0});};
   const forget=()=>{
+    clear();
     if(!forgetProfile(site)) {warn('forgetFailed');return;}
-    clear(); setMemory('none');
+    setMemory('none');
   };
   const begin=()=>{
     const v=video.current;
+    clear();
     if (!v || !v.videoWidth || !v.videoHeight) return;
-    clear(); setAlign(true);
+    setAlign(true);
     geometry.current={w:v.videoWidth,h:v.videoHeight};
     setSize(geometry.current);
+  };
+  const inspect=()=>{
+    if(!active) return;
+    const {fit,marks,samples}=active;
+    clear();
+    geometry.current={w:fit.width,h:fit.height};
+    setSize(geometry.current);
+    setPoints(marks); probe.current=samples;
+    setSuggested(true); setAlign(true);
   };
   const focus=()=>{
     if (!map || !refData) return;
@@ -62,50 +80,74 @@ export function AirSitImage({video,site,map,base,paused,onError,split}:MapTarget
     map.fitBounds(refData.ends.map(p=>[p.lat,p.lon] as [number,number]),{padding:[60,72],maxZoom:16,animate:false});
   };
   useLayoutEffect(()=>{
-    clear();
+    viewport.current=null;
+    retry();
     setMemory(getProfile(site)?'saved':'none');
-    setChecking(!paused);
-  },[site,paused]);
+  },[site]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useLayoutEffect(()=>{
-    const visible=()=>{
-      if (!document.hidden && resume.current) retry();
-    };
+    const visible=()=>setHidden(document.hidden);
     document.addEventListener('visibilitychange',visible);
     return ()=>document.removeEventListener('visibilitychange',visible);
-  },[]); // eslint-disable-line react-hooks/exhaustive-deps
+  },[]);
+
+  const wait=(reason:string)=>{
+    setChecking(false); setActive(null);
+    setMemory(getProfile(site)?'saved':'none');
+    warn(watch.current.stalled?'stalled':reason);
+    setSearch(prev=>({delay:Math.min(3600,prev?.delay?prev.delay*2:600)}));
+  };
+  useLayoutEffect(()=>{
+    if(!search || !refData || !enabled || !map || paused || hidden || !video.current) return;
+    const player=video.current;
+    let cancel:(()=>void)|undefined;
+    const timer=window.setTimeout(()=>{
+      setChecking(true);
+      cancel=checkAlignment(player,site,result=>{
+        if(!('image' in result)){
+          if(result.mode==='unreadable'){ clear();warn('unreadable');return; }
+          return wait(getProfile(site)?'different':'missing');
+        }
+        try {
+          if(!canResume(watch.current,player,result.image.fit)) return wait('stalled');
+        } catch { clear(); warn('unreadable');return; }
+        clear();
+        setMemory(result.mode==='reuse'?'restored':'automatic');
+        setActive(result.image); splitView.current();
+      });
+    },search.delay);
+    return ()=>{window.clearTimeout(timer);cancel?.();};
+  },[site,map,refData,source,enabled,paused,hidden,search,video]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useLayoutEffect(()=>{
-    if(!checking || !refData || !enabled || !map || paused || !video.current) return;
-    if(document.hidden) {resume.current=true;setChecking(false);return;}
-    return checkAlignment(video.current,site,result=>{
-      setChecking(false);
-      if(result.mode==='reuse'){
-        setMemory('restored'); setActive(result.image); splitView.current();
-      } else if(result.mode==='review') {
-        const {fit,marks,samples}=result.image;
-        geometry.current={w:fit.width,h:fit.height};
-        setSize(geometry.current);
-        setPoints(marks); probe.current=samples;
-        setSuggested(true); setAlign(true);
-      } else {
-        resume.current=result.mode==='manual';
-        warn(result.mode==='unreadable'?'unreadable':getProfile(site)?'different':'missing');
-      }
-    });
-  },[site,map,refData,enabled,paused,checking]); // eslint-disable-line react-hooks/exhaustive-deps
-  useLayoutEffect(()=>{
-    if (!active || !map || !video.current || active.site!==site || paused) return;
+    if (!active || !map || !video.current || active.site!==site) return;
     const fail=(reason:string)=>{
-      clear(); warn(reason);
-      resume.current=reason==='stalled' && document.hidden;
+      if(reason==='unreadable'){ clear(); warn(reason); return; }
+      wait(reason);
     };
+    if(paused || hidden) {
+      watch.current.stalled=true;
+      fail('stalled');
+      return;
+    }
     try {
-      const remove=placeImage(map,video.current,active,base,fail);
-      const tick=requestAnimationFrame(focus);
-      return ()=>{ cancelAnimationFrame(tick); remove(); };
+      const remove=placeImage(map,video.current,active,base,fail,watch.current);
+      const tick=requestAnimationFrame(()=>{
+        const prior=viewport.current;
+        if(!prior) focus();
+        else {
+          map.invalidateSize({animate:false,pan:false});
+          map.setView(prior.center,prior.zoom,{animate:false});
+        }
+      });
+      return ()=>{
+        cancelAnimationFrame(tick);
+        // Leaflet will clamp the zoom when the temporary layer is removed.
+        viewport.current={center:map.getCenter(),zoom:map.getZoom()};
+        remove();
+      };
     } catch { fail('unreadable'); }
-  },[active,map,base,site,paused]); // eslint-disable-line react-hooks/exhaustive-deps
+  },[active,map,base,site,paused,hidden,video]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useLayoutEffect(()=>{
     if (!active || !map) return;
@@ -142,17 +184,22 @@ export function AirSitImage({video,site,map,base,paused,onError,split}:MapTarget
           !matchingPatches(probe.current,patches(player,points),3)) {
         clear(); warn('moved'); return;
       }
+      watch.current={};
       setMemory(saveProfile(site,size.w,size.h,points,probe.current)?'saved':'unavailable');
       setActive({fit,site,marks:points,samples:probe.current}); setAlign(false); split();
     } catch { clear();warn('unreadable'); }
   };
   const resize=()=>{
     const v=video.current;
-    setEnabled(!!v?.videoWidth && typeof v.requestVideoFrameCallback==='function');
+    if(!v || typeof v.requestVideoFrameCallback!=='function') return;
+    if(source.w===v.videoWidth && source.h===v.videoHeight) return;
+    setSource({w:v.videoWidth,h:v.videoHeight});
     if (align) {clear();warn('moved');}
+    else if(search && enabled) {setChecking(false);setSearch({delay:600});}
   };
 
-  const remembered=memory==='saved' || memory==='restored';
+  // A temporary auto-fit may have bypassed an older saved profile.
+  const remembered=memory==='saved' || memory==='restored' || (!active && memory==='automatic' && !!getProfile(site));
   const forgetButton=remembered && <button className="linkish as-forget" onClick={forget}>{t('image.forget',{site})}</button>;
   return <>
     <div className={'as-screen'+(active?' as-minimized':'')+(align?' as-register':'')}>
@@ -172,9 +219,10 @@ export function AirSitImage({video,site,map,base,paused,onError,split}:MapTarget
     </div>
     {active ? <footer className="as-image-controls">
       <span role="status"><b>{site} · {t('image.visual')}</b> {t('image.limit')}
-        {memory!=='none' && <span className="as-memory">{t(`image.memory.${memory}`)}</span>}
+        {memory==='automatic'?<span className="as-memory">{t('image.automatic')}</span>:memory!=='none' && <span className="as-memory">{t(`image.memory.${memory}`)}</span>}
       </span>
-      <label>{t('map.opacity')} <input type="range" min={15} max={92} value={opacity} onChange={ev=>setOpacity(+ev.target.value)}/></label>
+      <AirSitContrast onLevel={setOpacity}/>
+      <button className="btn btn-sm as-inspect" onClick={inspect}>{t('image.inspect')}</button>
       <button className="btn btn-sm" onClick={focus}>{t('image.center')}</button>
       <button className="btn btn-sm" onClick={clear}>{t('image.remove')}</button>
     </footer> : align && refData ? <footer className="as-steps">
@@ -191,10 +239,10 @@ export function AirSitImage({video,site,map,base,paused,onError,split}:MapTarget
     </footer> : <footer>
       {warning && <span role="status" className="as-err">{t(`image.${warning}`)}</span>}
       {refData && enabled && map ? <>
-        {checking && !paused && <b role="status">{t('image.checking',{site})}</b>}
+        {search && !paused && <b role="status">{checking?t('image.checking',{site}):t('image.waiting')}</b>}
         <span>{t('image.setup',{site})}</span>
         <div className="as-choices">
-          {!checking && <button className="btn btn-sm as-select" disabled={paused} onClick={retry}>{t('image.retry')}</button>}
+          {(!checking || warning) && <button className="btn btn-sm as-select" disabled={paused} onClick={retry}>{t('image.retry')}</button>}
           <button className="btn btn-sm" disabled={paused} onClick={begin}>{t('image.align',{site})}</button>
           {forgetButton}
         </div>

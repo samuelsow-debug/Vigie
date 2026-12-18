@@ -28,18 +28,20 @@ function checkGraphics() {
   } catch { return 'none'; }
 }
 
-export function AirSitWebsite({wide, toggle, close, map, base, site}:MapTarget & {wide:boolean; toggle:()=>void; close:()=>void}) {
+export function AirSitWebsite({wide, toggle, close, map, base, site, direct}:MapTarget & {wide:boolean; toggle:()=>void; close:()=>void; direct:boolean}) {
   const [graphics, setGraphics]=useState<string|null>(null);
   const t = useT();
   const expand = t(wide ? 'site.split' : 'site.expand');
-  const [view, setView] = useState<View>('start');
   const [notice, setNotice] = useState<Notice>(null);
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const generation = useRef(0);
   const appleTouch=/iPad|iPhone|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints>0);
   const supported = !appleTouch && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
-  const [mode,change]=useState<FrameMode>('browse');
+  // On iPad the map button is an explicit visit. Deep links and layer status
+  // still open the options only. Display capture always requires a user action.
+  const [view, setView] = useState<View>(direct && !supported ? 'website':'start');
+  const [mode,change]=useState<FrameMode>(direct && !supported ? 'setup':'browse');
   const framed=view==='website' && mode!=='browse';
   const openFrame=(next:FrameMode)=>{
     if(wide && next!=='browse') toggle();
@@ -120,17 +122,12 @@ export function AirSitWebsite({wide, toggle, close, map, base, site}:MapTarget &
           onError={()=>reset('error')} split={()=>{if (wide) toggle();}}/>
       </> : (
         <div className="as-start">
-          <div className="as-intro">
+          <div className={'as-intro'+(supported?' as-desktop':'')}>
             <div className="as-site-origin">spaces.navcanada.ca</div>
             <h3>{t('image.title')}</h3>
-            <div className="as-frame-start">
-              <b>{t('frame.heading',{site})}</b>
-              <p>{t('frame.help')}</p>
-              <button type="button" className="btn btn-sm as-select as-no-share" disabled={view==='choosing'} onClick={()=>openFrame('setup')}>{t('frame.open')}</button>
-            </div>
             {notice && <p className="as-feedback" role="status">{t(`site.${notice}`)}</p>}
-            {supported && <>
-              <b>{t('frame.desktop')}</b>
+            {supported && <div className="as-frame-start as-detect">
+              <b>{site} · {t('frame.desktop')}</b>
               <p>{t('image.subtitle')}</p>
               <p>{t('site.steps')}</p>
               <div className="as-choices">
@@ -140,7 +137,12 @@ export function AirSitWebsite({wide, toggle, close, map, base, site}:MapTarget &
                 </button>
               </div>
               <p className="as-local">{t('site.private')}</p>
-            </>}
+            </div>}
+            <div className="as-frame-start">
+              <b>{t('frame.heading',{site})}</b>
+              <p>{t('frame.help')}</p>
+              <button type="button" className="btn btn-sm as-no-share" disabled={view==='choosing'} onClick={()=>openFrame('setup')}>{t('frame.open')}</button>
+            </div>
             <div className="as-choices">
               <button type="button" className="btn btn-sm" disabled={view === 'choosing'}
                 onClick={() => openFrame('browse')}>{t('site.embed')}</button>
