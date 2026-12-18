@@ -1,29 +1,34 @@
 import { waitUntil } from '@vercel/functions';
 import { ASSESS_EFFORT, ASSESS_MODEL } from './assess';
-import { env, errorJson, json } from './http';
+import { cached, env, errorJson, json } from './http';
 import { budgetStatus, BudgetError, reserveAI, setBudget } from './aiLedger';
-import { completeAI, streamAI, type AIRequest, type Usage } from './aiTransport';
+import { checkModel, completeAI, streamAI, type AIRequest, type Usage } from './aiTransport';
 
 type Provider = AIRequest['provider'];
 export type Target = Pick<AIRequest, 'provider' | 'key' | 'model' | 'effort'>;
 type Feature = 'weather' | 'assessment' | 'extract';
 
 // Standard US dollars per million tokens. A new model must be priced before it can run.
-// https://developers.openai.com/api/docs/models/gpt-5.4-mini
+// https://developers.openai.com/api/docs/models/gpt-6.3-astra
 // https://platform.claude.com/docs/en/about-claude/pricing
+const openAIModel = 'gpt-6.3-astra';
 const rates = {
-  'gpt-5.4-mini':      { provider:'openai', input:0.75, output:4.5, write:0.75, read:0.075 },
+  [openAIModel]:       { provider:'openai', input:8, output:40, write:10, read:0.4 },
   'claude-sonnet-5-5': { provider:'claude', input:2, output:10, write:2.5, read:0.1 },
   'claude-opus-5-5':   { provider:'claude', input:4, output:20, write:5, read:0.2 },
   'claude-fable-5-2':  { provider:'claude', input:8, output:40, write:10, read:0.2 },
 } as const;
-const rateFor = (provider:Provider, model:string) => {
+const rateFor = (provider:Provider, model:string, inputTokens = 0) => {
   if (!Object.hasOwn(rates, model)) return null;
   const rate=rates[model as keyof typeof rates];
-  return rate.provider===provider ? rate : null;
+  if (rate.provider!==provider) return null;
+  // Long-context pricing applies to the entire request, including its output.
+  if (model===openAIModel && inputTokens>272_000)
+    return { provider, input:16, output:60, write:20, read:0.8 };
+  return rate;
 };
 function modelFor(provider:Provider, task:Feature):string {
-  if(provider==='openai') return 'gpt-5.4-mini';
+  if(provider==='openai') return openAIModel;
   if(task==='extract') return env('ANTHROPIC_MODEL') || 'claude-sonnet-5-5';
   return (task==='weather' && env('ANTHROPIC_WXDISC_MODEL')) || env('ANTHROPIC_ASSESS_MODEL') || ASSESS_MODEL;
 }
@@ -37,9 +42,21 @@ export function aiTarget(req:Request,task:Feature):Target|Response {
   if(provider!=='claude' && provider!=='openai') return errorJson('Invalid AI provider');
   const key=keyFor(provider), model=modelFor(provider,task);
   if(!key || !rateFor(provider,model)) return json({configured:false,error:'Selected AI provider is not configured.'},{status:501});
-  const effort=provider==='openai' ? (task==='extract'?'none':'low') :
+  const effort=provider==='openai' ? 'low' :
     (task==='weather' && env('ANTHROPIC_WXDISC_EFFORT')) || env('ANTHROPIC_ASSESS_EFFORT') || ASSESS_EFFORT;
   return {provider,key,model,effort};
+}
+// Check the selected model's metadata only on an explicit Settings action. No
+// prompts, credits or operational data are needed for a catalogue lookup.
+export async function aiCheck(req: Request) {
+  if (!env('VIGIE_PASSCODE')?.trim()) return errorJson('Protected session required',403);
+  if (req.method!=='POST') return errorJson('Unsupported method',405);
+  if (!req.headers.get('x-vigie-ai')) return errorJson('Select an AI provider',400);
+  const target=aiTarget(req,'assessment');
+  if (target instanceof Response) return target;
+  const {model,provider}=target;
+  const result=await cached('model-access:'+provider+':'+model,15_000,()=>checkModel(target),{staleMaxMs:0});
+  return json({model,access:result.value});
 }
 function describe(provider:Provider){
   const model=modelFor(provider,'assessment');
@@ -71,20 +88,25 @@ function budgetFailure(error:unknown) {
 // Reserve conservatively before each provider call. Text is bounded in UTF-8 bytes, not by
 // a characters-per-token average. Allow for provider framing, image tokens and cache writes.
 export function reservationUSD(o:AIRequest) {
-  const rate=rateFor(o.provider,o.model);
-  if(!rate||!Number.isSafeInteger(o.maxTokens)||o.maxTokens<1||o.maxTokens>16000) throw Error('Invalid request limits');
+  if(!Number.isSafeInteger(o.maxTokens)||o.maxTokens<1||o.maxTokens>16000) throw Error('Invalid request limits');
   let input=1024+Buffer.byteLength(o.system);
   if(typeof o.user==='string') input+=Buffer.byteLength(o.user);
   else for(const block of o.user){
-    if(block.type==='image') input+=16384;
+    // High-detail Astra charts are resized by the provider. Allow margin for
+    // framing and image tokens, including the eight-chart weather workflow.
+    if(block.type==='image') input+=o.model===openAIModel ? 8192 : 16384;
     else if(block.type==='text' && typeof block.text==='string') input+=64+Buffer.byteLength(block.text);
     else throw Error('Invalid input');
   }
-  return Math.ceil(input*rate.write+o.maxTokens*rate.output)/1e6;
+  const rate=rateFor(o.provider,o.model,input);
+  if(!rate) throw Error('Invalid request limits');
+  // OpenAI uses explicit-only caching with no breakpoints. Claude can write a cache entry.
+  const inputRate=o.provider==='openai' ? rate.input : rate.write;
+  return Math.ceil(input*inputRate+o.maxTokens*rate.output)/1e6;
 }
 export function costUSD(o:Target,usage:Usage) {
-  const rate=rateFor(o.provider,o.model);
   const {input,output,cacheRead=0,cacheWrite=0}=usage;
+  const rate=rateFor(o.provider,o.model,input+cacheRead+cacheWrite);
   if(!rate || [input,output,cacheRead,cacheWrite].some(n=>!Number.isSafeInteger(n)||n<0)) throw Error('Missing usage');
   return Math.ceil(input*rate.input+output*rate.output+cacheWrite*rate.write+cacheRead*rate.read)/1e6;
 }

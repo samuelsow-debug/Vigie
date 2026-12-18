@@ -2234,9 +2234,10 @@ function totals(raw, openai) {
   const { input_tokens: input, output_tokens: output } = raw;
   if (!count(input) || !count(output)) return;
   if (openai) {
-    const cacheRead2 = object(raw.input_tokens_details).cached_tokens ?? 0;
-    if (!count(cacheRead2) || cacheRead2 > input) return;
-    return cacheRead2 ? { input: input - cacheRead2, output, cacheRead: cacheRead2 } : { input, output };
+    const details = object(raw.input_tokens_details);
+    const cacheRead2 = details.cached_tokens ?? 0, cacheWrite2 = details.cache_write_tokens ?? 0;
+    if (!count(cacheRead2) || !count(cacheWrite2) || cacheRead2 + cacheWrite2 > input) return;
+    return { input: input - cacheRead2 - cacheWrite2, output, ...cacheRead2 ? { cacheRead: cacheRead2 } : {}, ...cacheWrite2 ? { cacheWrite: cacheWrite2 } : {} };
   }
   const cacheRead = raw.cache_read_input_tokens ?? 0;
   const cacheWrite = raw.cache_creation_input_tokens ?? 0;
@@ -2253,25 +2254,48 @@ function content(user, openai) {
     return openai ? { type: "input_image", image_url: "data:" + media_type + ";base64," + data, detail: "high" } : { type: "image", source: { type, media_type, data } };
   });
 }
+function providerHeaders(o) {
+  return o.provider === "openai" ? { authorization: "Bearer " + o.key } : { "x-api-key": o.key, "anthropic-version": "2023-06-01" };
+}
+async function checkModel(o) {
+  const host = o.provider === "openai" ? "https://api.openai.com" : "https://api.anthropic.com";
+  try {
+    const response = await fetch(host + "/v1/models/" + encodeURIComponent(o.model), {
+      method: "GET",
+      headers: providerHeaders(o),
+      signal: AbortSignal.timeout(7e3),
+      redirect: "error",
+      cache: "no-store"
+    });
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {
+      });
+      return [401, 403, 404].includes(response.status) ? "denied" : "unavailable";
+    }
+    const model = object(await response.json());
+    if (model.id !== o.model || (o.provider === "openai" ? model.object : model.type) !== "model") return "unavailable";
+    return "verified";
+  } catch {
+    return "unavailable";
+  }
+}
 async function send(o, stream, signal) {
   signal.throwIfAborted();
   if (!o.key.trim() || !o.model.trim() || !Number.isSafeInteger(o.maxTokens) || o.maxTokens < 1 || o.provider !== "openai" && o.provider !== "claude") throw Error("Invalid AI request");
   const openai = o.provider === "openai";
   const messages = [{ role: "user", content: content(o.user, openai) }];
-  const headers = { "content-type": "application/json" };
-  if (openai) headers.authorization = "Bearer " + o.key;
-  else {
-    headers["x-api-key"] = o.key;
-    headers["anthropic-version"] = "2023-06-01";
-  }
+  const headers = { "content-type": "application/json", ...providerHeaders(o) };
   const payload = openai ? {
     model: o.model,
     store: false,
     stream,
     input: messages,
     instructions: o.system || void 0,
+    // Inputs change on every refresh. No breakpoints means no prompt cache writes.
+    service_tier: "default",
+    prompt_cache_options: { mode: "explicit" },
     max_output_tokens: o.maxTokens,
-    reasoning: { effort: o.effort ?? (stream ? "low" : "none") }
+    reasoning: { effort: o.effort ?? "low" }
   } : {
     model: o.model,
     stream,
@@ -2439,19 +2463,23 @@ async function streamAI(o) {
 }
 
 // server/ai.ts
+var openAIModel = "gpt-6.3-astra";
 var rates = {
-  "gpt-5.4-mini": { provider: "openai", input: 0.75, output: 4.5, write: 0.75, read: 0.075 },
+  [openAIModel]: { provider: "openai", input: 8, output: 40, write: 10, read: 0.4 },
   "claude-sonnet-5-5": { provider: "claude", input: 2, output: 10, write: 2.5, read: 0.1 },
   "claude-opus-5-5": { provider: "claude", input: 4, output: 20, write: 5, read: 0.2 },
   "claude-fable-5-2": { provider: "claude", input: 8, output: 40, write: 10, read: 0.2 }
 };
-var rateFor = (provider, model) => {
+var rateFor = (provider, model, inputTokens = 0) => {
   if (!Object.hasOwn(rates, model)) return null;
   const rate = rates[model];
-  return rate.provider === provider ? rate : null;
+  if (rate.provider !== provider) return null;
+  if (model === openAIModel && inputTokens > 272e3)
+    return { provider, input: 16, output: 60, write: 20, read: 0.8 };
+  return rate;
 };
 function modelFor(provider, task) {
-  if (provider === "openai") return "gpt-5.4-mini";
+  if (provider === "openai") return openAIModel;
   if (task === "extract") return env("ANTHROPIC_MODEL") || "claude-sonnet-5-5";
   return task === "weather" && env("ANTHROPIC_WXDISC_MODEL") || env("ANTHROPIC_ASSESS_MODEL") || ASSESS_MODEL;
 }
@@ -2463,8 +2491,18 @@ function aiTarget(req, task) {
   if (provider !== "claude" && provider !== "openai") return errorJson("Invalid AI provider");
   const key = keyFor(provider), model = modelFor(provider, task);
   if (!key || !rateFor(provider, model)) return json({ configured: false, error: "Selected AI provider is not configured." }, { status: 501 });
-  const effort = provider === "openai" ? task === "extract" ? "none" : "low" : task === "weather" && env("ANTHROPIC_WXDISC_EFFORT") || env("ANTHROPIC_ASSESS_EFFORT") || ASSESS_EFFORT;
+  const effort = provider === "openai" ? "low" : task === "weather" && env("ANTHROPIC_WXDISC_EFFORT") || env("ANTHROPIC_ASSESS_EFFORT") || ASSESS_EFFORT;
   return { provider, key, model, effort };
+}
+async function aiCheck(req) {
+  if (!env("VIGIE_PASSCODE")?.trim()) return errorJson("Protected session required", 403);
+  if (req.method !== "POST") return errorJson("Unsupported method", 405);
+  if (!req.headers.get("x-vigie-ai")) return errorJson("Select an AI provider", 400);
+  const target = aiTarget(req, "assessment");
+  if (target instanceof Response) return target;
+  const { model, provider } = target;
+  const result = await cached("model-access:" + provider + ":" + model, 15e3, () => checkModel(target), { staleMaxMs: 0 });
+  return json({ model, access: result.value });
 }
 function describe(provider) {
   const model = modelFor(provider, "assessment");
@@ -2498,20 +2536,22 @@ function budgetFailure(error) {
   return errorJson(status2 === 402 ? "AI budget reached" : status2 === 429 ? "AI usage limit reached" : status2 === 400 ? "Invalid AI limits" : "AI budget unavailable", status2);
 }
 function reservationUSD(o) {
-  const rate = rateFor(o.provider, o.model);
-  if (!rate || !Number.isSafeInteger(o.maxTokens) || o.maxTokens < 1 || o.maxTokens > 16e3) throw Error("Invalid request limits");
+  if (!Number.isSafeInteger(o.maxTokens) || o.maxTokens < 1 || o.maxTokens > 16e3) throw Error("Invalid request limits");
   let input = 1024 + Buffer.byteLength(o.system);
   if (typeof o.user === "string") input += Buffer.byteLength(o.user);
   else for (const block of o.user) {
-    if (block.type === "image") input += 16384;
+    if (block.type === "image") input += o.model === openAIModel ? 8192 : 16384;
     else if (block.type === "text" && typeof block.text === "string") input += 64 + Buffer.byteLength(block.text);
     else throw Error("Invalid input");
   }
-  return Math.ceil(input * rate.write + o.maxTokens * rate.output) / 1e6;
+  const rate = rateFor(o.provider, o.model, input);
+  if (!rate) throw Error("Invalid request limits");
+  const inputRate = o.provider === "openai" ? rate.input : rate.write;
+  return Math.ceil(input * inputRate + o.maxTokens * rate.output) / 1e6;
 }
 function costUSD(o, usage) {
-  const rate = rateFor(o.provider, o.model);
   const { input, output, cacheRead = 0, cacheWrite = 0 } = usage;
+  const rate = rateFor(o.provider, o.model, input + cacheRead + cacheWrite);
   if (!rate || [input, output, cacheRead, cacheWrite].some((n) => !Number.isSafeInteger(n) || n < 0)) throw Error("Missing usage");
   return Math.ceil(input * rate.input + output * rate.output + cacheWrite * rate.write + cacheRead * rate.read) / 1e6;
 }
@@ -8646,6 +8686,7 @@ var handleOcr = wrap(async (req, url) => {
   if (req.headers.get("sec-fetch-site") === "cross-site") return errorJson("Cross-site request denied", 403);
   const what = url.searchParams.get("what");
   if (what === "ai-status" || what === "ai-limits") return aiSettings(req, what === "ai-limits");
+  if (what === "ai-check") return aiCheck(req);
   if (what === "cpt") return readCpt(req);
   if (what === "webinar") return webinarEmail(req);
   if (what === "briefing") return briefingQuestion(req);

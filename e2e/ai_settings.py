@@ -18,7 +18,8 @@ def check(browser, width, fr):
     usage = dict(available=True, day='2026-12-18', month='2026-12', dailyUSD=2, monthlyUSD=10,
                  dayUsedUSD=.04, monthUsedUSD=1.82, dayCalls=2, monthCalls=16, maxDayCalls=12, maxMonthCalls=150,
                  maxDailyUSD=5, maxMonthlyUSD=25)
-    data = dict(providers=dict(openai=dict(configured=not fr, model='gpt-5.4-mini'),
+    checks = []
+    data = dict(providers=dict(openai=dict(configured=not fr, model='gpt-6.3-astra'),
                                claude=dict(configured=True, model='claude-opus-5-5')), budget=usage)
 
     def route(r):
@@ -32,6 +33,14 @@ def check(browser, width, fr):
             requests.append((req.method, url.query))
             if req.method == 'GET' and url.query == 'what=ai-status':
                 return r.fulfill(json=data)
+            if req.method == 'POST' and url.query == 'what=ai-check':
+                key = req.headers['x-vigie-ai']
+                assert not req.post_data
+                checks.append(key)
+                model = data['providers'][key]['model']
+                if len(checks) == 2:
+                    return r.fulfill(json=dict(model='wrong-model', access='verified'))
+                return r.fulfill(json=dict(model=model, access='denied' if fr else 'verified'))
             if req.method == 'POST' and url.query == 'what=ai-limits':
                 saves.append((req.headers.get('x-vigie-settings'), req.post_data_json))
                 usage.update(req.post_data_json)
@@ -62,13 +71,30 @@ def check(browser, width, fr):
     page.goto(base)
     open_panel()
     expect(openai).to_be_checked()
-    expect(settings).to_contain_text('Non configuré' if fr else 'gpt-5.4-mini')
+    expect(settings).to_contain_text('Non configuré' if fr else 'gpt-6.3-astra')
     expect(settings).to_contain_text('1,82' if fr else '1.82')
     no_overflow()
     before_switch = list(requests)  # React StrictMode may re-mount Settings in development.
     assert before_switch and set(before_switch) == {('GET','what=ai-status')}, before_switch
+    check_access = settings.get_by_role('button', name='Vérifier l’accès au modèle' if fr else 'Check model access')
+    if fr:
+        expect(check_access).to_have_count(0)
+        claude.check()
+    expect(check_access).to_be_visible()
+    assert requests == before_switch
+    check_access.click()
+    expect(settings).to_contain_text('modèle refusé' if fr else 'API recognizes this model')
+    no_overflow()
+    check_access.click()
+    failure = 'Vérification du modèle impossible' if fr else 'Could not verify this model'
+    expect(settings).to_contain_text(failure)
+    assert checks == ['claude' if fr else 'openai'] * 2
+    before_switch = list(requests)
+    if fr:
+        openai.check()
     claude.check()
     expect(claude).to_be_checked()
+    expect(settings).not_to_contain_text(failure)
     assert requests == before_switch, requests
     page.reload()
     open_panel()
@@ -95,7 +121,7 @@ def check(browser, width, fr):
     expect(settings.locator('.ai-budget')).to_have_count(0)
     openai.check()
     expect(openai).to_be_checked()
-    assert [r for r in requests if r!=('GET','what=ai-status')] == [('POST','what=ai-limits')], requests
+    assert [r for r in requests if r!=('GET','what=ai-status')] == [('POST','what=ai-check')]*2 + [('POST','what=ai-limits')], requests
     assert not errors, errors
     print('PASS', width, prefs['lang'], 'AI provider persistence, no generation, budget editing and unavailable guard')
     page.close()

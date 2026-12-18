@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { aiName, useAIProvider, type AIProvider } from '../ai';
+import { aiHeaders, aiName, useAIProvider, type AIProvider } from '../ai';
 import { useLive, usePersist } from '../store';
 import './aiSettings.css';
 
@@ -150,6 +150,40 @@ export function BudgetPanel({ budget: b, fr, updated }: {
   </div>;
 }
 
+function ModelAccess({ provider, model, fr }: { provider: AIProvider; model: string; fr: boolean }) {
+  const [result, setResult] = useState<'idle' | 'pending' | 'verified' | 'denied' | 'unavailable'>('idle');
+  const label = (en: string, french: string) => fr ? french : en;
+  async function check() {
+    if (result === 'pending') return;
+    setResult('pending');
+    try {
+      const response = await fetch('/api/ocr?what=ai-check', {
+        method: 'POST', headers: aiHeaders(provider), credentials: 'same-origin',
+        cache: 'no-store', signal: AbortSignal.timeout(12000),
+      });
+      if (response.status === 401) useLive.getState().setUi({ authRequired: true });
+      if (!response.ok) throw Error('Check unavailable');
+      const data = await response.json();
+      setResult(data?.model === model && (data.access === 'verified' || data.access === 'denied')
+        ? data.access : 'unavailable');
+    } catch { setResult('unavailable'); }
+  }
+  const messages = {
+    idle: '', pending: label('Checking…', 'Vérification…'),
+    verified: label('API recognizes this model. No generation or billing test.', 'Modèle reconnu par l’API. Aucun test de génération ou de facturation.'),
+    denied: label('Access to model information denied.', 'Accès aux informations du modèle refusé.'),
+    unavailable: label('Could not verify this model. Try again.', 'Vérification du modèle impossible. Réessayez.'),
+  };
+  return <div className="ai-line">
+    <button type="button" className="linkish" onClick={check} disabled={result === 'pending'}>
+      {label('Check model access', 'Vérifier l’accès au modèle')}
+    </button>
+    <span role="status" className={result === 'verified' ? 'ai-success' : result === 'pending' ? 'muted' : 'ai-caution'}>
+      {messages[result]}
+    </span>
+  </div>;
+}
+
 export function AISettings() {
   const provider = useAIProvider();
   const setPref = usePersist(s => s.setPref);
@@ -194,6 +228,8 @@ export function AISettings() {
         : `Select ${aiName(alternative)} to use AI until ${aiName(provider)} is configured.`
       : fr ? 'Aucun fournisseur IA configuré sur le serveur.' : 'No AI provider is configured on the server.'}</p>}
     <p className="muted">{fr ? 'L’IA intervient à votre demande, avec le fournisseur choisi uniquement.' : 'AI runs on request with the selected provider only.'}</p>
+    {status?.providers[provider].configured && status.providers[provider].model &&
+      <ModelAccess key={provider + status.providers[provider].model} provider={provider} model={status.providers[provider].model} fr={fr} />}
     {status && <BudgetPanel budget={status.budget} fr={fr} updated={setStatus} />}
     {!status && !failure && <p className="muted" role="status">{fr ? 'Vérification des limites…' : 'Checking limits…'}</p>}
     {(failure || status?.budget.available === false) && <div className="ai-line">

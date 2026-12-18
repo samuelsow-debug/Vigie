@@ -30,15 +30,16 @@ const failed = (status?: number): Failure => status === 429
   ? { ok: false, status: 429, error: 'Rate limited' }
   : { ok: false, status: 502, error: 'AI request unavailable' };
 
-// OpenAI input_tokens already includes cached tokens and output_tokens includes reasoning.
+// OpenAI input_tokens includes reads and writes. Output tokens include reasoning.
 // Anthropic reports cache reads and creations separately. Missing totals keep the full reserve.
 function totals(raw: Obj, openai: boolean): Usage | undefined {
   const { input_tokens: input, output_tokens: output } = raw;
   if (!count(input) || !count(output)) return;
   if (openai) {
-    const cacheRead = object(raw.input_tokens_details).cached_tokens ?? 0;
-    if (!count(cacheRead) || cacheRead > input) return;
-    return cacheRead ? { input: input - cacheRead, output, cacheRead } : { input, output };
+    const details=object(raw.input_tokens_details);
+    const cacheRead=details.cached_tokens ?? 0, cacheWrite=details.cache_write_tokens ?? 0;
+    if (!count(cacheRead) || !count(cacheWrite) || cacheRead+cacheWrite > input) return;
+    return {input:input-cacheRead-cacheWrite,output,...(cacheRead?{cacheRead}:{}),...(cacheWrite?{cacheWrite}:{})};
   }
   const cacheRead = raw.cache_read_input_tokens ?? 0;
   const cacheWrite = raw.cache_creation_input_tokens ?? 0;
@@ -60,21 +61,41 @@ function content(user: AIRequest['user'], openai: boolean) {
   });
 }
 
+type ModelConfig = Pick<AIRequest,'provider'|'model'|'key'>;
+function providerHeaders(o:ModelConfig):Record<string,string> {
+  return o.provider==='openai'
+    ? { authorization:'Bearer '+o.key }
+    : { 'x-api-key':o.key, 'anthropic-version':'2023-06-01' };
+}
+
+export async function checkModel(o: ModelConfig):Promise<'verified'|'denied'|'unavailable'> {
+  const host=o.provider==='openai'?'https://api.openai.com':'https://api.anthropic.com';
+  try {
+    const response=await fetch(host+'/v1/models/'+encodeURIComponent(o.model),{
+      method:'GET',headers:providerHeaders(o),signal:AbortSignal.timeout(7000),redirect:'error',cache:'no-store',
+    });
+    if(!response.ok) {
+      void response.body?.cancel().catch(()=>{});
+      return [401,403,404].includes(response.status)?'denied':'unavailable';
+    }
+    const model=object(await response.json());
+    if (model.id!==o.model || (o.provider==='openai'?model.object:model.type)!=='model') return 'unavailable';
+    return 'verified';
+  } catch { return 'unavailable'; }
+}
+
 async function send(o: AIRequest, stream: boolean, signal: AbortSignal) {
   signal.throwIfAborted();
   if (!o.key.trim() || !o.model.trim() || !Number.isSafeInteger(o.maxTokens) || o.maxTokens < 1 ||
       (o.provider !== 'openai' && o.provider !== 'claude')) throw Error('Invalid AI request');
   const openai = o.provider === 'openai';
   const messages = [{ role: 'user', content: content(o.user, openai) }];
-  const headers: Record<string, string> = { 'content-type': 'application/json' };
-  if (openai) headers.authorization = 'Bearer ' + o.key;
-  else {
-    headers['x-api-key'] = o.key;
-    headers['anthropic-version'] = '2023-06-01';
-  }
+  const headers = { 'content-type': 'application/json', ...providerHeaders(o) };
   const payload = openai ? {
     model: o.model, store: false, stream, input: messages, instructions: o.system || undefined,
-    max_output_tokens: o.maxTokens, reasoning: { effort: o.effort ?? (stream ? 'low' : 'none') },
+    // Inputs change on every refresh. No breakpoints means no prompt cache writes.
+    service_tier:'default', prompt_cache_options:{ mode:'explicit' },
+    max_output_tokens: o.maxTokens, reasoning: { effort: o.effort ?? 'low' },
   } : {
     model: o.model, stream, max_tokens: o.maxTokens, messages,
     system: !o.system ? undefined : stream

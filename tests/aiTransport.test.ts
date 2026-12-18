@@ -1,9 +1,9 @@
 // Synthetic provider fixtures only. No network access or live credentials.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { completeAI, streamAI, type AIRequest } from '../server/aiTransport';
+import { checkModel, completeAI, streamAI, type AIRequest } from '../server/aiTransport';
 
 const request: AIRequest = {
-  provider:'openai', key:'synthetic-test-key', model:'gpt-5.4-mini',
+  provider:'openai', key:'synthetic-test-key', model:'gpt-6.3-astra',
   system:'Use the selected report', user:'Forecast for CYUL', maxTokens:4096,
 };
 const claude: AIRequest = { ...request, provider:'claude', model:'claude-test', effort:'medium' };
@@ -44,13 +44,33 @@ describe('provider selection and complete responses',()=>{
     expect(new Headers(init.headers).get('authorization')).toBe('Bearer '+request.key);
     expect(new Headers(init.headers).has('x-api-key')).toBe(false);
     expect(JSON.parse(String(init.body))).toEqual({
-      model:request.model,store:false,stream:false,instructions:request.system,max_output_tokens:4096,reasoning:{effort:'none'},
+      model:request.model,store:false,stream:false,instructions:request.system,max_output_tokens:4096,reasoning:{effort:'low'},
+      service_tier:'default',prompt_cache_options:{mode:'explicit'},
       input:[{role:'user',content:[
         {type:'input_image',image_url:'data:image/png;base64,YWJj',detail:'high'},
         {type:'input_text',text:question.text},
       ]}],
     });
     expect(mock).toHaveBeenCalledTimes(1);
+  });
+  it('separates Astra reads and writes from ordinary input without charging reasoning twice',async()=>{
+    upstream(Response.json({status:'completed',output:output('AAR32'),usage:{...usage,
+      input_tokens_details:{cached_tokens:120,cache_write_tokens:20}}}));
+    expect(await completeAI(request)).toMatchObject({usage:{input:10,output:60,cacheRead:120,cacheWrite:20}});
+  });
+  it('rejects unknown models and failed lookups without forwarding API details',async()=>{
+    upstream(Response.json({object:'model',id:'unrelated'}));
+    expect(await checkModel(request)).toBe('unavailable');
+    for(const status of [401,403,404,429,500]){
+      upstream(Response.json({error:'private'},{status}));
+      expect(await checkModel(request)).toBe(status<429?'denied':'unavailable');
+    }
+    const mock=upstream(Response.json({type:'model',id:claude.model}));
+    expect(await checkModel(claude)).toBe('verified');
+    const [url,init]=mock.mock.calls[0];
+    expect(url).toBe('https://api.anthropic.com/v1/models/'+claude.model);
+    expect(new Headers(init.headers).get('x-api-key')).toBe(claude.key);
+    expect(new Headers(init.headers).has('authorization')).toBe(false);
   });
   it('preserves the Claude one-shot image format and cache usage',async()=>{
     const mock = upstream(Response.json({stop_reason:'end_turn',content:[{type:'thinking',thinking:'hidden'},{type:'text',text:'AAR32'}],
@@ -85,7 +105,8 @@ describe('provider selection and complete responses',()=>{
   });
   it('does not treat missing or malformed usage as zero cost',async()=>{
     for (const usage of [undefined,{}, {output_tokens:1}, {input_tokens:1,output_tokens:-4},
-      {input_tokens:1,output_tokens:3,input_tokens_details:{cached_tokens:4}}]) {
+      {input_tokens:1,output_tokens:3,input_tokens_details:{cached_tokens:4}},
+      {input_tokens:7,output_tokens:3,input_tokens_details:{cached_tokens:4,cache_write_tokens:4}}]) {
       upstream(Response.json({status:'completed',output:output('AAR32'),usage}));
       const answer=await completeAI(request);
       expect(answer.ok && answer.usage).toBeUndefined();

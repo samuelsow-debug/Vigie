@@ -20,7 +20,7 @@ import sealedSectors from '../data/sectors.sealed.json';
 import sealedAdmFix from '../data/admfix.sealed.json';
 import { gzipSync } from 'node:zlib';
 import { ASSESS_MAX_TOKENS, assessPrompt, cacheKey, type AssessBody } from './assess';
-import { aiSettings, aiTarget, checkedComplete, checkedStream } from './ai';
+import { aiCheck, aiSettings, aiTarget, checkedComplete, checkedStream } from './ai';
 import { gatherWx, wxDiscPrompt, type WxDiscBody } from './wxdisc';
 import { answerInquiry } from './inquiry';
 import { readCpt } from './cptOcr';
@@ -295,6 +295,7 @@ export const handleOcr = wrap(async (req, url) => {
   if(req.headers.get('sec-fetch-site')==='cross-site') return errorJson('Cross-site request denied',403);
   const what = url.searchParams.get('what');
   if (what === 'ai-status' || what === 'ai-limits') return aiSettings(req,what==='ai-limits');
+  if (what === 'ai-check') return aiCheck(req);
   if (what === 'cpt') return readCpt(req);
   if (what === 'webinar') return webinarEmail(req);
   if (what === 'briefing') return briefingQuestion(req);

@@ -2,7 +2,7 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { handleOcr, _resetAssess } from '../server/handlers';
 import { sessionToken } from '../server/http';
 import { _resetAILedger, budgetStatus, setBudget } from '../server/aiLedger';
-import { reservationUSD, costUSD } from '../server/ai';
+import { aiTarget, reservationUSD, costUSD } from '../server/ai';
 import type { AIRequest } from '../server/aiTransport';
 
 const image='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
@@ -43,13 +43,39 @@ it('shows only status to authenticated users and prevents invalid, unprotected o
   expect((await status()).status).toBe(403);
   expect(fetch).not.toHaveBeenCalled();
 });
+it('checks only the configured model when explicitly requested, without generating or charging',async()=>{
+  expect((await handleOcr(new Request('https://vigieaero.ca/api/ocr?what=ai-check',{method:'POST'}))).status).toBe(401);
+  expect((await send('ai-check',{})).status).toBe(400);
+  expect((await send('ai-check',{},'openai',{'sec-fetch-site':'cross-site'})).status).toBe(403);
+  expect(fetch).not.toHaveBeenCalled();
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({object:'model',id:'gpt-6.3-astra',extra:'private'}));
+  const r=await send('ai-check',{model:'override',notes:'private'},'openai');
+  expect(await r.json()).toEqual({model:'gpt-6.3-astra',access:'verified'});
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const [url,init]=vi.mocked(fetch).mock.calls[0];
+  expect(url).toBe('https://api.openai.com/v1/models/gpt-6.3-astra');
+  expect(init).toMatchObject({method:'GET',redirect:'error',headers:{authorization:'Bearer mock-openai'}});
+  expect(init?.body).toBeUndefined();
+  expect((await budgetStatus()).dayCalls).toBe(0);
+});
+it('uses Astra for every OpenAI task with the correct standard and long-context rates',async()=>{
+  const req=new Request('https://vigieaero.ca/api/ocr',{headers:{'x-vigie-ai':'openai'}});
+  const target={provider:'openai',model:'gpt-6.3-astra',effort:'low',key:'mock-openai'} as const;
+  for(const task of ['weather','assessment','extract'] as const) expect(aiTarget(req,task)).toEqual(target);
+  expect((await (await status()).json()).providers.openai.model).toBe(target.model);
+  expect(costUSD(target,{input:10000,output:2000})).toBe(0.16);
+  expect(costUSD(target,{input:271000,cacheRead:1000,output:1000})).toBeCloseTo(2.2084,6);
+  expect(costUSD(target,{input:271000,cacheRead:1000,cacheWrite:1000,output:1000})).toBeCloseTo(4.4168,6);
+  expect(reservationUSD({...target,system:'',user:'x'.repeat(272000),maxTokens:1000})).toBeCloseTo(4.428384,6);
+  expect(reservationUSD({...target,system:'x'.repeat(10000),user:Array(8).fill({type:'image'}),maxTokens:16000})).toBeLessThan(2);
+});
 it('pins OpenAI text and image calls and reconciles receipt amounts',async()=>{
   const run=vi.mocked(fetch);
   run.mockResolvedValueOnce(Response.json(answer('ACID\tDLY\nTEST\t21')))
     .mockResolvedValueOnce(Response.json(answer(JSON.stringify({plans:[{plan:'Alpha',aar:42}]}))))
     .mockResolvedValueOnce(Response.json(answer(JSON.stringify({items:[{station:'CYUL',kind:'runway',text:'AAR 32',quote:'CYUL AAR 32',significant:false}]}))));
   const a=await send('',input);
-  expect(await a.json()).toMatchObject({text:'ACID\tDLY\nTEST\t21',complete:true,model:'gpt-5.4-mini'});
+  expect(await a.json()).toMatchObject({text:'ACID\tDLY\nTEST\t21',complete:true,model:'gpt-6.3-astra'});
   expect((await (await send('cpt',input,'openai')).json()).rows[0].aar).toBe('42');
   expect((await (await send('webinar',{source:'CYUL AAR 32',log:'excluded stuff'},'openai')).json()).body).toBe('CYUL:\n• AAR32');
   for(const [url,init] of run.mock.calls){
@@ -58,12 +84,12 @@ it('pins OpenAI text and image calls and reconciles receipt amounts',async()=>{
     expect(headers.get('authorization')).toBe('Bearer mock-openai');
     expect(headers.has('x-api-key')).toBe(false);
     expect(String(init!.body)).not.toMatch(/excluded stuff|mock-/);
-    expect(JSON.parse(String(init!.body)).store).toBe(false);
+    expect(JSON.parse(String(init!.body))).toMatchObject({model:'gpt-6.3-astra',store:false,reasoning:{effort:'low'}});
   }
   expect(JSON.parse(String(run.mock.calls[1][1]?.body)).input[0].content[0].image_url).toBe('data:image/png;base64,'+image);
   const ledger=await budgetStatus();
   expect(ledger.dayCalls).toBe(3);
-  expect(ledger.monthUsedUSD).toBeCloseTo(0.0036,6);
+  expect(ledger.monthUsedUSD).toBeCloseTo(0.036,6);
 });
 it('answers follow-up questions through Responses and sends only the scoped context',async()=>{
   const response=answer('Verify with NTMU.');
@@ -73,7 +99,7 @@ it('answers follow-up questions through Responses and sends only the scoped cont
   expect((await r.json()).answer).toBe('Verify with NTMU.');
   const payload=String(vi.mocked(fetch).mock.calls[0][1]?.body);
   expect(payload).toContain('Test CAP');expect(payload).not.toContain('never send');
-  expect((await budgetStatus()).dayUsedUSD).toBeCloseTo(0.0012,6);
+  expect((await budgetStatus()).dayUsedUSD).toBeCloseTo(0.012,6);
 });
 it('blocks unsupported targets, old clients, unprotected deployments and unavailable production ledgers',async()=>{
   expect((await send('',input,'thirdparty')).status).toBe(400);
@@ -106,7 +132,7 @@ it('blocks both providers when paused or the reservation exceeds the shared amou
   expect(fetch).not.toHaveBeenCalled();
 });
 it('charges each continuation and stops before a second call can overrun the limit',async()=>{
-  await setBudget(0.13,5);
+  await setBudget(1,5);
   vi.mocked(fetch).mockResolvedValueOnce(Response.json({...answer('Header\nRow\nIncomplete'),status:'incomplete',
     incomplete_details:{reason:'max_output_tokens'},usage:{input_tokens:1000,output_tokens:16000}}));
   expect((await send('',input,'openai')).status).toBe(402);
