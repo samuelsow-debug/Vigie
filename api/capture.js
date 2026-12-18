@@ -8823,7 +8823,8 @@ import { get, put } from "@vercel/blob";
 import { createCipheriv, createDecipheriv as createDecipheriv2, hkdfSync, randomBytes } from "node:crypto";
 import { gzipSync as gzipSync2, gunzipSync as gunzipSync2 } from "node:zlib";
 var cache2 = () => getCache({ namespace: "vigie-memory-v4" });
-var durable = () => Boolean(env("BLOB_READ_WRITE_TOKEN"));
+var durable = () => Boolean(env("BLOB_READ_WRITE_TOKEN")?.trim() || env("BLOB_STORE_ID")?.trim());
+var cacheKey2 = (day) => durable() ? "private-" + day : day;
 var pathOf = (day) => "vigie/v4/" + day + ".bin";
 function key() {
   const key2 = Buffer.from(env("VIGIE_DATA_KEY") ?? "", "base64");
@@ -8850,32 +8851,42 @@ function readDay(day, data) {
 async function privateDay(day) {
   const result = await get(pathOf(day), { access: "private", useCache: false });
   if (!result) return { points: [], etag: void 0 };
-  if (result.statusCode !== 200 || result.blob.size > 2e6) throw Error("Invalid day");
+  if (result.statusCode !== 200 || !result.blob.etag || result.blob.size > 2e6) throw Error("Invalid day");
   const bytes = Buffer.from(await new Response(result.stream).arrayBuffer());
   return { points: readDay(day, bytes), etag: result.blob.etag };
 }
-async function cachedDay(day) {
-  const data = await cache2().get(day);
+async function cachedDay(day, cacheId = cacheKey2(day)) {
+  const data = await cache2().get(cacheId);
   return typeof data === "string" ? readDay(day, Buffer.from(data, "base64")) : null;
 }
 async function remember(day, bytes) {
-  await cache2().set(day, bytes.toString("base64"), { ttl: durable() ? 600 : 7 * 86400, name: "vigie-history" });
+  await cache2().set(cacheKey2(day), bytes.toString("base64"), { ttl: durable() ? 600 : 7 * 86400, name: "vigie-history" });
 }
 async function saveCapture(point) {
   if (!isCapture(point) || point.source !== "server") throw Error("Invalid capture");
   const day = utcDay(point.at);
-  const { points, etag } = durable() ? await privateDay(day) : { points: await cachedDay(day) ?? [], etag: void 0 };
-  if (points.some((p) => Math.abs(p.at - point.at) < 6e4)) return;
-  if (points.length >= 100) throw Error("Daily capture limit");
-  const data = sealDay(day, [...points, point]);
+  const stored = durable() ? await privateDay(day) : null;
+  const firstWrite = stored !== null && stored.etag === void 0;
+  const points = stored && !firstWrite ? stored.points : await cachedDay(day, day) ?? [];
+  const duplicate = points.some((p) => Math.abs(p.at - point.at) < 6e4);
+  if (duplicate && !firstWrite) return;
+  if (!duplicate && points.length >= 100) throw Error("Daily capture limit");
+  const data = sealDay(day, duplicate ? points : [...points, point]);
   if (durable()) {
+    const etag = stored?.etag;
     await put(pathOf(day), data, {
       access: "private",
       addRandomSuffix: false,
       contentType: "application/octet-stream",
       ...etag ? { allowOverwrite: true, ifMatch: etag } : { allowOverwrite: false }
     });
-    await remember(day, data).catch(() => {
+    if (firstWrite) {
+      const saved = await privateDay(day);
+      const times = new Set(saved.points.map((p) => p.at));
+      if (points.some((p) => !times.has(p.at)) || !duplicate && !times.has(point.at)) throw Error("Incomplete archive");
+      await remember(day, sealDay(day, saved.points)).catch(() => {
+      });
+    } else await remember(day, data).catch(() => {
     });
   } else {
     await remember(day, data);

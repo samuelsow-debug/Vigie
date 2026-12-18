@@ -8623,7 +8623,8 @@ function isCapture(c) {
 // server/archiveStore.ts
 var dayMs = 864e5;
 var cache = () => getCache({ namespace: "vigie-memory-v4" });
-var durable = () => Boolean(env("BLOB_READ_WRITE_TOKEN"));
+var durable = () => Boolean(env("BLOB_READ_WRITE_TOKEN")?.trim() || env("BLOB_STORE_ID")?.trim());
+var cacheKey2 = (day) => durable() ? "private-" + day : day;
 var pathOf = (day) => "vigie/v4/" + day + ".bin";
 function key() {
   const key2 = Buffer.from(env("VIGIE_DATA_KEY") ?? "", "base64");
@@ -8650,16 +8651,16 @@ function readDay(day, data) {
 async function privateDay(day) {
   const result = await get(pathOf(day), { access: "private", useCache: false });
   if (!result) return { points: [], etag: void 0 };
-  if (result.statusCode !== 200 || result.blob.size > 2e6) throw Error("Invalid day");
+  if (result.statusCode !== 200 || !result.blob.etag || result.blob.size > 2e6) throw Error("Invalid day");
   const bytes = Buffer.from(await new Response(result.stream).arrayBuffer());
   return { points: readDay(day, bytes), etag: result.blob.etag };
 }
-async function cachedDay(day) {
-  const data = await cache().get(day);
+async function cachedDay(day, cacheId = cacheKey2(day)) {
+  const data = await cache().get(cacheId);
   return typeof data === "string" ? readDay(day, Buffer.from(data, "base64")) : null;
 }
 async function remember(day, bytes) {
-  await cache().set(day, bytes.toString("base64"), { ttl: durable() ? 600 : 7 * 86400, name: "vigie-history" });
+  await cache().set(cacheKey2(day), bytes.toString("base64"), { ttl: durable() ? 600 : 7 * 86400, name: "vigie-history" });
 }
 async function loadDay(day) {
   const cached2 = await cachedDay(day).catch((e) => {

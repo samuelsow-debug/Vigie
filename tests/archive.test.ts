@@ -30,6 +30,7 @@ beforeEach(()=>{
   vi.stubEnv('VIGIE_PASSCODE','test');
   vi.stubEnv('VERCEL_ENV','production');
   vi.stubEnv('BLOB_READ_WRITE_TOKEN','');
+  vi.stubEnv('BLOB_STORE_ID','');
   vi.stubEnv('VIGIE_DATA_KEY',Buffer.alloc(32,42).toString('base64'));
   vi.useFakeTimers(); vi.setSystemTime(at); cache.clear();
 });
@@ -80,6 +81,39 @@ describe('archive boundaries',()=>{
     expect(res.headers.get('cache-control')).toContain('no-store');
     expect(await res.json()).toEqual({points:[point],mode:'cache',partial:false});
     await expect(saveCapture({...point,source:'local'})).rejects.toThrow();
+  });
+  it('migrates cached captures on the first private write and reopens the encrypted file',async()=>{
+    const earlier={...point,at:at-1800000};
+    await saveCapture(earlier);
+    vi.stubEnv('BLOB_STORE_ID','store_test');
+    let file:Buffer|undefined;
+    vi.mocked(put).mockImplementation(async(_name,bytes)=>{file=bytes as Buffer;return {} as any;});
+    vi.mocked(get).mockImplementation(async name=>file && name==='vigie/v4/'+date+'.bin'
+      ? {statusCode:200,stream:new Response(new Uint8Array(file)).body!,blob:{size:file.length,etag:'v1'}} as any : null);
+    await saveCapture(point);
+    expect(vi.mocked(put).mock.calls[0][2]).toMatchObject({access:'private',allowOverwrite:false});
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(file!.includes('CYYZ')).toBe(false);
+    cache.clear();
+    expect(await (await readArchive(await req())).json()).toEqual({mode:'private',partial:false,points:[earlier,point]});
+    await saveCapture(point);
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+  it('migrates even if the latest sample is a retry and detects failed storage verification',async()=>{
+    await saveCapture(point);
+    vi.stubEnv('BLOB_READ_WRITE_TOKEN','mock');
+    vi.mocked(get).mockResolvedValue(null);
+    await expect(saveCapture(point)).rejects.toThrow('Incomplete archive');
+    expect(readDay(date,vi.mocked(put).mock.calls[0][1] as Buffer)).toEqual([point]);
+    expect(cache.has('private-'+date)).toBe(false);
+  });
+  it('never overwrites a private archive with cached data after a read error',async()=>{
+    await saveCapture(point);
+    vi.stubEnv('BLOB_READ_WRITE_TOKEN','mock');
+    vi.mocked(get).mockRejectedValue(new Error('unavailable'));
+    await expect(saveCapture({...point,at:at+1800000})).rejects.toThrow('unavailable');
+    expect(put).not.toHaveBeenCalled();
+    expect(await (await readArchive(await req())).json()).toEqual({points:[],mode:'private',partial:true});
   });
   it('uses a private, conditional write and reads the complete UTC day',async()=>{
     vi.stubEnv('BLOB_READ_WRITE_TOKEN','mock');
