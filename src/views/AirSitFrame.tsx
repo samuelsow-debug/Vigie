@@ -19,11 +19,16 @@ export function AirSitFrame({site,map,base,mode,change,link}:Props) {
   const [kind,kindOf]=useState<'guide'|'manual'|'saved'>('manual');
   const [warning,warn]=useState('');
   const [opacity,setOpacity]=useState(74);
-  const [stored,setStored]=useState(false);
+  const [saveFailed,setSaveFailed]=useState(false);
   const [airport,confirmSite]=useState('');
   const fit=useMemo(()=>ref && frameFit(ref,points),[ref,points]);
   const browse=mode==='browse', checking=mode==='review', fixed=checking || mode==='placed';
   const placed=!!(mode==='placed' && map && fit && airport===site);
+  // Compute the alignment as soon as the embedded view opens. Its contents
+  // are isolated, so leave AirSit interactive until the user chooses to overlay it.
+  const proposal=useMemo(()=>mode==='setup' && ref ? frameProposal(site) : null,[mode,ref,site]);
+  const autoFit=useMemo(()=>ref && proposal && frameFit(ref,proposal.points),[ref,proposal]);
+  const axes=checking ? fit : loaded ? autoFit : null;
 
   const reset=useCallback((reason='')=>{
     setPoints([]); confirmSite(''); warn(reason); kindOf('manual'); change('setup');
@@ -65,12 +70,13 @@ export function AirSitFrame({site,map,base,mode,change,link}:Props) {
     return ()=>{watch.disconnect();node.style.removeProperty('transform');};
   },[browse,placed,map,base,fit,focus]);
 
-  const begin=()=>{
-    if(!loaded || !ref || !map || document.hidden) return;
+  const begin=(automatic:boolean)=>{
+    if(!loaded || !ref || !map || !proposal || document.hidden) return;
     if(!navigator.onLine) {warn('frame.disconnected');return;}
     source.current?.blur();
-    const proposed=frameProposal(site);
-    setPoints(proposed.points);kindOf(proposed.kind);confirmSite(site);warn('');change('review');
+    setPoints(proposal.points);kindOf(proposal.kind);confirmSite(site);warn('');
+    setSaveFailed(false);
+    change(automatic && autoFit ? 'placed' : 'review');
   };
   const mark=(ev:MouseEvent<SVGSVGElement>)=>{
     if(!ref || points.length===3) return;
@@ -84,7 +90,7 @@ export function AirSitFrame({site,map,base,mode,change,link}:Props) {
   const apply=()=>{
     if(!checking || !fit || !map || airport!==site || document.hidden) return;
     if(!navigator.onLine) {reset('frame.disconnected');return;}
-    setStored(saveFrame(site,points)); warn('');change('placed');
+    setSaveFailed(!saveFrame(site,points)); warn('');change('placed');
   };
   const manual=()=>{setPoints([]);kindOf('manual');warn('');};
   const crop=frameCrop;
@@ -95,16 +101,18 @@ export function AirSitFrame({site,map,base,mode,change,link}:Props) {
         <iframe ref={source} title={t('site.source')} src={AIRSIT_URL} referrerPolicy="no-referrer"
           sandbox="allow-scripts allow-same-origin allow-forms" allow="camera 'none'; microphone 'none'; geolocation 'none'; display-capture 'none'"
           inert={fixed} tabIndex={fixed?-1:undefined} onLoad={()=>{ready(true);if(fixed) reset('frame.reset');}} />
-        {checking && ref && <svg viewBox={'0 0 '+frameWidth+' '+frameHeight} className="as-frame-target" role="img"
-          aria-label={t('frame.target')} onClick={mark}>
-          <rect width={frameWidth} height={frameHeight} fill="transparent"/>
-          <rect x={crop.left} y={crop.top} width={crop.right-crop.left} height={crop.bottom-crop.top}
-            fill="none" stroke="#b8d8df" strokeDasharray="10 9" strokeWidth="2" opacity=".7"/>
-          {fit && ref.lines.map(([p,q])=>{
-            const a=framePoint(fit,p),b=framePoint(fit,q);
+        {(checking || axes) && ref && <svg viewBox={'0 0 '+frameWidth+' '+frameHeight} className={checking?'as-frame-target':'as-frame-axes'} role="img"
+          aria-label={t('frame.target')} onClick={checking?mark:undefined}>
+          {checking && <>
+            <rect width={frameWidth} height={frameHeight} fill="transparent"/>
+            <rect x={crop.left} y={crop.top} width={crop.right-crop.left} height={crop.bottom-crop.top}
+              fill="none" stroke="#b8d8df" strokeDasharray="10 9" strokeWidth="2" opacity=".7"/>
+          </>}
+          {axes && ref.lines.map(([p,q])=>{
+            const a=framePoint(axes,p),b=framePoint(axes,q);
             return <line key={p.id} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#56ffe4" strokeDasharray="12 9" strokeWidth="3"/>;
           })}
-          {points.map((p,i)=><g key={i} transform={'translate('+p.x+' '+p.y+')'}>
+          {checking && points.map((p,i)=><g key={i} transform={'translate('+p.x+' '+p.y+')'}>
             <circle r="14" fill="none" stroke="#052331" strokeWidth="8"/>
             <circle r="14" fill="none" stroke="#56ffe4" strokeWidth="4"/>
             <text y="-22" fontSize="21" textAnchor="middle" stroke="#052331" fill="white" strokeWidth="5" paintOrder="stroke">{ref.marks[i]?.id}</text>
@@ -115,7 +123,7 @@ export function AirSitFrame({site,map,base,mode,change,link}:Props) {
     {browse ? <footer>{t('site.signin')} {link}</footer>
     : placed ? <footer className="as-frame-tools">
       <div role="status"><b>{site} · {t('frame.visual')}</b>
-        {t('frame.limit')} {!stored && t('image.memory.unavailable')}</div>
+        {t('frame.limit')} {saveFailed && t('image.memory.unavailable')}</div>
       <label>{t('map.opacity')} <input type="range" min="15" max="95" value={opacity} onChange={e=>setOpacity(+e.target.value)}/></label>
       <button className="btn btn-sm" onClick={focus}>{t('image.center')}</button>
       <button className="btn btn-sm as-select" onClick={()=>reset()}>{t('frame.return')}</button>
@@ -135,10 +143,14 @@ export function AirSitFrame({site,map,base,mode,change,link}:Props) {
       </div>
     </footer>
     : <footer className="as-frame-tools">
-      <div role="status"><b>{site} · {t('frame.source')}</b>
-        {warning && <span className="as-err">{t(warning)} </span>}{t(ref?'frame.prepare':'frame.site',{site})}
+      <div role="status"><b>{site} · {t(autoFit?'frame.auto':'frame.source')}</b>
+        {warning && <span className="as-err">{t(warning)} </span>}
+        {t(autoFit?'frame.autoHelp':ref?'frame.prepare':'frame.site',{site})}
       </div>
-      {ref && <button className="btn btn-sm as-select" disabled={!map || !loaded} onClick={begin}>{t('frame.align',{site})}</button>}
+      {ref && <button className="btn btn-sm as-select" disabled={!map || !loaded} onClick={()=>begin(true)}>
+        {t(autoFit?'frame.overlay':'frame.align',{site})}
+      </button>}
+      {autoFit && <button className="btn btn-sm as-frame-edit" disabled={!map || !loaded} onClick={()=>begin(false)}>{t('frame.edit')}</button>}
       <button className="btn btn-sm" onClick={()=>change('browse')}>{t('site.split')}</button>
     </footer>}
   </>;

@@ -42,12 +42,16 @@ export function saveFrame(site:string, points:XY[]) {
 }
 
 // Calibrated in the embedded 1100 × 1088 viewport, in 06L / 24L / 24R order.
-// The original external reference had different insets. Offer a new review only
-// for that exact preset, leaving manual points intact until explicitly replaced.
-const oldCYUL=[{x:255,y:780},{x:932,y:463},{x:655,y:345}];
-const embeddedCYUL=[{x:251,y:771},{x:927,y:456},{x:654,y:334}];
+// Only supersede exact presets. Never replace a user's adjusted points.
+const previousCYUL=[
+  [{x:255,y:780},{x:932,y:463},{x:655,y:345}],
+  [{x:251,y:771},{x:927,y:456},{x:654,y:334}],
+];
+// Both runway axes were offset equally. Translating all source points by
+// (+2,+4) moves the frame up and left at every zoom without changing its scale or angle.
+const embeddedCYUL=[{x:253,y:775},{x:929,y:460},{x:656,y:338}];
 function previousGuide(site:string, points:XY[]) {
-  return site==='CYUL' && oldCYUL.every((p,i)=>p.x===points[i].x && p.y===points[i].y);
+  return site==='CYUL' && previousCYUL.some(guide=>guide.every((p,i)=>p.x===points[i].x && p.y===points[i].y));
 }
 
 // A proposal never authorizes application. We cannot read the foreign frame to

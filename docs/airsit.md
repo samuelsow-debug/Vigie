@@ -5,10 +5,12 @@ On the protected preview choose **Map → NC-AirSit** or open `/?view=airsit`. T
 ## iPad and other browsers without tab sharing
 
 1. Choose **Overlay without sharing** (FR **Superposer sans partage**). The same button is available above the website if you used **Load website here**. This loads the official website in a sandboxed frame. No display capture is requested.
-2. Select the same airport in Vigie and NC-AirSit. Keep the site north up and level, with every runway fully in view. Verify the source, its clock and moving traffic. Choose **Align CYUL** for Montréal.
-3. Check the three rings at the pavement ends and the dashed lines along the runways. CYUL starts with an example based on a reference view. Saved points are offered on subsequent visits. Confirm only if the points match the current view. If necessary choose **Choose points manually** and tap the three ends in the indicated order (06L, 24L, 24R at CYUL). **Adjust AirSit** unlocks the website for reframing.
-4. Choose **Overlay on map**. Pinch and pan on Vigie. Adjust opacity to compare the two maps. **Back to AirSit** restores the interactive source without unloading it. The source includes its background and labels. Aircraft cannot be selected on the overlay.
-5. **View options** unloads the website and returns to the menu. A background transition, offline event, frame reload or change of airport removes the overlay. A saved proposal requires confirmation on every use. Selecting an airport in Vigie cannot change it in AirSit.
+2. Select the same airport in Vigie and NC-AirSit. Keep AirSit north up at the default airport view. Check the clock and moving traffic.
+3. Vigie automatically prepares the CYUL preset or the saved alignment for the selected airport. If the dashed lines follow the runways, tap **Overlay CYUL** (FR **Superposer CYUL**) once. This keeps custom alignments intact. Vigie uses a fixed viewport and cannot detect zoom or panning inside AirSit.
+4. Pinch and pan on Vigie. Adjust opacity to compare the two maps. **Back to AirSit** restores the interactive source without unloading it. The source includes its background and labels. Aircraft cannot be selected on the overlay.
+5. **View options** unloads the website and returns to the menu. A background transition, offline event, frame reload or change of airport removes the overlay. Check the source again before tapping the overlay button. Selecting an airport in Vigie cannot change it in AirSit.
+
+If the lines are off, restore the original view in AirSit or use **Adjust alignment** and **Choose points manually**. Airports without a preset or saved points start with **Align**. Tap the three pavement ends in the order shown (06L, 24L, 24R at CYUL). Verify the rings and lines before choosing **Overlay on map** to save these points.
 
 This is an approximate visual test only. The browser isolates the official website. Vigie cannot see its selected airport, check the clock, detect stale traffic or verify alignment, even if the site stops updating or changes its own view. Do not use this display for operational decisions. Return to the source to check. If sign-in or rendering fails inside the frame, open NC-AirSit directly for independent viewing.
 

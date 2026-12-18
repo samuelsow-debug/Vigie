@@ -14,7 +14,7 @@ header{background:#064d92;padding:20px}svg{position:absolute;top:0;left:0;pointe
 <header>NC-AirSit · TEST · CYUL<br><button id="choose" onclick="this.innerText='OK'">CYUL</button></header>
 <svg width="1100" height="1088">
 <path d="M60 738L604 278L1012 425L629 928L217 955Z" fill="#626262"/>
-<path d="M251 771L653 334 M577 838L928 456" stroke="black" stroke-width="13"/>
+<path d="M254 774L656 336 M581 841L931 460" stroke="black" stroke-width="13"/>
 <path d="M280 802L685 370 M551 811L890 450" stroke="#aaa" stroke-width="12"/>
 <g id="plane" fill="#f5d230"><text x="375" y="601">TEST01</text><circle cx="395" cy="629" r="10"/></g>
 </svg>"""
@@ -58,25 +58,38 @@ def run(browser,w,h,fr):
     expect(open_button).to_be_visible()
     check('No capture button or provider request on iPad',not hits and not panel.get_by_text('Show tab in Vigie').count() and not panel.get_by_text('Afficher l’onglet dans Vigie').count())
     shot('start')
+    key='vigie.airsit.frame.v1.CYUL'
+    if fr:
+        # Returning user with the prior embedded preset.
+        old={'site':'CYUL','layout':'06L@19803637,24018696|24L@19812772,24014455|24R@19809060,24012791',
+             'points':[{'x':251,'y':771},{'x':927,'y':456},{'x':654,'y':334}]}
+        page.evaluate('([key,item])=>localStorage.setItem(key,JSON.stringify(item))',[key,old])
+    before=page.evaluate('key=>localStorage.getItem(key)',key)
     open_button.tap()
     frame=page.locator('.as-plane iframe')
     board=page.locator('.as-board')
     tool=panel.locator('.as-frame-tools')
     main=tool.locator('.as-select')
     target=panel.locator('.as-frame-target')
+    axes=panel.locator('.as-frame-axes')
     layer=page.locator('.as-frame-layer')
     btn=page.frame_locator('.as-plane iframe').locator('button')
     expect(btn).to_be_visible()
     btn.tap()
     expect(btn).to_have_text('OK')
     check('Interactive source in a single isolated frame',hits==[None] and "display-capture 'none'" in frame.get_attribute('allow'))
+    expect(axes.locator('line')).to_have_count(2)
+    def lines(svg):
+        return svg.locator('line').evaluate_all("list=>list.map(l=>['x1','y1','x2','y2'].map(a=>l.getAttribute(a)))")
+    preset=lines(axes)
+    expect(main).to_have_text('Superposer CYUL' if fr else 'Overlay CYUL')
+    check('Both axes ready without point entry, site stays interactive',not layer.count() and not target.count()
+          and not frame.evaluate('f=>f.inert') and axes.evaluate("el=>getComputedStyle(el).pointerEvents==='none'"))
     shot('setup')
     main.tap()
-    expect(target.locator('g')).to_have_count(3)
-    check('Proposed ends require explicit approval',not layer.count() and frame.evaluate('f=>f.inert') and target.locator('line').count()==2)
-    shot('review')
-    main.tap()
     expect(layer).to_be_visible()
+    check('One tap overlays CYUL without changing saved settings',frame.evaluate('f=>f.inert') and not target.count()
+          and not axes.count() and before==page.evaluate('key=>localStorage.getItem(key)',key))
     def placed():
         page.wait_for_function("""()=>{const a=document.querySelector('.mapbox')?.getBoundingClientRect(),b=document.querySelector('.as-frame-layer')?.getBoundingClientRect();
         return a && b && a.width>250 && Math.abs(a.x-b.x)+Math.abs(a.y-b.y)+Math.abs(a.height-b.height)+Math.abs(a.width-b.width)<3 &&
@@ -88,7 +101,7 @@ def run(browser,w,h,fr):
           const node=document.querySelector('.as-plane');
           const matrix=new DOMMatrix(getComputedStyle(node).transform);
           const b=document.querySelector('.as-frame-layer').getBoundingClientRect();
-          return [['06L',251,771,653,334],['06R',577,838,928,456]].every(([id,x0,y0,x1,y1])=>{
+          return [['06L',254,774,656,336],['06R',581,841,931,460]].every(([id,x0,y0,x1,y1])=>{
             const rw=document.querySelector('.rwb-CYUL-'+id);
             if(!rw || !rw.getScreenCTM())return false;
             const pt=rw.getPointAtLength(0).matrixTransform(rw.getScreenCTM());
@@ -129,40 +142,48 @@ def run(browser,w,h,fr):
     expect(layer).to_have_count(0)
     expect(btn).to_have_text('OK')
     check('Back to source restores interaction',not frame.evaluate('f=>f.inert'))
-    main.tap()
-    expect(tool).to_contain_text('mémorisés' if fr else 'Saved')
-    check('Saved points never start an unreviewed layer',not layer.count())
+    tool.locator('.as-frame-edit').tap()
+    expect(target.locator('g')).to_have_count(3)
+    check('Optional review is separate',not layer.count() and frame.evaluate('f=>f.inert') and target.locator('line').count()==2)
+    shot('review')
     tool.get_by_role('button',name='Placer les points manuellement' if fr else 'Choose points manually').tap()
     def point(x,y):
         box=target.bounding_box()
         page.touchscreen.tap(box['x']+box['width']*x/1100,box['y']+box['height']*y/1088)
     target.scroll_into_view_if_needed()
-    point(256,781);point(930,461);point(525,555)
+    point(254,774);point(931,460);point(525,555)
     expect(tool.locator('.as-err')).to_be_visible()
     check('Invalid third point cannot be confirmed',not main.count())
-    point(655,346)
+    point(656,336)
+    expect(target.locator('line')).to_have_count(2)
+    custom=lines(target)
     main.tap()
     placed()
     page.evaluate('window.dispatchEvent(new Event("offline"))')
     expect(layer).to_have_count(0)
     check('Offline removes the overlay',not frame.evaluate('f=>f.inert'))
-    main.tap();main.tap()
+    saved=page.evaluate('key=>localStorage.getItem(key)',key)
+    expect(axes.locator('line')).to_have_count(2)
+    check('Custom alignment used automatically after returning',saved and saved!=before and custom!=preset and lines(axes)==custom)
+    main.tap()
     placed()
+    check('One tap preserves custom points',page.evaluate('key=>localStorage.getItem(key)',key)==saved)
     page.evaluate("""Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))""")
     expect(layer).to_have_count(0)
     page.evaluate("delete document.hidden")
     check('Leaving the foreground requires recheck',len(hits)==1 and not layer.count())
-    main.tap();main.tap()
+    main.tap()
     placed()
     frame.evaluate("el=>el.dispatchEvent(new Event('load'))")
     expect(layer).to_have_count(0)
     check('Frame navigation cancels overlay',not frame.evaluate('el=>el.inert'))
-    main.tap();main.tap()
+    main.tap()
     placed()
     airport=page.locator('[data-work-tools] select.v2-select')
     airport.select_option('CYYZ')
     expect(layer).to_have_count(0)
     expect(tool).to_contain_text('CYYZ')
+    check('No automatic placement without a profile',not axes.count() and not tool.locator('.as-frame-edit').count())
     main.tap()
     expect(target).to_be_visible()
     check('Changing airport drops overlay and CYUL markers',not main.count() and not target.locator('circle').count())
