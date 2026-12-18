@@ -145,6 +145,11 @@ type AeroReader = (ids:string[]) => Promise<Record<string,AtisBulletin|null>>;
 export const makeAtis = (readDisplay?: AeroReader) => wrap(async (_req, url) => {
   const ids = parseIds(url);
   if (!ids.length) return errorJson('ids required');
+  const { stations, sources, generatedAt, licensed } = await collectAtis(ids, url, readDisplay);
+  return json({ generatedAt, stations, sources }, licensed ? {} : { sMaxAge: 30, swr: 30 });
+});
+
+export async function collectAtis(ids:string[],url:URL,readDisplay?:AeroReader) {
   const force = url.searchParams.get('fresh') === '1';
   const requested = (url.searchParams.get('src') ?? ATIS_SOURCES.join(',')).split(',').filter((s): s is AtisSourceId => (ATIS_SOURCES as readonly string[]).includes(s));
   const display = !!readDisplay && aeroAtisEnabled(url);
@@ -193,8 +198,8 @@ export const makeAtis = (readDisplay?: AeroReader) => wrap(async (_req, url) => 
   const sources = ATIS_SOURCES.map(s => ({ source: s, configured: configured(s), requested: requested.includes(s) }));
   // Licensed sources (ARINC/AeroView): never let a shared CDN cache them.
   const licensed = enabled.some(s => s === 'arinc' || s === 'aeroview');
-  return json({ generatedAt: now.toISOString(), stations, sources }, licensed ? {} : { sMaxAge: 30, swr: 30 });
-});
+  return { generatedAt: now.toISOString(), stations, sources, licensed };
+}
 
 export const handleAtis = makeAtis();
 

@@ -12,6 +12,8 @@ import { Journal } from './Journal';
 import { Alerts, Post } from './Review';
 import { Scenario } from './Scenario';
 import { Impact } from './Impact';
+import { NationalWatch } from './NationalWatch';
+import { NomWatch } from './NomWatch';
 
 function Now() {
   const { l, now, b, sites, open, choose, focusImpact, log } = useShift(),
@@ -284,7 +286,7 @@ export default function Shift() {
           )}
         </p>
       )}
-      {tab === 'now' && <Now />}
+      {tab === 'now' && <><NationalWatch/><NomWatch/><Now /></>}
       {tab === 'impact' && <Impact />}
       {tab === 'log' && <Journal />}
       {tab === 'fir' && <Journal fir />}

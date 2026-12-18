@@ -1,0 +1,27 @@
+.im-strategies { container-type:inline-size; display:grid; grid-template-columns:minmax(0,1fr); gap:10px; font-size:14px; }
+.im-strategies .tmi-context { display:flex; flex-wrap:wrap; align-items:center; gap:5px 16px; color:var(--ink-2); }
+.im-strategies .tmi-context strong { border-radius:5px; background:var(--accent-soft); color:var(--accent); padding:3px 8px; font-weight:550; }
+.im-strategies table { width:100%; table-layout:fixed; border-collapse:collapse; font-size:15px; }
+.im-strategies :is(th,td) { text-align:right; padding:7px 12px; border-bottom:1px solid var(--line); line-height:1.35; }
+.im-strategies tr > :first-child { width:32%; text-align:left; }
+.im-strategies th { color:var(--ink-2); font-weight:500; }
+.im-strategies thead th { background:var(--panel-2); color:var(--ink); font-weight:600; }
+.im-strategies thead th:nth-child(n+3),.im-strategies .tmi-mix b { color:var(--accent); }
+.im-strategies .tmi-mix small { display:block; font-weight:400; }
+.im-strategies .tmi-mix div { display:flex; height:5px; margin-top:5px; background:var(--panel-2); border-radius:4px; overflow:hidden; }
+.im-strategies .tmi-mix i { background:var(--accent); }
+.im-strategies .tmi-mix i+i { background:var(--muted); }
+.im-strategies details { color:var(--ink-2); }
+.im-strategies summary { color:var(--accent); cursor:pointer; padding:6px 0; font-weight:500; }
+.im-strategies .tmi-fields { display:flex; flex-wrap:wrap; gap:10px; padding:10px 0; align-items:flex-end; }
+.im-strategies .tmi-fields label { display:grid; gap:5px; min-width:0; flex:1 1 160px; font-size:14px; }
+.im-strategies .tmi-fields button { min-height:42px; white-space:normal; }
+.im-strategies p { margin:0; }
+.im-strategies ul { margin:10px 0; padding-left:20px; }
+.im-strategies li+li { margin-top:5px; }
+@container (max-width:570px) {
+  .im-strategies :is(th,td) { padding:8px 4px; font-size:13px; }
+  .im-strategies tr > :first-child { padding-left:0; }
+  .im-strategies tr > :last-child { padding-right:0; }
+  .im-strategies .tmi-fields button { width:100%; }
+}

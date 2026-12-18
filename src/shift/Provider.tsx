@@ -26,6 +26,7 @@ import './shift.css';
 import { WebinarProvider } from '../webinar/session';
 import { hubData, type Study } from './impact';
 import { useImpactHistory } from './impactHistory';
+import { useArchive } from './useArchive';
 
 export const tabs = ['now', 'impact', 'log', 'scenario', 'brief', 'fir', 'alerts', 'post'] as const;
 export type Tab = (typeof tabs)[number];
@@ -88,7 +89,9 @@ function useDesk(views: AirportView[]) {
   }),
     [draft, edit] = useState<Note>(blank);
   const [hub, choose] = useState(HUBS.includes(prefs.selected) ? prefs.selected : HUBS[0]);
-  const [impactHub, focusImpact] = useState(hub);
+  const [impactHub, setImpactHub] = useState(hub);
+  const [watchStart, setWatchStart] = useState<{id:string; at:number}|null>(null);
+  const focusImpact = (id:string) => { setWatchStart(null); setImpactHub(id); };
   const [pair, connect] = useState<Pair | null>(null),
     [sync, status] = useState(0);
   const sites = useMemo(
@@ -119,14 +122,18 @@ function useDesk(views: AirportView[]) {
   const observing = ready && mode === (demo ? 'demo' : 'live');
   const due = now - callWindow(now).last < 60_000;
   const settled = [feeds.demand, feeds.wx, feeds.atis].every(f => f.data || f.error);
-  const needed = observing && (due || (prefs.view === 'shift' && tab === 'impact'));
+  const needed = observing && (due || prefs.view === 'overview' || (prefs.view === 'shift' && (tab === 'impact' || tab === 'now')));
   const impact = useMemo(() => needed ? HUBS.map(id => {
     const e = feeds.demand.data?.airports?.[id];
     return hubData(id, sites.find(s => s.v.icao === id), e?.ok ? e.data : undefined,
       aarSpecOf(prefs,id), cptSheets[id], now);
   }) : [], [needed, sites, feeds.demand, prefs, cptSheets, now]);
   const snapshots = useMemo(() => impact.map(h => h.snapshot), [impact]);
-  const impactHistory = useImpactHistory(snapshots, now, observing && (!due || settled), demo);
+  const localHistory = useImpactHistory(snapshots, now, observing && (!due || settled), demo);
+  const archive = useArchive(sites, feeds, observing, demo, now, settled,
+    prefs.view==='wx'||(prefs.view==='shift' && (tab==='impact'||tab==='post')));
+  const impactHistory = { ...localHistory, baseline:localHistory.baseline ?? archive.call,
+    fromServer:!localHistory.baseline && !!archive.call };
   useEffect(() => {
     if (!ready || useLive.getState().feeds !== feeds || usePersist.getState().trackMode !== (demo ? 'demo' : 'live'))
       return;
@@ -139,9 +146,11 @@ function useDesk(views: AirportView[]) {
       set(book());
       setCallDrafts({}); setCptSheets({});
       setStudies({});
+      setWatchStart(null);
       open('now');
       try {
         for (const mode of ['demo', 'live']) localStorage.removeItem('vigie.shift.v3.' + mode);
+        for (const mode of ['demo', 'live']) localStorage.removeItem('vigie.shift.nom.v1.' + mode);
       } catch {
         warn(true);
       }
@@ -262,6 +271,7 @@ function useDesk(views: AirportView[]) {
     callDrafts, setCallDrafts, callScope, selectCall,
     cptSheets, setCptSheets, cptAirport, setCptAirport,
     impact, impactHistory, studies, setStudies, impactHub, focusImpact,
+    archive, watchStart, setWatchStart,
     openNextCall: () => {
       const { today } = planningDay(now);
       selectCall(now < today[0].at ? 'east' : now < today[1].at ? 'national' : 'general');

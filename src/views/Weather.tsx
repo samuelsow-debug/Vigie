@@ -18,6 +18,7 @@ import { assessWinds, useNow, type AirportView } from '../derive';
 import { useT } from '../i18n';
 import { HUBS, useLive, usePersist, type Lang } from '../store';
 import { useShift } from '../shift/Provider';
+import { Confidence } from '../shift/Confidence';
 import './weatherUx.css';
 import { CatBadge, Disclosure, Fresh, Icon, Kv, Panel, Seg, SourceTag, useFmt } from '../ui';
 import { CrosswindDetail, RunwayWindDiagram, XwSummary } from '../components/Wind';
@@ -702,7 +703,7 @@ function WxStack({ views, all }: { views: WxAirport[]; all: WxAirport[] }) {
 }
 
 export function WeatherView({ views: airports }: { views: AirportView[] }) {
-  const { ready, focusImpact, open } = useShift();
+  const { ready, focusImpact, open, archive } = useShift();
   const shiftVisible = usePersist(s => !s.prefs.hiddenSections.includes('shift'));
   const views = useWeatherAirports(airports);
   const t = useT();
@@ -750,6 +751,7 @@ export function WeatherView({ views: airports }: { views: AirportView[] }) {
     return (
       <Panel id="wxstack" className="wxstack-panel" title={t('wx.title')} actions={layoutSeg}>
         {filters}
+        {v && <Confidence id={v.icao} history={archive.weather}/>}
         <WxStack views={visible} all={views} />
       </Panel>
     );
@@ -765,7 +767,7 @@ export function WeatherView({ views: airports }: { views: AirportView[] }) {
       </Panel>
       {v && (
         <section className="panel wxd-panel" aria-label={`${v.icao} ${t('wx.title')}`}>
-          <div className="panel-b" style={{ paddingTop: 18 }}><WxDetail v={v} views={views} onBack={mobileDetail ? () => {
+          <div className="panel-b" style={{ paddingTop: 18 }}><Confidence id={v.icao} history={archive.weather}/><WxDetail v={v} views={views} onBack={mobileDetail ? () => {
             setUi({ mobileDetail: false });
             returnToAirport('#wxlist .wxcard.on');
           } : undefined} /></div>

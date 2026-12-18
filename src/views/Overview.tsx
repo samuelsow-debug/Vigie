@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { isActiveAt } from '../../shared/notam';
 import { NationalTmi, TmiPanel, TmiBadge } from '../components/Tmi';
 import { useShift } from '../shift/Provider';
+import { NationalWatch } from '../shift/NationalWatch';
 import { WorkTools } from '../components/WorkTools';
 import { findEnd } from '../airports';
 import { useNow, type AirportView } from '../derive';
@@ -331,6 +332,7 @@ export function Overview({ views }: { views: AirportView[] }) {
         <Seg label={t('side.scope')} value={all ? 'all' : 'hubs'} onChange={x => setAll(x === 'all')}
           options={[{ v: 'hubs', label: t('ov.hubs') }, { v: 'all', label: t('ov.all') }]} />}
     </div>
+    {hubs.length>0 && <NationalWatch/>}
     {!rows.length ? <button className="btn" onClick={manage}>{t('ov.noScope')}</button> : <>
       <section className={'ov-grid' + (all || !hubs.length ? ' all' : '')} aria-label={t(all || !hubs.length ? 'ov.all' : 'ov.hubs')}>
         {visible.map(row => <AirportCard key={row.v.icao} row={row} />)}

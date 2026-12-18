@@ -3,6 +3,8 @@ import { usePersist } from '../store';
 import { Icon } from '../ui';
 import { useShift } from './Provider';
 import { ImpactBrief } from './ImpactBrief';
+import { Confidence } from './Confidence';
+import { Strategies } from './Strategies';
 import { type L, when, z } from './model';
 import { Q, type Choice, type Flow } from './impactCapacity';
 import { changes } from './impactHistory';
@@ -129,14 +131,19 @@ function Chart({a,l}:{a:Analysis;l:L}) {
 
 export function Impact() {
   const {impact,impactHub,focusImpact,l,studies,setStudies,impactHistory,cptSheets,setCptAirport,demo}=useShift();
-  const {baseline,mark,volatile}=impactHistory;
+  const {baseline,mark,volatile,fromServer}=impactHistory;
+  const {archive,watchStart,setWatchStart,open}=useShift();
   const demandVisible=usePersist(s=>!s.prefs.hiddenSections.includes('demand'));
   const h=impact.find(v=>v.id===impactHub)??impact[0];
   if (!h) return <p role="status">{l('Loading…','Chargement…')}</p>;
   const {id}=h;
-  const a=analyse(h,studies[id]||blankStudy());
+  const preview=watchStart?.id===id && h.points.slice(0,horizon).some(p=>p.at===watchStart.at) ? watchStart.at : 0;
+  const a=analyse(h,preview ? {...blankStudy(),from:preview} : studies[id]||blankStudy());
   const {points,choice,from,until,raw,duration,expired,invalid,test}=a;
-  const update=(patch:Partial<Study>)=>setStudies(old=>({...old,[id]:{choice,from,raw,duration,...patch}}));
+  const update=(patch:Partial<Study>)=>{
+    setWatchStart(null);
+    setStudies(old=>({...old,[id]:{choice,from,raw,duration,...patch}}));
+  };
   const reset=()=>update(blankStudy());
   const rates=blocks(points,p=>'AAR'+n(p.fsm));
   const deltas=baseline ? changes(baseline.rows.find(r=>r.id===id),h.snapshot,from,until,l) : [];
@@ -195,6 +202,7 @@ export function Impact() {
         <small>{h.config ? h.atisStamp+' · '+h.config : l('ATIS runways unavailable','Pistes ATIS indisponibles')}</small>
         {demandVisible && <button onClick={()=>toDemand()}>{l('Demand','Demande')}<Icon.chevron/></button>}
         {demandVisible && <button onClick={()=>toDemand(true)}>{l('CPT plans','Plans CPT')}<Icon.chevron/></button>}
+        {!!preview && studies[id]?.from>0 && <button onClick={()=>setWatchStart(null)}>{l('Back to my scenario','Revenir à mon scénario')}</button>}
         {(studies[id]?.from||0)>0 && <button onClick={reset}>{l('Reset','Réinitialiser')}</button>}
       </div>
       {expired&&<p className="sd-attn">{l('Start passed. Previous scenario removed.','Début dépassé. Scénario précédent écarté.')}</p>}
@@ -214,25 +222,28 @@ export function Impact() {
           {p.conditional&&<div className="im-cond">{p.conditional} · {l('conditional','conditionnel')}</div>}
         </div>)}
       </div>
+      <Confidence id={id} history={archive.weather}/>
       <Chart a={a} l={l}/>
     </section>
     <div className="im-pair">
       <section className="sd-box"><Timeline h={h} l={l} a={a} focus={at=>update({from:at})}/></section>
       <section className="im-changes sd-box">
         <div className="sd-row"><h3>{baseline?.call===null ? l('Since your snapshot','Depuis votre capture') :
-          l('Since the last webinar','Depuis le dernier webinaire')}</h3>
+          fromServer ? l('Pre-call comparison','Comparaison avant l’appel') : l('Since the last webinar','Depuis le dernier webinaire')}</h3>
           <button data-im-mark className="btn btn-sm" disabled={!canMark} onClick={()=>{
             if (!baseline||window.confirm(l('Replace the snapshot for all four airports?','Remplacer la capture des quatre aéroports ?'))) mark();
           }}>{baseline ? l('Replace snapshot','Remplacer la capture') : l('Capture now','Capturer maintenant')}</button></div>
-        {baseline?<><small>{when(baseline.at)} · {id} · {span(from,until)}</small>
+        {baseline?<><small>{fromServer && baseline.call ? l('Server snapshot before ','Capture serveur avant ')+z(baseline.call)+' · ' : ''}{when(baseline.at)} · {id} · {span(from,until)}</small>
           {deltas.length ? <ul>{deltas.map((line,i)=><li key={i}>{line}</li>)}</ul> :
             <p>{l('No changes in the compared data.','Aucun changement dans les données comparées.')}</p>}</> :
           <p>{l('No snapshot available. Capture the four hubs now or leave VIGIE open for the next call.',
             'Aucune capture disponible. Capturez les quatre aéroports maintenant ou laissez VIGIE ouvert pour le prochain appel.')}</p>}
         <small>{volatile?l('Storage unavailable. This tab only.','Stockage indisponible. Cet onglet uniquement.') :
           l('Local snapshots · 0745, 1045, 1500 and 1745 ET while open.','Captures locales · 0745, 1045, 1500 et 1745 ET si VIGIE est ouvert.')}</small>
+        <div className="sd-actions"><button onClick={()=>open('post')}>{l('Review saved data','Voir les captures et le bilan')}<Icon.chevron/></button></div>
       </section>
     </div>
+    <Strategies h={h} a={a}/>
     <ImpactBrief {...briefing}/>
   </div>;
 }
