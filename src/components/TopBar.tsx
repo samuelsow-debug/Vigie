@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { QuickFind } from './QuickFind';
 import { getAirport } from '../airports';
 import { refreshAll, refreshDemand, refreshOutlook } from '../api';
 import { useT } from '../i18n';
@@ -100,12 +101,7 @@ export function TopBar() {
         {!overview && <><span className="muted hide-sm">/</span><b>{t(`nav.${prefs.view}`)}</b></>}
         {prefs.view === 'wx' && ap && <span className="muted hide-sm">· {prefs.selected} {ap.city ?? ''}</span>}
       </div>
-      {overview && <nav className="ov-links" aria-label={t('side.sections')}>
-        {(['ops', 'wx', 'demand', 'map'] as const).map(view => {
-          const Glyph = NavIcon[view];
-          return <button key={view} title={t(`nav.${view}`)} onClick={() => patch({ view })}><Glyph />{t(`ov.${view}`)}</button>;
-        })}
-      </nav>}
+      <QuickFind />
       <div className="topbar-r">
         <RefreshStatus />
         <Clock />
@@ -118,4 +114,23 @@ export function TopBar() {
       </div>
     </header>
   );
+}
+
+// Mirror the section editor. Shift desk has its own live next-call control.
+export function OverviewLinks() {
+  const t = useT();
+  const order = usePersist(s => s.prefs.sectionOrder);
+  const hidden = usePersist(s => s.prefs.hiddenSections);
+  const patch = usePersist(s => s.patchPrefs);
+  const items = order.filter(id => id !== 'shift' && !hidden.includes(id)).slice(0, 6);
+  if (!items.length) return null;
+  return <nav className="ov-links" aria-label={t('side.sections')}>
+    {items.map(view => {
+      const Glyph = NavIcon[view];
+      const short = ['ops','wx','demand','map'].includes(view) ? 'ov.' : 'quick.';
+      return <button key={view} title={t(`nav.${view}`)} onClick={() => patch({ view })}>
+        <Glyph/>{t(short + view)}
+      </button>;
+    })}
+  </nav>;
 }

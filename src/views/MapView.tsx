@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import './trafficUx.css';
 import { kmlWithFolders } from '@tmcw/togeojson';
 import { del, get, set } from 'idb-keyval';
 import type { AirportView } from '../derive';
@@ -200,6 +201,11 @@ const LAYERS: Array<{ key: string; group: Grp; timed?: 'obs' | 'fcst'; src?: boo
   { key: 'ifrHigh', group: 'charts', src: true },
   { key: 'ifrLow', group: 'charts', src: true },
 ];
+const layerText = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const layerTerms: Record<string, string> = {
+  traffic: 'adsb adsb.lol', procs: 'sid star approach', runways: 'rwy', nav: 'waypoints fixes vor ndb',
+  airports: 'metar flight category', radar: 'rain', radarSnow: 'snow', model: 'HRDPS', pressure: 'mslp',
+};
 const GROUPS: Grp[] = ['wx', 'ops', 'live', 'charts'];
 const OpacityRow = ({ k, label, value, set, t }: { k: string; label: string; value: number; set: (k: string, v: number) => void; t: (key: string) => string }) => (
   <div className="opac" title={t('map.opacity')}>
@@ -237,6 +243,30 @@ export function MapView({ views }: { views: AirportView[] }) {
   const panelOpen = lp.panel ?? (!simple && modeControlsLayers);
   const setPanelOpen = (open: boolean) => setLayerPrefs({ panel: open });
   const [extOpen, setExtOpen] = useState(false);
+  const [layerQuery, setLayerQuery] = useState('');
+  const [activeOnly, setActiveOnly] = useState(false);
+  const [folded, setFolded] = useState<string[]>([]);
+  const layerBody = useRef<HTMLDivElement>(null);
+  const resetFilter = (query = '', active = false) => {
+    setLayerQuery(query);
+    setActiveOnly(active);
+    setFolded([]);
+    if (layerBody.current) layerBody.current.scrollTop = 0;
+  };
+  const ext = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!extOpen) return;
+    const dismiss = (e: PointerEvent) => { if (!ext.current?.contains(e.target as Node)) setExtOpen(false); };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      setExtOpen(false);
+      ext.current?.querySelector('button')?.focus();
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => { document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', escape); };
+  }, [extOpen]);
   const [website, setWebsite] = useState(() => !demo && new URLSearchParams(location.search).get('view') === 'airsit');
   const [wide, setWide] = useState(false);
   const webButton = useRef<HTMLButtonElement>(null);
@@ -260,6 +290,15 @@ export function MapView({ views }: { views: AirportView[] }) {
   const timeMode = usePersist(s => s.prefs.timeMode);
   const opOf = (k: string) => lp.opacity?.[k] ?? OPACITY_DEFAULT[k] ?? 1;
 
+  // Explicit action only. A changing feed should never pull a controller's map away from their position.
+  const monitored = views.flatMap(v => v.ap ? [L.latLng(v.ap.lat, v.ap.lon)] : []);
+  const fitAirports = (m: L.Map) => {
+    if (!monitored.length) return;
+    m.fitBounds(L.latLngBounds(monitored), {
+      paddingTopLeft: [24, 76], paddingBottomRight: [28, 94], maxZoom: 9, animate: false,
+    });
+  };
+
   // init map
   useEffect(() => {
     if (!box.current || map.current) return;
@@ -267,7 +306,8 @@ export function MapView({ views }: { views: AirportView[] }) {
     const { prefs, layerPrefs } = usePersist.getState();
     const follow = layerPrefs.follow && getAirport(prefs.selected);
     const v = follow ? { ...follow, zoom: Math.max(layerPrefs.view?.zoom ?? 7, 7) } : layerPrefs.view;
-    const m = L.map(box.current, { center: v ? [v.lat, v.lon] : [52, -92], zoom: v?.zoom ?? 4, minZoom: 3, worldCopyJump: true, zoomControl: true, attributionControl: true });
+    const m = L.map(box.current, { center: v ? [v.lat, v.lon] : [52, -92], zoom: v?.zoom ?? 4, minZoom: box.current.clientWidth < 515 ? 2 : 3, worldCopyJump: true, zoomControl: true, attributionControl: true });
+    if (!v && !layerPrefs.saved.length && monitored.length > 1 && layerPrefs.on.airports) fitAirports(m);
     m.on('moveend', () => { const c = m.getCenter(); usePersist.getState().setLayerPrefs({ view: { lat: Math.round(c.lat * 1e4) / 1e4, lon: Math.round(c.lng * 1e4) / 1e4, zoom: m.getZoom() } }); });
     // OSM stays the bottom tile layer (zIndex 0) and is marked so the dark theme can filter it alone
     baseTiles.current = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 12, attribution: '© OpenStreetMap contributors', className: 'base-osm', zIndex: 0 }).addTo(m);
@@ -303,14 +343,18 @@ export function MapView({ views }: { views: AirportView[] }) {
   // base map: OpenStreetMap (light, or inverted for the dark theme) or the vector "aviation dark" map
   const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
   const base = lp.base ?? 'auto';
+  // Demo uses the bundled map. For live operations offer a manual fallback on failed street tiles.
+  const [tileError, setTileError] = useState(false);
+  const localBase = base === 'aviation' || (base === 'auto' && demo);
   useEffect(() => {
     const m = map.current, el = box.current;
     if (!m || !el) return;
-    const aviation = base === 'aviation';
+    const aviation = localBase;
     const invert = !aviation && (base === 'dark' || (base === 'auto' && dark));
     el.classList.toggle('dark-tiles', invert);
     el.classList.toggle('dark-map', invert || aviation);
     el.classList.toggle('map-aviation', aviation);
+    setTileError(false);
     if (aviation) {
       if (baseTiles.current && m.hasLayer(baseTiles.current)) m.removeLayer(baseTiles.current);
       if (!aviLayer.current) {
@@ -322,9 +366,17 @@ export function MapView({ views }: { views: AirportView[] }) {
       if (!m.hasLayer(aviLayer.current)) aviLayer.current.addTo(m);
     } else {
       if (aviLayer.current && m.hasLayer(aviLayer.current)) m.removeLayer(aviLayer.current);
-      if (baseTiles.current && !m.hasLayer(baseTiles.current)) baseTiles.current.addTo(m);
+      const tiles = baseTiles.current;
+      if (!tiles) return;
+      const failed = () => setTileError(true);
+      const recovered = () => {
+        if (el.querySelector('.base-osm .leaflet-tile-loaded')) setTileError(false);
+      };
+      tiles.on('tileerror', failed).on('load', recovered);
+      if (!m.hasLayer(tiles)) tiles.addTo(m);
+      return () => { tiles.off('tileerror', failed).off('load', recovered); };
     }
-  }, [base, dark, mapReady]);
+  }, [base, dark, mapReady, localBase]);
   // open the current view in an outside viewer (read at click time, so the link follows the map)
   const openExt = (e: React.MouseEvent<HTMLAnchorElement>, make: (lat: number, lon: number, z: number) => string) => {
     const m = map.current;
@@ -490,25 +542,46 @@ export function MapView({ views }: { views: AirportView[] }) {
   }, [playing, times.obs.length]);
 
   const tmiMap = useMapTmis();
-  // airports markers
+  // Keep the four hub labels and nearby airport names readable at national scale.
+  // Offset labels only. All markers remain at their actual geographic positions.
+  const [zoom, setZoom] = useState(() => usePersist.getState().layerPrefs.view?.zoom ?? 4);
   useEffect(() => {
     const m = map.current;
     if (!m) return;
     if (layers.current.__ap) { m.removeLayer(layers.current.__ap); delete layers.current.__ap; }
     if (!lp.on.airports) return;
     const g = L.layerGroup();
+    const occupied = views.flatMap(v => {
+      if (!v.ap) return [];
+      const p = m.latLngToContainerPoint([v.ap.lat, v.ap.lon]);
+      return [L.bounds(p.subtract([8, 8]), p.add([8, 8]))];
+    });
     for (const v of views) {
       if (!v.ap) continue;
       const cat = v.metar?.cat.cat ?? 'none';
       const tmi = tmiMap.get(v.icao);
+      const label = tmi ? v.icao + ' · ' + tmi : v.icao;
+      const p = m.latLngToContainerPoint([v.ap.lat, v.ap.lon]);
+      const w = Math.ceil(3.6 * label.length + 6);
+      const dx = w + 11;
+      const candidates = [[dx, 0], [-dx, 0], [0, -21], [0, 21], [dx, -19], [-dx, -19], [dx, 19], [-dx, 19]];
+      const size = m.getSize();
+      const choices = candidates.map(([x, y]) => {
+        const c = p.add([x, y]);
+        const rect = L.bounds(c.subtract([w, 10]), c.add([w, 10]));
+        const outside = c.x < w || c.x + w > size.x || c.y < 10 || c.y + 10 > size.y;
+        return { x, y, rect, cost: (outside ? 2 : 0) + occupied.filter(b => b.intersects(rect)).length };
+      });
+      const best = choices.reduce((a, b) => a.cost <= b.cost ? a : b);
+      occupied.push(best.rect);
       L.circleMarker([v.ap.lat, v.ap.lon], { radius: 7, className: `apm cat-${cat}`, weight: 2 })
-        .bindTooltip(tmi ? v.icao + ' · ' + tmi : v.icao, { permanent: true, direction: 'right', className: tmi ? 'ap-label ap-tmi' : 'ap-label', offset: [8, 0] })
+        .bindTooltip(label, { permanent: true, direction: 'center', className: tmi ? 'ap-label ap-tmi' : 'ap-label', offset: [best.x, best.y] })
         .bindPopup(`<b>${v.icao}</b> ${cat}${tmi ? ' · ' + tmi : ''}<br>${v.arr.length ? 'ARR ' + v.arr.join(' ') : ''}${v.dep.length ? ' · DEP ' + v.dep.join(' ') : ''}`)
         .addTo(g);
     }
     g.addTo(m);
     layers.current.__ap = g;
-  }, [views, lp.on.airports, tmiMap]);
+  }, [views, lp.on.airports, tmiMap, zoom]);
 
   // arrival fixes (bedposts) of the airports in scope, with the AADC count for the next hour
   const demandFeed = useLive(s => s.feeds.demand);
@@ -741,7 +814,6 @@ export function MapView({ views }: { views: AirportView[] }) {
   };
 
   // point names only once zoomed in enough to read them
-  const [zoom, setZoom] = useState(() => usePersist.getState().layerPrefs.view?.zoom ?? 4);
   useEffect(() => {
     const m = map.current;
     if (!m) return;
@@ -891,12 +963,26 @@ export function MapView({ views }: { views: AirportView[] }) {
   const grpOpen = (id: string, active: number) => lp.lpOpen?.[id] ?? (grpDefault[id] || active > 0);
   const toggleGrp = (id: string, open: boolean) => setLayerPrefs({ lpOpen: { ...(lp.lpOpen ?? {}), [id]: !open } });
   const clearAll = () => setLayerPrefs({ on: {}, kmlOn: {}, kmlFirOn: [], kmlFirNodes: {} });
+  const query = layerText(layerQuery);
+  const filtering = !!query || activeOnly;
+  const matches = (l: typeof LAYERS[number]) => (!activeOnly || lp.on[l.key]) &&
+    (!query || [l.key, t(`map.l.${l.key}`), t(`map.grp.${l.group}`), layerTerms[l.key] ?? ''].some(x => layerText(x).includes(query)));
+  const list = LAYERS.filter(matches);
+  const showGroup = (id: string) => {
+    if (id === 'kml') return (!activeOnly || kmlShown > 0) && layerText(t('map.grp.kml')).includes(query);
+    if (id === 'saved') return !activeOnly && layerText(t('map.saved')).includes(query);
+    return list.some(l => l.group === id);
+  };
+  const noResults = filtering && !list.length && !showGroup('kml') && !showGroup('saved');
   // plain functions, not components: defined in render, a component would remount (and lose focus) on every render
   const group = (id: string, title: string, n: number, children: ReactNode) => {
-    const open = grpOpen(id, n);
+    if (filtering && !showGroup(id)) return null;
+    // Filtering never changes the user's saved group state.
+    const open = filtering ? !folded.includes(id) : grpOpen(id, n);
+    const toggle = () => filtering ? setFolded(open ? [...folded, id] : folded.filter(value => value !== id)) : toggleGrp(id, open);
     return (
       <section key={id} className={`lp-grp${open ? ' open' : ''}`} data-grp={id}>
-        <button className="lp-gh" aria-expanded={open} onClick={() => toggleGrp(id, open)}><Icon.chevron /><span>{title}</span>{n > 0 && <span className="lp-badge" aria-label={t('map.nOn', { n })}>{n}</span>}</button>
+        <button className="lp-gh" aria-expanded={open} onClick={toggle}><Icon.chevron /><span>{title}</span>{n > 0 && <span className="lp-badge" aria-label={t('map.nOn', { n })}>{n}</span>}</button>
         {open && <div className="lp-gb">{children}</div>}
       </section>
     );
@@ -949,6 +1035,7 @@ export function MapView({ views }: { views: AirportView[] }) {
   const preset = (name: string) => {
     const m = map.current;
     if (!m) return;
+    resetFilter();
     const center = m.getCenter();
     if (name === 'undo' && before) {
       setLayerPrefs({ ...before, panel: before.panel, beforePreset: undefined });
@@ -990,7 +1077,7 @@ export function MapView({ views }: { views: AirportView[] }) {
             setLayerPrefs({ follow: !lp.follow });
             if (!lp.follow && selected) useLive.getState().setUi({ focusAirport: selected });
           }} title={t('map.follow')}>{t('map.followShort')}</button>
-          <div className="map-ext">
+          <div className="map-ext" ref={ext}>
             <button className="btn btn-sm map-tool" data-ext-btn aria-expanded={extOpen} onClick={() => setExtOpen(!extOpen)}>{t('map.ext')} ▾</button>
             {extOpen && (
               <nav className="map-ext-menu" aria-label={t('map.ext')} onClick={() => setExtOpen(false)}>
@@ -1002,7 +1089,20 @@ export function MapView({ views }: { views: AirportView[] }) {
               </nav>
             )}
           </div>
+          {monitored.length > 0 && lp.on.airports && <button className="btn btn-sm map-tool fit-scope" data-fit-scope
+            title={lang === 'fr' ? 'Cadrer les aéroports suivis' : 'Fit monitored airports'}
+            aria-label={lang === 'fr' ? 'Cadrer les aéroports suivis' : 'Fit monitored airports'}
+            onClick={() => { if (map.current) fitAirports(map.current); }}>
+            <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+              <path d="M2 7V2h5m6 0h5v5m0 6v5h-5m-6 0H2v-5"/><circle cx="10" cy="10" r="3" />
+            </svg>
+            <span>{lang === 'fr' ? 'Cadrer' : 'Fit airports'}</span>
+          </button>}
+          {!localBase && tileError && <button className="btn map-tool base-warning" onClick={() => setLayerPrefs({ base: 'aviation' })}>
+            {lang === 'fr' ? 'Fond incomplet · Utiliser Aviation' : 'Incomplete map · Use Aviation'}
+          </button>}
           {lp.on.airsit && <AirSitBadge layer={air} count={displayed.air.length} t={t} open={() => {
+            resetFilter();
             setLayerPrefs({ panel: true, lpOpen: { ...lp.lpOpen, live: true } });
             requestAnimationFrame(() => {
               const panel = box.current?.parentElement?.querySelector('.lp-body');
@@ -1028,18 +1128,32 @@ export function MapView({ views }: { views: AirportView[] }) {
               {totalOn > 0 && <button className="linkish small" data-clear onClick={clearAll}>{t('map.clearAll')}</button>}
               <button className="icon-btn" onClick={() => setPanelOpen(false)} aria-label={t('close')} title={t('close')}><Icon.x /></button>
             </div>
-            <div className="lp-body">
+            <div className="lp-search">
+              <input type="search" value={layerQuery} aria-label={lang === 'fr' ? 'Filtrer les couches' : 'Filter layers'}
+                placeholder={lang === 'fr' ? 'Filtrer les couches' : 'Filter layers'} autoComplete="off" spellCheck={false}
+                onChange={e => resetFilter(e.target.value, activeOnly)}/>
+              <button type="button" className="btn btn-sm" aria-pressed={activeOnly}
+                onClick={() => resetFilter(layerQuery, !activeOnly)}>{lang === 'fr' ? 'Actives' : 'Active only'}</button>
+            </div>
+            <div className="lp-body" ref={layerBody}>
+              {filtering && <div className="lp-results">
+                <span role="status">{noResults ? (lang === 'fr' ? 'Aucun résultat' : 'No matches') :
+                  (lang === 'fr' ? 'Filtre appliqué' : 'Filtered layers')}</span>
+                <button className="linkish" onClick={() => resetFilter()}>{lang === 'fr' ? 'Tout afficher' : 'Show all'}</button>
+              </div>}
+              {!filtering && <>
               <div className="seg sm base-seg" role="radiogroup" aria-label={t('map.base')}>
                 {(['auto', 'light', 'dark', 'aviation'] as const).map(b => (
                   <button key={b} role="radio" aria-checked={base === b} className={base === b ? 'on' : ''} title={t(`map.base.${b}`)} onClick={() => setLayerPrefs({ base: b })}>{t(`map.base.${b}.short`)}</button>
                 ))}
               </div>
-              {base === 'aviation' && <p className={`small ${baseErr ? 'note warn' : 'muted'}`}>{baseErr ? t('map.base.err') : t('map.base.aviationNote')}</p>}
+              {localBase && <p className={`small ${baseErr ? 'note warn' : 'muted'}`}>{baseErr ? t('map.base.err') : t('map.base.aviationNote')}</p>}
+              </>}
               {GROUPS.map(g => group(g, t(`map.grp.${g}`), nOn(g), <>
-                  {g === 'live' && <FlightAwareArrivals t={t} />}
-                  {LAYERS.filter(l => l.group === g).map(row)}
-                  {g === 'wx' && LAYERS.some(l => l.group === 'wx' && lp.on[l.key] && lp.opacity?.[l.key] != null) && <button className="btn btn-sm btn-quiet" onClick={() => { const o = { ...(lp.opacity ?? {}) }; for (const l of LAYERS) if (l.group === 'wx') delete o[l.key]; setLayerPrefs({ opacity: o }); }}>{t('map.opacityReset')}</button>}
-                  {g === 'live' && (
+                  {g === 'live' && !filtering && <FlightAwareArrivals t={t} />}
+                  {list.filter(l => l.group === g).map(row)}
+                  {g === 'wx' && !filtering && LAYERS.some(l => l.group === 'wx' && lp.on[l.key] && lp.opacity?.[l.key] != null) && <button className="btn btn-sm btn-quiet" onClick={() => { const o = { ...(lp.opacity ?? {}) }; for (const l of LAYERS) if (l.group === 'wx') delete o[l.key]; setLayerPrefs({ opacity: o }); }}>{t('map.opacityReset')}</button>}
+                  {g === 'live' && list.some(l => l.key === 'nat') && (
                     <TracksPanel natOn={Boolean(lp.on.nat)} feed={lp.on.nat ? trk : null} loading={trkLoading} demo={demo} dir={(lp.trkDir ?? 'both') as DirFilter} setDir={d => setLayerPrefs({ trkDir: d })}
                       pasted={pastedSets} onPaste={addPasted} onRemovePasted={i => setLayerPrefs({ pastedTracks: (lp.pastedTracks ?? []).filter((_, k) => k !== i) })}
                       onFocus={focusTrack} onRefresh={() => setTrkTick(x => x + 1)} />
@@ -1116,13 +1230,15 @@ export function MapView({ views }: { views: AirportView[] }) {
           </aside>
         )}
         {timedOn && (
-        <div className="timebar">
-          <button className="icon-btn" onClick={() => setPlaying(!playing)} disabled={!times.obs.length} aria-label={playing ? t('map.pause') : t('map.play')} title={playing ? t('map.pause') : t('map.play')}>{playing ? '❚❚' : '▶'}</button>
+        <div className={'timebar' + (all.length ? '' : ' tb-offline')}>
+          <button className="icon-btn" onClick={() => setPlaying(!playing)} disabled={!times.obs.length} aria-label={playing ? t('map.pause') : t('map.play')} title={playing ? t('map.pause') : t('map.play')}><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d={playing ? 'M3 2h4v12H3zm6 0h4v12H9z' : 'M3 2v12l11-6z'} /></svg></button>
           <div className="tb-track">
             <div className="tb-seg obs" style={{ flexGrow: Math.max(1, times.obs.length) }}><span>{t('map.observed')}</span></div>
             <div className="tb-seg fcst" style={{ flexGrow: Math.max(1, times.fcst.length) }}><span>{t('map.forecast')}</span></div>
-            <input type="range" min={0} max={Math.max(0, all.length - 1)} value={idx ?? 0} onChange={e => { setPlaying(false); setIdx(Number(e.target.value)); }} aria-label="time" disabled={!all.length} />
+            <input type="range" min={0} max={Math.max(0, all.length - 1)} value={idx ?? 0} onChange={e => { setPlaying(false); setIdx(Number(e.target.value)); }} aria-label={lang === 'fr' ? 'Heure météo' : 'Weather time'} aria-valuetext={sliderLabel} disabled={!all.length} />
           </div>
+          {times.obs.length > 0 && idx !== times.obs.length - 1 && <button className="btn btn-sm tb-latest"
+            onClick={() => { setPlaying(false); setIdx(times.obs.length - 1); }}>{lang === 'fr' ? 'Dernière obs.' : 'Latest obs.'}</button>}
           <span className={`tb-label ${cur?.k ?? ''}`}>{sliderLabel}</span>
         </div>
         )}

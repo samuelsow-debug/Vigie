@@ -39,6 +39,9 @@ with sync_playwright() as pw:
     expect(page.locator('#rw-CYYZ .rwc-id')).to_have_attribute('aria-pressed', 'true')
     page.locator('.rw-to-notams').click()
     visible_below_bar(page, '#notams > .panel-h')
+    # Runways and NOTAMs are separate sections. Return before selecting an airport.
+    page.keyboard.press('1')
+    expect(page.locator('#rw-CYYZ')).to_be_visible()
     page.locator('.sc-code').first.click()
     visible_below_bar(page, '#rw-CYUL .rwc-id')
     page.close()

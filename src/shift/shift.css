@@ -107,16 +107,22 @@
 }
 .sd-tabs {
   border-bottom: 1px solid var(--line);
-  margin: 10px 0 18px;
-  gap: 0 clamp(12px, 2.1vw, 30px);
+  margin: 12px 0 16px;
+  gap: 0 2px;
 }
 .sd-tabs button {
   border-bottom: 3px solid transparent;
-  padding: 11px 0;
+  padding: 9px clamp(8px, 1.25cqi, 18px);
+  min-height: 44px;
+  border-radius: 7px 7px 0 0;
   white-space: nowrap;
 }
 .sd-tabs button:is(:hover, [aria-current]) {
+  background: var(--accent-soft);
   color: var(--accent);
+}
+.sd-tabs button[aria-current] {
+  font-weight: 600;
   border-bottom-color: var(--accent);
 }
 .sd-tabs span {
@@ -157,26 +163,62 @@
 .sd-item > .sd-row:first-child {
   margin-bottom: 5px;
 }
-.sd-id {
+.sd-row.sd-header { gap: 8px; }
+.sd-header .btn { min-height: 42px; }
+.sd-header .btn.sd-next {
+  font-size: 14px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+  border-radius: 9px;
+  padding-inline: 12px;
+}
+.sd-next span { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sd-next:hover { filter: brightness(1.08); }
+.sd-header .sd-webinar svg { width: 17px; height: 17px; }
+.sd-jump { display: none; }
+.sd-priorities { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); }
+.sd-priorities .sd-box { border-radius: var(--r); padding-block: 16px; }
+.sd-airports > .sd-row { min-height: 42px; }
+.sd .sd-airport .sd-status { gap: 5px 12px; }
+.sd .sd-status .sd-id {
+  margin-right: 0;
   font: 600 18px var(--mono);
-  letter-spacing: 0.02em;
+  letter-spacing: .02em;
 }
+.sd-status b { font-size: 14px; font-weight: 600; }
+.sd-status small { margin-left: auto; }
+.sd-config { font-variant-numeric: tabular-nums; }
+.sd .sd-airport p { margin: 4px 0; }
+.sd-airport:first-of-type { margin-top: 7px; }
 .sd-actions {
-  gap: 0 18px;
-  margin: 4px 0 -7px;
+  gap: 2px;
+  margin: 4px -7px -7px;
 }
+.sd-actions button {
+  min-width: 40px;
+  padding: 7px;
+  border-radius: 7px;
+  font-size: 13.5px;
+}
+.sd-actions .sd-follow { margin-left: auto; }
 .sd-actions button:hover {
-  text-decoration: underline;
+  background: var(--accent-soft);
 }
 .sd-time {
   display: grid;
   width: 100%;
-  grid-template-columns: 78px 48px 1fr;
+  grid-template-columns: 74px 48px minmax(0, 1fr) 16px;
+  align-items: center;
   text-align: left;
   padding: 12px 0;
   gap: 6px;
-  border-bottom: 1px solid var(--line);
+  border-top: 1px solid var(--line);
 }
+.sd-time:first-of-type { margin-top: 7px; }
+.sd-time:last-of-type { padding-bottom: 6px; }
+.sd-time b { font: 600 14px var(--mono); color: var(--ink); }
+.sd-time svg { color: var(--muted); }
 .sd-time:hover {
   background: var(--accent-soft);
 }
@@ -281,28 +323,63 @@
   margin: 12px 0;
 }
 @container (max-width:850px) {
-  .sd-columns {
+  .sd-columns:not(.sd-priorities) {
     grid-template-columns: minmax(0, 1fr);
   }
+  .sd-priorities { gap: 12px; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
+  .sd-header .btn { padding-inline: 9px; }
+  .sd-header .btn > svg:first-child { display: none; }
 }
-@container (max-width:550px) {
-  .sd-fields {
-    grid-template-columns: minmax(0, 1fr);
+@container (max-width:720px) {
+  .sd-priorities { grid-template-columns: minmax(0, 1fr); }
+  .sd-jump { display: flex; gap: 6px; margin-block: 6px 10px; }
+  .sd-jump .btn { flex: 1 1 auto; padding-inline: 6px; }
+  .sd-ahead { scroll-margin-block-start: 48px; }
+  /* The toolbar already names this workspace. Keep one row for shift actions. */
+  .sd-header h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .sd-header .btn.sd-next, .sd-webinar {
+    flex: 1 1 0;
+    padding: 5px 6px;
+    align-self: stretch;
   }
+  .sd-header .btn.sd-next { flex-wrap: wrap; gap: 0 6px; }
+  .sd-header .btn.sd-next > svg:last-child { display: none; }
+}
+@container (max-width:580px) {
+  .sd-fields { grid-template-columns: minmax(0, 1fr); }
   .sd-tabs {
-    gap: 0 15px;
+    gap: 2px;
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
   }
   .sd-tabs button {
-    font-size: 14px;
+    grid-column: span 3;
+    padding: 5px 2px;
+    border-radius: 7px;
+    border: 0;
+    white-space: normal;
+    font-size: 13px;
   }
+  .sd-tabs button:nth-last-child(-n+3) { grid-column: span 4; }
+  .sd-tabs span { margin-left: 3px; }
+  .sd-header .btn.sd-next, .sd-header .sd-webinar { font-size: 13px; }
+  .sd-header .btn.sd-next { flex-grow: 1.25; }
+  .sd-header .work-tools .btn { padding-inline: 5px; }
+  .sd-status small { margin-left: 0; }
   .sd-time {
-    grid-template-columns: 67px 42px 1fr;
+    grid-template-columns: 62px 42px 1fr 16px;
   }
   .sd-time time {
     font-size: 12px;
   }
 }
+@container (max-width: 360px) {
+  .sd-header .btn.sd-next, .sd-header .sd-webinar { flex: 1 1 40%; }
+  .sd-header .sd-webinar + .btn.sd-next { flex-basis: 100%; }
+}
 @media (pointer: coarse) {
+  .sd-header .btn,
+  .sd-jump .btn,
   .sd-actions button,
   .sd-pulse button,
   .sd-tabs button {
@@ -310,6 +387,7 @@
   }
 }
 @media print {
+  .sd-jump,
   .sd-pulse,
   .sd-tabs,
   .sd-actions {
@@ -343,7 +421,11 @@
   .call-layout { grid-template-columns: 1fr; gap: 12px; }
   .sd .call-text { height: clamp(265px, 40dvh, 440px); }
 }
+@container (max-width: 765px) {
+  .call-scopes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .call-scopes .btn { height: 100%; padding-inline: 8px; font-size: 13px; }
+}
 @container (max-width: 480px) {
-  .call-scopes .btn { width: 100%; }
-  .call-brief .sd-row { gap: 8px; }
+  .call-brief > .sd-row:first-child { gap: 6px; }
+  .call-brief .seg button, .call-brief > .sd-row:first-child .btn { padding-inline: 7px; font-size: 13px; }
 }

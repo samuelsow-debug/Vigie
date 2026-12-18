@@ -9,5 +9,7 @@ import './styles.css';
 import './overview.css';
 import './vigie2.css';
 import App from './App';
+import './workspace.css';
+import './finder.css';
 
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);

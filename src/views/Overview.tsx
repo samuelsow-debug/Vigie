@@ -1,11 +1,12 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { isActiveAt } from '../../shared/notam';
 import { NationalTmi, TmiPanel, TmiBadge } from '../components/Tmi';
+import { useShift } from '../shift/Provider';
 import { WorkTools } from '../components/WorkTools';
 import { findEnd } from '../airports';
 import { useNow, type AirportView } from '../derive';
 import { useT } from '../i18n';
-import { closureSubject, summarize, upcoming, type Summary, type Change } from '../overview';
+import { HOUR, closureSubject, summarize, upcoming, type Summary, type Change } from '../overview';
 import { aarSpecOf, HUBS, useLive, usePersist } from '../store';
 import { CatBadge, Drawer, Icon, NavIcon, Seg, useFmt } from '../ui';
 
@@ -35,7 +36,11 @@ function RunwayMark({ v, fresh }: { v: AirportView; fresh: boolean }) {
   const radius = Math.max(1e-6, ...points.map(p => Math.hypot(p.x - x, p.y - y)));
   const scale = 35 / radius;
   return <svg viewBox="-48 -48 96 96" className="ov-mark" aria-hidden="true" fill="none">
-    <g stroke="currentColor" strokeWidth=".9" opacity=".3">
+    <circle r="44" fill="var(--panel-2)"/>
+    <g stroke="currentColor" strokeWidth="1" opacity=".48">
+      {Array.from({length:24}, (_,i) => <path key={i} transform={`rotate(${i*15})`} d={i%6 ? 'M0 -44v2.4' : 'M0 -44v5'}/>)}
+    </g>
+    <g stroke="currentColor" strokeWidth=".9" opacity=".34">
       <circle r="44" /><circle r="29" strokeDasharray="2 3" />
       <path d="M-44 0H44M0-44V44" strokeDasharray="2 4" />
     </g>
@@ -51,10 +56,10 @@ function RunwayMark({ v, fresh }: { v: AirportView; fresh: boolean }) {
 function Config({ row }: { row: Summary }) {
   const t = useT();
   const { v, old } = row;
-  return <span className="ov-config">
+  return <span className="ov-config" data-old={old.includes('ATIS') || undefined}>
     <span className="ov-runways">
-      <span>ARR</span><b>{v.arr.join('  ') || '—'}{v.atis?.arrInferred && <small title={t('rw.inferred')}> {t('ov.inferred')}</small>}</b>
-      <span>DEP</span><b>{v.dep.join('  ') || '—'}</b>
+      <span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 17h16M2 5l2 5 12 4q4 0 1-3l-5-2-3-6H7l1 5z"/></svg>ARR</span><b>{v.arr.join('  ') || '—'}{v.atis?.arrInferred && <small title={t('rw.inferred')}> {t('ov.inferred')}</small>}</b>
+      <span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 17h16M1 7l3 6 12-5q4-2 0-3l-5 2-6-4H3l4 6z"/></svg>DEP</span><b>{v.dep.join('  ') || '—'}</b>
       {v.unknownRunways.length > 0 && <small>{t('att.DATA')}</small>}
     </span>
     <RunwayMark v={v} fresh={!old.includes('ATIS') && !v.unknownRunways.length} />
@@ -69,17 +74,41 @@ function Gaps({ row }: { row: Summary }) {
     !row.d.covered ? t('dc.noAadc') : ''].filter(Boolean).join('   /   ')}</>;
 }
 
+/** Six actual one-hour bins. Missing samples stay blank and stale feeds never produce a forecast. */
+function DemandStrip({row}: { row: Summary }) {
+  const {d, v} = row;
+  const t = useT();
+  const f = useFmt();
+  const stamp = Date.parse(d.fetchedAt ?? '');
+  if (d.stale || !d.available || !Number.isFinite(stamp) || stamp > Date.now() + 60000) return null;
+  const bins = Array.from({length:6}, (_, i) => d.rows.find(b => Date.parse(b.start) === d.hour + i * HOUR));
+  const top = Math.max(1, ...bins.map(p => p ? Math.max(p.total, p.cap ?? 0) : 0));
+  if (bins.filter(Boolean).length < 2) return null;
+  return <span className="ov-spark" role="img" aria-label={t('ov.forecast') + ' · ' + v.icao + ' · ' + bins.map((b,i) =>
+    f.timeZ(new Date(d.hour + i * HOUR).toISOString(), v.tz) + ' ' + (b ? b.total + '/' + (b.cap == null ? '—' : capacity(b.cap)) : '—')).join(', ')}>
+    {bins.map((bin,i) => {
+      const time = f.timeZ(new Date(d.hour + i * HOUR).toISOString(), v.tz);
+      const cap = bin?.cap;
+      return <span key={i} className={bin?.over ? 'over' : ''} title={time + ' · ' + (bin ? t('ov.forecast') + ' ' + bin.total + ' / ' + (cap == null ? '—' : capacity(cap)) : t('ov.missing'))}>
+        {bin ? <><i style={{height: (bin.total / top * 100) + '%'}}/>
+          {cap != null && <em style={{bottom: (cap / top * 100) + '%'}}/>}</> : '–'}
+      </span>;
+    })}
+  </span>;
+}
+
 function AirportCard({ row }: { row: Summary }) {
   const { v, d, excess, old, missing, pending } = row;
   const t = useT();
   const bin = d.current;
   const ratio = !bin || bin.cap == null || d.stale ? null : bin.cap ? Math.min(1, bin.total / bin.cap) : Number(bin.total > 0);
   return <button className={'ov-airport' + (row.critical ? ' urgent' : '')} data-hub={v.icao} onClick={() => inspect(v.icao)} aria-haspopup="dialog">
-    <span className="ov-code"><b>{v.icao}</b>{row.critical && <span className="ov-critical" role="img" aria-label={t('ov.critical')} title={issueText(row, t)}>!</span>}<CatBadge cat={v.metar?.cat.cat} partial={v.metar?.cat.partial} /><Icon.chevron /></span>
+    <span className="ov-code"><b>{v.icao}</b>{row.critical && <span className="ov-critical" role="img" aria-label={t('ov.critical')} title={issueText(row, t)}>!</span>}<CatBadge cat={v.metar?.cat.cat} partial={v.metar?.cat.partial} />{old.includes('METAR') && <small className="ov-old-wx" title={t('ov.stale')}>METAR</small>}<Icon.chevron /></span>
     <span className="ov-city">{v.ap?.city ?? v.ap?.name} <TmiBadge icao={v.icao} /></span>
     <Config row={row} />
-    {row.includeDemand && <><span className={'ov-demand' + (excess ? ' excess' : '')} title={t('ov.trafficHint')}>
+    {row.includeDemand && <><span className={'ov-demand' + (excess ? ' excess' : '')} data-old={d.stale || undefined} title={t('ov.trafficHint')}>
       <span>{t('ov.hour')}<b>{bin?.total ?? '—'}</b></span>
+      <DemandStrip row={row}/>
       <span>{t('ov.rate')}<b>{d.manual && <small>{t('ov.own')} </small>}{d.rate ?? '—'}</b></span>
     </span>
     <span className="ov-track" aria-hidden="true">{ratio != null && <i style={{ width: 100 * ratio + '%' }} />}</span></>}
@@ -155,14 +184,28 @@ function timeline(changes: Change[], f: ReturnType<typeof useFmt>, t: T) {
   });
 }
 
-function Detail({ row, now }: { row: Summary; now: number }) {
+// The airport sheet is independent of the current workspace. Looking up another
+// airport must leave the underlying map, form, chart selection or email untouched.
+export function AirportSheet({views, icao}: {views: AirportView[]; icao: string}) {
+  const now = useNow();
+  const feeds = useLive(s => s.feeds);
+  const prefs = usePersist(s => s.prefs);
+  const index = views.findIndex(v => v.icao === icao);
+  if (index < 0) return null;
+  const row = summarize(views[index], feeds, aarSpecOf(prefs, icao), now);
+  return <Detail row={row} now={now} airports={views.map(v => v.icao)} index={index}/>;
+}
+
+function Detail({ row, now, airports, index }: { row: Summary; now: number; airports: string[]; index: number }) {
   const { v, d } = row;
   const t = useT();
   const f = useFmt();
   const prefs = usePersist(s => s.prefs);
+  const { setCptAirport } = useShift();
   const go = (view: 'ops' | 'wx' | 'demand' | 'map', change?: Change) => {
     const { patchPrefs, setLayerPrefs } = usePersist.getState();
     const { setUi, ui } = useLive.getState();
+    if (view === 'demand') setCptAirport('');
     const selected = v.icao;
     setUi({ overviewAirport: null, mobileDetail: view === 'wx',
       focusAirport: view === 'ops' || view === 'wx' ? selected : null,
@@ -175,7 +218,19 @@ function Detail({ row, now }: { row: Summary; now: number }) {
   const issues = issueText(row, t);
   const changes = upcoming([row], now, 12);
   return <Drawer title={v.icao + ' · ' + (v.ap?.city ?? v.ap?.name ?? '')} onClose={() => inspect(null)}>
-    <div className="ov-detail">
+    {airports.length > 1 && <div className="ov-step">
+      {[-1, 1].map(direction => {
+        const to = airports[(index + direction + airports.length) % airports.length];
+        return <button key={direction} className="btn" onClick={() => {
+          if (prefs.view === 'overview') inspect(to);
+          else useLive.getState().setUi({overviewAirport:to});
+        }}>
+          {direction < 0 && <Icon.back/>}{to}{direction > 0 && <Icon.chevron/>}
+        </button>;
+      })}
+      <span aria-live="polite"><b>{v.icao}</b> · {index+1} / {airports.length}</span>
+    </div>}
+    <div className="ov-detail" key={v.icao}>
       <div className="ov-actions">
         <button className="btn" onClick={() => go('ops')}><NavIcon.ops />{t('adm.btn')}</button>
         <button className="btn" onClick={() => {
@@ -231,7 +286,8 @@ export function Overview({ views }: { views: AirportView[] }) {
   const now = useNow();
   const feeds = useLive(s => s.feeds);
   const prefs = usePersist(s => s.prefs);
-  const airport = useLive(s => s.ui.overviewAirport);
+  const { setCptAirport } = useShift();
+  const utcHour = (delta: number) => new Date((Math.floor(now / HOUR) + delta) * HOUR).toISOString().slice(11,13)+'00Z';
   const setUi = useLive(s => s.setUi);
   const [all, setAll] = useState(false);
   const [hours, setHours] = useState(6);
@@ -240,22 +296,36 @@ export function Overview({ views }: { views: AirportView[] }) {
   ), [views, feeds, prefs, now, all]);
   const hubs = HUBS.flatMap(id => rows.filter(r => r.v.icao === id));
   const visible = all || !hubs.length ? rows : hubs;
-  const selected = rows.find(r => r.v.icao === airport);
-  // Opening a specific airport is an explicit request for its full detail.
-  const detail = selected && !selected.includeDemand
-    ? summarize(selected.v, feeds, aarSpecOf(prefs, selected.v.icao), now)
-    : selected;
   const issues = rows.filter(r => r.issues.length || r.excess).sort((a, b) => +b.critical - +a.critical);
+  const critical = issues.filter(r => r.critical);
+  const jump = () => {
+    const el = document.querySelector<HTMLElement>('[data-overview-now]');
+    el?.focus({ preventScroll: true });
+    el?.scrollIntoView({ block: 'start' });
+  };
   const changes = upcoming(rows, now, hours);
   const pending = rows.some(r => r.pending);
   const gaps = rows.filter(r => r.old.length || r.missing.length);
-  const manage = () => setUi({ menuOpen: true });
+  const manage = () => {
+    setUi({menuOpen:true});
+    requestAnimationFrame(() => {
+      const scope = document.querySelector<HTMLElement>('.sidebar .scope-acts button');
+      scope?.focus({preventScroll:true});
+      scope?.closest('.scope-h')?.scrollIntoView({block:'start'});
+    });
+  };
   const empty = (key: string) => pending ? t('loading') : gaps.length === rows.length && !rows.some(r => r.v.atis || r.v.metar || r.d.available || r.v.closures.length) ? t('ov.missing') : t(key);
   return <div className="ov">
     <div className="ov-header">
-      <div><h1>{t('nav.overview')}</h1>
+      <div className="ov-heading"><h1>{t('nav.overview')}</h1>
         <button onClick={manage} title={t('ov.manage')}>{t(rows.length === 1 ? 'ov.monitorOne' : 'ov.monitor', { n: rows.length })}<Icon.chevron /></button>
       </div>
+      {!!issues.length && <button className={'ov-jump' + (critical.length ? ' high' : '')} onClick={jump} title={t('quick.alert')}>
+        <span aria-hidden="true">!</span>{critical.length
+          ? t('ov.critical') + ' · ' + critical.slice(0,2).map(r => r.v.icao).join(', ') + (critical.length>2 ? ' +' + (critical.length-2) : '')
+          : t('ov.now') + ' · ' + issues.length}
+        <Icon.chevron/>
+      </button>}
       <WorkTools views={views} />
       {hubs.length > 0 && rows.length > hubs.length &&
         <Seg label={t('side.scope')} value={all ? 'all' : 'hubs'} onChange={x => setAll(x === 'all')}
@@ -265,15 +335,27 @@ export function Overview({ views }: { views: AirportView[] }) {
       <section className={'ov-grid' + (all || !hubs.length ? ' all' : '')} aria-label={t(all || !hubs.length ? 'ov.all' : 'ov.hubs')}>
         {visible.map(row => <AirportCard key={row.v.icao} row={row} />)}
       </section>
+      {!all && hubs.length > 0 &&
+        <div className="ov-compare">
+          <div className="ov-legend"><span>{utcHour(0)} – {utcHour(6)}</span>
+            <span><i/>{t('ov.demand')}</span><span><i/>{t('ov.hourly')}</span>
+            <span><i/>{t('ov.overage')}</span>
+          </div>
+          {!prefs.hiddenSections.includes('demand') && <button type="button" className="btn" data-compare-hubs onClick={() => {
+            setCptAirport('');
+            usePersist.getState().patchPrefs({view:'demand'});
+            setUi({compareOpen:true});
+          }}><NavIcon.demand/>{t('ov.compare')}<Icon.chevron/></button>}
+        </div>}
       <NationalTmi />
       <div className="ov-panes">
-        <section className="ov-pane" data-overview-now>
+        <section className="ov-pane" data-overview-now tabIndex={-1} aria-label={t('ov.now')}>
           <header><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M2 12h5l3-9 4 18 3-9h5" /></svg>
             <h2>{t('ov.now')}</h2><span className="ov-count">{issues.length}</span>
           </header>
-          <List limit={Math.max(5, issues.filter(r => r.critical).length)} empty={empty('ov.empty')}>
-            {issues.map(r => <button className="ov-item" key={r.v.icao} onClick={() => inspect(r.v.icao)}>
+          <List limit={Math.max(5, critical.length)} empty={empty('ov.empty')}>
+            {issues.map(r => <button className="ov-item" key={r.v.icao} data-critical={r.critical || undefined} onClick={() => inspect(r.v.icao)}>
               <span className={'ov-severity' + (r.critical ? ' high' : '')} aria-label={t(r.critical ? 'ov.critical' : 'ov.watch')} role="img">{r.critical ? '!' : '•'}</span>
               <b>{r.v.icao}</b><span>{issueText(r, t)}{r.old.length > 0 && <small> · {t('ov.stale')} {r.old.join(', ')}</small>}</span><Icon.chevron />
             </button>)}
@@ -299,6 +381,5 @@ export function Overview({ views }: { views: AirportView[] }) {
       </div>
       <div className="muted small">{t(all ? 'ov.scopeHint' : 'ov.hubScope')}</div>
     </>}
-    {detail && <Detail row={detail} now={now} />}
   </div>;
 }

@@ -11,10 +11,10 @@ import { airSitTrial, HUBS, useLive, usePersist, useStorageIssue } from './store
 import { sectionForKey } from './sections';
 import { installTouchTips } from './touchTips';
 import { Sidebar } from './components/Sidebar';
-import { FeedBanner, TopBar } from './components/TopBar';
+import { FeedBanner, OverviewLinks, TopBar } from './components/TopBar';
 import { AboutModal, AddAirportModal, AlertsModal, AuthGate, SettingsModal } from './components/Modals';
 import { Handover, WorkTools, useJournal } from './components/WorkTools';
-import { Overview } from './views/Overview';
+import { AirportSheet, Overview } from './views/Overview';
 import { NotamDrawer, NotamPanel } from './views/NotamTimeline';
 import { refreshAll, refreshDemand, refreshOutlook } from './api';
 const RunwaysPanel = lazy(() => import('./views/Runways').then(m => ({ default: m.RunwaysPanel })));
@@ -78,6 +78,7 @@ export default function App() {
   }, [patch]);
   useEffect(() => { document.title = `Vigie — ${title}`; }, [title]);
   useEffect(() => {
+    if (view !== 'demand' && useLive.getState().ui.compareOpen) setUi({ compareOpen: false });
     if (view !== 'ops' && view !== 'wx') window.scrollTo(0, 0);
     if (view !== 'ops' && view !== 'wx') setUi({ focusAirport: null });
   }, [view, setUi]);
@@ -109,7 +110,10 @@ export default function App() {
       if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open]')) close();
     };
     media.addEventListener('change', close);
-    document.querySelector<HTMLElement>('.sidebar [aria-current=page]')?.focus({ preventScroll: true });
+    const active = document.querySelector<HTMLElement>('.sidebar [aria-current=page]');
+    const target = active?.getClientRects().length ? active : document.querySelector<HTMLElement>('.sidebar .brand');
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({block:'nearest'});
     window.addEventListener('keydown', onKey);
     return () => {
       media.removeEventListener('change', close);
@@ -131,7 +135,9 @@ export default function App() {
         <TopBar />
         {storageIssue && <div className="feed-banner" role="alert" data-storage-issue>{t('storage.issue')}</div>}
         <FeedBanner />
-        {!ui.authRequired && <><WebinarStatus/><ShiftPulse /></>}
+        {!ui.authRequired && <><WebinarStatus/>{view === 'overview'
+          ? <div className="overview-nav"><ShiftPulse /><OverviewLinks /></div>
+          : <ShiftPulse />}</>}
         {view !== 'overview' && view !== 'shift' && <WorkTools views={views} />}
         <main className="main">
           <ViewBoundary key={view} fallback={
@@ -157,6 +163,7 @@ export default function App() {
         </main>
       </div>
       {ui.menuOpen && <div className="scrim" onClick={() => setUi({ menuOpen: false })} aria-hidden />}
+      {ui.overviewAirport && !ui.authRequired && <AirportSheet icao={ui.overviewAirport} views={views}/>}
       {ui.drawer?.kind === 'notam' && <NotamDrawer id={ui.drawer.id} onClose={() => setUi({ drawer: null })} />}
       {ui.modal === 'handover' && <Handover views={views} />}
       {ui.modal === 'settings' && <SettingsModal onClose={() => setUi({ modal: null })} />}

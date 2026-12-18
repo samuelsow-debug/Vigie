@@ -80,7 +80,9 @@ with sync_playwright() as pw:
     print('PASS Four hubs, national alerts, NOTAM, RSC, airport details, demand and menu')
 
     page = visit(browser, 820, 1180, touch=True, lang='fr')
-    page.evaluate("""() => {
+    # Seed history before React boots on reload. An in-flight feed update on the
+    # previous page would otherwise overwrite a manual localStorage write.
+    page.add_init_script("""(() => {
       const saved = JSON.parse(localStorage.getItem('vigie.v1'));
       const at = new Date(Date.now() - 60000).toISOString();
       saved.state.journal = {start: Date.now() - 120000, last: {}, entries: [
@@ -89,7 +91,7 @@ with sync_playwright() as pw:
         {icao: 'CYOW', at, kind: 'wx', from: 'VFR', to: 'IFR'},
       ]};
       localStorage.setItem('vigie.v1', JSON.stringify(saved));
-    }""")
+    })()""")
     page.reload()
     page.locator('[data-changes]').tap()
     expect(page.locator('.change-log li')).to_have_count(2)

@@ -278,10 +278,11 @@ export function ShiftProvider({ views, children }: { views: AirportView[]; child
   return <Context.Provider value={value}><WebinarProvider active={value.ready}>{children}</WebinarProvider></Context.Provider>;
 }
 export function ShiftPulse() {
-  const { l, now, open, b, ready } = useShift();
+  const { l, now, open, openNextCall, b, ready } = useShift();
   const view = usePersist((s) => s.prefs.view);
+  const hidden = usePersist(s => s.prefs.hiddenSections.includes('shift'));
   const alerts = outstanding(b);
-  if (!ready || view === 'shift' || (view !== 'overview' && !alerts.length)) return null;
+  if (!ready || view === 'shift' || ((hidden || view !== 'overview') && !alerts.length)) return null;
   const next = b.notes.filter((n) => !n.done && n.due).sort((a, b) => a.due - b.due)[0];
   const go = (tab: Tab) => {
     open(tab);
@@ -289,13 +290,12 @@ export function ShiftPulse() {
   };
   return (
     <div className="sd-pulse">
-      <button onClick={() => go('now')}>
-        <strong>{l('Shift desk', 'Quart NOC')}</strong>{' '}
-        <span>
-          {l('Next call', 'Prochain appel')} {z(callWindow(now).next)}
-        </span>{' '}
-        →
-      </button>
+      {!hidden && <div className="sd-call-links">
+        <button onClick={() => go('now')}><strong>{l('Shift desk', 'Quart NOC')}</strong></button>
+        <button className="sd-next-call" onClick={() => { openNextCall(); usePersist.getState().patchPrefs({view:'shift'}); }}>
+          {l('Next call', 'Prochain appel')} <time>{z(callWindow(now).next)}</time> →
+        </button>
+      </div>}
       {next && next.due < now + 6 * HOUR && (
         <button onClick={() => go('log')}>
           {l('Follow-up', 'Suivi')} {next.site || next.fir} · {when(next.due)}

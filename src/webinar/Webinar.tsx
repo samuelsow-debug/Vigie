@@ -52,6 +52,12 @@ export function Webinar() {
   const [confirm,ask]=useState<'clear'|'replace'|''>('');
   const [copied,copy]=useState('');
   const busy=!!s.job;
+  const [expanded,expand]=useState(false);
+  const jump=(id:string)=>{
+    const target=document.getElementById(id);
+    target?.focus({preventScroll:true});
+    target?.scrollIntoView({block:'start'});
+  };
   const messages:Record<string,string>={
     permission:l('Capture did not start. Allow access or choose a recording.','Écoute non démarrée. Autorisez l’accès ou choisissez un enregistrement.'),
     noAudio:l('No shared audio. Choose the webinar tab and enable tab audio.','Aucun son partagé. Sélectionnez l’onglet du webinaire et activez son audio.'),
@@ -76,9 +82,10 @@ export function Webinar() {
     void s.start('email');
   };
   return <section className="webinar" aria-label={l('Webinar email','Courriel du webinaire')}>
-    <div className="web-source">
-      <div className="web-row">
-        <h2>{l('Planning webinar','Webinaire de planification')}</h2>
+    <div className="web-source" id="web-start" tabIndex={-1}>
+      <div className="web-row web-heading">
+        <h2><span aria-hidden="true">1</span>{l('Planning webinar','Webinaire de planification')}</h2>
+        <button className="btn btn-sm web-jump" onClick={()=>jump('web-review')}>{l('Draft ↓','Brouillon ↓')}</button>
         <button className="btn btn-quiet btn-sm" disabled={busy || !(s.source||s.notes||s.body)} onClick={()=>ask('clear')}>
           {l('Clear','Effacer')}</button>
       </div>
@@ -93,10 +100,10 @@ export function Webinar() {
           {l('On this device','Sur cet appareil')}</button>
       </div>
       {s.up.shown?<Upmeet applied={()=>{ask('');copy('');}}/>:<div className="web-input" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();importFile(e.dataTransfer.files[0]);}}>
-        <div className="web-row">
+        <div className="web-row web-listen">
           <b>{l('Listen live','Écoute en direct')}</b>
           <select aria-label={l('Spoken language','Langue parlée')} value={s.language} disabled={busy} onChange={e=>s.chooseLanguage(e.target.value)}>
-            <option value="english">English</option><option value="french">Français</option>
+            <option value="english">{l('English','Anglais')}</option><option value="french">{l('French','Français')}</option>
           </select>
           {!!navigator.mediaDevices?.getDisplayMedia && <button className="btn" disabled={busy}
             onClick={()=>{ask('');void s.start('tab');}}>{l('Share tab audio','Partager le son de l’onglet')}</button>}
@@ -105,7 +112,8 @@ export function Webinar() {
         </div>
         <p>{l('With permission, share the webinar tab with audio enabled or use a microphone. Keep Vigie open.',
           'Avec autorisation, partagez l’onglet du webinaire avec le son ou utilisez un microphone. Gardez Vigie ouvert.')}</p>
-        <div className="web-row">
+        <div className="web-row web-files">
+          <b>{l('Import','Importer')}</b>
           <input type="file" hidden ref={media} aria-label={l('Recording file','Enregistrement')} accept="audio/*,video/*,.m4a,.mp3,.wav,.mp4,.webm,.mov"
             onChange={e=>{importFile(e.target.files?.[0]);e.target.value='';}}/>
           <input type="file" hidden ref={textFile} aria-label={l('Transcript file','Fichier de transcription')} accept=".txt,.md,.srt,.vtt,.docx"
@@ -121,34 +129,40 @@ export function Webinar() {
       </div>}
       <div className="web-row">
         <label htmlFor="web-transcript">{l('Transcript','Transcription')}</label>
+        {s.input && <span className={s.input.length>webinarLimit?'web-warn':''}>{s.input.length.toLocaleString()} / {webinarLimit.toLocaleString()} {l('incl. notes','notes comprises')}</span>}
         {s.source && <button className="btn btn-sm" onClick={()=>saveText(s.source)}>{l('Save TXT','Enregistrer TXT')}</button>}
       </div>
-      <textarea id="web-transcript" value={s.source} rows={8} readOnly={busy} spellCheck={false}
+      <textarea id="web-transcript" value={s.source} rows={s.source ? 7 : 4} readOnly={busy} spellCheck={false}
         placeholder={l('Paste the transcript here or add a recording above.','Collez la transcription ici ou ajoutez un enregistrement.')}
         onChange={e=>s.setSource(e.target.value)}/>
       <label htmlFor="web-notes">{l('Raw notes','Notes brutes')}</label>
-      <textarea id="web-notes" value={s.notes} rows={4} readOnly={s.job==='email'} spellCheck={false}
+      <textarea id="web-notes" value={s.notes} rows={3} readOnly={s.job==='email'} spellCheck={false}
         placeholder={l('Add notes during the call, or use notes alone.','Ajoutez des notes pendant l’appel ou utilisez uniquement vos notes.')}
         onChange={e=>s.setNotes(e.target.value)}/>
     </div>
-    <div className="web-draft">
-      <div className="web-row"><h2>{l('Email draft','Brouillon')}</h2><span>{s.recap?'Upmeet':'EN · NOC'}</span></div>
+    <div className="web-draft" id="web-review" tabIndex={-1}>
+      <div className="web-row web-heading">
+        <h2><span aria-hidden="true">2</span>{l('Email draft','Brouillon')}</h2>
+        <span className="web-format">{s.recap?'Upmeet':'EN · NOC'}</span>
+        <button className="btn btn-sm web-jump" onClick={()=>jump('web-start')}>Source ↑</button>
+      </div>
       <p>{s.up.shown?l('Use an Upmeet recap directly. Only Generate email sends your transcript and notes to Claude for a new draft.',
         'Utilisez le résumé Upmeet tel quel. Seul le bouton Générer le courriel envoie la transcription et les notes à Claude pour un autre brouillon.'):
-        l('Check airport codes, rates and times. Generate email sends only your transcript and notes to Claude. No live data is added.',
-          'Vérifiez les codes, taux et heures. Générer envoie uniquement la transcription et les notes à Claude. Aucune donnée en direct n’est ajoutée.')}</p>
+        l('Generate email sends only your transcript and notes to Claude. No live data is added.',
+          'Générer le courriel envoie uniquement la transcription et les notes à Claude. Aucune donnée en direct n’est ajoutée.')}</p>
       {(s.input.length>webinarLimit || draftError) && <p role="alert" className="web-warn">{s.input.length>webinarLimit?messages.long:messages[s.error]}</p>}
       {s.job==='email' && <div className="web-row web-progress"><Progress/></div>}
       {(!s.up.shown || !!s.input) && <div className="web-row">
-        <button className="btn web-primary" disabled={busy || !s.input || s.input.length>webinarLimit} onClick={generate}>
+        <button className={s.body?'btn':'btn web-primary'} disabled={busy || !s.input || s.input.length>webinarLimit} onClick={generate}>
           {confirm==='replace'?l('Replace current draft','Remplacer le brouillon'):l('Generate email','Générer le courriel')}</button>
+        {!s.input && <span>{l('Add a transcript or notes to begin.','Ajoutez une transcription ou des notes.')}</span>}
         {confirm==='replace' && <button className="btn" onClick={()=>ask('')}>{l('Cancel','Annuler')}</button>}
       </div>}
       {s.stale && <p className="web-warn" role="status">{l('Source changed. The draft reflects earlier text.','Source modifiée. Ce brouillon reflète le texte précédent.')}</p>}
       {!!s.draft?.withheld && <p className="web-warn" role="status">{s.draft.withheld}
         {s.draft.withheld===1?l(' item omitted. Check the transcript.',' élément écarté. Vérifiez la transcription.'):
           l(' items omitted. Check the transcript.',' éléments écartés. Vérifiez la transcription.')}</p>}
-      <textarea aria-label={l('Webinar email body','Corps du courriel')} value={s.body} readOnly={s.job==='email'} rows={17} spellCheck={false}
+      <textarea id="web-body" lang="en" aria-label={l('Webinar email body','Corps du courriel')} value={s.body} readOnly={s.job==='email'} rows={expanded?24:10} spellCheck={false}
         placeholder={l('Airport bullets will appear here. You can edit them before copying.','Les points par aéroport apparaîtront ici. Modifiez-les avant de les copier.')}
         onChange={e=>{s.edit(e.target.value);copy('');ask('');}}/>
       <div className="web-row">
@@ -157,7 +171,11 @@ export function Webinar() {
           catch {copy(l('Select and copy the draft manually.','Sélectionnez et copiez le texte.'));}
         }}><Icon.copy/>{l('Copy email','Copier le courriel')}</button>
         <button className="btn" disabled={!s.body.trim()||s.job==='email'} onClick={()=>saveText(s.body,true)}>{l('Save .eml','Enregistrer .eml')}</button>
-        <span role="status">{copied}</span>
+        <button className="btn btn-sm web-expand" aria-controls="web-body" aria-pressed={expanded}
+          aria-label={l('Enlarge draft','Agrandir le brouillon')} title={l('Enlarge draft','Agrandir le brouillon')} onClick={()=>expand(!expanded)}>
+          {expanded?<Icon.collapse/>:<Icon.expand/>}
+        </button>
+        {copied && <span role="status">{copied}</span>}
       </div>
       <p>{l('Verify airports, rates and times. Vigie does not send email. Text clears on reload or lock.',
         'Vérifiez les aéroports, taux et heures. Vigie n’envoie aucun courriel. Texte effacé au rechargement ou au verrouillage.')}</p>

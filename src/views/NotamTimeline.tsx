@@ -3,6 +3,7 @@
 // canvas: swiping / scrolling pans it, ‹ › step by one range, and the header, range label and count follow what is
 // on screen. The chart is memoised and re-renders only when data, filters, size or the settled range change —
 // never during a scroll gesture (the range label and count update through a tiny store of their own).
+import './airfieldUx.css';
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { isActiveAt } from '../../shared/notam';
@@ -62,6 +63,13 @@ const shortSubject = (n: Notam) => {
 };
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 const notamText = (n: Notam, lang: Lang) => oneLine(lang === 'fr' && n.textFr ? n.textFr : n.text);
+
+const searchTerms = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
+function matchesNotice(n: Notam, terms: string[]) {
+  if (!terms.length) return true;
+  const haystack = searchTerms([n.id, n.queriedFor, n.fir, ...n.locations, ...n.subjects, n.text, n.textFr].join(' '));
+  return terms.every(term => haystack.includes(term));
+}
 
 function buildGroups(notams: Notam[], airports: string[], c0: number, c1: number, x: (ms: number) => number, mode: TimeMode, homeTz: string,
   catLabel: (c: NotamCategory) => string, rows: RowsMode, now: number, vEnd: number): Group[] {
@@ -605,8 +613,8 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
   const feedState = useLive(s => s.feeds.notam);
   const feed = feedState.data as NotamFeed | null;
   const setUi = useLive(s => s.setUi);
-  const [bucket, setBucket] = useState(() => Math.floor(Date.now() / 300_000));
-  useEffect(() => { const id = setInterval(() => setBucket(Math.floor(Date.now() / 300_000)), 30_000); return () => clearInterval(id); }, []);
+  const [bucket, setBucket] = useState(() => Math.floor(Date.now() / MINUTE));
+  useEffect(() => { const id = setInterval(() => setBucket(Math.floor(Date.now() / MINUTE)), 30_000); return () => clearInterval(id); }, []);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const now = useMemo(() => Date.now(), [bucket, feed]);
   const mode = prefs.timeMode;
@@ -728,15 +736,29 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
   const scopeKey = scopeAirports.join();
   const diagramViews = views.filter(v => v.ap && scopeAirports.includes(v.icao));
   const vEnd = settled + span * H;
-  const { filtered, inView, hidden, counts } = useMemo(() => {
+  // Temporary search narrows the current timeline. Saved categories, scope and diagram stay intact.
+  const fr = prefs.lang === 'fr';
+  const [query, setQuery] = useState('');
+  const [surface, setSurface] = useState(false);
+  const [activeOnly, setActiveOnly] = useState(false);
+  const needle = searchTerms(query);
+  const narrowed = !!needle || surface || activeOnly;
+  const clearSearch = () => { setQuery(''); setSurface(false); setActiveOnly(false); };
+  const { filtered, inView, hidden, counts, matches } = useMemo(() => {
     const scoped = (feed?.notams ?? []).filter(n => scopeAirports.includes(n.queriedFor) && liveIntervals(n, now).length > 0);
-    const filtered = scoped.filter(n => prefs.notamFilters[n.category] && prefs.notamRelations[n.relation]);
+    const enabled = scoped.filter(n => prefs.notamFilters[n.category] && prefs.notamRelations[n.relation]);
+    const terms = needle.split(/\s+/).filter(Boolean);
+    const filtered = enabled.filter(n =>
+      (!surface || ['RWY_CLOSURE', 'RWY', 'TWY'].includes(n.category)) &&
+      (!activeOnly || isActiveAt(n, now)) && matchesNotice(n, terms));
     const scopedIn = scoped.filter(n => inRange(n, settled, vEnd, now));
     const inView = filtered.filter(n => inRange(n, settled, vEnd, now));
     const counts = Object.fromEntries(NOTAM_CATS.map(c => [c, scopedIn.filter(n => n.category === c).length])) as Record<NotamCategory, number>;
-    return { filtered, inView, hidden: scopedIn.length - inView.length, counts };
+    const hidden = scopedIn.filter(n => !prefs.notamFilters[n.category] || !prefs.notamRelations[n.relation]).length;
+    const matches = new Set(inView.map(n => n.id)).size;
+    return { filtered, inView, hidden, counts, matches };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [feed, now, settled, vEnd, scopeKey, prefs.notamFilters, prefs.notamRelations]);
+  }, [feed, now, settled, vEnd, scopeKey, prefs.notamFilters, prefs.notamRelations, needle, surface, activeOnly]);
 
   const groups = useMemo(() => buildGroups(inView, scopeAirports, c0, c1, ms => ((ms - c0) / H) * pxh, mode, prefs.homeTz, c => translate(prefs.lang, `nt.cat.${c}`), rows, now, vEnd),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -759,6 +781,10 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
   }, [filtered, vEnd]);
 
   const openNotam = useMemo(() => (id: string) => useLive.getState().setUi({ drawer: { kind: 'notam', id } }), []);
+  useLayoutEffect(() => {
+    // An airport far down a long chart may no longer be in the results.
+    if (scroller.current) scroller.current.scrollTop = 0;
+  }, [needle, surface, activeOnly, scopeKey]);
   const collapsed = prefs.notamCollapsed;
   const onToggle = useMemo(() => (key: string) => {
     const cur = usePersist.getState().prefs.notamCollapsed;
@@ -823,7 +849,32 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
         <CustomRange mode={mode} tz={axisTz} c0={c0} c1={c1} onClose={() => setCustomOpen(false)}
           onApply={(a, b) => { const h = clampSpan((b - a) / H); patch({ notamWindow: 'custom', notamSpanH: h }); goTo(a, h); setCustomOpen(false); }} />
       )}
-      <button className={`btn btn-sm nt-ftoggle${filtersOpen ? ' on' : ''}`} aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}>{t('nt.filters')}{hidden > 0 ? ` · ${t('nt.nHidden', { n: hidden })}` : ''}</button>
+      <div className="nt-tools">
+        <label className="nt-search">
+          <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+            <circle cx="8.6" cy="8.6" r="5.8"/><path d="m13 13 4.2 4.2"/>
+          </svg>
+          <input type="search" value={query} spellCheck={false} autoComplete="off" maxLength={120}
+            aria-label={fr ? 'Rechercher dans la chronologie' : 'Search the timeline'}
+            placeholder={fr ? 'Aéroport, piste, identifiant ou texte' : 'Airport, runway, NOTAM ID or text'}
+            onChange={e => setQuery(e.target.value)} />
+        </label>
+        <button className="btn btn-sm nt-quick" aria-pressed={activeOnly} onClick={() => setActiveOnly(!activeOnly)}>
+          {fr ? 'Actifs maintenant' : 'Active now'}
+        </button>
+        <button className="btn btn-sm nt-quick" aria-pressed={surface} onClick={() => setSurface(!surface)}>RWY / TWY</button>
+        <button className={`btn btn-sm nt-ftoggle${filtersOpen ? ' on' : ''}`} aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}>
+          <svg viewBox="0 0 16 16" aria-hidden width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+            <path d="M1 3h14M4 8h8M6.5 13h3"/>
+          </svg>
+          {t('nt.filters')}{hidden > 0 ? ` · ${t('nt.nHidden', { n: hidden })}` : ''}
+        </button>
+      </div>
+      {narrowed && <div className="nt-search-info">
+        <span role="status">{fr ? `Chronologie filtrée · ${matches} avis dans la période` : `Filtered timeline · ${matches} in range`}
+          {prefs.notamDiagram && (fr ? ' · Plan non filtré' : ' · Diagram unchanged')}</span>
+        <button className="linkish" onClick={clearSearch}>{fr ? 'Effacer la recherche' : 'Clear search'} <Icon.x /></button>
+      </div>}
       {filtersOpen && <div className="filters" role="group" aria-label={t('nt.filters')}>
         {NOTAM_CATS.filter(c => counts[c] > 0 || prefs.notamFilters[c]).map(c => (
           <button key={c} className={`fchip cat-${c}${prefs.notamFilters[c] ? ' on' : ''}`} aria-pressed={prefs.notamFilters[c]} onClick={() => toggleCat(c)}>
@@ -835,7 +886,7 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
           <button key={r} className={`fchip rel${prefs.notamRelations[r] ? ' on' : ''}`} aria-pressed={prefs.notamRelations[r]} onClick={() => patch({ notamRelations: { ...prefs.notamRelations, [r]: !prefs.notamRelations[r] } })}>{t(`nt.rel.${r}`)}</button>
         ))}
         {hidden > 0 && (
-          <span className="hidden-note">{t('nt.hidden', { n: hidden })} <button className="linkish" onClick={() => patch({ notamFilters: Object.fromEntries(NOTAM_CATS.map(c => [c, true])) as Record<NotamCategory, boolean>, notamRelations: { AD: true, FIR: true, AREA: true } })}>{t('nt.showAll')}</button></span>
+          <span className="hidden-note">{t('nt.hidden', { n: hidden })} <button className="linkish" onClick={() => { clearSearch(); patch({ notamFilters: Object.fromEntries(NOTAM_CATS.map(c => [c, true])) as Record<NotamCategory, boolean>, notamRelations: { AD: true, FIR: true, AREA: true } }); }}>{t('nt.showAll')}</button></span>
         )}
       </div>}
       {feed && <SourceBanner feed={feed} scope={scopeAirports} demo={prefs.demo} />}
@@ -845,6 +896,12 @@ export function NotamPanel({ views }: { views: AirportView[] }) {
       )}
       {groups.length > 1 && (
         <div className="tl-jump" role="navigation" aria-label={t('nt.jump')}>
+          <select className="tl-jump-select" aria-label={t('nt.jump')} value="" onChange={e => jumpTo(e.target.value)}>
+            <option value="" disabled>{t('nt.jump')}…</option>
+            {groups.map(g => <option key={g.key} value={g.key}>
+              {g.title} · {t('nt.gCount', { n: g.count })}{g.closedNow.length ? ' · RWY CLSD' : ''}
+            </option>)}
+          </select>
           <span className="eyebrow">{t('nt.jump')}</span>
           {groups.map(g => (
             <button key={g.key} className={`jchip${g.closedNow.length ? ' has-closed' : ''}`} onClick={() => jumpTo(g.key)} title={`${g.key === 'FIR' ? t('nt.rel.FIR') : g.city} — ${t('nt.gCount', { n: g.count })}`}>

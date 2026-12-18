@@ -43,8 +43,8 @@ function Connection() {
     <div className="web-row"><b>{l('Connect Upmeet','Connexion à Upmeet')}</b>
       <a href={app+'/settings/api-console'} target="_blank" rel="noreferrer">{l('API console','Console API')} ↗</a>
     </div>
-    <p>{l('Use your personal API token to load your meetings. Vigie sends it directly to Upmeet and keeps it in this tab until you disconnect, reload or lock.',
-      'Utilisez votre jeton personnel pour charger vos réunions. Vigie le transmet directement à Upmeet et le garde dans cet onglet jusqu’à la déconnexion, au rechargement ou au verrouillage.')}</p>
+    <p>{l('Record a Teams call, upload a recording or retrieve a recap.',
+      'Enregistrez un appel Teams, envoyez un fichier ou récupérez un résumé.')}</p>
     <div className="web-row">
       <input type="password" autoComplete="off" spellCheck={false} autoCapitalize="none" ref={key} maxLength={4096}
         aria-label={l('Upmeet API token','Jeton API Upmeet')} placeholder={l('Upmeet API token','Jeton API Upmeet')} disabled={!!up.job}/>
@@ -53,6 +53,8 @@ function Connection() {
         const token=key.current.value.trim();key.current.value='';void up.connect(token);
       }}>{up.job?l('Connecting…','Connexion…'):l('Connect','Connecter')}</button>
     </div>
+    <p className="up-privacy">{l('Vigie sends your token directly to Upmeet. It stays in this tab until you disconnect, reload or lock.',
+      'Vigie transmet votre jeton directement à Upmeet et le garde dans cet onglet jusqu’à la déconnexion, au rechargement ou au verrouillage.')}</p>
   </>;
 }
 
@@ -101,9 +103,11 @@ function Meetings() {
         onChange={e=>{setName(e.target.value);consent(false);}}/></label>
       {mode==='live'?<>
         <label>{l('Teams join link','Lien de la réunion Teams')}
-          <input type="url" value={url} autoComplete="off" spellCheck={false} disabled={busy} placeholder="https://teams.microsoft.com/…"
+          <input type="url" aria-invalid={!!url && !valid} aria-describedby="up-link-guide" value={url} autoComplete="off" spellCheck={false} disabled={busy} placeholder="https://teams.microsoft.com/…"
             onChange={e=>{setUrl(e.target.value);consent(false);}}/></label>
-        {url && !valid && <p className="web-warn">{feedback('link',l)}</p>}
+        <p id="up-link-guide" className="up-link-guide">{l('In Teams Calendar, open the meeting and select Share → Copy join link. A meeting ID alone won’t work.',
+          'Dans le calendrier Teams, ouvrez la réunion et choisissez Partager → Copier le lien de participation. L’ID seul ne suffit pas.')}</p>
+        {url && !valid && <p className="web-warn" role="alert">{feedback('link',l)}</p>}
         <p>{l('Upmeet will receive this link and request to join now. Admit its recorder in Teams. Disconnecting Vigie does not stop the recording.',
           'Upmeet recevra le lien et demandera à participer maintenant. Admettez son assistant dans Teams. La déconnexion de Vigie ne met pas fin à l’enregistrement.')}</p>
       </>:<label>{l('Recording to send to Upmeet','Enregistrement à envoyer à Upmeet')}
@@ -140,11 +144,11 @@ function Selected({applied}:{applied:()=>void}) {
       <button className="btn btn-sm" disabled={busy} onClick={up.back}>← {l('My meetings','Mes réunions')}</button>
       <button className="btn btn-sm" disabled={busy} onClick={()=>void up.getMeeting(m.id)}>{l('Refresh','Actualiser')}</button>
     </div>
-    <div className="up-title"><b>{m.name||'#'+m.id}</b><p>{time(m)} · {status(m,l)}</p></div>
+    <div className={up.live?"up-title up-active":"up-title"} role="status"><b>{m.name||'#'+m.id}</b><p>{time(m)} · {status(m,l)}</p></div>
     {up.tracking && !up.error && <p>{l('Status updates automatically. Keep this meeting open for the recap.',
       'Le statut est actualisé automatiquement. Gardez cette réunion ouverte pour obtenir le résumé.')}</p>}
     {up.live && <div className="web-row">
-      <button className="btn" disabled={busy} onClick={()=>{
+      <button className="btn up-stop" disabled={busy} onClick={()=>{
         if(confirm!=='stop') ask('stop'); else {ask('');void up.stop();}
       }}>{confirm==='stop'?l('Confirm stop','Confirmer l’arrêt'):l('Stop Upmeet recording','Arrêter l’enregistrement Upmeet')}</button>
       {confirm==='stop' && <button className="btn" onClick={()=>ask('')}>{l('Cancel','Annuler')}</button>}

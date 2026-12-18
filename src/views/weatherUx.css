@@ -1,0 +1,124 @@
+/* Weather list and detail. Keep the selected report and source controls above the analysis. */
+:is(#wxstack,#wxlist,#outlook) > .panel-h { align-items:center; gap:8px; }
+#outlook > .panel-b, #wxlist > .panel-b { container-type:inline-size; }
+.wx-filter { display:flex; flex-wrap:wrap; align-items:stretch; gap:5px; margin-bottom:14px; }
+.wx-filter button {
+  display:flex; align-items:center; justify-content:center; gap:6px; padding:5px 9px;
+  border:1px solid var(--line); border-radius:8px; min-height:38px;
+  font:600 12px var(--font); background:var(--panel); font-variant-numeric:tabular-nums;
+}
+.wx-filter button b { font:500 12px var(--mono); }
+.wx-filter button:hover, .wx-filter button[aria-pressed=true] {
+  border-color:currentColor; background:color-mix(in srgb,currentColor 9%,var(--panel));
+}
+.wx-filter button:first-child { color:var(--accent); }
+.wx-filter button:first-child[aria-pressed=true] { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); }
+#wxlist .wx-filter button { flex:auto; padding-inline:4px; }
+#wxlist .wx-list { scroll-padding-block:2px; padding:2px; }
+#wxlist .wxcard { background:var(--panel); border-radius:11px; border-left-width:4px; gap:8px; }
+#wxlist .wxcard.on { background:color-mix(in srgb,var(--accent) 5%,var(--panel)); }
+#wxlist .wxcard:hover { background:var(--panel-2); }
+#wxlist .wxc-cell:not(.drv) { border-color:transparent; background:var(--panel-2); }
+#wxlist .wxc-cell { padding:6px 7px; border-radius:7px; }
+#wxlist .wxc-code, .wxs-ap b { font-family:var(--font); letter-spacing:.015em; }
+#wxlist .wxc-city { color:var(--muted); }
+.wxd .pill-tabs { background:var(--panel-2); margin:0; border-radius:10px; }
+.wxd .pill-tabs button { flex:auto; border-radius:7px; }
+.wxd .wxd-h { align-items:center; gap:8px; }
+.wxd .wxd-h .name { text-transform:none; letter-spacing:0; font-size:14px; font-weight:500; margin-bottom:4px; }
+.wxd .wxd-h .big { font:600 29px/1.1 var(--font); }
+.wxd .wxd-h .small { text-align:left !important; }
+.wxd .wxd-h .back-btn { margin-bottom:9px; }
+.wxd .v2-rec { border-top:1px solid var(--line); }
+.wxd .v2-rec > summary { min-height:44px; }
+.wxs .wxs-main:focus-visible { outline-offset:-3px; }
+.wxs .wxs-row { background:var(--panel); }
+.wxs .wxs-row.open > .wxs-main { background:var(--accent-soft); }
+@container (max-width:324px) {
+  #wxlist .wx-filter button { gap:3px; font-size:11.5px; }
+  #wxlist .wx-filter button b { font-size:11px; }
+  #wxlist .wxc-h { flex-wrap:wrap; gap:5px; }
+  #wxlist .wxc-cell { padding-inline:4px; }
+  #wxlist .wxc-cell .k { letter-spacing:.02em; }
+  #wxlist .wxc-cell .v { font-size:14px; }
+}
+@media (pointer:coarse) {
+  .wx-filter button, .ol-controls .seg button { min-height:43px; }
+}
+
+/* Four comparable columns on a wide screen, then two or one. Avoid hiding the fourth hub on a row by itself. */
+#outlook .ol-grid { grid-template-columns:1fr; gap:12px; }
+#outlook .ol-card { border-radius:12px; padding:14px; background:var(--panel); overflow-wrap:anywhere; }
+#outlook .ol-card header { gap:6px 10px; }
+#outlook .ol-card h3 { flex:1 0 125px; font-size:21px; line-height:1.2; }
+#outlook .ol-card h3 > span:last-child { display:block; font-size:14px; color:var(--muted); font-weight:400; margin-top:3px; }
+#outlook .ol-card .kv { grid-template-columns:minmax(74px, 32%) 1fr; font-size:14px; gap:6px 10px; }
+#outlook .kvs .kv:first-child .v { font-weight:600; }
+#outlook .ol-significant, .ol-conditional { padding:8px; border-radius:8px; color:var(--warn); background:color-mix(in srgb, var(--warn) 9%, var(--panel)); }
+#outlook .ol-significant .kv { display:block; }
+#outlook .ol-significant .k { display:block; font-weight:600; color:inherit; }
+#outlook .ol-significant .v { font-weight:500; }
+#outlook .discussion { margin-top:0; }
+#outlook .discussion > summary { min-height:40px; }
+#outlook .discussion p { color:var(--ink-2); font-size:14px; }
+#outlook .ol-src { font-size:12px; }
+#outlook .ol-compare-btn { color:var(--accent); }
+#outlook .ol-compare-btn[aria-pressed=true] { background:var(--accent); color:var(--accent-ink); }
+#outlook .ol-controls .seg { border-radius:10px; }
+#outlook .ol-controls .seg button { border-radius:7px; font-size:14px; }
+@container (min-width:625px) {
+  #outlook .ol-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@container (min-width:1000px) {
+  #outlook .ol-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  #outlook .ol-card header { align-content:flex-start; }
+  #outlook .ol-card .conf { flex-basis:100%; width:100%; border:0; padding:0; font-size:13px; }
+  #outlook .ol-card .kv { grid-template-columns:1fr; gap:3px; }
+  #outlook .ol-card .kv .k { font:500 12.5px var(--font); }
+  @supports (grid-template-rows:subgrid) {
+    #outlook .ol-grid:not(.ol-samples) > .ol-card {
+      display:grid; grid-row:span 8; grid-template-rows:subgrid; align-items:start;
+    }
+    #outlook .ol-card .kvs { display:grid; grid-row:span 5; grid-template-rows:subgrid; gap:inherit; align-items:start; }
+    #outlook .ol-src { align-self:end; }
+  }
+}
+
+/* Each column is a single UTC instant for all hubs. A separate marker identifies conditional weather. */
+.ol-compare { display:grid; gap:14px; }
+.ol-compare-head, .ol-key { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.ol-compare h3 { margin:0; font-size:17px; }
+.ol-compare-head h3 { margin-right:auto; }
+.ol-compare-head button { min-height:40px; }
+.ol-matrix { display:grid; grid-template-columns:minmax(54px,.6fr) repeat(6,1fr); gap:5px; }
+.ol-matrix > * {
+  display:grid; grid-template-rows:repeat(5, minmax(37px, auto)); gap:4px; background:transparent;
+  padding:3px; border:1px solid transparent; border-radius:10px; font:500 14px var(--mono);
+}
+.ol-matrix button:hover { border-color:var(--accent); }
+.ol-matrix button[aria-pressed=true] { border-color:var(--accent); background:var(--accent-soft); }
+.ol-matrix :is(small,b,strong,button > span) { display:grid; place-items:center; border-radius:6px; }
+.ol-matrix :is(small,strong) { color:var(--muted); font-size:13px; font-weight:500; }
+.ol-matrix button[aria-pressed=true] strong { background:var(--accent); color:var(--accent-ink); }
+.ol-matrix button > span { background:color-mix(in srgb, currentColor 10%, var(--panel)); position:relative; }
+.ol-compare i { width:7px; height:7px; border-radius:2px; background:var(--warn); transform:rotate(45deg); display:inline-block; }
+.ol-matrix i { position:absolute; right:6px; top:6px; }
+.ol-key { margin:0 0 6px; gap:4px 16px; color:var(--muted); font-size:13px; }
+.ol-key span { display:inline-flex; align-items:center; gap:7px; }
+.ol-sr { position:absolute; width:1px; height:1px; clip-path:inset(50%); white-space:nowrap; overflow:hidden; }
+.ol-samples { font-size:14px; }
+.ol-samples small { display:block; margin-top:4px; }
+.ol-samples p { color:var(--ink-2); margin:6px 0 0; }
+@container (max-width:600px) {
+  .ol-compare-head h3 { flex-basis:100%; }
+  .ol-matrix { gap:2px; grid-template-columns:40px repeat(6,1fr); }
+  .ol-matrix > * { font-size:11px; padding:1px; }
+  .ol-matrix :is(small,strong) { font-size:10px; }
+  .ol-matrix i { width:5px; height:5px; top:4px; right:4px; }
+  #outlook .ol-controls .seg { width:100%; }
+  #outlook .ol-controls .seg button { flex:auto; padding-inline:6px; font-size:13px; }
+}
+@container (max-width:310px) {
+  .ol-matrix { grid-template-columns:1fr; gap:3px; }
+  .ol-matrix > * { grid-template-rows:1fr; grid-template-columns:repeat(5,1fr); min-height:42px; }
+}

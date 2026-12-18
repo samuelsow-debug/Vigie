@@ -594,6 +594,7 @@ interface LiveState {
   /** Drop everything received (when demonstration data is switched on or off). */
   resetFeeds: () => void;
   ui: {
+    compareOpen: boolean;
     overviewAirport: string | null;
     /** One-shot selection when opening a detailed workspace from the overview. */
     focusAirport: string | null;
@@ -623,7 +624,7 @@ export const useLive = create<LiveState>()(set => ({
   feeds: { wx: emptyFeed(), notam: emptyFeed(), atis: emptyFeed(), outlook: emptyFeed(), health: emptyFeed(), demand: emptyFeed() },
   setFeed: (k, f) => set(s => ({ feeds: { ...s.feeds, [k]: { ...s.feeds[k], ...f } } })),
   resetFeeds: () => set({ feeds: { wx: emptyFeed(), notam: emptyFeed(), atis: emptyFeed(), outlook: emptyFeed(), health: emptyFeed(), demand: emptyFeed() } }),
-  ui: { overviewAirport: null, focusAirport: null, expanded: {}, drawer: null, modal: null, tafGroup: {}, rwySel: {}, xwOpen: null, mobileDetail: false, authRequired: false, menuOpen: false, tafAt: {}, rwyCond: {}, xwCalc: {} },
+  ui: { compareOpen: false, overviewAirport: null, focusAirport: null, expanded: {}, drawer: null, modal: null, tafGroup: {}, rwySel: {}, xwOpen: null, mobileDetail: false, authRequired: false, menuOpen: false, tafAt: {}, rwyCond: {}, xwCalc: {} },
   setUi: p => set(s => ({ ui: { ...s.ui, ...p } })),
   toggleExpanded: k => set(s => ({ ui: { ...s.ui, expanded: { ...s.ui.expanded, [k]: !s.ui.expanded[k] } } })),
 }));

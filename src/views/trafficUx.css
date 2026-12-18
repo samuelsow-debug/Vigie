@@ -1,0 +1,103 @@
+/* Shared four-hub board. The airport snapshot is separate from provider actions. */
+:is(.fa-panel,.latc-panel) .panel-h .panel-sub { max-width: 80ch; font-size: 14px; line-height: 1.45; }
+.hub-links { container: hub-links / inline-size; gap: 14px; }
+.hub-links .airport-link-card {
+  display: flex; gap: 0; border-radius: 12px; border: 1px solid var(--line);
+  padding: 17px 18px; background: var(--panel); box-shadow: var(--shadow);
+}
+.hub-links .hub-selected { border-color: var(--accent); box-shadow: inset 3px 0 var(--accent); }
+.hub-links .airport-link-heading h3 {
+  display:flex; gap:12px; align-items:baseline; margin:0; font-weight:500; font-size:18px;
+}
+.hub-links .airport-link-code { color:var(--ink); font:600 24px/1.2 var(--font); letter-spacing: .02em; }
+.hub-links .airport-link-name { font-size:13px; color:var(--muted); margin:4px 0 14px; }
+.hub-local { color:var(--ink-2); font:500 13px var(--mono); }
+.hub-brief {
+  display:grid; gap:6px; padding:12px 14px; background:var(--panel-2); border-radius:9px;
+  border:1px solid var(--grid); margin-top:auto;
+}
+.hub-at { display:flex; align-items:center; justify-content:space-between; min-height:23px; color:var(--muted); font-size:13px; font-variant-numeric:tabular-nums; }
+.hub-runways { display:flex; gap:6px 22px; flex-wrap:wrap; }
+.hub-runways span { font-size:12px; color:var(--muted); font-weight:600; }
+.hub-runways b { margin-left:4px; font:500 16px var(--mono); color:var(--ink); }
+.hub-runways small { color:var(--warn); font-size:12px; }
+.hub-open { display:flex; flex-wrap:wrap; gap:8px; margin-top:13px; }
+.hub-open .btn { min-height:43px; flex:1 0 auto; padding-inline:11px; gap:7px; }
+.hub-open .airport-link-open { flex-grow:3; margin:0; background:var(--accent); color:var(--accent-ink); }
+.hub-open .airport-link-open:hover { background:var(--accent); filter:brightness(1.08); }
+.hub-open .btn svg { width:17px; height:17px; }
+.hub-open .airport-link-open svg:last-child { width:13px; height:13px; }
+@container hub-links (max-width: 878px) {
+  .hub-links .airport-link-card { padding:14px; }
+  .hub-links .hub-open .airport-link-open { flex-basis:100%; }
+  .hub-links .airport-link-heading h3 { gap:8px; font-size:16px; }
+  .hub-links .airport-link-code { font-size:21px; }
+  .hub-links .hub-runways { gap:6px 14px; }
+}
+@media (max-width: 715px) { .airport-links-grid.hub-links { grid-template-columns:minmax(0,1fr); } }
+@media (max-width: 425px) {
+  .hub-links .airport-link-card { padding: 12px; }
+  .hub-links .hub-brief { padding:9px; }
+  .hub-links .airport-link-heading { gap:4px 8px; }
+  .hub-links .hub-local { font-size:12px; }
+}
+
+/* The layer controls occupy their own space on wider displays. */
+.mappanel:not(.with-site) .mapwrap { container: traffic-map / inline-size; }
+.mappanel .layerpanel { border-radius:12px; box-shadow:0 7px 26px #020b1829; }
+.mappanel .lp-h { border-bottom:0; padding:7px 8px 6px 14px; }
+.mappanel .lp-h .linkish { min-height:36px; }
+.mappanel .lp-search { display:flex; flex:none; gap:8px; padding:0 12px 12px; border-bottom:1px solid var(--line); }
+.lp-search input {
+  min-height:38px; width:0; flex:1 1 auto; padding:6px 10px; color:var(--ink); background:var(--panel-2);
+  border:1px solid var(--line); border-radius:8px; font-size:14px; -webkit-appearance:none;
+}
+.lp-search .btn { font-size:13px; font-weight:500; padding:5px 9px; border-radius:8px; }
+.lp-search .btn[aria-pressed=true] { color:var(--accent-ink); background:var(--accent); border-color:var(--accent); }
+.lp-results { display:flex; justify-content:space-between; align-items:center; min-height:32px; gap:8px; color:var(--muted); font-size:13px; }
+.lp-results .linkish { min-height:32px; }
+.mappanel .lp-gh { font-size:14px; min-height:42px; }
+.mappanel .lp-grp.open > .lp-gh { color:var(--accent); }
+.mappanel .lyrrow > .lyr { min-height:35px; cursor:pointer; }
+.mappanel .lyrrow.on > .lyr { font-weight:600; }
+.mappanel .lyrrow > .lyr:hover { color:var(--accent); }
+.mappanel .map-tools { max-width:calc(100% - 68px); }
+.mappanel .map-tool { border-radius:8px; min-height:37px; box-shadow:0 2px 9px #03142c33; }
+.mappanel .map-tool.on { background:var(--accent); color:var(--accent-ink); }
+.mappanel .map-tool.base-warning { color:var(--warn); border-color:currentColor; white-space:normal; }
+.mappanel .timebar { bottom:22px; border-radius:10px; }
+.mappanel .map-note { bottom:86px; }
+.mappanel .tb-offline { left:12px; right:auto; width:fit-content; box-shadow:none; padding:7px 12px; }
+.mappanel .tb-offline :is(.tb-track,.icon-btn) { display:none; }
+.mappanel .tb-offline .tb-label { font:500 13px var(--font); color:var(--muted); min-width:0; }
+.mappanel .tb-latest { font-size:12px; }
+@container traffic-map (min-width: 800px) {
+  .mapwrap.lp-open .mapbox { right:318px; border-bottom-right-radius:0; }
+  .mapwrap.lp-open .map-tools { max-width:calc(100% - 386px); }
+  .mappanel .mapwrap .layerpanel { inset:0 0 0 auto; width:318px; border-radius:0 0 12px 0; border-width:0 0 0 1px; box-shadow:none; }
+}
+@container traffic-map (max-width: 799px) {
+  .mapwrap.lp-open .map-tools { max-width:calc(100% - 400px); }
+  .mappanel .map-ext-menu { left:auto; right:0; }
+}
+@container traffic-map (max-width: 700px) {
+  .mapwrap.lp-open .map-tools { max-width:calc(100% - 68px); }
+  .mappanel .layerpanel { inset:8px; width:auto; z-index:550; overflow:hidden; }
+  .mapwrap.lp-open .timebar { right:12px; }
+}
+@container traffic-map (max-width: 540px) {
+  .mapwrap .map-tools { gap:4px; }
+  .mapwrap .map-tool { font-size:12px; padding-inline:7px; min-height:40px; }
+  .mapwrap .fit-scope span { display:none; }
+  .mapwrap .timebar:not(.tb-offline) { flex-wrap:wrap; padding:7px; gap:6px; }
+  .mapwrap .tb-track { flex:1 0 62%; }
+  .mapwrap .tb-label { min-width:0; font-size:12px; white-space:normal; overflow:visible; }
+  .mapwrap .map-note { bottom:130px; }
+  .mapwrap .map-ext { position:static; }
+  .mapwrap .map-ext-menu { right:0; left:auto; }
+}
+@media (pointer:coarse) {
+  .mappanel .lp-search input { min-height:42px; font-size:16px; }
+  .mappanel .lyrrow > .lyr { min-height:42px; }
+  .mappanel .map-tool, .mappanel .map-ext-menu a { min-height:42px; }
+}

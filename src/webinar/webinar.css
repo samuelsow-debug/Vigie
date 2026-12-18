@@ -12,11 +12,11 @@
 .webinar .web-primary:disabled { opacity:.58; }
 .webinar :is(select,textarea) { border:1px solid var(--line); background:var(--panel); border-radius:9px; font:400 16px/1.48 var(--font); color:var(--ink); padding:9px; min-width:0; }
 .webinar textarea { width:100%; resize:vertical; }
-.webinar .web-draft textarea { min-height:370px; padding:14px; background:var(--panel-2); }
+.webinar .web-draft textarea { min-height:250px; padding:14px; background:var(--panel-2); }
 .webinar [hidden] { display:none; }
 .webinar p { margin:0; color:var(--ink-2); }
 .webinar .web-warn { color:var(--warn); font-weight:600; }
-.web-input { display:grid; gap:10px; border:1px dashed var(--line); border-radius:10px; padding:13px; background:var(--panel-2); }
+.web-input { display:grid; gap:10px; border:1px solid var(--line); border-radius:11px; padding:13px; background:var(--panel-2); }
 .web-input p { font-size:13px; }
 .web-progress { border-top:1px solid var(--line); padding-top:10px; }
 .web-dot { display:inline-block; width:10px; height:10px; border-radius:50%; background:var(--warn); margin-right:7px; }
@@ -31,4 +31,28 @@
   .web-source,.web-draft { padding:11px; }
   .webinar .web-row .btn { flex-grow:1; }
   .web-input { padding:9px; }
+}
+.webinar .web-heading h2 { display:flex; align-items:center; gap:10px; margin:0 auto 0 0; }
+.webinar .web-heading { min-height:42px; }
+.webinar .web-heading h2 span { display:inline-grid; place-items:center; color:var(--accent); background:var(--accent-soft); font:600 15px var(--mono); border-radius:9px; width:30px; height:30px; }
+.webinar .web-format { font:500 13px var(--mono); letter-spacing:.015em; }
+.webinar .web-jump { display:none; color:var(--accent); }
+.webinar :is(.web-source,.web-draft) { scroll-margin-top:16px; }
+.webinar .web-input p { line-height:1.45; }
+.webinar .web-files { padding-top:11px; border-top:1px solid var(--line); }
+.webinar .web-files b { margin-right:auto; }
+.webinar .web-expand { min-width:42px; margin-left:auto; justify-content:center; }
+.webinar .web-row span.web-warn { color:var(--warn); }
+.webinar .web-draft>p { font-size:14px; line-height:1.45; }
+.webinar .web-draft>details { border-top:1px solid var(--line); padding-top:4px; }
+.webinar textarea::placeholder { color:var(--muted); opacity:1; }
+.webinar .web-proof { border-left:3px solid var(--line); padding-left:12px; margin-block:4px; }
+.webinar .web-proof p { font-size:14px; margin-top:6px; }
+@container (max-width:920px) {
+  .webinar .web-jump { display:inline-flex; }
+  .webinar .web-heading { gap:7px; }
+}
+@container (max-width:500px) {
+  .webinar .web-heading h2 { width:100%; }
+  .webinar .web-files b { width:100%; }
 }

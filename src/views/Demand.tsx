@@ -9,7 +9,7 @@ import type { AirportView } from '../derive';
 import { useNow } from '../derive';
 import { useT } from '../i18n';
 import { aarSpecOf, HUBS, DEMAND_MAX, demandAirports, useLive, usePersist, type Lang } from '../store';
-import { CatBadge, Disclosure, Fresh, Icon, Panel, Seg, useFmt } from '../ui';
+import { CatBadge, Disclosure, Drawer, Fresh, Icon, NavIcon, Panel, Seg, useFmt, useMedia } from '../ui';
 import { GdpModel, useTiers } from './GdpModel';
 import { activeUpdate, distanceTrial } from '../../shared/gdpPolicy';
 import { GdpEval } from './GdpEval';
@@ -20,6 +20,9 @@ import { useShift } from '../shift/Provider';
 import { CapacityCheck } from './CapacityCheck';
 import { AarPeriods, AarPeriodsToggle, AarSingle, useOwnRateLabel } from './AarRates';
 import { TimeField } from './TimeField';
+import { traffic } from '../overview';
+import { hh } from '../cpt';
+import './demandUx.css';
 
 interface DemandFeed {
   generatedAt: string;
@@ -104,6 +107,7 @@ export function DemandChart({ list, series, frame, now, tz, onPick, picked, own,
   const ref = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(760);
   const [hover, setHover] = useState<number | null>(null);
+  const pinned = picked == null ? null : list[picked];
   useEffect(() => {
     if (!ref.current) return;
     const ro = new ResizeObserver(e => setW(Math.max(300, e[0].contentRect.width)));
@@ -163,7 +167,7 @@ export function DemandChart({ list, series, frame, now, tz, onPick, picked, own,
   return (
     <div className="dchart" ref={ref}>
       <div className="d-ctitle">{title}</div>
-      <svg width={w} height={HGT} role="img" aria-label={t('dc.chartLabel')}>
+      <svg width={w} height={HGT} viewBox={`0 0 ${w} ${HGT}`} role="group" aria-label={t('dc.chartLabel')}>
         <rect className="fsm-plot" x={ML} y={MT} width={iw} height={ih} />
         {bands.map(b => (b.h % 2 ? <rect key={'hb' + b.h} className="d-hband" x={ML + b.i * slot} y={MT} width={b.n * slot} height={ih} /> : null))}
         {fx1 > fx0 && <rect className="fsm-frame" x={fx0} y={MT} width={fx1 - fx0} height={ih} />}
@@ -224,12 +228,23 @@ export function DemandChart({ list, series, frame, now, tz, onPick, picked, own,
         })}
         {list.map((p, i) => (
           <rect key={'hit' + p.start} className="d-hit" x={ML + i * slot} y={MT - 24} width={slot} height={ih + 24}
-            onPointerEnter={() => setHover(i)} onPointerLeave={() => setHover(null)} onClick={() => onPick(picked === i ? null : i)}>
+            role="button" tabIndex={i===(picked??0)?0:-1} aria-pressed={picked===i}
+            aria-label={`${f.timeZ(p.start,tz)} · ${t('dc.demand')} ${p.total} · ${t('dc.capacity')} ${p.cap ?? '—'}`}
+            onKeyDown={e=>{
+              if (e.key==='Enter'||e.key===' ') {e.preventDefault();onPick(picked===i?null:i);return;}
+              if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
+              e.preventDefault(); setHover(null);
+              const last=list.length-1;
+              const n=e.key==='Home'?0:e.key==='End'?last:Math.min(last,Math.max(0,i+(e.key==='ArrowLeft'?-1:1)));
+              e.currentTarget.ownerSVGElement?.querySelectorAll<SVGRectElement>('.d-hit')[n]?.focus();
+              onPick(n);
+            }}
+            onPointerEnter={e => {if(e.pointerType==='mouse')setHover(i);}} onPointerLeave={() => setHover(null)} onClick={() => onPick(picked === i ? null : i)}>
             <title>{`${hourLbl(p.start)} — ${p.total} / ${p.cap != null ? Math.round(p.cap * 10) / 10 : '—'}`}</title>
           </rect>
         ))}
       </svg>
-      {hp && (
+      {hp && hover!==null && (
         <div className="d-tip" style={{ left: Math.min(w - 220, Math.max(0, xOf(hv!) + 14)), top: 30 }} role="status">
           <b>{f.time(hp.start, tz)}–{f.time(new Date(Date.parse(hp.start) + hp.minutes * 60_000).toISOString(), tz)} {f.zone(hp.start, tz)}</b>
           <span>{t('dc.demand')}: <b>{hp.total}</b>{hp.faaCap != null && <> · AAR {Math.round(hp.faaCap * 10) / 10}</>}{own && hp.cap != null && <> · {yours} {Math.round(hp.cap * 10) / 10}</>}{hp.over > 0 && <span className="over"> · +{Math.round(hp.over * 10) / 10}</span>}</span>
@@ -237,6 +252,16 @@ export function DemandChart({ list, series, frame, now, tz, onPick, picked, own,
           <span className="muted small">{t(picked === hv ? 'dc.tipPicked' : 'dc.tipClick')}</span>
         </div>
       )}
+      {picked!=null && pinned && <div className="dc-picked">
+        <button type="button" className="icon-btn" aria-label={f.lang==='fr'?'Période précédente':'Previous interval'} disabled={!picked} onClick={()=>onPick(picked-1)}><Icon.back/></button>
+        <span role="status"><b>{f.timeZ(pinned.start,tz)}</b> · {t('dc.demand')} <b>{pinned.total}</b> · {t('dc.capacity')} <b>{pinned.cap==null?'—':+pinned.cap.toFixed(2)}</b></span>
+        <button type="button" className="icon-btn" aria-label={f.lang==='fr'?'Période suivante':'Next interval'} disabled={picked===list.length-1} onClick={()=>onPick(picked+1)}><Icon.chevron/></button>
+        <button type="button" className="icon-btn" aria-label={t('close')} onClick={()=>onPick(null)}><Icon.x/></button>
+      </div>}
+      {pinned && <div className="dc-states dc-picked-summary">
+        {own && <span>FAA · {pinned.faaCap ?? '—'}</span>}
+        {series.filter(s=>s.get(pinned)).map(s=><span key={s.key}><i className={`sw ${s.cls ?? ''}`} style={s.cls ? undefined : {background:s.color}}/>{s.label} <b>{s.get(pinned)}</b></span>)}
+      </div>}
       <div className="d-legend" aria-label={t('dc.legend')}>
         {series.map(s => <span key={s.key}><i className={`sw ${s.cls ?? ''}`} style={s.cls ? undefined : { background: s.color }} />{s.label}</span>)}
         <span><i className="sw-line" />{t('dc.aarLine')}</span>
@@ -296,17 +321,19 @@ function Analysis({ a, v, d, tz, lang, ownLabel }: { a: DemandAnalysis; v: Airpo
 
 // ---------------------------------------------------------------- overview mini charts
 
-function Mini({ icao, d, now, on, onClick, spec }: { icao: string; d: DemandAirport; now: number; on: boolean; onClick: () => void; spec: AarSpec }) {
+function Mini({ icao, d, now, on, onClick, spec, stale }: { stale: boolean; icao: string; d: DemandAirport; now: number; on: boolean; onClick: () => void; spec: AarSpec }) {
   const t = useT();
   const nowH = Math.floor(now / H) * H;
   const list = periods(d, 60, spec).filter(p => Date.parse(p.start) >= nowH).slice(0, 8);
   const a = analyse(d, nowH, nowH + 6 * H, spec);
   const max = Math.max(4, ...list.map(p => Math.max(p.total, p.cap ?? 0)));
   const W = 150, Hh = 40, bw = W / 8 - 3;
+  const slots=d.buckets.map(b=>Date.parse(b.start)).filter(ms=>ms>=nowH && ms<nowH+6*H);
+  const hasRates = a.capacity!=null && slots.length===24 && new Set(slots).size===24 && slots.every(ms=>ms%900000===0);
   return (
     <button className={`d-mini${on ? ' on' : ''}${a.overHours.length ? ' over' : ''}`} onClick={onClick} aria-pressed={on}>
       <span className="d-mini-h"><b>{icao}</b><span className="muted">{getAirport(icao)?.city ?? ''}</span></span>
-      <svg width={W} height={Hh} aria-hidden className="m-svg">
+      <svg width={W} height={Hh} viewBox={`0 0 ${W} ${Hh}`} preserveAspectRatio="none" aria-hidden className="m-svg">
         <rect className="fsm-plot" x={0} y={0} width={W} height={Hh} />
         {list.map((p, i) => {
           let acc = 0;
@@ -325,7 +352,7 @@ function Mini({ icao, d, now, on, onClick, spec }: { icao: string; d: DemandAirp
           );
         })}
       </svg>
-      <span className="d-mini-f">{a.overHours.length ? <span className="over">{t('dc.miniOver', { n: a.overHours.length })}</span> : <span className="ok">{t('dc.miniOk')}</span>}<span className="muted"> · {t('dc.miniPeak', { n: a.peak?.total ?? 0, c: a.peak?.cap ?? '—' })}</span></span>
+      <span className="d-mini-f">{stale ? <span className="src-warn">{t('stale')}</span> : !hasRates ? <span className="src-warn">{t('ov.gaps')}</span> : a.overHours.length ? <span className="over">{t('dc.miniOver', { n: a.overHours.length })}</span> : <span className="ok">{t('dc.miniOk')}</span>}{a.peak && hasRates && !stale && <span className="muted">{t('dc.miniPeak', { n: a.peak.total, c: a.peak.cap ?? '—' })}</span>}</span>
     </button>
   );
 }
@@ -379,6 +406,93 @@ function DemandAirportsEditor({ shown, coverage, uncovered, onDone }: { shown: s
   );
 }
 
+// Compare complete, concurrent hours. UTC keeps the columns aligned across time zones.
+// Inspecting a cell is local to this view and never changes saved plans or the analysis frame.
+function CompareDemand({ feed, failed, ids, now, close }: {
+  feed: DemandFeed; failed: boolean; ids: string[]; now: number; close: () => void;
+}) {
+  const { l, setCptAirport } = useShift();
+  const t = useT();
+  const f = useFmt();
+  const prefs = usePersist(s=>s.prefs);
+  const patch = usePersist(s=>s.patchPrefs);
+  const width = useMedia('(max-width: 600px)') ? 3 : 6;
+  const [page, setPage] = useState(0);
+  const [selection, select] = useState('');
+  const rows = ids.map(icao => {
+    const entry=feed.airports[icao];
+    const spec=aarSpecOf(prefs,icao);
+    const a=traffic(entry,spec,now,failed);
+    const stamp=Date.parse(entry?.fetchedAt ?? '');
+    const missing=!entry?.ok || entry?.data?.icao!==icao;
+    const old=a.stale || !Number.isFinite(stamp) || stamp>now+60000;
+    return {icao,entry,spec,old,missing,periods:old || missing?[]:a.rows};
+  });
+  const start=Math.floor(now/H)*H;
+  const last=Math.max(start,...rows.flatMap(r=>r.periods.map(p=>Date.parse(p.start))));
+  const pages=Math.floor((last-start)/(width*H))+1;
+  const current=Math.min(page,pages-1);
+  const times=Array.from({length:width},(_,i)=>start+(current*width+i)*H);
+  const cells=rows.map(row=>times.map(ms=>({
+    id:row.icao+'-'+ms, ms, row, p:row.periods.find(p=>Date.parse(p.start)===ms)
+  })));
+  const available=cells.flat().filter(c=>!!c.p);
+  const focus=available.find(c=>c.id===selection) ?? available.reduce<typeof available[number]|undefined>((best,c)=>
+    !best || c.p!.over>best.p!.over ? c : best,undefined);
+  const active=focus?.p;
+  const detail=focus?.row.entry.data;
+  const quarters=focus && detail ? periods(detail,15,focus.row.spec).filter(p=>Date.parse(p.start)>=focus.ms && Date.parse(p.start)<focus.ms+H) : [];
+  const format=(n:number|null)=>n==null?'—':String(+n.toFixed(2));
+  const delta=(n:number)=>n<.01?'<0.01':'+'+format(n);
+  const heading=l('Demand / capacity','Demande / capacité');
+  return <Drawer wide title={l('Compare airports','Comparer les aéroports')} onClose={close}>
+    <div className="dc-compare">
+      <div className="dc-compare-h">
+        <b>{f.date(new Date(times[0]).toISOString(),'UTC')} · UTC</b>
+        <button className="btn btn-sm" disabled={!current} onClick={()=>setPage(0)}>{l('Now','Maintenant')}</button>
+        <button className="icon-btn" disabled={!current} aria-label={l('Earlier hours','Heures précédentes')} onClick={()=>setPage(current-1)}><Icon.back/></button>
+        <button className="icon-btn" disabled={current===pages-1} aria-label={l('Later hours','Heures suivantes')} onClick={()=>setPage(current+1)}><Icon.chevron/></button>
+      </div>
+      <div className="dc-key"><b>{heading}</b><span>{l('+ Excess arrivals','+ Arrivées excédentaires')}</span></div>
+      <table className="dc-matrix">
+        <thead><tr><th scope="col">{l('ICAO','OACI')}</th>{times.map(ms=><th key={ms} scope="col">
+          {new Date(ms).getUTCDate()!==new Date(times[0]).getUTCDate() && <small>+1 </small>}{hh(ms)}Z
+        </th>)}</tr></thead>
+        <tbody>{cells.map((line,i)=><tr key={rows[i].icao}>
+          <th scope="row">{rows[i].icao}
+            {rows[i].missing ? <small>{t('ov.missing')}</small> : rows[i].old ? <small>{t('stale')}</small> : hasOwnRate(rows[i].spec) && <small>{t('ov.own')}</small>}
+          </th>
+          {line.map(({id,ms,p,row})=><td key={id}>
+            {!p ? <span>—</span> : <button type="button" className={p.over?'over':''} aria-pressed={focus?.id===id}
+              aria-label={[row.icao,hh(ms)+'Z',t('dc.demand'),p.total,t('dc.capacity'),format(p.cap),p.over?delta(p.over):''].join(' ')}
+              onClick={()=>select(id)}>
+              <span>{p.total}<i>/</i>{format(p.cap)}</span>
+              {p.over>0 && <b>{delta(p.over)}</b>}
+            </button>}
+          </td>)}
+        </tr>)}</tbody>
+      </table>
+      {focus && active && <section key={focus.id} className="dc-inspect" aria-live="polite">
+        <div className="dc-compare-h">
+          <b>{focus.row.icao} · {hh(focus.ms)}–{hh(focus.ms+H)}Z</b>
+          <button className="btn btn-sm" onClick={()=>{ setCptAirport('');patch({demandMode:'demand',demandSel:focus.row.icao});close(); }}>
+            {l('View chart','Voir le graphique')} <Icon.chevron/>
+          </button>
+        </div>
+        <div className="dc-quarters">
+          {quarters.map(q=><div key={q.start}>
+            <time>{hh(Date.parse(q.start))}Z</time><b>{q.total} <i>/</i> {format(q.cap)}</b>
+          </div>)}
+        </div>
+        <div className="dc-states">{DEMAND_STATUSES.filter(k=>active.status[k]>0).map(k=><span key={k}><i className={'sw fsm-'+k}/>{t(`dc.stShort.${k}`)} <b>{active.status[k]}</b></span>)}</div>
+        <div className="muted small">AADC · {hh(Date.parse(focus.row.entry.fetchedAt!))}Z · {l('FAA hourly capacity','Capacité horaire FAA')} {format(active.faaCap)}</div>
+      </section>}
+      <p className="small muted">{l('Select an hour for its 15-minute breakdown. Capacity includes your AAR overrides. Dashes mark unavailable or incomplete data.',
+        'Sélectionnez une heure pour voir les tranches de 15 minutes. La capacité tient compte de vos AAR. Un tiret indique des données indisponibles ou incomplètes.')}</p>
+    </div>
+  </Drawer>;
+}
+
 // ---------------------------------------------------------------- view
 
 export function DemandView({ views }: { views: AirportView[] }) {
@@ -390,8 +504,12 @@ export function DemandView({ views }: { views: AirportView[] }) {
   const feedState = useLive(s => s.feeds.demand);
   const feed = feedState.data as DemandFeed | null;
   const now = useNow(30_000);
-  const [picked, setPicked] = useState<number | null>(null);
+  // Never let an AADC refresh move an open flight list onto a different hour.
+  const [pick, rememberPick] = useState<{icao:string; start:string; minutes:number} | null>(null);
   const [editing, setEditing] = useState(false);
+  const comparing=useLive(s=>s.ui.compareOpen && !s.ui.authRequired);
+  const setUi=useLive(s=>s.setUi);
+  const setComparing=(compareOpen:boolean)=>setUi({compareOpen});
   // the Demand page's own list (see demandAirports); airports not monitored elsewhere still get a graph
   const simple = prefs.experience === 'essential';
   const [settings, setSettings] = useState(false);
@@ -407,6 +525,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
   // A deliberate airport selection can temporarily show a monitored station outside the saved chart list.
   const extra = prefs.demandContext === prefs.demandSel && !shown.includes(prefs.demandSel) && views.some(v => v.icao === prefs.demandSel) && !!feed?.airports[prefs.demandSel]?.ok;
   const sel = extra ? prefs.demandSel : covered.find(i => i === prefs.demandSel) ?? covered[0] ?? null;
+  const chartIds = extra ? [prefs.demandSel, ...covered] : covered;
   const entry = sel ? feed?.airports[sel] : null;
   const scopes = useTiers();
   const policy = activeUpdate(scopes?.update, sel ?? '', now);
@@ -424,7 +543,10 @@ export function DemandView({ views }: { views: AirportView[] }) {
   const custom = customBounds(prefs.demandCustomAt, prefs.demandCustom, now);
   const frame = frameBounds(prefs.demandFrame, custom, hourly, now);
   const a = useMemo(() => (d ? analyse(d, frame[0], frame[1], spec) : null), [d, frame[0], frame[1], spec]);
-  useEffect(() => setPicked(null), [sel, prefs.demandGran]);
+  useEffect(() => rememberPick(null), [sel, prefs.demandGran]);
+  const index = pick && pick.icao===sel ? list.findIndex(p=>p.start===pick.start && p.minutes===pick.minutes) : -1;
+  const picked = index<0 ? null : index;
+  const setPicked = (i:number|null) => rememberPick(i!=null && list[i] && sel ? {icao:sel,start:list[i].start,minutes:list[i].minutes} : null);
   const pickedP = picked != null ? list[picked] : null;
   const flights = pickedP && d ? d.buckets.filter(b => Date.parse(b.start) >= Date.parse(pickedP.start) && Date.parse(b.start) < Date.parse(pickedP.start) + pickedP.minutes * 60_000).flatMap(b => b.flights).sort((x, y) => (x.etaIso ?? '').localeCompare(y.etaIso ?? '')) : [];
   const v = views.find(x => x.icao === sel);
@@ -433,6 +555,12 @@ export function DemandView({ views }: { views: AirportView[] }) {
   const statusOfFlight = (fl: { etd: string; eta: string }) => (fl.eta.startsWith('A') ? 'arrived' : /^[AE]/.test(fl.etd) ? 'active' : 'departing') as DemandStatus;
   const series = d ? seriesFor(colorBy, d, list, t) : [];
   const chartTitle = d && sel ? t('dc.chartTitle', { a: sel, d: f.date(hourly[0]?.start ?? new Date().toISOString(), tz, { day: '2-digit', month: 'short', year: 'numeric' }), u: d.updated ? `${f.time(d.updated, tz)}` : '—' }) : '';
+  const comparison = comparing && (feed && chartIds.length
+    ? <CompareDemand feed={feed} failed={!!feedState.error} ids={extra ? [prefs.demandSel, ...shown] : shown} now={now} close={()=>setComparing(false)}/>
+    : <Drawer wide title={l('Compare airports','Comparer les aéroports')} onClose={()=>setComparing(false)}>
+        <p role="status">{feedState.loading ? t('loading') : !shown.length ? t('dc.noneShown') : failed.length || !feed ? t('dc.unreachable') : t('dc.none')}</p>
+        <button className="btn" onClick={()=>refreshDemand(true)} disabled={feedState.loading}><Icon.refresh/>{t('ol.retrieve')}</button>
+      </Drawer>);
   if (cptAirport) {
     const e = feed?.airports[cptAirport];
     const fresh = e?.ok && !e.stale && !feedState.error && !!e.fetchedAt &&
@@ -443,6 +571,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
       <button className="btn btn-sm" onClick={()=>setCptAirport('')}>← {l('Charts','Graphiques')}</button>
       <button className="btn btn-sm" onClick={()=>refreshDemand(true)} disabled={feedState.loading}><Icon.refresh />{t('ol.retrieve')}</button>
     </>}>
+      {comparison}
       <CapacityCheck d={data} icao={cptAirport} v={site} now={now} tz="UTC"
         comparison={hours=><CptPlans key={cptAirport} icao={cptAirport} d={data} fetched={e?.fetchedAt} hours={hours} now={now}/>} />
     </Panel>;
@@ -450,12 +579,16 @@ export function DemandView({ views }: { views: AirportView[] }) {
   return (
     <Panel id="demand" title={t('dc.title')} actions={
       <>
+        {chartIds.length > 0 && <button type="button" className="btn btn-sm dc-compare-trigger" aria-haspopup="dialog" onClick={() => setComparing(true)}>
+          <NavIcon.demand />{l('Compare airports', 'Comparer les aéroports')}
+        </button>}
         <button className="btn btn-sm" data-cpt-open onClick={()=>setCptAirport(sel && HUBS.includes(sel) ? sel : HUBS.includes(prefs.demandSel)?prefs.demandSel:HUBS[0])}>{l('CPT plans','Plans CPT')}</button>
         {d?.updated && <Fresh stale={Date.now() - Date.parse(d.updated) > 20 * 60_000} label={t('dc.updated', { t: f.time(d.updated, tz) })} />}
         <button className={`btn btn-sm${editing ? ' on' : ''}`} onClick={() => setEditing(e => !e)} aria-expanded={editing} data-edit-ap>{t('dc.editAp')}</button>
         <button className={`btn btn-sm${feedState.loading ? ' spin' : ''}`} onClick={() => refreshDemand(true)} disabled={feedState.loading}><Icon.refresh />{t('ol.retrieve')}</button>
       </>
     }>
+      {comparison}
       {feedState.error && <p className="note warn" role="alert">{feedState.error}</p>}
       {editing && <DemandAirportsEditor shown={shown} coverage={feed?.coverage ?? null} uncovered={notCovered} onDone={() => setEditing(false)} />}
       {!shown.length && !editing && !extra && <p className="empty">{t('dc.noneShown')}</p>}
@@ -466,7 +599,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
           {sel && sel !== prefs.demandSel && <p role="status" className="note warn v2-switch">{t('v2.unavailable', { a: prefs.demandSel, b: sel })}</p>}
           {extra && <p className="small muted v2-switch">{t('v2.extra', { a: prefs.demandSel })}{entry?.stale && ' · ' + t('stale')}</p>}
           <div className={`d-minis${simple || prefs.demandMode !== 'demand' ? ' slim' : ''}`} data-minis={simple || prefs.demandMode !== 'demand' ? 'slim' : 'full'}>
-            {(extra ? [prefs.demandSel, ...covered] : covered).map(x => <Mini key={x} icao={x} d={feed.airports[x].data!} now={now} on={x === sel} spec={aarSpecOf(prefs, x)} onClick={() => patch({ demandSel: x })} />)}
+            {chartIds.map(x => <Mini key={x} icao={x} d={feed.airports[x].data!} stale={!!(feedState.error || feed.airports[x].stale || !feed.airports[x].fetchedAt || now-Date.parse(feed.airports[x].fetchedAt!)>600000)} now={now} on={x === sel} spec={aarSpecOf(prefs, x)} onClick={() => patch({ demandSel: x })} />)}
           </div>
           {(notCovered.length > 0 || failed.length > 0 || pending.length > 0 || kept.length > 0) && (
             <p className="small muted d-cover">
@@ -494,9 +627,18 @@ export function DemandView({ views }: { views: AirportView[] }) {
               </div>
               <TmiPanel icao={sel} control={d.control} />
               <FieldPanel icao={sel} v={v} />
-              <div className="fsm-tabs d-mode" role="tablist" aria-label={t('gdp.mode')}>
+              <div className="fsm-tabs d-mode" role="tablist" aria-label={t('gdp.mode')} onKeyDown={e=>{
+                if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
+                e.preventDefault();
+                const tabs=Array.from(e.currentTarget.querySelectorAll('button'));
+                const next=tabs.indexOf(e.target as HTMLButtonElement)+(e.key==='ArrowLeft'?-1:1);
+                // Focus only. Enter or Space activates a tab, so draft work is preserved while exploring.
+                tabs[e.key==='Home'?0:e.key==='End'?tabs.length-1:(next+tabs.length)%tabs.length].focus();
+              }}>
                 {(['demand', 'gdp', 'eval', 'check'] as const).map(m => (
-                  <button key={m} role="tab" aria-selected={prefs.demandMode === m} className={prefs.demandMode === m ? 'on' : ''} onClick={() => patch({ demandMode: m })}>{t(`gdp.tab.${m}`)}</button>
+                  <button key={m} role="tab" aria-selected={prefs.demandMode === m} className={prefs.demandMode === m ? 'on' : ''} onClick={() => patch({ demandMode: m })}>
+                    {m==='demand'?<NavIcon.demand/>:m==='gdp'?<NavIcon.flightaware/>:m==='eval'?<NavIcon.shift/>:<NavIcon.ops/>}
+                    {t(`gdp.tab.${m}`)}</button>
                 ))}
               </div>
               {prefs.demandMode === 'gdp' && (

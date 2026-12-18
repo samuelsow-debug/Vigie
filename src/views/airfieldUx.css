@@ -1,0 +1,103 @@
+/* Airfield views. Existing weather, closure, warning and FSM colours retain their meaning. */
+#runways .rw-priority[aria-pressed=true], #notams .nt-quick[aria-pressed=true],
+#runways .rwc-actions .btn[aria-expanded=true] {
+  border-color: var(--accent); background: var(--accent-soft); color: var(--accent);
+}
+#runways .att-strip:not(.calm) { gap: 6px 8px; margin-bottom: 14px; }
+#runways .att-chip {
+  border-radius: 7px; background: color-mix(in srgb, currentColor 6%, var(--panel));
+  border-color: color-mix(in srgb, currentColor 29%, var(--panel));
+}
+#runways .att-chip:hover { border-color: currentColor; }
+#runways .rwcard { border-radius: 12px; background: var(--panel); }
+#runways .rwcard.sel:not(.changed) { box-shadow: inset 3px 0 var(--accent); }
+#runways .rwcard[data-severity=critical] .rwc-code b { color: var(--crit); }
+#runways .rwc-code b { font-family: var(--font); font-weight: 600; }
+#runways .rwc-atis { font-size: 13px; }
+#runways .rwc-field .eyebrow { display: flex; gap: 6px; align-items: center; letter-spacing: .08em; }
+#runways .flight-path { color: var(--accent); flex: none; }
+#runways .rwc-rwys { font-variant-numeric: tabular-nums; gap: 3px 6px; }
+#runways .rwc-closure { color: var(--ink-2); text-align: left; border-left: 2px solid var(--line); padding-left: 8px; }
+#runways .rwc-closure.crit { border-color: var(--crit); }
+#runways .rwc-closure:hover { border-color: var(--accent); }
+#runways .rwc-xw { background: color-mix(in srgb, var(--panel-2) 80%, transparent); min-height: 48px; padding-block: 9px; }
+#runways .rwc-xw:is(:hover,[aria-expanded=true]) { background: var(--accent-soft); }
+#runways .rwc-actions { gap: 6px; }
+#runways .rwc-actions .btn { justify-content: center; padding-inline: 9px; border-radius: 8px; }
+#runways .rwc-actions .rwc-notams { color: var(--accent); gap: 2px; }
+#runways .rwc-actions .rwc-notams svg { height: 14px; width: 14px; }
+@container rwcard (min-width: 721px) {
+  #runways .rwc-actions:has(.rwc-notams) { display: grid; grid-template-columns: auto auto; align-items: stretch; }
+  #runways .rwc-actions :is(.v2-more,.btn-ack) { grid-column: 1/-1; }
+  #runways .rwc-actions .lbl-long { display: none; }
+  #runways .rwc-actions .lbl-short { display: inline; }
+  #runways .rwc-top { column-gap: 12px; }
+}
+@container rwcard (max-width: 720px) {
+  #runways .rwcard:not(.compact) .rwc-top { grid-template-columns: minmax(160px,1.3fr) 1fr 1fr; }
+  #runways .rwcard:not(.compact) .rwc-side { grid-column: 1/-1; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+  #runways .rwcard:not(.compact) .rwc-actions { grid-column: 1/-1; flex-direction: row; flex-wrap: wrap; }
+}
+@container rwcard (max-width: 560px) {
+  #runways .rwcard:not(.compact) .rwc-top { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #runways .rwc-actions .btn { flex: 1 0 auto; }
+  #runways .rwc-actions .lbl-long { display: none; }
+  #runways .rwc-actions .lbl-short { display: inline; }
+  #runways .rwc-id { gap: 4px; }
+  #runways .rwc-id .rwc-city { grid-row: 1; grid-column: 2; text-align: right; }
+  #runways .rwc-id .rwc-atis { grid-column: 1/-1; }
+}
+#notams .panel-h { align-items: center; }
+#notams .tl-nav .btn { background: var(--panel); }
+#notams .tl-nav .btn:hover { background: var(--accent-soft); }
+.nt-tools { display: flex; align-items: stretch; gap: 6px; flex-wrap: wrap; margin-bottom: 9px; }
+#notams .nt-tools .btn { margin: 0; min-height: 38px; justify-content: center; }
+#notams .nt-tools .nt-ftoggle { margin-left: auto; }
+.nt-search { display: flex; gap: 8px; align-items: center; padding: 0 11px; flex: 1 1 230px; max-width: 470px;
+  background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); border-radius: 9px; min-height: 38px; }
+.nt-search:focus-within { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
+.nt-search svg { flex: none; }
+.nt-search input { color: var(--ink); border: 0; background: none; width: 100%; padding: 4px 0; font-size: 14px; outline: none; }
+.nt-search input::placeholder { color: var(--muted); }
+.nt-search-info { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap;
+  margin-bottom: 8px; border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 4px 10px; font-weight: 500; font-size: 14px; }
+.nt-search-info .linkish { display: inline-flex; gap: 4px; align-items: center; color: var(--accent); min-height: 32px; }
+#notams .filters { padding-block: 2px 10px; }
+#notams .fchip { border-radius: 7px; justify-content: center; min-height: 32px; padding: 4px 9px; }
+#notams .fchip.on { border-color: var(--line); }
+#notams .fchip.rel.on { color: var(--accent); background: var(--accent-soft); }
+#notams .fchip:hover { border-color: var(--accent); }
+#notams .tl-src { border: 0; border-radius: 6px; background: var(--panel-2); margin-bottom: 8px; }
+#notams .jchip { background: var(--panel); border-radius: 7px; }
+#notams .jchip:hover { background: var(--accent-soft); }
+#notams .tl-jump { padding-bottom: 8px; }
+#notams .tl-scroll { background: var(--panel); border-radius: 10px; }
+#notams .tl-group .tl-glabel { font-variant-numeric: tabular-nums; }
+@container notam-panel (max-width: 670px) {
+  .nt-search { max-width: none; flex-basis: 100%; }
+  #notams .nt-tools .btn { flex: 1 1 auto; padding-inline: 7px; }
+}
+@media (pointer: coarse) {
+  #runways .rwc-actions .btn, #runways .att-chip, #notams .nt-tools .btn, #notams .nt-search,
+  #notams .fchip, #notams .jchip { min-height: 40px; }
+  .nt-search input { font-size: 16px; }
+}
+
+/* Leave room for the time axis when the device is in portrait orientation. */
+.tl-jump-select { display: none; }
+@container notam-panel (max-width: 550px) {
+  #notams .tl-jump { display: grid; grid-template-columns: minmax(66px, 1fr) auto auto; gap: 4px; }
+  #notams .tl-jump :is(.eyebrow,.jchip,.jsp) { display: none; }
+  #notams .tl-jump .btn { min-height: 40px; font-size: 12px; padding: 3px 5px; }
+  #notams .tl-jump-select { display: block; background: var(--panel-2); border: 1px solid var(--line);
+    border-radius: 8px; color: var(--ink); font: 500 14px var(--font); height: 40px; padding-left: 5px; }
+  #notams .nt-tools .btn { font-size: 12px; padding-inline: 4px; }
+  #notams .nt-tools .nt-ftoggle svg { display: none; }
+}
+@container rwcard (min-width: 740px) {
+  #runways .rwc-actions:has(.rwc-notams) { grid-template-columns: minmax(74px,max-content) minmax(108px,max-content); }
+}
+@container rwcard (max-width: 560px) {
+  #runways .rwc-actions .btn { padding-inline: 5px; }
+  #runways .rwc-actions .rwc-notams svg { display: none; }
+}

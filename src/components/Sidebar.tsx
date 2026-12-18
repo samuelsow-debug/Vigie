@@ -63,6 +63,8 @@ export function Sidebar({ views }: { views: AirportView[] }) {
     move(prefs.airports.indexOf(String(e.active.id)), prefs.airports.indexOf(String(e.over.id)));
   };
   const go = (view: View) => { patch({ view }); setUi({ menuOpen: false }); };
+  const [showSections, expand] = useState(true);
+  const menuOpen = useLive(s => s.ui.menuOpen);
   const [editSections, setEditSections] = useState(false);
   const nav = prefs.sectionOrder.filter(id => !prefs.hiddenSections.includes(id)).map(id => ({
     id, label: t(`nav.${id}`), key: sectionKeys[id], Glyph: NavIcon[id],
@@ -99,19 +101,28 @@ export function Sidebar({ views }: { views: AirportView[] }) {
       <button title={t('settings')} aria-label={t('settings')} onClick={() => setUi({ modal: 'settings' })}><NavIcon.gear /></button>
     </nav>}
     <aside id="sidebar" className="sidebar" aria-label={t('side.menu')}>
+      <div className="side-home">
       <button className="brand home-brand" onClick={() => go('overview')} aria-keyshortcuts="0"
         title={t('nav.overview') + ' (0)'} aria-current={prefs.view === 'overview' ? 'page' : undefined}>
         <BrandMark />
         <span>
-          <span className="brand-name">Vigie 3.0</span>
+          <span className="brand-name">Vigie <small>3.0</small></span>
           <span className="brand-sub">{t('nav.overview')}</span>
         </span>
       </button>
-      <button className="edit-sections" aria-haspopup="dialog" aria-label={t('side.customize')} onClick={() => setEditSections(true)}>
-        <SectionSettingsIcon />{t('side.customize')}
-        <span aria-hidden>{nav.length}/{prefs.sectionOrder.length}</span>
+      {menuOpen && <button className="icon-btn side-close" aria-label={t('quick.close')} onClick={() => setUi({ menuOpen: false })}><Icon.x/></button>}
+      </div>
+      <div className="side-body">
+      <div className="side-label">
+        <button type="button" className="side-collapse eyebrow" aria-expanded={showSections}
+          aria-controls="section-nav" title={t(showSections ? 'quick.collapse' : 'quick.expand')} onClick={() => expand(v => !v)}>
+          <Icon.chevron/>{t('quick.section')}
+        </button>
+      <button className="edit-sections" title={t('side.customize')} aria-haspopup="dialog" aria-label={t('side.customize')} onClick={() => setEditSections(true)}>
+        <SectionSettingsIcon />{t('side.edit')}
       </button>
-      <nav className="nav" aria-label={t('side.sections')}>
+      </div>
+      <nav id="section-nav" hidden={!showSections} className="nav" aria-label={t('side.sections')}>
         {nav.map(({ id, label, Glyph, current, key }) => (
           <button key={id} className={current ? 'on' : ''} aria-current={current} onClick={() => go(id)}
             title={`${label} (${key})`} aria-keyshortcuts={key}>
@@ -122,7 +133,7 @@ export function Sidebar({ views }: { views: AirportView[] }) {
       <div className="side-sep" />
       <div className="side-scroll">
       <div className="scope-h">
-        <span className="eyebrow">{t('side.scope')} <span className="scope-n">{monitored}/{prefs.airports.length}</span></span>
+        <span className="eyebrow" title={t('side.scope')}>{t('quick.airports')} <span className="scope-n">{monitored}/{prefs.airports.length}</span></span>
         <span className="scope-acts">
           <button onClick={() => setEditing(e => !e)} aria-pressed={editing} className={editing ? 'on' : ''}>{editing ? t('side.done') : t('side.edit')}</button>
           <button onClick={() => setUi({ modal: 'add', menuOpen: false })} aria-label={t('add')} title={t('add')}>+ {t('side.add')}</button>
@@ -142,6 +153,7 @@ export function Sidebar({ views }: { views: AirportView[] }) {
         </div>
       )}
       {editing && <p className="scope-hint">{t('side.editHint')} {t('side.hint')}</p>}
+      </div>
       </div>
       {/* always in view, under the list: what its dots mean, and how to read an explanation with a finger */}
       <div className="side-legend">

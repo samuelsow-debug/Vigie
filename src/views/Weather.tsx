@@ -17,6 +17,7 @@ import { TmiBadge } from '../components/Tmi';
 import { assessWinds, useNow, type AirportView } from '../derive';
 import { useT } from '../i18n';
 import { useLive, usePersist, type Lang } from '../store';
+import './weatherUx.css';
 import { CatBadge, Disclosure, Fresh, Icon, Kv, Panel, Seg, SourceTag, useFmt } from '../ui';
 import { CrosswindDetail, RunwayWindDiagram, XwSummary } from '../components/Wind';
 import { WxDiscussion } from './WxDiscussion';
@@ -519,6 +520,12 @@ function WxDetail({ v, views, onBack }: { v: WxAirport; views: AirportView[]; on
           <div style={{ marginTop: 4 }}><SourceTag s={v.wx?.metarSource} /> {taf && v.wx?.tafSource !== v.wx?.metarSource && <SourceTag s={v.wx?.tafSource} />}</div>
         </div>
       </header>
+      <div className="pill-tabs" role="tablist" aria-label={t('wx.title')}>
+        <button role="tab" aria-selected={tab === 'metar'} className={tab === 'metar' ? 'on' : ''} onClick={() => setPref('wxTab', 'metar')}>{observed.source === 'AeroView' ? 'AeroView' : t('wx.tabMetar')}</button>
+        <button role="tab" aria-selected={tab === 'taf'} className={tab === 'taf' ? 'on' : ''} onClick={() => setPref('wxTab', 'taf')}>{t('wx.tabTaf')}</button>
+        <button role="tab" aria-selected={tab === 'disc'} className={tab === 'disc' ? 'on' : ''} onClick={() => setPref('wxTab', 'disc')}>{t('wx.tabDisc')}</button>
+      </div>
+
       {tab === 'metar' && <FieldPanel icao={v.icao} v={v} />}
 
       {(tab !== 'taf' || tafWind) && <>
@@ -530,19 +537,7 @@ function WxDetail({ v, views, onBack }: { v: WxAirport; views: AirportView[]; on
             defaultEnd={tafWind ? xw.worst?.runway : end} atEnd={!tafWind && v.hasSensors ? v.atEnd : undefined}
             note={!tafWind && observed.at ? <span className="small muted">{label(observed)}</span> : null} /></div>}
         </div>
-        <Disclosure key={simple ? 'simple' : 'full'} className="v2-rec" open={!simple} summary={t('v2.runwayAnalysis')}>
-          <RwyRec v={v} pick={pick} atEnd={!tafWind && v.hasSensors ? v.atEnd : undefined} wind={tafWind ? wind : pickSource.wind}
-            caption={tafLabel ?? ((v.hasSensors && pick.best ? pick.best.id + ' · ' : '') + label(pickSource))}
-            showTaf={!tafWind} noObs={!tafWind && !m}
-            staleAge={!tafWind && m && v.metarStale && pickSource.source === 'METAR' ? f.age(v.metarAge) : null} />
-        </Disclosure>
       </>}
-      <div className="pill-tabs" role="tablist" aria-label={t('wx.title')}>
-        <button role="tab" aria-selected={tab === 'metar'} className={tab === 'metar' ? 'on' : ''} onClick={() => setPref('wxTab', 'metar')}>{observed.source === 'AeroView' ? 'AeroView' : t('wx.tabMetar')}</button>
-        <button role="tab" aria-selected={tab === 'taf'} className={tab === 'taf' ? 'on' : ''} onClick={() => setPref('wxTab', 'taf')}>{t('wx.tabTaf')}</button>
-        <button role="tab" aria-selected={tab === 'disc'} className={tab === 'disc' ? 'on' : ''} onClick={() => setPref('wxTab', 'disc')}>{t('wx.tabDisc')}</button>
-      </div>
-
       {tab === 'metar' && (
         m ? (
           <>
@@ -570,6 +565,14 @@ function WxDetail({ v, views, onBack }: { v: WxAirport; views: AirportView[]; on
       )}
       {tab === 'taf' && (taf ? <TafPanel v={v} /> : <p className="empty">{t('wx.noTaf')}</p>)}
       {tab === 'disc' && <WxDiscussion v={v} views={views} now={now} />}
+      {(tab !== 'taf' || tafWind) &&
+        <Disclosure key={simple ? 'simple' : 'full'} className="v2-rec" open={!simple} summary={t('v2.runwayAnalysis')}>
+          <RwyRec v={v} pick={pick} atEnd={!tafWind && v.hasSensors ? v.atEnd : undefined} wind={tafWind ? wind : pickSource.wind}
+            caption={tafLabel ?? ((v.hasSensors && pick.best ? pick.best.id + ' · ' : '') + label(pickSource))}
+            showTaf={!tafWind} noObs={!tafWind && !m}
+            staleAge={!tafWind && m && v.metarStale && pickSource.source === 'METAR' ? f.age(v.metarAge) : null} />
+        </Disclosure>
+      }
       <p className="small muted">{t('wx.catNote')}</p>
     </div>
   );
@@ -586,7 +589,7 @@ function returnToAirport(selector: string) {
   });
 }
 
-function WxStack({ views }: { views: WxAirport[] }) {
+function WxStack({ views, all }: { views: WxAirport[]; all: WxAirport[] }) {
   const visM = usePersist(s => s.prefs.visMetres);
   const t = useT();
   const f = useFmt();
@@ -684,7 +687,7 @@ function WxStack({ views }: { views: WxAirport[] }) {
                 )}
               </details>
             )}
-            {isOpen && <div className="wxs-detail wxd-panel"><WxDetail v={v} views={views} onBack={() => {
+            {isOpen && <div className="wxs-detail wxd-panel"><WxDetail v={v} views={all} onBack={() => {
               setOpen(null);
               returnToAirport(`#wxs-${v.icao} .wxs-main`);
             }} /></div>}
@@ -705,23 +708,50 @@ export function WeatherView({ views: airports }: { views: AirportView[] }) {
   const setPref = usePersist(s => s.setPref);
   const mobileDetail = useLive(s => s.ui.mobileDetail);
   const setUi = useLive(s => s.setUi);
-  const v = views.find(x => x.icao === selected) ?? views[0];
-  const counts = CAT_ORDER.map(c => [c, views.filter(x => x.metar?.cat.cat === c).length] as const).filter(([, n]) => n);
   const focus = useLive(s => s.ui.focusAirport);
-  useEffect(() => { if (focus) setUi({ focusAirport: null }); }, [setUi, focus]);
+  const [category, setCategory] = useState<string>('');
+  const counts = CAT_ORDER.map(c => [c, views.filter(x => x.metar?.cat.cat === c).length] as const).filter(([, n]) => n);
+  const selectedView = views.find(x => x.icao === selected);
+  // Never retain a filter that would conceal an external airport selection or a changed observation.
+  const filter = selectedView?.metar?.cat.cat === category ? category : '';
+  const visible = filter ? views.filter(x => x.metar?.cat.cat === filter) : views;
+  const v = selectedView ?? views[0];
+  useEffect(() => {
+    if (focus) setUi({ focusAirport: null });
+    if (category && !filter) setCategory('');
+  }, [setUi, focus, category, filter]);
+  const choose = (key: string) => {
+    const next = key === filter ? '' : key;
+    setCategory(next);
+    if (next && selectedView?.metar?.cat.cat !== next) {
+      const match = views.find(x => x.metar?.cat.cat === next);
+      if (match) setPref('selected', match.icao);
+    }
+    document.querySelector('.wx-list')?.scrollTo({ top: 0 });
+  };
+  const fr = usePersist(s => s.prefs.lang === 'fr');
+  const filters = counts.length > 0 && (
+    <div className="wx-filter" role="group" aria-label={fr ? 'Filtrer par catégorie de vol observée' : 'Filter by observed flight category'}>
+      <button aria-pressed={!filter} onClick={() => choose('')}>{fr ? 'Tous' : 'All'} <b>{views.length}</b></button>
+      {counts.map(([c, n]) => <button key={c} className={`tc-${c}`} aria-pressed={filter === c}
+        onClick={() => choose(c)}>{c} <b>{n}</b></button>)}
+    </div>
+  );
   const layoutSeg = <Seg label={t('wx.layout')} small value={layout} onChange={x => setPref('wxLayout', x)} options={[{ v: 'cards', label: t('wx.cards') }, { v: 'stack', label: t('wx.stack') }]} />;
   if (layout === 'stack') {
     return (
-      <Panel id="wxstack" className="wxstack-panel" title={t('wx.title')} sub={<span className="tags">{counts.map(([c, n]) => <span key={c} className={`cat cat-${c} sm`}>{c} {n}</span>)}</span>} actions={layoutSeg}>
-        <WxStack views={views} />
+      <Panel id="wxstack" className="wxstack-panel" title={t('wx.title')} actions={layoutSeg}>
+        {filters}
+        <WxStack views={visible} all={views} />
       </Panel>
     );
   }
   return (
     <div className={`wx-layout${mobileDetail && v ? ' has-detail' : ''}`}>
-      <Panel id="wxlist" className="wxlist-panel" title={t('wx.title')} sub={<span className="tags">{counts.map(([c, n]) => <span key={c} className={`cat cat-${c} sm`}>{c} {n}</span>)}</span>} actions={layoutSeg}>
+      <Panel id="wxlist" className="wxlist-panel" title={t('wx.title')} actions={layoutSeg}>
+        {filters}
         <div className="wx-list">
-          {views.map(x => <WxCard key={x.icao} v={x} on={x.icao === v?.icao} onSelect={() => { setPref('selected', x.icao); setUi({ mobileDetail: true }); }} />)}
+          {visible.map(x => <WxCard key={x.icao} v={x} on={x.icao === v?.icao} onSelect={() => { setPref('selected', x.icao); setUi({ mobileDetail: true }); }} />)}
           {!views.length && <p className="empty">{t('side.noneMonitored')}</p>}
         </div>
       </Panel>

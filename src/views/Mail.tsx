@@ -14,6 +14,13 @@ import { useNow, type AirportView } from '../derive';
 import { useT } from '../i18n';
 import { aarSpecOf, useLive, usePersist, type HubDraft, type Prefs } from '../store';
 import { Icon, Panel, Seg } from '../ui';
+import './mailUx.css';
+
+function focusField(id: string) {
+  const field = document.getElementById(id);
+  field?.focus({ preventScroll: true });
+  field?.scrollIntoView({ block: 'center' });
+}
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const zNow = () => { const d = new Date(); return pad(d.getUTCHours()) + pad(d.getUTCMinutes()); };
@@ -43,7 +50,7 @@ function CopyBtn({ text, html, label, primary }: { text: () => string; html?: ()
   const [st, setSt] = useState<'idle' | 'ok' | 'fail'>('idle');
   useEffect(() => { if (st === 'idle') return; const id = setTimeout(() => setSt('idle'), 1800); return () => clearTimeout(id); }, [st]);
   return (
-    <button type="button" className={primary ? 'btn mail-pri' : 'btn btn-sm'} onClick={async () => setSt((await copyText(text(), html?.())) ? 'ok' : 'fail')}>
+    <button type="button" aria-live="polite" className={primary ? 'btn mail-pri' : 'btn btn-sm'} onClick={async () => setSt((await copyText(text(), html?.())) ? 'ok' : 'fail')}>
       <Icon.copy />{st === 'ok' ? t('mail.copied') : st === 'fail' ? t('mail.copyFail') : label}
     </button>
   );
@@ -54,7 +61,7 @@ const F = ({ label, children, cls = '' }: { label: ReactNode; children: ReactNod
 );
 type TxtProps = { value: string; onChange: (v: string) => void; bad?: boolean } & Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>;
 const Txt = ({ value, onChange, bad, className = '', ...rest }: TxtProps) => (
-  <input type="text" autoComplete="off" {...rest} className={`${className}${bad ? ' bad' : ''}`} value={value} onChange={e => onChange(e.target.value)} />
+  <input type="text" autoComplete="off" aria-invalid={bad || undefined} {...rest} className={`${className}${bad ? ' bad' : ''}`} value={value} onChange={e => onChange(e.target.value)} />
 );
 /** Zulu time field with a button for the current UTC time. */
 function Zin({ value, onChange, bad, id }: { value: string; onChange: (v: string) => void; bad?: boolean; id: string }) {
@@ -85,11 +92,13 @@ function GdpFields({ f, set, bad }: { f: GdpMail; set: (p: Partial<GdpMail>) => 
   const gdpEval = usePersist(s => s.prefs.gdpEval);
   const kept = (a: string) => Boolean(gdpEval[a]?.programAt);
   const keptIcao = kept(typed) ? typed : kept(demandSel) ? demandSel : Object.keys(gdpEval).find(kept);
+  const fr = usePersist(s => s.prefs.lang === 'fr');
   const gs = f.kind === 'gs';
   return (
     <>
       <section className="mail-sec">
-        <div className="mail-row">
+        <div className="mail-row mail-kind">
+          <h3>{fr ? 'Programme' : 'Program'}</h3>
           <Seg label={t('mail.kind')} value={f.kind} onChange={v => set({ kind: v })} options={[{ v: 'gdp', label: 'GDP' }, { v: 'gs', label: 'GS' }]} />
           {!gs && modelIcao && (
             <button type="button" className="btn btn-sm" title={t('mail.fromModelHint')} onClick={() => set(gdpFromModel(modelIcao, gdpForm[modelIcao], gdpForm[modelIcao].adv?.avg))}>{t('mail.fromModel', { x: modelIcao })}</button>
@@ -114,6 +123,7 @@ function GdpFields({ f, set, bad }: { f: GdpMail; set: (p: Partial<GdpMail>) => 
         <F label={t('mail.other')}><Txt id="mail-other" value={f.other} onChange={v => set({ other: v })} placeholder="LLWS" /></F>
       </section>
       <section className="mail-sec">
+        <h3>{gs ? (fr ? 'Période et vols' : 'Times and flights') : (fr ? 'Période, taux et retard' : 'Times, rates and delay')}</h3>
         <div className="mail-row">
           <F label={t('mail.from')} cls="t"><Zin id="mail-from" value={f.from} onChange={v => set({ from: v })} bad={bad.includes('from')} /></F>
           <F label={t('mail.to')} cls="t"><Zin id="mail-to" value={f.to} onChange={v => set({ to: v })} bad={bad.includes('to')} /></F>
@@ -420,6 +430,9 @@ export function MailView({ views }: { views: AirportView[] }) {
   const patch = usePersist(s => s.patchPrefs);
   const now = useNow(30_000);
   const tab = prefs.mailTab;
+  const fr = prefs.lang === 'fr';
+  const [clearing, setClearing] = useState(false);
+  useEffect(() => setClearing(false), [tab]);
   const auto = greetingFor(new Date(now).getHours());
   const greeting = prefs.mailGreeting === 'auto' ? auto : prefs.mailGreeting;
   const autoAirport = tab === 'gdp' && !prefs.mailGdp ? prefs.selected : '';
@@ -449,20 +462,23 @@ export function MailView({ views }: { views: AirportView[] }) {
   const [session, setSession] = useState(() => { const d = new Date(); return sessionFor(d.getHours() * 60 + d.getMinutes()); });
   const [date, setDate] = useState(() => localDate());
   const draft: Draft = tab === 'gdp' ? gdpMail(gdp, greeting) : tab === 'emer' ? emergencyMail(emer, greeting) : hubMail({ ...hub, session, date });
+  // A hidden landing field can still contain an invalid time after a change of outcome.
+  const invalidTime = draft.bad.some(id => id !== 'land' || !['crash','custom'].includes(emer.outcome) && emer.decl !== 'crash');
   // hand edits to the text are kept until "rebuild"; the form no longer overwrites them meanwhile
   const edited = prefs.mailText?.[tab] ?? null;
   const setEdited = (value: string | null) => patch({ mailText: { ...prefs.mailText, [tab]: value } });
   const text = edited ?? draft.body;
   const clear = () => {
+    setClearing(false);
     setEdited(null);
     if (tab === 'gdp') patch({ mailGdp: emptyGdpMail() });
     else if (tab === 'emer') patch({ mailEmer: null });
     else { finish(); patch({ hubDismissed: true, mailHub: { ...emptyHub(), to: hub.to, cc: hub.cc } }); }
   };
   return (
-    <Panel id="mail" className="mail-panel" title={t('nav.mail')} sub={t('mail.sub')}
-      actions={<><WebinarLink/><Seg label={t('nav.mail')} value={tab} onChange={v => patch({ mailTab: v })} options={(['gdp', 'emer', 'hub'] as const).map(v => ({ v, label: t(`mail.tab.${v}`) }))} /></>}>
-      <div className="mail">
+    <Panel id="mail" className="mail-panel" title={t('nav.mail')} sub={fr ? 'Avis NOC en anglais. Vérifiez le texte avant de le copier.' : 'NOC drafts in English. Review before copying.'}
+      actions={<><Seg label={t('nav.mail')} value={tab} onChange={v => patch({ mailTab: v })} options={(['gdp', 'emer', 'hub'] as const).map(v => ({ v, label: t(`mail.tab.${v}`) }))} /><WebinarLink/></>}>
+      <div className="mail" onInputCapture={() => setClearing(false)}>
         <div className="mail-form">
           <button className="btn mail-jump" id="mail-to-draft" onClick={() => jump('mail-to-form')}>{t('v2.toDraft')}</button>
           {autoAirport && <div className="v2-source" data-auto-airport>{t('v2.gdp', { a: autoAirport })}</div>}
@@ -476,6 +492,18 @@ export function MailView({ views }: { views: AirportView[] }) {
               <button className="btn btn-sm btn-quiet" onClick={() => { finish(); patch({ hubDismissed: true }); }}>{t('v2.discard')}</button>
             </div>
           </section>}
+          {tab !== 'gdp' && <div className="mail-nav">
+            <label>
+              <span>{fr ? 'Aller à' : 'Jump to'}</span>
+              <select value="" onChange={e => { if (e.target.value) focusField(e.target.value); }}>
+                <option value="" disabled>{tab === 'hub' ? t('mail.apt') : 'Section'}</option>
+                {tab === 'hub' ? [...HUB_ORDER, ...HUB_EXTRAS.filter(a => hub.extras.includes(a))].map(a =>
+                  <option key={a} value={`mail-${a}-cfg`}>{a}</option>) :
+                  [['flight','cs'],['event','time'],['after','after'],['impact','impact'],['send','to']].map(([title, id]) =>
+                    <option key={id} value={'mail-' + id}>{t(`mail.${title}`)}</option>)}
+              </select>
+            </label>
+          </div>}
           {tab === 'gdp' && <GdpFields f={gdp} set={p => patch({ mailGdp: { ...gdp, ...p } })} bad={draft.bad} />}
           {tab === 'emer' && <EmerFields f={emer} set={p => patch({ mailEmer: { ...emer, ...p } })} bad={draft.bad} />}
           {tab === 'hub' && <HubFields hub={hub} set={updateHub} session={session} setSession={setSession} date={date} setDate={setDate} views={views} bad={draft.bad} />}
@@ -483,7 +511,7 @@ export function MailView({ views }: { views: AirportView[] }) {
         <aside className="mail-out" aria-label={t('mail.email')}>
           <button className="btn mail-jump" id="mail-to-form" onClick={() => jump('mail-to-draft')}>{t('v2.toForm')}</button>
           <div className="mail-out-h">
-            <b>{t('mail.email')}</b>
+            <b>{fr ? 'Brouillon' : 'Email draft'}</b>
             {tab !== 'hub' && (
               <label className="mail-greet"><span className="small muted">{t('mail.greeting')}</span>
                 <select value={prefs.mailGreeting} onChange={e => patch({ mailGreeting: e.target.value as Prefs['mailGreeting'] })}>
@@ -496,15 +524,32 @@ export function MailView({ views }: { views: AirportView[] }) {
           {draft.subject && (
             <div className="mail-subj"><span className="small muted">{t('mail.subject')}</span><output>{draft.subject}</output><CopyBtn text={() => draft.subject} label={t('mail.copy')} /></div>
           )}
-          <textarea className="mail-body" value={text} rows={Math.max(8, text.split('\n').length + 2)} spellCheck={false} onChange={e => setEdited(e.target.value)} aria-label={t('mail.email')} />
+          <textarea className="mail-body" lang="en" value={text} rows={Math.max(8, text.split('\n').length + 2)} spellCheck={false} onChange={e => setEdited(e.target.value)} aria-label={t('mail.email')} />
           {edited !== null && <p className="note small mail-note">{t('mail.edited')} <button type="button" className="linkish" onClick={() => setEdited(null)}>{t('mail.regen')}</button></p>}
-          {draft.missing.length > 0 && <p className="note warn small mail-note">{t('mail.toFill', { x: draft.missing.map(k => t(`mail.miss.${k}`)).join(', ') })}</p>}
+          {(draft.missing.length > 0 || invalidTime) && <div className="note warn small mail-note mail-missing">
+            {draft.missing.length > 0 && <>
+              <b>{fr ? 'Champs à compléter' : 'Complete these fields'}</b>
+              <div>{draft.missing.map(k => <button type="button" key={k}
+                onClick={() => focusField(k === 'hub' ? 'mail-' + HUB_ORDER[0] + '-cfg' : k === 'div' ? 'mail-divert' : 'mail-' + k)}>
+                {t(`mail.miss.${k}`)}
+              </button>)}</div>
+            </>}
+            {invalidTime && <button type="button" onClick={() => {
+              const id = document.querySelector<HTMLInputElement>('#mail .mail-form input.bad')?.id;
+              if (id) focusField(id);
+            }}>{fr ? 'Vérifier les heures UTC (HHMM)' : 'Check UTC times (HHMM)'}</button>}
+          </div>}
           <div className="mail-acts">
             <CopyBtn primary text={() => text} html={tab === 'hub' ? () => hubHtml(text) : undefined} label={t('mail.copyEmail')} />
             {tab === 'emer' && <a className="btn" href={mailtoLink(emer.to, emer.cc, draft.subject, text)} data-emer-mailto><Icon.ext />{t('mail.openApp')}</a>}
-            <button type="button" className="btn btn-quiet" onClick={clear}>{t('mail.clear')}</button>
+            {!clearing && <button type="button" className="btn btn-quiet mail-clear" onClick={() => setClearing(true)}>{t('mail.clear')}</button>}
           </div>
-          <p className="small muted mail-local">{t('mail.local')}</p>
+          {clearing && <div className="mail-confirm" role="group">
+            <strong>{fr ? 'Effacer ce formulaire et son brouillon ?' : 'Clear this form and its draft?'}</strong>
+            <button type="button" className="btn btn-sm" onClick={() => setClearing(false)}>{fr ? 'Annuler' : 'Cancel'}</button>
+            <button type="button" className="btn btn-sm mail-confirm-clear" onClick={clear}>{fr ? 'Confirmer' : 'Confirm clear'}</button>
+          </div>}
+          <p className="small muted mail-local">{t('mail.local')} {fr ? 'Vigie n’envoie rien.' : 'Vigie does not send email.'}</p>
         </aside>
       </div>
     </Panel>

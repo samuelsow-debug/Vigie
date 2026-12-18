@@ -22,3 +22,11 @@
   .up-panel { padding:10px; }
   .up-method .btn { padding-inline:6px; min-width:0; }
 }
+.up-panel .up-privacy,.up-panel .up-link-guide { font-size:13px; color:var(--muted); line-height:1.45; }
+.up-panel .up-link-guide { padding-left:10px; border-left:3px solid var(--accent); }
+.up-panel .up-active { border-radius:9px; background:var(--panel); padding:12px; border-left:4px solid var(--accent); }
+.up-panel .up-active p { color:var(--accent); font-weight:600; }
+.up-panel .up-stop { color:var(--crit); border-color:currentColor; }
+.up-panel .up-check input { width:21px; height:21px; }
+.up-panel input[aria-invalid=true] { border-color:var(--warn); }
+.up-panel>.web-warn { padding:8px; background:var(--panel); border-radius:8px; }
