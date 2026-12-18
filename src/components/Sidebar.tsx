@@ -24,8 +24,8 @@ function ScopeItem({ icao, v, selected, editing, canRemove, onRemove }: { icao: 
       useLive.getState().setUi({ menuOpen: false, overviewAirport: icao });
       return;
     }
-    patch({ selected: icao });
     const view = usePersist.getState().prefs.view;
+    patch({ selected: icao, ...(view === 'notams' ? { notamScope: 'selected' as const } : {}) });
     useLive.getState().setUi({ menuOpen: false, mobileDetail: true, focusAirport: view === 'wx' ? icao : null });
     if (view === 'ops') requestAnimationFrame(() => document.getElementById(`rw-${icao}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
   };
@@ -62,7 +62,9 @@ export function Sidebar({ views }: { views: AirportView[] }) {
   };
   const go = (view: View) => { patch({ view }); setUi({ menuOpen: false }); };
   const nav: Array<{ v: View; on: boolean; icon: keyof typeof NavIcon; label: string; badge?: number }> = [
+    { v: 'shift', on: prefs.view === 'shift', icon: 'shift', label: t('nav.shift') },
     { v: 'ops', on: prefs.view === 'ops', icon: 'ops', label: t('nav.ops') },
+    { v: 'notams', on: prefs.view === 'notams', icon: 'notams', label: t('nav.notams') },
     { v: 'wx', on: prefs.view === 'wx', icon: 'wx', label: t('nav.wx') },
     { v: 'outlook', on: prefs.view === 'outlook', icon: 'outlook', label: t('nav.outlook') },
     { v: 'demand', on: prefs.view === 'demand', icon: 'demand', label: t('nav.demand') },
@@ -106,16 +108,17 @@ export function Sidebar({ views }: { views: AirportView[] }) {
         title={t('nav.overview') + ' (0)'} aria-current={prefs.view === 'overview' ? 'page' : undefined}>
         <BrandMark />
         <span>
-          <span className="brand-name">Vigie 2.0</span>
+          <span className="brand-name">Vigie 3.0</span>
           <span className="brand-sub">{t('nav.overview')}</span>
         </span>
       </button>
       <nav className="nav" aria-label={t('side.sections')}>
         {nav.map((n, i) => {
           const I = NavIcon[n.icon];
+          const key = 'S192345678'[i];
           return (
-            <button key={n.v} className={n.on ? 'on' : ''} aria-current={n.on ? 'page' : undefined} onClick={() => go(n.v)} title={`${n.label} (${i + 1})`} aria-keyshortcuts={String(i + 1)}>
-              <I />{n.label}<kbd className="nav-key" aria-hidden>{i + 1}</kbd>
+            <button key={n.v} className={n.on ? 'on' : ''} aria-current={n.on ? 'page' : undefined} onClick={() => go(n.v)} title={`${n.label} (${key})`} aria-keyshortcuts={String(key)}>
+              <I />{n.label}<kbd className="nav-key" aria-hidden>{key}</kbd>
             </button>
           );
         })}

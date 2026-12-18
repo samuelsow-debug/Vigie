@@ -180,8 +180,7 @@ function Detail({ row, now }: { row: Summary; now: number }) {
         <button className="btn" onClick={() => go('ops')}><NavIcon.ops />{t('adm.btn')}</button>
         <button className="btn" onClick={() => {
           useLive.getState().setUi({ overviewAirport: null, focusAirport: null });
-          usePersist.getState().patchPrefs({ view: 'ops', selected: v.icao, notamScope: 'selected' });
-          useLive.getState().setUi({ jumpNotam: true });
+          usePersist.getState().patchPrefs({ view: 'notams', selected: v.icao, notamScope: 'selected' });
         }}>NOTAM</button>
         <button className="btn" onClick={() => go('wx')}><NavIcon.wx />{t('ov.wx')}</button>
         {d.available && <button className="btn" onClick={() => go('demand')}><NavIcon.demand />{t('ov.demand')}</button>}

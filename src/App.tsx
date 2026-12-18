@@ -1,4 +1,6 @@
 import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
+import { ShiftProvider, ShiftPulse } from './shift/Provider';
+const Shift = lazy(() => import('./shift/Desk'));
 import { FieldProvider } from './components/FieldData';
 import { TmiProvider } from './components/Tmi';
 import { useLiveData } from './api';
@@ -64,6 +66,8 @@ export default function App() {
   const storageIssue = useStorageIssue(s => s.issue);
   const title = t(`nav.${view}`);
   useEffect(() => {
+    const route = new URLSearchParams(window.location.search).get('view');
+    if (route === 'shift' || route === 'notams') patch({ view: route });
     if (!airSitTrial && new URLSearchParams(window.location.search).get('view') === 'airsit') {
       patch({ view: 'map' });
     }
@@ -73,20 +77,21 @@ export default function App() {
     if (view !== 'ops' && view !== 'wx') window.scrollTo(0, 0);
     if (view !== 'ops' && view !== 'wx') setUi({ focusAirport: null });
   }, [view, setUi]);
-  // Keyboard shortcuts (ignored while typing): 0–8 sections, R refresh, U UTC/local.
+  // Keyboard shortcuts (ignored while typing): 0–9 sections, S shift, R refresh, U UTC/local.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.defaultPrevented || e.repeat) return;
       if (document.querySelector('dialog[open]') || useLive.getState().ui.menuOpen) return;
       const el = e.target as HTMLElement | null;
       if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
-      const views = ['overview', 'ops', 'wx', 'outlook', 'demand', 'map', 'mail', 'liveatc', 'flightaware'] as const;
-      if (/^[0-8]$/.test(e.key)) { patch({ view: views[Number(e.key)] }); return; }
+      const views = ['overview', 'ops', 'wx', 'outlook', 'demand', 'map', 'mail', 'liveatc', 'flightaware', 'notams'] as const;
+      if (e.key.toLowerCase() === 's') { patch({ view: 'shift' }); return; }
+      if (/^[0-9]$/.test(e.key)) { patch({ view: views[Number(e.key)] }); return; }
       if (e.key === 'r' || e.key === 'R') {
         refreshAll(true);
         const v = usePersist.getState().prefs.view;
         if (v === 'outlook') refreshOutlook(true);
-        if (v === 'demand' || v === 'overview') refreshDemand(true);
+        if (v === 'demand' || v === 'overview' || v === 'shift') refreshDemand(true);
       }
       if (e.key === 'u' || e.key === 'U') patch({ timeMode: usePersist.getState().prefs.timeMode === 'utc' ? 'local' : 'utc' });
     };
@@ -110,7 +115,7 @@ export default function App() {
     };
   }, [ui.menuOpen, setUi]);
   return (
-    <TmiProvider><FieldProvider><div className={`shell ${experience} view-${view}${sidebar ? '' : ' menu-off'}${ui.menuOpen ? ' menu-open' : ''}`}
+    <TmiProvider><FieldProvider><ShiftProvider key={String(demo)} views={views}><div className={`shell ${experience} view-${view}${sidebar ? '' : ' menu-off'}${ui.menuOpen ? ' menu-open' : ''}`}
       onClick={e => { if (ui.menuOpen && (e.target as HTMLElement).classList.contains('shell')) setUi({ menuOpen: false }); }}>
       <Sidebar views={views} />
       <div className="workspace" inert={ui.menuOpen}>
@@ -123,7 +128,8 @@ export default function App() {
         <TopBar />
         {storageIssue && <div className="feed-banner" role="alert" data-storage-issue>{t('storage.issue')}</div>}
         <FeedBanner />
-        {view !== 'overview' && <WorkTools views={views} />}
+        {!ui.authRequired && <ShiftPulse />}
+        {view !== 'overview' && view !== 'shift' && <WorkTools views={views} />}
         <main className="main">
           <ViewBoundary key={view} fallback={
             <section className="panel panel-b" role="alert" data-view-error>
@@ -133,7 +139,9 @@ export default function App() {
           }>
             <Suspense fallback={<p className="empty" role="status">{t('loading')}</p>}>
               {view === 'overview' && <Overview views={views} />}
-              {view === 'ops' && (<><RunwaysPanel views={views} /><NotamPanel views={views} /></>)}
+              {view === 'ops' && <RunwaysPanel views={views} />}
+              {view === 'notams' && <NotamPanel views={views} />}
+              {view === 'shift' && !ui.authRequired && <Shift />}
               {view === 'wx' && <WeatherView views={views} />}
               {view === 'outlook' && <OutlookView />}
               {view === 'demand' && <DemandView views={views} />}
@@ -153,6 +161,6 @@ export default function App() {
       {ui.modal === 'add' && <AddAirportModal onClose={() => setUi({ modal: null })} />}
       {ui.modal === 'about' && <AboutModal onClose={() => setUi({ modal: null })} />}
       {ui.authRequired && <AuthGate />}
-    </div></FieldProvider></TmiProvider>
+    </div></ShiftProvider></FieldProvider></TmiProvider>
   );
 }

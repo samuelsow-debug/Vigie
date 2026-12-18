@@ -49,6 +49,8 @@ export const Icon = {
 // 20px navigation glyphs
 const N = { width: 20, height: 20, viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
 export const NavIcon = {
+  shift: () => <svg {...N}><rect x="2" y="3" width="16" height="14" rx="2" /><path d="M2 8h16M8 8v9M11 11h4M11 14h2" /></svg>,
+  notams: () => <svg {...N}><path d="M3 3v14M6 6h7M10 10h7M6 14h4" /><circle cx="3" cy="3" r="1" /></svg>,
   ops: () => <svg {...N}><path d="M7.5 2.5 5 17.5M12.5 2.5l2.5 15" /><path d="M10 4v2M10 9v2M10 14v2" /></svg>,
   wx: () => <svg {...N}><path d="M6 15.5h8.2a3.3 3.3 0 0 0 .4-6.6A4.8 4.8 0 0 0 5.4 8 3.8 3.8 0 0 0 6 15.5Z" /></svg>,
   outlook: () => <svg {...N}><rect x="2.5" y="4" width="15" height="13" rx="2" /><path d="M2.5 8h15M6.5 2.5v3M13.5 2.5v3M6 11.5h2M6 14h2M11 11.5h2" /></svg>,

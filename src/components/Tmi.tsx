@@ -12,6 +12,8 @@ const windowZ = (from: string, until: string, inclusive = false) => {
 };
 const Context = createContext<{ feed: CanadianFeed | null; now: number; demo: boolean }>({ feed: null, now: 0, demo: false });
 
+export function useNationalTmi() { return useContext(Context); }
+
 // One national request across screens. A failed refresh drops all current-status badges.
 // The AADC, weather and runway panels do not wait on the advisory provider.
 export function TmiProvider({ children }: { children: ReactNode }) {

@@ -65,7 +65,7 @@ function RefreshStatus() {
         <span className="refresh-label" role="status">{feed.label}</span>
         <span className="refresh-mode">{refreshSec ? t('refresh.every', { n: Math.round(refreshSec / 60) }) : t('refresh.manual')}</span>
       </span>
-      <button className={`btn btn-sm${loading ? ' spin' : ''}`} onClick={() => { refreshAll(true); if (view === 'outlook') refreshOutlook(true); if (view === 'demand' || view === 'overview') refreshDemand(true); }} disabled={loading} aria-label={t('refresh')} title={feed.state === 'failed' ? `${feed.title} — ${t('refresh')}` : t('refresh')}>
+      <button className={`btn btn-sm${loading ? ' spin' : ''}`} onClick={() => { refreshAll(true); if (view === 'outlook') refreshOutlook(true); if (view === 'demand' || view === 'overview' || view === 'shift') refreshDemand(true); }} disabled={loading} aria-label={t('refresh')} title={feed.state === 'failed' ? `${feed.title} — ${t('refresh')}` : t('refresh')}>
         <Icon.refresh /><span className="hide-sm">{t('refresh')}</span>
       </button>
     </div>

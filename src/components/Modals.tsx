@@ -49,9 +49,9 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
       </section>
       <section className="set">
         <button className="btn btn-quiet" onClick={() => { setUi({ modal: 'about' }); }}>{t('set.about')}</button>{' '}
-        <button className="btn btn-quiet danger" onClick={() => { if (window.confirm(t('set.resetConfirm'))) { reset(); onClose(); } }}>{t('set.reset')}</button>
+        <button className="btn btn-quiet danger" onClick={() => { if (window.confirm(t('set.resetConfirm'))) { window.dispatchEvent(new Event('vigie:reset-shift')); reset(); onClose(); } }}>{t('set.reset')}</button>
         <p className="small muted">{t('side.keys')}</p>
-        <p className="small muted">Vigie 2.0{health?.version && ' · API ' + health.version}</p>
+        <p className="small muted">Vigie 3.0{health?.version && ' · API ' + health.version}</p>
       </section>
     </Drawer>
   );

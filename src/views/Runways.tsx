@@ -391,11 +391,6 @@ export function RunwaysPanel({ views }: { views: AirportView[] }) {
   const density = simple ? simpleDensity : savedDensity;
   useLayoutEffect(() => {
     const { ui, setUi } = useLive.getState();
-    if (ui.jumpNotam) {
-      document.getElementById('notams')?.scrollIntoView({ block: 'start' });
-      setUi({ jumpNotam: false });
-      return;
-    }
     if (!ui.focusAirport) return;
     document.getElementById('rw-' + ui.focusAirport)?.scrollIntoView({ block: 'start' });
     setUi({ focusAirport: null });
@@ -409,7 +404,7 @@ export function RunwaysPanel({ views }: { views: AirportView[] }) {
         {changed > 0 && <span className="tag tag-warn">{t('rw.changedN', { n: changed })}</span>}
         {feed.error && <span className="tag tag-warn">ATIS: {feed.error === SOURCES_DOWN ? t('feed.down') : feed.error}</span>}
         <Seg label={t('rw.density')} small value={density} onChange={d => simple ? setDensity(d) : setPref('rwDensity', d)} options={[{ v: 'cards', label: t('rw.cards') }, { v: 'compact', label: t('rw.compact') }]} />
-        <button className="btn btn-sm btn-quiet hide-sm rw-to-notams" onClick={() => document.getElementById('notams')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>{t('rw.toNotams')} ↓</button>
+        <button className="btn btn-sm btn-quiet hide-sm rw-to-notams" onClick={() => setPref('view', 'notams')}>{t('rw.toNotams')} →</button>
       </>
     }>
       <AttentionStrip views={views} />

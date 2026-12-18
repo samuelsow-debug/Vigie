@@ -32,13 +32,13 @@ export function WorkTools({ views }: { views: AirportView[] }) {
   const patch = usePersist(s => s.patchPrefs);
   const setUi = useLive(s => s.setUi);
   const chosen = prefs.view === 'demand' ? prefs.demandSel : prefs.selected;
-  const showAirport = ['ops', 'wx', 'demand', 'map'].includes(prefs.view);
+  const showAirport = ['ops', 'notams', 'wx', 'demand', 'map'].includes(prefs.view);
   const modeControlsLayers = useModeControlsLayers();
   const showMode = prefs.view === 'ops' || prefs.view === 'wx' || prefs.view === 'outlook'
     || (prefs.view === 'demand' && prefs.demandMode === 'demand')
     || (prefs.view === 'map' && modeControlsLayers);
   const select = (selected: string) => {
-    patch({ selected });
+    patch({ selected, ...(prefs.view === 'notams' ? { notamScope: 'selected' as const } : {}) });
     setUi({ mobileDetail: prefs.view === 'wx', focusAirport: prefs.view === 'demand' ? null : selected });
     if (prefs.view === 'ops') requestAnimationFrame(() => {
       document.getElementById('rw-' + selected)?.scrollIntoView({ block: 'start' });
@@ -53,8 +53,8 @@ export function WorkTools({ views }: { views: AirportView[] }) {
       {views.map(v => <option key={v.icao} value={v.icao}>{v.icao} · {v.ap?.city ?? v.ap?.name}</option>)}
     </select>}
     {prefs.view === 'ops' && <button className="btn btn-sm quick-nt" onClick={() => {
-      document.getElementById('notams')?.scrollIntoView({ block: 'start' });
-    }}>NOTAM ↓</button>}
+      patch({ view: 'notams' });
+    }}>NOTAM →</button>}
     <button className="btn btn-sm change-link" data-changes onClick={() => setUi({ modal: 'handover' })} aria-haspopup="dialog" title={t('v2.handover')}>
       <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
         <path d="M2 3v5h5M2.7 8a7.5 7.5 0 1 1 .7 6M10 6v4l3 2"/>
@@ -65,7 +65,7 @@ export function WorkTools({ views }: { views: AirportView[] }) {
 
 const z = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 const stamp = (ms: number, now: number) => (Math.floor(ms / DAY) < Math.floor(now / DAY) ? '−1d ' : '') + z(ms) + 'Z';
-function summary(e: ChangeRecord, t: ReturnType<typeof useT>) {
+export function summary(e: ChangeRecord, t: ReturnType<typeof useT>) {
   if (!('id' in e)) {
     return [t(`v2.${e.kind}`), e.hour ? z(Date.parse(e.hour)) + 'Z' : null, e.from + ' → ' + e.to].filter(Boolean).join(' · ');
   }

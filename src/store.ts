@@ -12,7 +12,7 @@ import type { AarPeriod, AarPlan } from '../shared/aadc';
 
 export const DEFAULT_AIRPORTS = ['CYUL', 'CYYZ', 'CYYC', 'CYVR', 'CYYT', 'CYQM', 'CYHZ', 'CYOW', 'CYWG', 'CYEG', 'CYLW'];
 export const HUBS = ['CYUL', 'CYYZ', 'CYYC', 'CYVR'];
-export type View = 'overview' | 'ops' | 'wx' | 'outlook' | 'demand' | 'map' | 'mail' | 'liveatc' | 'flightaware';
+export type View = 'overview' | 'shift' | 'notams' | 'ops' | 'wx' | 'outlook' | 'demand' | 'map' | 'mail' | 'liveatc' | 'flightaware';
 /** Emails section: hub update fields kept between visits (the call and date are set when the page opens) */
 export type HubDraft = Pick<HubMail, 'extras' | 's' | 'to' | 'cc'>;
 export type Lang = 'en' | 'fr';
@@ -392,7 +392,7 @@ function restorePrefs(saved: Partial<Prefs> = {}): Prefs {
   p.paused = codes(p.paused).filter(a => p.airports.includes(a));
   p.selected = codes([p.selected])[0] ?? '';
   p.demandAirports = Array.isArray(p.demandAirports) ? codes(p.demandAirports) : undefined;
-  if (!['overview', 'ops', 'wx', 'outlook', 'demand', 'map', 'mail', 'liveatc', 'flightaware'].includes(p.view)) p.view = 'ops'; // legacy workspaces with an obsolete section
+  if (!['overview', 'shift', 'notams', 'ops', 'wx', 'outlook', 'demand', 'map', 'mail', 'liveatc', 'flightaware'].includes(p.view)) p.view = 'ops'; // legacy workspaces with an obsolete section
   if (!['en', 'fr'].includes(p.lang)) p.lang = defaultPrefs.lang;
   if (!['utc', 'local'].includes(p.timeMode)) p.timeMode = defaultPrefs.timeMode;
   if (!Number.isInteger(p.refreshSec) || p.refreshSec < 0 || p.refreshSec * 1000 > 2 ** 31 - 1) p.refreshSec = defaultPrefs.refreshSec;
@@ -591,7 +591,6 @@ interface LiveState {
     overviewAirport: string | null;
     /** One-shot selection when opening a detailed workspace from the overview. */
     focusAirport: string | null;
-    jumpNotam: boolean;
     expanded: Record<string, boolean>;
     drawer: { kind: 'notam'; id: string } | { kind: 'atis'; icao: string } | null;
     modal: 'handover' | 'settings' | 'alerts' | 'add' | 'about' | null;
@@ -618,7 +617,7 @@ export const useLive = create<LiveState>()(set => ({
   feeds: { wx: emptyFeed(), notam: emptyFeed(), atis: emptyFeed(), outlook: emptyFeed(), health: emptyFeed(), demand: emptyFeed() },
   setFeed: (k, f) => set(s => ({ feeds: { ...s.feeds, [k]: { ...s.feeds[k], ...f } } })),
   resetFeeds: () => set({ feeds: { wx: emptyFeed(), notam: emptyFeed(), atis: emptyFeed(), outlook: emptyFeed(), health: emptyFeed(), demand: emptyFeed() } }),
-  ui: { overviewAirport: null, focusAirport: null, jumpNotam: false, expanded: {}, drawer: null, modal: null, tafGroup: {}, rwySel: {}, xwOpen: null, mobileDetail: false, authRequired: false, menuOpen: false, tafAt: {}, rwyCond: {}, xwCalc: {} },
+  ui: { overviewAirport: null, focusAirport: null, expanded: {}, drawer: null, modal: null, tafGroup: {}, rwySel: {}, xwOpen: null, mobileDetail: false, authRequired: false, menuOpen: false, tafAt: {}, rwyCond: {}, xwCalc: {} },
   setUi: p => set(s => ({ ui: { ...s.ui, ...p } })),
   toggleExpanded: k => set(s => ({ ui: { ...s.ui, expanded: { ...s.ui.expanded, [k]: !s.ui.expanded[k] } } })),
 }));
