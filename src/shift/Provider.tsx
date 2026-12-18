@@ -23,6 +23,7 @@ import {
 import { planningDay, type Morning } from './schedule';
 import { exchange, type Pair } from './pair';
 import './shift.css';
+import { WebinarProvider } from '../webinar/session';
 
 export const tabs = ['now', 'log', 'scenario', 'brief', 'fir', 'alerts', 'post'] as const;
 export type Tab = (typeof tabs)[number];
@@ -73,13 +74,13 @@ function useDesk(views: AirportView[]) {
   });
   const [callDrafts, setCallDrafts] = useState<Record<string, { text: string; at: number }>>({});
   useEffect(() => { if (locked) { setCallDrafts({}); setCptSheets({}); } }, [locked]);
-  const [callScope, selectCall] = useState<Morning | 'general' | null>(() => {
+  const [callScope, selectCall] = useState<Morning | 'general' | 'webinar' | null>(() => {
     const requested = new URLSearchParams(window.location.search).get('brief');
-    return requested === 'east' || requested === 'national' ? requested : null;
+    return requested === 'east' || requested === 'national' || requested === 'webinar' ? requested : null;
   });
   const [tab, open] = useState<Tab>(() => {
     const params = new URLSearchParams(window.location.search);
-    return params.get('view') === 'shift' && ['east','national'].includes(params.get('brief') ?? '') ? 'brief' : 'now';
+    return params.get('view') === 'shift' && ['east','national','webinar'].includes(params.get('brief') ?? '') ? 'brief' : 'now';
   }),
     [draft, edit] = useState<Note>(blank);
   const [hub, choose] = useState(HUBS.includes(prefs.selected) ? prefs.selected : HUBS[0]);
@@ -274,7 +275,7 @@ export function useShift() {
 }
 export function ShiftProvider({ views, children }: { views: AirportView[]; children: ReactNode }) {
   const value = useDesk(views);
-  return <Context.Provider value={value}>{children}</Context.Provider>;
+  return <Context.Provider value={value}><WebinarProvider active={value.ready}>{children}</WebinarProvider></Context.Provider>;
 }
 export function ShiftPulse() {
   const { l, now, open, b, ready } = useShift();

@@ -1,4 +1,5 @@
 import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
+import { WebinarStatus } from './webinar/Webinar';
 import { ShiftProvider, ShiftPulse } from './shift/Provider';
 const Shift = lazy(() => import('./shift/Desk'));
 import { FieldProvider } from './components/FieldData';
@@ -130,7 +131,7 @@ export default function App() {
         <TopBar />
         {storageIssue && <div className="feed-banner" role="alert" data-storage-issue>{t('storage.issue')}</div>}
         <FeedBanner />
-        {!ui.authRequired && <ShiftPulse />}
+        {!ui.authRequired && <><WebinarStatus/><ShiftPulse /></>}
         {view !== 'overview' && view !== 'shift' && <WorkTools views={views} />}
         <main className="main">
           <ViewBoundary key={view} fallback={

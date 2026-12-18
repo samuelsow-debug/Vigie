@@ -1,0 +1,34 @@
+.webinar { display:grid; grid-template-columns: minmax(0,1.07fr) minmax(0,1fr); gap:16px; align-items:start; margin-block:14px; }
+.web-source,.web-draft { min-width:0; display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:19px; border:1px solid var(--line); border-radius:14px; background:var(--panel); }
+.web-row,.web-banner { display:flex; align-items:center; flex-wrap:wrap; gap:9px; }
+.web-banner { padding:10px 16px; background:var(--accent-soft); color:var(--ink); }
+.web-banner .btn { min-height:38px; }
+.web-row h2,.web-row label,.web-row select { margin-right:auto; }
+.webinar .web-row h2 { margin-right:auto; }
+.webinar .web-row span { font-size:13px; color:var(--muted); }
+.webinar label { font-weight:600; }
+.webinar .btn { min-height:42px; white-space:normal; }
+.webinar .web-primary { color:var(--accent-ink); background:var(--accent); border-color:var(--accent); }
+.webinar .web-primary:disabled { opacity:.58; }
+.webinar :is(select,textarea) { border:1px solid var(--line); background:var(--panel); border-radius:9px; font:400 16px/1.48 var(--font); color:var(--ink); padding:9px; min-width:0; }
+.webinar textarea { width:100%; resize:vertical; }
+.webinar .web-draft textarea { min-height:370px; padding:14px; background:var(--panel-2); }
+.webinar [hidden] { display:none; }
+.webinar p { margin:0; color:var(--ink-2); }
+.webinar .web-warn { color:var(--warn); font-weight:600; }
+.web-input { display:grid; gap:10px; border:1px dashed var(--line); border-radius:10px; padding:13px; background:var(--panel-2); }
+.web-input p { font-size:13px; }
+.web-progress { border-top:1px solid var(--line); padding-top:10px; }
+.web-dot { display:inline-block; width:10px; height:10px; border-radius:50%; background:var(--warn); margin-right:7px; }
+.web-dot.active { background:var(--accent); outline:3px solid var(--accent-soft); }
+.webinar summary { cursor:pointer; color:var(--accent); font-size:14px; font-weight:600; padding-block:7px; }
+.web-proof { overflow-wrap:anywhere; padding:10px 0; border-bottom:1px solid var(--line); font-size:14px; }
+.web-proof p { margin-top:4px; }
+@container (max-width:920px) {
+  .webinar { grid-template-columns:minmax(0,1fr); }
+}
+@container (max-width:500px) {
+  .web-source,.web-draft { padding:11px; }
+  .webinar .web-row .btn { flex-grow:1; }
+  .web-input { padding:9px; }
+}

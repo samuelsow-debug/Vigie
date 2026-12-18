@@ -2,6 +2,7 @@
 // (English only). Built in the browser from the form; nothing is sent anywhere. Fill-ins come from the GDP
 // model (Demand & capacity) and from the live ATIS, AADC and METAR data, always to be checked before sending.
 import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'react';
+import { WebinarLink } from '../webinar/Webinar';
 import { summarize } from '../overview';
 import {
   ACTION_SENTENCES, AFTER_LANDING, ARFF_WORDS, CLOSINGS, CYYZ_MODES, DECLARATIONS, declWord, DEFAULT_CC, DEFAULT_TO, emergencyMail, emptyEmerMail, emptyGdpMail, emptyHubSection,
@@ -460,7 +461,7 @@ export function MailView({ views }: { views: AirportView[] }) {
   };
   return (
     <Panel id="mail" className="mail-panel" title={t('nav.mail')} sub={t('mail.sub')}
-      actions={<Seg label={t('nav.mail')} value={tab} onChange={v => patch({ mailTab: v })} options={(['gdp', 'emer', 'hub'] as const).map(v => ({ v, label: t(`mail.tab.${v}`) }))} />}>
+      actions={<><WebinarLink/><Seg label={t('nav.mail')} value={tab} onChange={v => patch({ mailTab: v })} options={(['gdp', 'emer', 'hub'] as const).map(v => ({ v, label: t(`mail.tab.${v}`) }))} /></>}>
       <div className="mail">
         <div className="mail-form">
           <button className="btn mail-jump" id="mail-to-draft" onClick={() => jump('mail-to-form')}>{t('v2.toDraft')}</button>

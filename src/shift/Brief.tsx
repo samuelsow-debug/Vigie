@@ -7,6 +7,7 @@ import { when, z, type L, type Note } from './model';
 import { planningDay } from './schedule';
 import { activeClosures, eventText, gaps, outlook, programs, situation } from './facts';
 import { CallBrief } from './CallBrief';
+import { Webinar } from '../webinar/Webinar';
 export { activeClosures, eventText, gaps, outlook, programs, situation } from './facts';
 
 export function follow(n: Note, l: L) {
@@ -200,6 +201,7 @@ export function Brief() {
   const options = [
     ['east', l('Eastern', 'Est'), today[0]],
     ['national', l('National', 'National'), today[1]],
+    ['webinar', l('Webinar email', 'Courriel du webinaire'), null],
     ['general', l('General / handover', 'Général / relève'), null],
   ] as const;
   return <>
@@ -207,7 +209,8 @@ export function Brief() {
       {options.map(([id, label, call]) => <button className="btn" key={id} aria-pressed={scope === id}
         onClick={() => selectCall(id)}>{label}{call && ' · ' + call.et + ' ET / ' + z(call.at)}</button>)}
     </div>
-    {scope !== 'general' && <CallBrief scope={scope} date={date} call={today[scope === 'east' ? 0 : 1]} />}
+    {scope === 'webinar' && <Webinar />}
+    {(scope === 'east' || scope === 'national') && <CallBrief scope={scope} date={date} call={today[scope === 'east' ? 0 : 1]} />}
     <div hidden={scope !== 'general'}><GeneralBrief /></div>
   </>;
 }
