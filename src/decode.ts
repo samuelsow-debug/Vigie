@@ -79,7 +79,7 @@ const COVER: Record<string, [string, string]> = {
   NSC: ['No significant cloud', 'Aucun nuage significatif'], NCD: ['No cloud detected', 'Aucun nuage détecté'],
 };
 export const coverName = (c: string, lang: Lang) => (COVER[c] ? COVER[c][lang === 'fr' ? 1 : 0] : c);
-export const oktas: Record<string, string> = { FEW: '1–2/8', SCT: '3–4/8', BKN: '5–7/8', OVC: '8/8', VV: '8/8' };
+export const oktas: Record<string, string> = { FEW: '1–2/8', SCT: '3–4/8', BKN: '5–7/8', OVC: '8/8' };
 
 export function isCeilingLayer(l: CloudLayer, ceilingFt: number | null) {
   return ceilingFt != null && l.baseFt === ceilingFt && /^(BKN|OVC|VV)$/.test(l.cover);
@@ -113,9 +113,6 @@ export function condSummary(c: Conditions | null, lang: Lang, metres = false): s
   if (w) parts.push(w.toLowerCase());
   return parts.join(' · ');
 }
-
-/** Cloud glyph count for the cloud-base schematic. */
-export const coverGlyphs = (c: string) => ({ FEW: 1, SCT: 3, BKN: 6 }[c] ?? 0);
 
 const RANK: Record<FlightCat, number> = { VFR: 0, MVFR: 1, IFR: 2, LIFR: 3 };
 

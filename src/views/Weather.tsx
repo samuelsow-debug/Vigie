@@ -8,7 +8,8 @@ import type { CatResult, CloudLayer, Conditions, Taf, TafGroup, Token, Wind } fr
 import { hasTailwind, maxCross, runwayWind } from '../../shared/wind';
 import { rvrText } from '../../shared/rvr';
 import { allEnds, findEnd } from '../airports';
-import { ceilingText, condSummary, coverGlyphs, coverName, feet, isCeilingLayer, metresAfter, oktas, tafNext, visShort, visText, windLong, windShort, wxText } from '../decode';
+import { ceilingText, condSummary, coverName, feet, isCeilingLayer, metresAfter, oktas, tafNext, visShort, visText, windLong, windShort, wxText } from '../decode';
+import { CloudProfile } from '../components/CloudProfile';
 import { FieldPanel, CurrentWind } from '../components/FieldPanel';
 import { useAeroViewReports } from '../components/FieldData';
 import { roseEnd, weatherWind, type WindAtEnd, type WindObservation } from '../weatherWind';
@@ -176,8 +177,6 @@ function WxCard({ v, on, onSelect }: { v: WxAirport; on: boolean; onSelect: () =
 }
 
 // ---------------------------------------------------------------- decoded conditions block
-const CloudGlyph = () => <svg width="30" height="20" viewBox="0 0 30 20" aria-hidden><path d="M8 17h15a5 5 0 0 0 .6-10A7 7 0 0 0 10.2 6 5.5 5.5 0 0 0 8 17Z" fill="currentColor" /></svg>;
-
 function CloudBases({ c, lang }: { c: Conditions; lang: Lang }) {
   const t = useT();
   const layers = c.clouds.filter(l => !['SKC', 'CLR', 'NSC', 'NCD'].includes(l.cover)).slice().sort((a, b) => (b.baseFt ?? 0) - (a.baseFt ?? 0));
@@ -189,13 +188,21 @@ function CloudBases({ c, lang }: { c: Conditions; lang: Lang }) {
     <div className="clouds">
       {layers.map((l: CloudLayer, i) => {
         const cig = isCeilingLayer(l, c.ceilingFt);
-        const n = coverGlyphs(l.cover);
+        const name = coverName(l.cover, lang);
+        const label = l.cover === 'VV' ? t('wx.vv') : `${name} · ${oktas[l.cover]}`;
+        const caption = l.cover === 'VV' ? (cig ? `${name} · ${t('wx.ceiling')}` : name)
+          : cig ? t('wx.ceiling')
+          : l.cover === 'FEW' || l.cover === 'SCT' ? t('wx.notCeiling')
+          : l.baseFt != null && c.ceilingFt != null && l.baseFt > c.ceilingFt ? t('wx.aboveCeiling') : null;
         return (
           <div key={i} className={`cloud-row${cig ? ' cig' : ''}`}>
-            {n ? <div className="cloud-icons">{Array.from({ length: n }, (_, k) => <CloudGlyph key={k} />)}</div> : <div className="cloud-icons solid" aria-hidden />}
-            <span className="cname">{l.cover}{l.type ?? ''} <span>{coverName(l.cover, lang)}{l.type ? ` · ${l.type === 'CB' ? t('wx.cb') : t('wx.tcu')}` : ''} · {oktas[l.cover] ?? ''}</span></span>
-            <span className="cbase">{l.baseFt != null ? feet(l.baseFt, lang) : t('wx.baseUnknown')}</span>
-            <span className="cdesc">{cig ? t('wx.ceilingLayer') : /^(FEW|SCT)$/.test(l.cover) ? t('wx.notCeiling') : t('wx.aboveCeiling')}</span>
+            <CloudProfile cover={l.cover} />
+            <div className="cloud-label">
+              <span className="cname">{l.cover}{l.type ?? ''} <span>{label}</span></span>
+              {l.type && <span className="cdesc">{l.type === 'CB' ? t('wx.cb') : t('wx.tcu')}</span>}
+              {caption && <span className="cdesc">{caption}</span>}
+            </div>
+            <span className="cbase">{l.baseFt != null ? feet(l.baseFt, lang) : t('wx.heightUnknown')}</span>
           </div>
         );
       })}

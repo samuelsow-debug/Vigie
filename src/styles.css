@@ -751,18 +751,32 @@ html:has(dialog.overlay[open], .shell.menu-open, .panel.is-max) { overflow: hidd
 .wind-sub { font-weight: 600; font-size: 14.5px; text-align: center; }
 .cond-wx { font-size: 18px; font-weight: 600; }
 .cond-wx.on { color: var(--crit); }
-.clouds { display: grid; gap: 0; }
-.cloud-row { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.clouds {
+  container-type: inline-size;
+  --cloud-lit: #fff;
+  --cloud-mid: #d4e5f5;
+  --cloud-base: #778faa;
+  --cloud-edge: #e1efff55;
+}
+:root[data-theme='light'] .clouds {
+  --cloud-lit: #f8fcff;
+  --cloud-mid: #b9d0e6;
+  --cloud-base: #58779a;
+  --cloud-edge: #597b9f99;
+}
+.cloud-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5px 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .cloud-row:last-child { border-bottom: 0; }
-.cloud-icons { grid-column: 1 / -1; height: 22px; display: flex; gap: 6px; color: #b9c7ca; }
-.cloud-icons svg { flex: none; }
-.cloud-icons.solid { height: 22px; border-radius: 11px; background: linear-gradient(#c7d2d4, #aebbbf); }
-:root[data-theme='light'] .cloud-icons { color: #8a9ca0; } :root[data-theme='light'] .cloud-icons.solid { background: linear-gradient(#a9b6b9, #8fa0a4); }
+.cloud-profile { grid-column: 1 / -1; justify-self: center; width: min(100%, 390px); height: clamp(34px, 14cqi, 50px); color: var(--muted); }
+.cloud-label { display: grid; gap: 3px; }
 .cloud-row .cname { font: 700 14px var(--mono); }
 .cloud-row .cname span { font-family: var(--font); font-weight: 500; color: var(--ink-2); }
-.cloud-row .cbase { font: 600 14.5px var(--mono); text-align: right; }
+.cloud-row .cbase { font: 600 15px var(--mono); text-align: right; }
 .cloud-row .cdesc { font-size: 12.5px; color: var(--muted); }
-.cloud-row.cig .cname, .cloud-row.cig .cbase { color: var(--accent); }
+.cloud-row.cig .cname, .cloud-row.cig .cbase, .cloud-row.cig .cdesc:last-child { color: var(--accent); }
+@container (min-width: 470px) {
+  .cloud-row:has(.cloud-profile) { grid-template-columns: minmax(168px, 29%) minmax(0, 1fr) minmax(87px, 17%); gap: 14px; }
+  .cloud-profile { grid-area: 1 / 2; height: clamp(36px, 7.5cqi, 54px); }
+}
 .vc-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .vc-tile { border: 1px solid var(--line); border-top: 4px solid var(--line); border-radius: 12px; padding: 14px 16px; background: var(--panel); }
 .vc-tile.c-VFR { border-top-color: var(--b-VFR); } .vc-tile.c-MVFR { border-top-color: var(--b-MVFR); } .vc-tile.c-IFR { border-top-color: var(--b-IFR); } .vc-tile.c-LIFR { border-top-color: var(--b-LIFR); }
