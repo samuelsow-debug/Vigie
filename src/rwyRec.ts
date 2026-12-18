@@ -33,7 +33,7 @@ export function endsFor(v: AirportView, at: number, wx: string[] | null, visSm: 
   return out;
 }
 
-export function recommendNow(v: AirportView, wind: Wind | null, at = Date.now(), wx: string[] | null = null, visSm: number | null = null): RunwayPick {
+export function recommendNow(v: AirportView, wind: Wind | null | ((id: string) => Wind | null), at = Date.now(), wx: string[] | null = null, visSm: number | null = null): RunwayPick {
   return pickRunway(endsFor(v, at, wx, visSm), wind, v.limits);
 }
 

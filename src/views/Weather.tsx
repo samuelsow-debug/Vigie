@@ -1,5 +1,5 @@
 // Airport weather: decoded list + selected-airport detail.
-// Detail = Latest METAR | TAF forecast (time slider, elements in force at the chosen time, decoded wind,
+// Detail = Current observations | TAF forecast (time slider, elements in force at the chosen time, decoded wind,
 // weather, cloud bases, visibility and ceiling). The original message is always on the same screen.
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
 import { CAT_ORDER } from '../../shared/flightcat';
@@ -10,6 +10,9 @@ import { rvrText } from '../../shared/rvr';
 import { allEnds, findEnd } from '../airports';
 import { ceilingText, condSummary, coverGlyphs, coverName, feet, isCeilingLayer, metresAfter, oktas, tafNext, visShort, visText, windLong, windShort, wxText } from '../decode';
 import { FieldPanel, CurrentWind } from '../components/FieldPanel';
+import { useAeroViewReports } from '../components/FieldData';
+import { roseEnd, weatherWind, type WindAtEnd, type WindObservation } from '../weatherWind';
+import { fieldAirports } from '../../shared/aeroStations';
 import { TmiBadge } from '../components/Tmi';
 import { assessWinds, useNow, type AirportView } from '../derive';
 import { useT } from '../i18n';
@@ -56,12 +59,31 @@ function tafGroupTokens(g: TafGroup): Token[] {
   });
 }
 
-function xwFor(v: AirportView, wind: Wind | null) {
+type WxAirport = AirportView & ReturnType<typeof weatherWind>;
+function xwFor(v: AirportView, wind: Wind | null, atEnd?: WindAtEnd) {
   const ends = v.inUse.length ? v.inUse.map(r => ({ id: r, f: findEnd(v.ap, r) })) : allEnds(v.ap).map(e => ({ id: e.end.id, f: e }));
-  const winds = ends.map(e => runwayWind(wind, e.id, e.f?.end.hdgTrue ?? null));
+  const winds = ends.map(e => runwayWind(atEnd ? atEnd(e.id).wind : wind, e.id, e.f?.end.hdgTrue ?? null));
   const assess = assessWinds(winds, v, v.limits, v.condOverride);
-  return { worst: maxCross(winds.filter(w => w.uncertainty !== 'no-geometry' && w.uncertainty !== 'missing')), tail: winds.filter(hasTailwind), assess, status: v.windsInUse ? assess.status : 'unknown' };
+  return { winds, worst: maxCross(winds.filter(w => w.uncertainty !== 'no-geometry' && w.uncertainty !== 'missing')), tail: winds.filter(hasTailwind), assess, status: v.windsInUse ? assess.status : 'unknown' };
 }
+
+// Keep the live wind calculations local to Airport weather. A sensor never
+// replaces the METAR record, changes flight category or enters the TAF.
+function useWeatherAirports(views: AirportView[]): WxAirport[] {
+  const reports = useAeroViewReports();
+  const now = Date.now();
+  return views.map(v => {
+    const obs = weatherWind(v.ap, reports?.[v.icao] ?? null, now, v.metar);
+    if (!obs.hasSensors) return { ...v, ...obs };
+    const scope = v.atisStale ? { ...v, inUse: [], windsInUse: false } : v;
+    const xw = xwFor(scope, null, obs.atEnd);
+    return { ...scope, ...obs, winds: xw.winds, worstXw: xw.worst, assess: xw.assess,
+      tail: xw.tail, windStatus: xw.status };
+  });
+}
+
+const observedForPick = (v: WxAirport) => v.hasSensors
+  ? (id: string) => v.atEnd(id).wind : v.metar?.wind ?? null;
 
 // ---------------------------------------------------------------- list card
 /** Prevailing category only; conditional groups retain their explicit labels below. */
@@ -83,7 +105,7 @@ function ForecastStrip({ v }: { v: AirportView }) {
   </span>;
 }
 
-function WxCard({ v, on, onSelect }: { v: AirportView; on: boolean; onSelect: () => void }) {
+function WxCard({ v, on, onSelect }: { v: WxAirport; on: boolean; onSelect: () => void }) {
   const visM = usePersist(s => s.prefs.visMetres);
   const t = useT();
   const f = useFmt();
@@ -139,8 +161,8 @@ function WxCard({ v, on, onSelect }: { v: AirportView; on: boolean; onSelect: ()
             {(v.arr.length > 0 || v.dep.length > 0) ? (
               <span className="wxc-rwy"><span className="muted">{t('wx.arrShort')}</span> {v.arr.join(' ') || '—'}{v.dep.length > 0 && <> <span className="muted">{t('wx.depShort')}</span> {v.dep.join(' ')}</>}</span>
             ) : <span className="muted small">{t('rw.noAtis')}</span>}
-            {xw?.sustained && <span className="wxc-xw" title={t('xw.title')}><span className="muted">XW · METAR</span> {Math.round(xw.sustained.cross)}{xw.gust && Math.round(xw.gust.cross) > Math.round(xw.sustained.cross) ? `G${Math.round(xw.gust.cross)}` : ''}</span>}
-            <RecChip v={v} pick={recommendNow(v, m.wind)} />
+            {xw?.sustained && <span className="wxc-xw" title={t('xw.title')}><span className="muted">XW · {v.atEnd(xw.runway).source}</span> {Math.round(xw.sustained.cross)}{xw.gust && Math.round(xw.gust.cross) > Math.round(xw.sustained.cross) ? `G${Math.round(xw.gust.cross)}` : ''}</span>}
+            <RecChip v={v} pick={recommendNow(v, observedForPick(v))} />
             <span className="sp" />
             <span className="muted mono">{m.tempC ?? '—'}/{m.dewC ?? '—'}°{m.altimInHg != null ? ` A${m.altimInHg.toFixed(2)}` : ''}</span>
           </span>
@@ -178,16 +200,31 @@ function CloudBases({ c, lang }: { c: Conditions; lang: Lang }) {
   );
 }
 
-function ConditionsBlock({ v, cond, cat, title, kindTag, kind, caption, extra }: {
-  v: AirportView; cond: Conditions; cat: CatResult; title: string; kindTag?: string; kind: 'obs' | 'prev' | 'tempo' | 'prob' | 'becmg'; caption: string; extra?: ReactNode;
+function WeatherRose({ v, w, caption, selected, source }: {
+  v: AirportView; w: Wind | null; caption: string; selected?: string | null; source: string;
 }) {
-  const visM = usePersist(s => s.prefs.visMetres);
   const t = useT();
   const lang = usePersist(s => s.prefs.lang);
   const magnetic = usePersist(s => s.prefs.magnetic);
-  const rwySel = useLive(s => s.ui.rwySel[v.icao]) ?? v.worstXw?.runway ?? null;
+  const rwySel = useLive(s => s.ui.rwySel[v.icao]) ?? selected ?? v.worstXw?.runway ?? null;
   const setRwy = (r: string) => useLive.getState().setUi({ rwySel: { ...useLive.getState().ui.rwySel, [v.icao]: r } });
-  const w = cond.wind;
+  return (
+    <div className="cond-wind" data-wind-source={source}>
+      <span className="eyebrow">{t('wx.wind')} · {caption}</span>
+      <span className="wind-big">{w && !w.missing ? (w.calm || w.speed === 0 ? t('xw.calm') : <>{w.variable || w.dir == null ? 'VRB' : `${windShort(w, v.ap, magnetic, lang).split(' ')[0]}`} {w.speed}{w.gust ? `G${w.gust}` : ''}<small>kt</small></>) : '—'}</span>
+      <span className="wind-sub">{windLong(w, v.ap, magnetic, lang)}</span>
+      <RunwayWindDiagram ap={v.ap} wind={w} selected={rwySel} inUse={v.inUse} onSelect={setRwy} size={250} caption={caption} bare />
+    </div>
+  );
+}
+
+function ConditionsBlock({ v, cond, cat, title, kindTag, kind, caption, extra, rose }: {
+  v: AirportView; cond: Conditions; cat: CatResult; title: string; kindTag?: string; kind: 'obs' | 'prev' | 'tempo' | 'prob' | 'becmg'; caption: string; extra?: ReactNode; rose?: ReactNode;
+}) {
+  const visM = usePersist(s => s.prefs.visMetres);
+  const t = useT();
+  const f = useFmt();
+  const lang = usePersist(s => s.prefs.lang);
   return (
     <section className={`conditions k-${kind}`} aria-label={title}>
       <div className="cond-h">
@@ -196,15 +233,10 @@ function ConditionsBlock({ v, cond, cat, title, kindTag, kind, caption, extra }:
         <CatBadge cat={cat.cat} partial={cat.partial} />
       </div>
       <div className="cond-grid">
-        <div className="cond-wind">
-          <span className="eyebrow">{t('wx.wind')} · {caption}</span>
-          <span className="wind-big">{w && !w.missing ? (w.calm || w.speed === 0 ? t('xw.calm') : <>{w.variable || w.dir == null ? 'VRB' : `${windShort(w, v.ap, magnetic, lang).split(' ')[0]}`} {w.speed}{w.gust ? `G${w.gust}` : ''}<small>kt</small></>) : '—'}</span>
-          <span className="wind-sub">{windLong(w, v.ap, magnetic, lang)}</span>
-          <RunwayWindDiagram ap={v.ap} wind={w} selected={rwySel} inUse={v.inUse} onSelect={setRwy} size={250} caption={caption} bare />
-        </div>
+        {rose ?? <WeatherRose v={v} w={cond.wind} caption={caption} source={caption} />}
         <div style={{ display: 'grid', gap: 16, alignContent: 'start' }}>
           <div>
-            <span className="eyebrow">{t('wx.weather')}</span>
+            <span className="eyebrow">{t('wx.weather')}{kind === 'obs' && v.metar && ' · ' + v.metar.type + ' ' + f.timeZ(v.metar.time, v.tz)}</span>
             <div className={`cond-wx${cond.wx.length ? ' on' : ''}`}>{wxText(cond, lang)}</div>
           </div>
           <div className="vc-tiles">
@@ -421,7 +453,7 @@ function TafPanel({ v }: { v: AirportView }) {
 const fmtRel = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${String(min % 60).padStart(2, '0')}` : ''}`);
 
 // ---------------------------------------------------------------- detail
-function WxDetail({ v, views, onBack }: { v: AirportView; views: AirportView[]; onBack?: () => void }) {
+function WxDetail({ v, views, onBack }: { v: WxAirport; views: AirportView[]; onBack?: () => void }) {
   const visM = usePersist(s => s.prefs.visMetres);
   const t = useT();
   const f = useFmt();
@@ -445,7 +477,19 @@ function WxDetail({ v, views, onBack }: { v: AirportView; views: AirportView[]; 
   const tafSel = useLive(s => s.ui.tafGroup[v.icao]) ?? null;
   const now = useNow(60_000);
   const m = v.metar, taf = v.taf;
-  // Wind used for the crosswind bar: METAR, or the selected TAF element at the cursor time.
+  const selected = useLive(s => s.ui.rwySel[v.icao]);
+  const demo = usePersist(s => s.prefs.demo);
+  const end = roseEnd(selected, v.atisStale ? [] : v.arr, v.inUse, v.worstXw?.runway, v.ap, v.atEnd);
+  const observed = v.atEnd(end ?? '');
+  const label = (o: WindObservation) => {
+    const name = o.source === 'AeroView' ? ['AeroView', o.station !== v.icao && o.station].filter(Boolean).join(' · ')
+      : m && v.metarStale ? t('wx.windStale')
+      : m && !demo && fieldAirports.includes(v.icao) && o.wind && !o.wind.missing ? t('wx.windBackup') : 'METAR';
+    return o.at ? name + ' · ' + f.timeZ(o.at, v.tz) : name;
+  };
+  const rose = <WeatherRose v={v} w={observed.wind} selected={end} source={observed.source}
+    caption={label(observed) + (end && v.hasSensors && observed.station !== 'RWY ' + end ? ' · ' + end : '')} />;
+  // The forecast cursor uses only the selected TAF group.
   const tafWind = useMemo(() => {
     if (tab !== 'taf' || !taf) return null;
     const t0 = Date.parse(taf.validFrom), t1 = Date.parse(taf.validTo);
@@ -453,10 +497,15 @@ function WxDetail({ v, views, onBack }: { v: AirportView; views: AirportView[]; 
     const p = prevailingAt(taf, new Date(at));
     const ov = overlaysAt(taf, new Date(at));
     const g = tafSel != null ? (ov.find(o => o.idx === tafSel) ?? null) : null;
-    return { wind: (g ? g.cond.wind : p?.cond.wind) ?? null, wx: (g ? g.cond.wx : p?.cond.wx) ?? [], at };
+    const cond = g ? g.cond : p?.cond;
+    return { wind: cond?.wind ?? null, wx: cond?.wx ?? [], at };
   }, [tab, taf, tafAt, tafSel]);
-  const wind = tafWind ? tafWind.wind : m?.wind ?? null;
+  const wind = tafWind ? tafWind.wind : observed.wind;
   const xw = tafWind ? xwFor(v, wind) : { worst: v.worstXw, tail: v.windsInUse ? v.tail : [], assess: v.assess, status: v.windStatus };
+  const tafLabel = tafWind ? 'TAF ' + f.timeZ(new Date(tafWind.at).toISOString(), v.tz) : null;
+  const crossSource = v.atEnd(xw.worst?.runway ?? end ?? '');
+  const pick = tafWind ? recommendNow(v, wind, tafWind.at, tafWind.wx) : recommendNow(v, observedForPick(v));
+  const pickSource = v.atEnd(pick.best?.id ?? end ?? '');
   return (
     <div className="wxd">
       <header className="wxd-h">
@@ -466,25 +515,30 @@ function WxDetail({ v, views, onBack }: { v: AirportView; views: AirportView[]; 
           <div className="big">{v.icao}<CatBadge cat={m?.cat.cat} partial={m?.cat.partial} large />{m?.type === 'SPECI' && <span className="tag tag-info">SPECI</span>}</div>
         </div>
         <div className="small" style={{ textAlign: 'right' }}>
-          {m ? <Fresh stale={v.metarStale} label={t('wx.obsAge', { t: f.timeZ(m.time, v.tz), a: f.age(v.metarAge) })} /> : <span className="muted">{t('wx.noMetar')}</span>}
+          {m ? <Fresh stale={v.metarStale} label={m.type + ' · ' + t('wx.obsAge', { t: f.timeZ(m.time, v.tz), a: f.age(v.metarAge) })} /> : <span className="muted">{t('wx.noMetar')}</span>}
           <div style={{ marginTop: 4 }}><SourceTag s={v.wx?.metarSource} /> {taf && v.wx?.tafSource !== v.wx?.metarSource && <SourceTag s={v.wx?.tafSource} />}</div>
         </div>
       </header>
       {tab === 'metar' && <FieldPanel icao={v.icao} v={v} />}
 
-      <div>
-        <button className={`xw-bar st-${xw.status}`} aria-expanded={xwOpen} onClick={() => toggle(`wxw:${v.icao}`)}>
-          <XwSummary assess={xw.assess} rw={xw.worst} tail={xw.tail} allEnds={!v.windsInUse} obsLabel={tafWind ? `TAF ${f.time(new Date(tafWind.at).toISOString(), v.tz)}` : m ? `METAR ${f.time(m.time, v.tz)}` : undefined} />
-        </button>
-        {xwOpen && <div className="xw-drop"><CrosswindDetail v={v} wind={wind} caption={tafWind ? 'TAF' : 'METAR'} /></div>}
-      </div>
-      <Disclosure key={simple ? 'simple' : 'full'} className="v2-rec" open={!simple} summary={t('v2.runwayAnalysis')}>
-      <RwyRec v={v} wind={wind} pick={recommendNow(v, wind, tafWind ? tafWind.at : Date.now(), tafWind ? tafWind.wx : null)}
-        caption={tafWind ? `TAF ${f.time(new Date(tafWind.at).toISOString(), v.tz)}` : m ? `METAR ${f.time(m.time, v.tz)}` : 'METAR —'} showTaf={!tafWind} noObs={!tafWind && !m} staleAge={!tafWind && m && v.metarStale ? f.age(v.metarAge) : null} />
-
-      </Disclosure>
+      {(tab !== 'taf' || tafWind) && <>
+        <div>
+          <button className={`xw-bar st-${xw.status}`} aria-expanded={xwOpen} onClick={() => toggle(`wxw:${v.icao}`)}>
+            <XwSummary assess={xw.assess} rw={xw.worst} tail={xw.tail} allEnds={!v.windsInUse} obsLabel={tafLabel ?? (crossSource.at ? label(crossSource) : undefined)} />
+          </button>
+          {xwOpen && <div className="xw-drop"><CrosswindDetail v={v} wind={wind} caption={tafWind ? 'TAF' : observed.source}
+            defaultEnd={tafWind ? xw.worst?.runway : end} atEnd={!tafWind && v.hasSensors ? v.atEnd : undefined}
+            note={!tafWind && observed.at ? <span className="small muted">{label(observed)}</span> : null} /></div>}
+        </div>
+        <Disclosure key={simple ? 'simple' : 'full'} className="v2-rec" open={!simple} summary={t('v2.runwayAnalysis')}>
+          <RwyRec v={v} pick={pick} atEnd={!tafWind && v.hasSensors ? v.atEnd : undefined} wind={tafWind ? wind : pickSource.wind}
+            caption={tafLabel ?? ((v.hasSensors && pick.best ? pick.best.id + ' · ' : '') + label(pickSource))}
+            showTaf={!tafWind} noObs={!tafWind && !m}
+            staleAge={!tafWind && m && v.metarStale && pickSource.source === 'METAR' ? f.age(v.metarAge) : null} />
+        </Disclosure>
+      </>}
       <div className="pill-tabs" role="tablist" aria-label={t('wx.title')}>
-        <button role="tab" aria-selected={tab === 'metar'} className={tab === 'metar' ? 'on' : ''} onClick={() => setPref('wxTab', 'metar')}>{t('wx.tabMetar')}</button>
+        <button role="tab" aria-selected={tab === 'metar'} className={tab === 'metar' ? 'on' : ''} onClick={() => setPref('wxTab', 'metar')}>{observed.source === 'AeroView' ? 'AeroView' : t('wx.tabMetar')}</button>
         <button role="tab" aria-selected={tab === 'taf'} className={tab === 'taf' ? 'on' : ''} onClick={() => setPref('wxTab', 'taf')}>{t('wx.tabTaf')}</button>
         <button role="tab" aria-selected={tab === 'disc'} className={tab === 'disc' ? 'on' : ''} onClick={() => setPref('wxTab', 'disc')}>{t('wx.tabDisc')}</button>
       </div>
@@ -492,7 +546,7 @@ function WxDetail({ v, views, onBack }: { v: AirportView; views: AirportView[]; 
       {tab === 'metar' && (
         m ? (
           <>
-            <ConditionsBlock v={v} cond={m} cat={m.cat} kind="obs" caption="METAR" title={t('wx.observedAt', { t: f.timeZ(m.time, v.tz) })} extra={
+            <ConditionsBlock v={v} cond={m} cat={m.cat} kind="obs" caption="METAR" rose={rose} title={v.hasSensors ? t('wx.currentConditions') : t('wx.observedAt', { t: f.timeZ(m.time, v.tz) })} extra={
               <div className="kvs">
                 <Kv k={t('wx.temp')}>{m.tempC ?? '—'}° / {m.dewC ?? '—'}°C</Kv>
                 <Kv k={t('wx.altim')}><span className="mono">{m.altimInHg != null ? `${m.altimInHg.toFixed(2)} inHg` : '—'}{m.altimHpa != null ? ` · ${m.altimHpa} hPa` : ''}</span></Kv>
@@ -512,7 +566,7 @@ function WxDetail({ v, views, onBack }: { v: AirportView; views: AirportView[]; 
               )}
             </div>
           </>
-        ) : <p className="empty">{t('wx.noMetar')}</p>
+        ) : <>{v.hasSensors && rose}<p className="empty">{t('wx.noMetar')}</p></>
       )}
       {tab === 'taf' && (taf ? <TafPanel v={v} /> : <p className="empty">{t('wx.noTaf')}</p>)}
       {tab === 'disc' && <WxDiscussion v={v} views={views} now={now} />}
@@ -532,7 +586,7 @@ function returnToAirport(selector: string) {
   });
 }
 
-function WxStack({ views }: { views: AirportView[] }) {
+function WxStack({ views }: { views: WxAirport[] }) {
   const visM = usePersist(s => s.prefs.visMetres);
   const t = useT();
   const f = useFmt();
@@ -610,7 +664,7 @@ function WxStack({ views }: { views: AirportView[] }) {
               <span className="wxs-c mono" data-k={t('wx.stackTemp')}>{m ? <><span className="u">{m.tempC ?? '—'}/{m.dewC ?? '—'}°</span>{m.altimInHg != null ? <> <small className="u">A{m.altimInHg.toFixed(2)}</small></> : null}</> : '—'}</span>
               <span className="wxs-rwy" data-k={t('wx.stackRwy')}>
                 {(v.arr.length > 0 || v.dep.length > 0) ? <><span className="u"><span className="muted">{t('wx.arrShort')}</span> {v.arr.join(' ') || '—'}</span>{v.dep.length > 0 && <> <span className="u"><span className="muted">{t('wx.depShort')}</span> {v.dep.join(' ')}</span></>}</> : <span className="muted">{t('rw.noAtis')}</span>}
-                {xw?.sustained && <> <span className="wxs-xw">METAR <span className="u">XW {Math.round(xw.sustained.cross)}{xw.gust && Math.round(xw.gust.cross) > Math.round(xw.sustained.cross) ? `G${Math.round(xw.gust.cross)}` : ''}</span></span></>}
+                {xw?.sustained && <> <span className="wxs-xw">{v.atEnd(xw.runway).source} <span className="u">XW {Math.round(xw.sustained.cross)}{xw.gust && Math.round(xw.gust.cross) > Math.round(xw.sustained.cross) ? `G${Math.round(xw.gust.cross)}` : ''}</span></span></>}
               </span>
               <span className="wxs-trend" data-k={t('wx.next6')}>
                 {next ? (next.seq.length > 1 || next.temp || (next.seq[0] && next.seq[0].cat !== cat)) ? (
@@ -643,7 +697,8 @@ function WxStack({ views }: { views: AirportView[] }) {
   );
 }
 
-export function WeatherView({ views }: { views: AirportView[] }) {
+export function WeatherView({ views: airports }: { views: AirportView[] }) {
+  const views = useWeatherAirports(airports);
   const t = useT();
   const selected = usePersist(s => s.prefs.selected);
   const layout = usePersist(s => s.prefs.wxLayout);

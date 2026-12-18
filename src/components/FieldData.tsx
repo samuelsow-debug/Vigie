@@ -76,6 +76,12 @@ export function FieldProvider({ children }: { children: ReactNode }) {
     setLocal:(icao, report) => setReports(old=>({ ...old, [icao]:report })) }}>{children}</Context.Provider>;
 }
 
+// Weather calculations can consume only the verified automatic AeroView response.
+export function useAeroViewReports() {
+  const source = useContext(Context)?.source;
+  return source && source !== 'failed' && source.configured && source.aeroView ? source.airports : null;
+}
+
 export function useField(icao:string, arrivals:string[], departures:string[], example:FieldReport | null = null, automaticOnly = false) {
   const state = useContext(Context);
   if (!state || !isCanadian(icao)) return null;

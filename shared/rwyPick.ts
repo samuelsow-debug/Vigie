@@ -59,12 +59,13 @@ export const LIGHT_KT = 4;
 
 const angle = (a: number, b: number) => Math.abs((((a - b) % 360) + 540) % 360 - 180);
 
-export function pickRunway(ends: EndIn[], wind: Wind | null, lim: LimitSettings): RunwayPick {
-  const basis: PickBasis = !wind || wind.missing ? 'missing'
+export function pickRunway(ends: EndIn[], wind: Wind | null | ((id: string) => Wind | null), lim: LimitSettings): RunwayPick {
+  const windAt = typeof wind === 'function' ? wind : () => wind;
+  const basisOf = (wind: Wind | null): PickBasis => !wind || wind.missing ? 'missing'
     : wind.variable || wind.dir == null ? 'variable'
     : wind.calm || (wind.speed < LIGHT_KT && (wind.gust ?? 0) < LIGHT_KT) ? 'light' : 'wind';
   const options: EndOption[] = ends.map(e => {
-    const check = checkRunwayWind(runwayWind(wind, e.id, e.hdgTrue), lim, e.cond, e.ctx);
+    const check = checkRunwayWind(runwayWind(windAt(e.id), e.id, e.hdgTrue), lim, e.cond, e.ctx);
     const d = (e.codes.match(/\d/g) ?? []).map(Number);
     return {
       ...e, check, rwyccMin: d.length ? Math.min(...d) : null,
@@ -72,12 +73,16 @@ export function pickRunway(ends: EndIn[], wind: Wind | null, lim: LimitSettings)
       tail: check.tail.value, cross: check.cross.value,
     };
   });
-  const usable = (o: EndOption) => !o.closedBy && o.hdgTrue != null;
+  // When comparing independent stations, do not rank an uncovered end ahead
+  // of a measured one merely because its wind is unknown.
+  const usable = (o: EndOption) => !o.closedBy && o.hdgTrue != null &&
+    (typeof wind !== 'function' || basisOf(windAt(o.id)) !== 'missing');
+  const directional = options.some(o => usable(o) && basisOf(windAt(o.id)) === 'wind');
   const key = (o: EndOption): number[] => {
     const contam = o.cond === 'contam' ? 1 + (6 - (o.rwyccMin ?? 4)) / 10 : 0;
     const base = [usable(o) ? 0 : 1, ST[o.check.status], contam];
     const tie = [COND[o.cond], o.inUse ? 0 : 1, -(o.lengthFt ?? 0)];
-    if (basis !== 'wind') return [...base, ...tie];
+    if (!directional) return [...base, ...tie];
     return [...base, (o.tail ?? 0) > 0 ? 1 : 0, o.cross ?? 99, -(o.head ?? 0), ...tie];
   };
   const cmp = (a: EndOption, b: EndOption) => { const ka = key(a), kb = key(b); for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i]; return a.id.localeCompare(b.id); };
@@ -88,6 +93,7 @@ export function pickRunway(ends: EndIn[], wind: Wind | null, lim: LimitSettings)
   const cur = options.find(o => o.inUse && usable(o)) ?? null;
   const stay = Boolean(cur && windBest && cur !== windBest && cur.check.status === 'ok' && (cur.cond !== 'contam' || windBest.cond === 'contam'));
   const best = stay ? cur : windBest;
+  const basis = basisOf(best ? windAt(best.id) : typeof wind === 'function' ? null : wind);
   const why: RunwayPick['why'] = [];
   let parallels: EndOption[] = [];
   if (best && stay) {

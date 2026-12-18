@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import type { EndOption, RunwayPick } from '../../shared/rwyPick';
 import type { Wind } from '../../shared/types';
+import type { WindAtEnd } from '../weatherWind';
 import { windShort } from '../decode';
 import type { AirportView } from '../derive';
 import { useT } from '../i18n';
@@ -40,7 +41,7 @@ export function RecChip({ v, pick }: { v: AirportView; pick: RunwayPick }) {
   );
 }
 
-export function RwyRec({ v, pick, wind, caption, showTaf, noObs, staleAge }: { v: AirportView; pick: RunwayPick; wind: Wind | null; caption: string; showTaf: boolean; /** no observation at all: nothing to recommend from */ noObs?: boolean; /** age of the observation when it is stale ("3 h 05") */ staleAge?: string | null }) {
+export function RwyRec({ v, pick, wind, caption, showTaf, noObs, staleAge, atEnd }: { atEnd?: WindAtEnd; v: AirportView; pick: RunwayPick; wind: Wind | null; caption: string; showTaf: boolean; /** no observation at all: nothing to recommend from */ noObs?: boolean; /** age of the observation when it is stale ("3 h 05") */ staleAge?: string | null }) {
   const t = useT();
   const f = useFmt();
   const magnetic = usePersist(s => s.prefs.magnetic);
@@ -110,7 +111,7 @@ export function RwyRec({ v, pick, wind, caption, showTaf, noObs, staleAge }: { v
                   {pick.options.map(o => (
                     <tr key={o.id} className={`${pick.config.includes(o) ? 'best ' : ''}${o.closedBy ? 'closed' : ''}`} data-rr-row={o.id}>
                       <td className="mono"><b>{o.id}</b>{o.inUse && <span className="tag">{t('rr.inUseTag')}</span>}</td>
-                      <td>{o.hdgTrue == null ? '—' : compText(o, t)}</td>
+                      <td>{o.hdgTrue == null ? '—' : compText(o, t)}{atEnd && <small> · {atEnd(o.id).station ?? atEnd(o.id).source}</small>}</td>
                       <td title={surfText(o, t)}>{surfText(o, t, true)}</td>
                       <td className="num">{o.lengthFt ? nf(o.lengthFt) : '—'}</td>
                       <td>{o.closedBy ? <span className="tag tag-crit">{t('rr.closed')} {o.closedBy}</span> : <span className={`rr-st st-${o.check.status}`}>{t(`rr.st.${o.check.status}`)}</span>}</td>

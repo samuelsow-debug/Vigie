@@ -45,7 +45,7 @@ export function CurrentWind({v,children}:{v:AirportView; children:ReactNode}) {
   // Never turn departure-only ends or stale assignments into inferred arrivals.
   const byArrival=!!v.atis && !v.atisStale && v.arr.length>0;
   const groups=field?.mode==='feed'
-    ? arrivalWinds(byArrival ? v.arr : field.runways,field.rows,v.ap?.magVar ?? null,metar?.time ?? null)
+    ? arrivalWinds(byArrival ? v.arr : field.runways,field.rows,v.ap?.magVar ?? null,field.aeroView ? null : metar?.time ?? null)
       .filter(g=>byArrival || g.wind)
     : [];
   if (!groups.some(g=>g.wind)) {
@@ -75,7 +75,7 @@ function Reading({end,value}:{end:string;value:string|null}) {
   </span>;
 }
 
-function FieldRow({row,v,icao,example,showPeaks}:{row:Row;v?:AirportView;icao:string;example:boolean;showPeaks:boolean}) {
+function FieldRow({row,v,icao,example,aeroView}:{row:Row;v?:AirportView;icao:string;example:boolean;aeroView:boolean}) {
   const f=useFmt(),t=useT();
   const {lang,magnetic}=usePersist(s=>s.prefs);
   const tz=v?.tz ?? getAirport(icao)?.tz ?? 'UTC';
@@ -83,7 +83,8 @@ function FieldRow({row,v,icao,example,showPeaks}:{row:Row;v?:AirportView;icao:st
   const metar=example || !v?.metar || v.metarStale ? null : v.metar;
   const fallback=metar?.wind && !metar.wind.missing ? metar.wind : null;
   const {runway,rvr,wind,aids}=row;
-  const windData=wind && (!metar || !fallback || Date.parse(wind.observedAt)>=Date.parse(metar.time)) ? wind : null;
+  const weather=usePersist(s=>s.prefs.view==='wx');
+  const windData=wind && ((weather && aeroView) || !metar || !fallback || Date.parse(wind.observedAt)>=Date.parse(metar.time)) ? wind : null;
   const peaks=windData?.peaks?.[runway];
   const component=(kt:number|null|undefined)=>kt==null ? '—' : kt+' kt';
   return <div className={'af-row'+(row.selected?' af-selected':'')} data-end={runway}>
@@ -106,7 +107,7 @@ function FieldRow({row,v,icao,example,showPeaks}:{row:Row;v?:AirportView;icao:st
         {windData?.reference==='unknown' && <small className="src-warn">{t('field.unknownRef')}</small>}
         {row.windOld && <small className="src-warn">{t('field.windOld')}</small>}
       </div>
-      {showPeaks && <div className="af-peaks">
+      {aeroView && <div className="af-peaks">
         <div><span>{t('field.peakCross')}</span> <strong>{component(peaks?.crossKt)}</strong></div>
         <div><span>{t('field.peakTail')}</span> <strong>{component(peaks?.tailKt)}</strong></div>
       </div>}
@@ -165,6 +166,7 @@ function AirportPanel({icao,v,runwayCard}:FieldProps) {
   const [expanded,setExpanded]=useState(false);
   const t=useT(),f=useFmt();
   const {lang,magnetic}=usePersist(s=>s.prefs);
+  const weather=usePersist(s=>s.prefs.view==='wx');
   const field=useField(icao,v?.atisStale ? [] : v?.arr ?? [],v?.atisStale ? [] : v?.dep ?? [],example);
   if (!field || !field.runways.length) return null;
   const {mode,rows,local,setLocal,report}=field;
@@ -182,7 +184,7 @@ function AirportPanel({icao,v,runwayCard}:FieldProps) {
   const data=!!report && available;
   const current=!!v?.metar && !v.metarStale;
   const tz=v?.tz ?? getAirport(icao)?.tz ?? 'UTC';
-  const preferred=end.wind && (!current || !v?.metar?.wind || v.metar.wind.missing || Date.parse(end.wind.observedAt)>=Date.parse(v.metar.time));
+  const preferred=end.wind && ((weather && aeroView) || !current || !v?.metar?.wind || v.metar.wind.missing || Date.parse(end.wind.observedAt)>=Date.parse(v.metar.time));
   const single=selected.length>0 && !v?.atisStale;
   const note=mode==='feed' && !data ? (timedOut ? 'old' : 'emptyFeed') : mode;
   const blocked=mode==='example' || mode==='local';
@@ -213,7 +215,7 @@ function AirportPanel({icao,v,runwayCard}:FieldProps) {
       {timedOut && <p className="src-warn">{t('field.expiry')}</p>}
       {!report && <p className="small muted">{t(mode==='failed'?'field.failInfo':mode==='offline'?'field.offlineInfo':'field.loading')}</p>}
       {report && <div className={aeroView ? "af-rows af-stations" : "af-rows"}>
-        {shown.map(row=><FieldRow key={row.runway} row={row} v={v} icao={icao} example={!!example} showPeaks={aeroView}/>)}
+        {shown.map(row=><FieldRow key={row.runway} row={row} v={v} icao={icao} example={!!example} aeroView={aeroView}/>)}
       </div>}
       {!example && current && v?.metar && <div className="af-metar">
         <b>METAR · {f.timeZ(v.metar.time,tz)}</b>

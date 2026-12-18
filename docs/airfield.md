@@ -1,6 +1,6 @@
 # Airfield observations
 
-Runways shows RVR A/B/C, in feet, before you open the details. Expand **RVR · Wind · NAVAID** at CYUL, CYYZ, CYYC, CYVR, CYYT, CYHZ, CYOW, CYWG or CYEG. Vigie automatically reads the runway table and field winds. Choose **All runways** to inspect the other runway ends or **Try example** to test a simulated scenario. The example uses simulated readings and clears on collapse. **Enter readings** accepts UTC times and keeps input in memory for this tab only. Reloading, locking or entering demo mode clears the inputs. The same panel is available in Weather and Demand. All readings are for situational awareness. No changes are made to raw reports, flight planning, briefing inputs, wind calculations or capacity analysis.
+Runways shows RVR A/B/C, in feet, before you open the details. Expand **RVR · Wind · NAVAID** at CYUL, CYYZ, CYYC, CYVR, CYYT, CYHZ, CYOW, CYWG or CYEG. Vigie automatically reads the runway table and field winds. Choose **All runways** to inspect the other runway ends or **Try example** to test a simulated scenario. The example uses simulated readings and clears on collapse. **Enter readings** accepts UTC times and keeps input in memory for this tab only. Reloading, locking or entering demo mode clears the inputs. The same panel is available in Weather and Demand. All readings are for situational awareness. Raw reports, flight planning, briefing inputs and capacity analysis stay unchanged.
 
 ## Feed setup
 
@@ -51,6 +51,8 @@ Also supported are `notApplicable` and `unserviceable`. Unrecognized codes show 
 
 ## Display and validation
 
-Arrival and departure runway ends are prioritized using current ATIS. With no usable configuration, the panel shows all ends. The Weather summary groups arrival ends by station and falls back individually to METAR for missing, expired or older readings. Without current arrival assignments the card shows the available station names only. Manual entries and examples never replace the Weather summary.
+Arrival and departure runway ends are prioritized using current ATIS. With no usable configuration, the panel shows all ends. Airport weather uses the assigned AeroView sensor for each runway end while the reading is under five minutes old, even if a METAR was issued more recently. The rose follows the selected end. The crosswind summary compares the active ends including gusts, so the limiting end can differ from the selected one. The comparison table and runway analysis use each end’s reading. A missing, expired or unusable sensor falls back to METAR for that end alone. The METAR still provides the weather, visibility, clouds, temperature and altimeter. Forecast winds come from the selected TAF group.
+
+The Weather summary groups arrival ends by station. Without current arrival assignments the card shows the available station names only. Manual entries and examples never replace the Weather summary.
 
 The 5-minute wind and 10-minute RVR and aid display limits are application display limits for situational awareness. They do not establish operational validity. Verify the exact assignments and status labels against time-matched source records, including parallel runways, reciprocal changes, missing sensors and delayed updates. Automated checks use simulated records in `tests/aeroRunway.test.ts`, `tests/aeroWind.test.ts`, `tests/airfield.test.ts` and `e2e/airfield.py`.

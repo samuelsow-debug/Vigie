@@ -7,6 +7,7 @@ import { condCtx, type AirportView, type WindAssessment } from '../derive';
 import { useT } from '../i18n';
 import { useLive, usePersist, type XwCalc } from '../store';
 import { Icon, Seg } from '../ui';
+import type { WindAtEnd } from '../weatherWind';
 
 const R = (d: number) => (d * Math.PI) / 180;
 const r0 = (v: number) => Math.round(v);
@@ -98,17 +99,19 @@ export function manualWind(c: XwCalc, ap: Airport | null, magnetic: boolean): Wi
 const NO_CALC: XwCalc = { src: 'obs', dir: '', spd: '', gust: '' };
 
 /** Inline crosswind detail: calculator, runway/wind graphic (tap a runway), comparison table, reference and criteria note. */
-export function CrosswindDetail({ v, wind, caption, note }: { v: AirportView; wind: Wind | null; caption: string; note?: ReactNode }) {
+export function CrosswindDetail({ v, wind, caption, note, atEnd, defaultEnd }: { atEnd?: WindAtEnd; defaultEnd?: string | null; v: AirportView; wind: Wind | null; caption: string; note?: ReactNode }) {
   const t = useT();
   const magnetic = usePersist(s => s.prefs.magnetic);
   const setPref = usePersist(s => s.setPref);
   const calc = useLive(s => s.ui.xwCalc[v.icao]) ?? NO_CALC;
-  const sel = useLive(s => s.ui.rwySel[v.icao]) ?? v.worstXw?.runway ?? v.inUse[0] ?? null;
+  const sel = useLive(s => s.ui.rwySel[v.icao]) ?? defaultEnd ?? v.worstXw?.runway ?? v.inUse[0] ?? null;
   const setSel = (r: string) => useLive.getState().setUi({ rwySel: { ...useLive.getState().ui.rwySel, [v.icao]: r } });
   const end = sel && v.ap ? v.ap.runways.flatMap(r => r.ends).find(e => e.id === sel) : null;
   const manual = calc.src === 'manual';
   const eff = manual ? manualWind(calc, v.ap, magnetic) : wind;
   const effCaption = manual ? t('calc.manual') : caption;
+  const sources = manual ? undefined : atEnd;
+  const effectiveAt = (id: string) => sources ? sources(id).wind : eff;
   const l = v.limits;
   return (
     <div className="xw-wrap">
@@ -117,13 +120,13 @@ export function CrosswindDetail({ v, wind, caption, note }: { v: AirportView; wi
         <p className="small muted center">{t('xw.tapRunway')}</p>
       </div>
       <div>
-        <WindCalc v={v} wind={eff} obsWind={wind} caption={caption} sel={sel} onSelect={setSel} />
+        <WindCalc v={v} wind={eff} atEnd={sources} obsWind={wind} caption={caption} sel={sel} onSelect={setSel} />
         <div className="xw-head">
           <Seg label={t('xw.ref')} small value={magnetic ? 'M' : 'T'} onChange={x => setPref('magnetic', x === 'M')} options={[{ v: 'M', label: t('xw.mag') }, { v: 'T', label: t('xw.true') }]} />
           {manual ? <span className="small tag tag-info">{t('calc.manualNote')}</span> : note}
         </div>
         {!v.windsInUse && <p className="note">{t('xw.allEnds')}</p>}
-        <CrosswindTable ap={v.ap} wind={eff} inUse={v.inUse} selected={sel} onSelect={setSel} check={id => { const { g, ctx } = condCtx(v, id, v.condOverride, l); return checkRunwayWind(runwayWind(eff, id, findEnd(v.ap, id)?.end.hdgTrue ?? null), l, g.cond, ctx); }} />
+        <CrosswindTable ap={v.ap} wind={eff} atEnd={sources} inUse={v.inUse} selected={sel} onSelect={setSel} check={id => { const { g, ctx } = condCtx(v, id, v.condOverride, l); return checkRunwayWind(runwayWind(effectiveAt(id), id, findEnd(v.ap, id)?.end.hdgTrue ?? null), l, g.cond, ctx); }} />
         <details className="disc">
           <summary><Icon.chevron />{t('xw.criteria')}</summary>
           <div className="disc-b small">
@@ -186,7 +189,7 @@ function Tile({ label, value, sub, x, extra }: { label: string; value: ReactNode
 }
 
 /** Crosswind calculator: pick a runway, take the observed wind or enter one, and see head/tail/crosswind against the limits. */
-export function WindCalc({ v, wind, obsWind, caption, sel, onSelect }: { v: AirportView; wind: Wind | null; obsWind: Wind | null; caption: string; sel: string | null; onSelect: (r: string) => void }) {
+export function WindCalc({ v, wind, obsWind, caption, sel, onSelect, atEnd }: { atEnd?: WindAtEnd; v: AirportView; wind: Wind | null; obsWind: Wind | null; caption: string; sel: string | null; onSelect: (r: string) => void }) {
   const t = useT();
   const magnetic = usePersist(s => s.prefs.magnetic);
   const calc = useLive(s => s.ui.xwCalc[v.icao]) ?? NO_CALC;
@@ -209,7 +212,7 @@ export function WindCalc({ v, wind, obsWind, caption, sel, onSelect }: { v: Airp
   const checkFor = (id: string) => {
     const f = findEnd(v.ap, id);
     const { g: cg, ctx } = condCtx(v, id, v.condOverride, v.limits);
-    return { cg, c: checkRunwayWind(runwayWind(wind, id, f?.end.hdgTrue ?? null), v.limits, cg.cond, ctx) };
+    return { cg, c: checkRunwayWind(runwayWind(atEnd ? atEnd(id).wind : wind, id, f?.end.hdgTrue ?? null), v.limits, cg.cond, ctx) };
   };
   const cur = sel ? checkFor(sel) : null;
   const c: WindCheck | null = cur?.c ?? null;
@@ -389,11 +392,15 @@ export function RunwayWindDiagram({ ap, wind, selected, inUse, onSelect, size = 
   );
 }
 
-export function CrosswindTable({ ap, wind, inUse, selected, onSelect, check }: { ap: Airport | null; wind: Wind | null; inUse: string[]; selected: string | null; onSelect: (r: string) => void; check?: (id: string) => WindCheck }) {
+export function CrosswindTable({ ap, wind, inUse, selected, onSelect, check, atEnd }: { atEnd?: WindAtEnd; ap: Airport | null; wind: Wind | null; inUse: string[]; selected: string | null; onSelect: (r: string) => void; check?: (id: string) => WindCheck }) {
   const t = useT();
   const magnetic = usePersist(s => s.prefs.magnetic);
   const ids = inUse.length ? inUse : allEnds(ap).map(e => e.end.id);
-  const rows = ids.map(id => { const f = findEnd(ap, id); return { id, f, rw: runwayWind(wind, id, f?.end.hdgTrue ?? null) }; });
+  const rows = ids.map(id => {
+    const f = findEnd(ap, id), obs = atEnd?.(id);
+    const reading = obs ? obs.wind : wind;
+    return { id, f, obs, wind: reading, rw: runwayWind(reading, id, f?.end.hdgTrue ?? null) };
+  });
   const cell = (v: number | undefined | null) => (v == null ? '—' : String(Math.round(Math.abs(v))));
   return (
     <div className="scroll">
@@ -402,14 +409,14 @@ export function CrosswindTable({ ap, wind, inUse, selected, onSelect, check }: {
           <tr><th>{t('xw.rwy')}</th><th className="num">{magnetic ? 'M' : 'T'}°</th><th className="num">{t('xw.head')}/{t('xw.tail')}</th><th className="num">{t('xw.cross')}</th><th className="num">{t('xw.gustCol')}</th><th>{t('xw.side')}</th></tr>
         </thead>
         <tbody>
-          {rows.map(({ id, f, rw }) => {
+          {rows.map(({ id, f, rw, obs, wind }) => {
             const s = rw.sustained, g = rw.gust;
             const tail = s && s.head <= -1;
             const ck = check?.(id);
             const stX = ck ? ` st-${ck.cross.status}` : '', stT = ck && (tail || (g && g.head <= -1)) ? ` st-${ck.tail.status}` : '';
             return (
               <tr key={id} className={`${selected === id ? 'sel' : ''}${inUse.includes(id) ? ' use' : ''}`} onClick={() => onSelect(id)} tabIndex={0} onKeyDown={e => { if (e.key === 'Enter') onSelect(id); }} aria-selected={selected === id}>
-                <td><b className="mono">{id}</b>{inUse.includes(id) && <span className="use-dot" title={t('xw.inUse')} />}</td>
+                <td><b className="mono">{id}</b>{inUse.includes(id) && <span className="use-dot" title={t('xw.inUse')} />}{obs && <small style={{display:'block'}}>{obs.station ?? obs.source}</small>}</td>
                 <td className="num mono">{f?.end.hdgTrue != null ? fmtHdg(displayHeading(f.end.hdgTrue, ap, magnetic)) : '—'}</td>
                 {rw.uncertainty === 'variable' ? (
                   <td className="num uncertain" colSpan={3}>{t('xw.variable', { v: Math.round(rw.worst!.cross) })}</td>
