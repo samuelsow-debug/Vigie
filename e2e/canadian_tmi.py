@@ -77,6 +77,9 @@ with sync_playwright() as pw:
         pg.keyboard.press('4')
         expect(loc('[data-tmi-panel=CYUL]')).to_be_visible()
         loc('.d-mode [role=tab]').last.click()
+        expect(loc('[data-cc-ask]')).to_be_enabled()
+        check('no briefing until requested',not sent)
+        loc('[data-cc-ask]').click()
         expect(loc('[data-cc-brief-text]')).to_contain_text('Test summary')
         check('published rates, overlapping hours and AADC conflict in briefing',
               sent[0]['canadianAdvisories']['aadcConflict'] and sent[0]['canadianAdvisories']['notices'][0]['programRates'][0]==24

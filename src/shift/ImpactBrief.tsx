@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import { AnalysisQuestions } from '../components/AnalysisQuestions';
+import { aiName, useAIProvider } from '../ai';
 import { usePersist } from '../store';
 import { Icon } from '../ui';
 import { useShift } from './Provider';
@@ -77,6 +78,7 @@ export function ImpactBrief(props: Inputs) {
   const { l, now, demo, log } = useShift();
   const { callDrafts, setCallDrafts, remove } = usePins();
   const lang = usePersist(s => s.prefs.lang);
+  const recipient = aiName(useAIProvider());
   const { id, from, until } = props;
   const note = impactNote(props, now, demo, lang === 'fr');
   const title = useId();
@@ -162,9 +164,9 @@ export function ImpactBrief(props: Inputs) {
     {hasContent && context.length <= 24000 && <div>
       <AnalysisQuestions kind="briefing" icao={id} period={note.period} scope={scope} dataKey={note.dataKey}
         demo={demo} prepare={async () => ({ scope: 'national', lang, context })}/>
-      <small>{l('Asking Claude shares the conditional scenario and questions above, including any selected CPT rates.',
-        'Une question à Claude transmet le scénario conditionnel et les questions ci-dessus, y compris les taux CPT sélectionnés.')}</small>
+      <small>{l(`Asking ${recipient} shares the conditional scenario and questions above, including any selected CPT rates.`,
+        `Une question à ${recipient} transmet le scénario conditionnel et les questions ci-dessus, y compris les taux CPT sélectionnés.`)}</small>
     </div>}
-    {context.length > 24000 && <p className="sd-attn">{l('Shorten the period to ask Claude.', 'Réduire la période pour interroger Claude.')}</p>}
+    {context.length > 24000 && <p className="sd-attn">{l(`Shorten the period to ask ${recipient}.`, `Réduisez la période pour interroger ${recipient}.`)}</p>}
   </section>;
 }

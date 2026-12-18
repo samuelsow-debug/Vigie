@@ -7,6 +7,7 @@ import { defaultPrefs, useLive, usePersist } from '../store';
 import { DEFAULT_LIMITS, type WindLimits } from '../../shared/wind';
 import { Drawer, Kv, ModalLayer, Seg, useFmt } from '../ui';
 import { AtisSettings } from './AtisSources';
+import { AISettings } from './AISettings';
 import { useXwRules } from '../xwRules';
 
 export function SettingsModal({ onClose }: { onClose: () => void }) {
@@ -34,6 +35,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         <Kv k={t('set.rvrM')}><Seg label={t('set.rvrM')} value={prefs.rvrMetres ? 'm' : 'ft'} onChange={v => patch({ rvrMetres: v === 'm' })} options={[{ v: 'ft', label: prefs.lang === 'fr' ? 'pi' : 'ft' }, { v: 'm', label: t('set.rvrM.both') }]} /></Kv>
         <Kv k={t('set.magnetic')}><Seg label={t('set.magnetic')} value={prefs.magnetic ? 'M' : 'T'} onChange={v => patch({ magnetic: v === 'M' })} options={[{ v: 'M', label: t('xw.mag') }, { v: 'T', label: t('xw.true') }]} /></Kv>
       </section>
+      <AISettings />
       <LimitsSettings />
       <section className="set">
         <h4>{t('set.refresh')}</h4>

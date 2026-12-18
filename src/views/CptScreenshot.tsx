@@ -3,7 +3,8 @@ import type { CptScan } from '../../shared/cptFields';
 import type { Sheet } from '../cpt';
 import { prepareScreenshot } from '../cptImage';
 import { useShift } from '../shift/Provider';
-import { useLive } from '../store';
+import { useLive, usePersist } from '../store';
+import { aiFailure, aiHeaders, aiName, useAIProvider } from '../ai';
 
 export type ScreenshotControl = { select: (blob:Blob|null)=>void };
 type Props = { ref: Ref<ScreenshotControl>; icao:string; sheet:Sheet; onUse:(s:Sheet)=>void };
@@ -76,14 +77,21 @@ export function CptScreenshot({ref,icao,sheet,onUse}:Props) {
 function Preview({url,size,icao,sheet,onUse,close}:Omit<Props,'ref'> & {url:string;size:number;close:()=>void}) {
   const {l} = useShift();
   const image = useRef<HTMLImageElement>(null);
+  const provider = useAIProvider();
+  const recipient = aiName(provider);
+  const lang = usePersist(s=>s.prefs.lang);
   const request = useRef<AbortController|null>(null);
   const [ready,enable] = useState(false);
   const [busy,wait] = useState(false);
   const [full,zoom] = useState(false);
-  const [scan,stage] = useState<CptScan>();
+  const [scan,stage] = useState<CptScan & {reader:string}>();
   const [used,applied] = useState(false);
   const [error,warn] = useState('');
-  useEffect(()=>()=>request.current?.abort(),[]);
+  useEffect(()=>{
+    wait(false);
+    warn('');
+    return ()=>request.current?.abort();
+  },[provider]);
   async function read() {
     if (!image.current || busy) return;
     const controller = new AbortController();
@@ -95,12 +103,13 @@ function Preview({url,size,icao,sheet,onUse,close}:Omit<Props,'ref'> & {url:stri
       const body = await prepareScreenshot(image.current,signal);
       signal.throwIfAborted();
       const response = await fetch('/api/ocr?what=cpt',{method:'POST',signal,cache:'no-store',
-        headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+        headers:{'content-type':'application/json',...aiHeaders(provider)},body:JSON.stringify(body)});
       if (signal.aborted) return;
       if (response.status===401) { useLive.getState().setUi({authRequired:true}); return; }
       if (response.status===422) return warn(l('Could not read a single UTC day. Check the date and time zone, or crop to clear CPT cards.',
         'Lecture impossible pour une seule journée UTC. Vérifiez la date et le fuseau ou recadrez les cartes CPT.'));
-      if (response.status===429) return warn(l('Reader busy. Try again in a minute.','Lecteur occupé. Réessayez dans une minute.'));
+      const failure = aiFailure(response.status,lang,provider);
+      if (failure) return warn(failure);
       if (response.status===413) throw Error('size');
       if (!response.ok) throw Error('reader');
       const result:CptScan = await response.json();
@@ -108,7 +117,7 @@ function Preview({url,size,icao,sheet,onUse,close}:Omit<Props,'ref'> & {url:stri
       if (result.airport && result.airport!==icao) return warn(l('Airport mismatch. Select the airport shown and paste again.',
         'Aéroport différent. Sélectionnez l’aéroport indiqué et recollez la capture.')+' ('+result.airport+')');
       if (!result.rows?.length || result.rows.length>40) throw Error('reader');
-      stage(result);
+      stage({...result,reader:recipient});
     } catch (e) {
       if (!signal.aborted) warn(e instanceof Error && e.message==='size' ?
         l('Crop to the CPT cards and try again.','Recadrez les cartes CPT et réessayez.') :
@@ -136,12 +145,12 @@ function Preview({url,size,icao,sheet,onUse,close}:Omit<Props,'ref'> & {url:stri
       <button className="btn btn-sm" onClick={close}>{busy?l('Cancel','Annuler'):l('Remove image','Retirer l’image')}</button>
       <span className="small muted">{(size/1024/1024).toFixed(2)} {l('MB','Mo')}</span>
     </div>
-    {!scan && <p className="small muted" role="status">{busy?l('Reading CPT cards with Claude…','Lecture des cartes CPT avec Claude…'):
-      l('“Read screenshot” sends this image to Claude. Crop out unrelated details first. You can also enter the values manually.',
-        '« Lire la capture » envoie cette image à Claude. Recadrez-la au besoin. Vous pouvez aussi saisir les valeurs manuellement.')}</p>}
+    {!scan && <p className="small muted" role="status">{busy?l(`Reading CPT cards with ${recipient}…`,`Lecture des cartes CPT avec ${recipient}…`):
+      l(`“Read screenshot” sends this image to ${recipient}. Crop out unrelated details first. You can also enter the values manually.`,
+        `« Lire la capture » envoie cette image à ${recipient}. Recadrez-la au besoin. Vous pouvez aussi saisir les valeurs manuellement.`)}</p>}
     {error && <p className="src-warn" role="alert">{error}</p>}
     {scan && !used && <>
-      <p role="status"><b>{icao} · {scan.date || l('Date missing','Date absente')} · UTC</b>
+      <p role="status"><b>{icao} · {scan.date || l('Date missing','Date absente')} · UTC · {scan.reader}</b>
         {' · '+l('Check the airport, date, UTC times and rates against the image.',
           'Vérifiez l’aéroport, la date, les heures UTC et les taux sur l’image.')}</p>
       {(!scan.airport || !scan.timeBasis) && <p className="cp-warning small">{l('Confirm before importing','À confirmer avant importation')}

@@ -4,7 +4,8 @@
 // program delays come from the FSM list only (pasted, or read from a photo on the server), or a delay typed in the
 // table: the FAA arrival list does not keep program delays, so it is not offered here. Scope tiers are the ATFM
 // Policy Manual's (/api/tiers).
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { aiFailure, aiHeaders, aiName, useAIProvider } from '../ai';
 import type { DemandAirport } from '../../shared/aadc';
 import { parseAdvisory, sameAirport } from '../../shared/advisory';
 import { parseScope } from '../../shared/gdp';
@@ -177,25 +178,64 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   };
 
   // ---------------------------------------------------------------- photo import
+  const provider = useAIProvider();
+  const [photos, setPhotos] = useState<File[]>([]);
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrMsg, setOcrMsg] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const camRef = useRef<HTMLInputElement>(null);
-  const readPhoto = async (file: Blob) => {
+  const reading = useRef<AbortController|null>(null);
+  const stopReading = () => {
+    reading.current?.abort(); reading.current=null;
+    setOcrBusy(false); setOcrMsg(null);
+  };
+  useLayoutEffect(()=>{ setPhotos([]); },[icao]);
+  useLayoutEffect(()=>{
+    stopReading();
+    return ()=>reading.current?.abort();
+  },[icao,provider]);
+  const stagePhotos = (files:File[]) => {
+    if(!files.length || reading.current) return;
+    setPhotos(files);
+    setOcrMsg(null);
+  };
+  const readPhotos = async () => {
+    if (reading.current || !photos.length) return;
+    const controller=new AbortController();
+    reading.current=controller;
+    const signal=controller.signal;
     setOcrBusy(true); setOcrMsg(null);
     try {
-      const image = await toJpeg(file);
-      const res = await fetch('/api/ocr', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ image, mediaType: 'image/jpeg' }) });
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok) { setOcrMsg(j.configured === false ? t('ge.ocrNotSet') : j.error ?? `HTTP ${res.status}`); return; }
-      const text = String(j.text ?? '').trim();
-      if (!text) { setOcrMsg(t('ge.ocrEmpty')); return; }
-      // a second photo appends its rows (its header line is dropped when it matches)
-      const add = form.fsmText.trim() ? text.split('\n').filter((l, i) => !(i === 0 && form.hasHeader && detectColumns(parseTable(l).headers).some(k => k !== 'ignore'))).join('\n') : text;
-      set({ fsmText: form.fsmText.trim() ? `${form.fsmText.trim()}\n${add}` : add, mapping: null });
-      setOcrMsg(j.complete === false ? t('ge.ocrPartial') : t('ge.ocrDone', { n: add.split('\n').length - (form.fsmText.trim() ? 0 : 1) }));
-    } catch (e) { setOcrMsg(e instanceof Error ? e.message : String(e)); }
-    finally { setOcrBusy(false); }
+      let count=0;
+      for(const file of photos){
+        const image = await toJpeg(file);
+        signal.throwIfAborted();
+        const res = await fetch('/api/ocr', { method:'POST', signal, credentials:'same-origin',
+          headers:{'content-type':'application/json', ...aiHeaders(provider)}, body:JSON.stringify({image,mediaType:'image/jpeg'}) });
+        const j=await res.json().catch(()=>({}));
+        signal.throwIfAborted();
+        if (!res.ok) {
+          const reason = aiFailure(res.status,prefs.lang,provider) ?? t('ge.ocrError');
+          setOcrMsg(reason + (res.status===501 ? ' '+t('ge.pasteInstead') : ''));
+          return;
+        }
+        const text=String(j.text??'').trim();
+        if(!text){ setOcrMsg(t('ge.ocrEmpty')); return; }
+        // Append to the latest table so additional photos and edits made while waiting survive.
+        const all=usePersist.getState().prefs.gdpEval;
+        const current=all[icao]??form;
+        const old=current.fsmText.trim();
+        const lines=text.split('\n');
+        if(old && current.hasHeader && detectColumns(parseTable(lines[0]).headers).some(k=>k!=='ignore')) lines.shift();
+        const added=lines.join('\n');
+        patch({gdpEval:{...all,[icao]:{...current,fsmText:old?old+'\n'+added:added,mapping:null}}});
+        setPhotos(rest=>rest.slice(1));
+        count+=lines.length-(!old && current.hasHeader ? 1 : 0);
+        setOcrMsg(aiName(provider)+' · '+(j.complete===false?t('ge.ocrPartial'):t('ge.ocrDone',{n:count})));
+        if(j.complete===false) return;
+      }
+    } catch { if(!signal.aborted) setOcrMsg(t('ge.ocrError')); }
+    finally { if(reading.current===controller){reading.current=null;setOcrBusy(false);} }
   };
 
   const geq = r.noFigure > 0 ? '≥ ' : '';
@@ -204,6 +244,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
   // An empty evaluation: not taken from the GDP model nor guessed from the arrivals ("Use the model's program" brings the model back).
   // "Clear all": the evaluation work goes (period, FSM list, typed delays, ticks, report edits); the program stays
   const doClear = () => {
+    stopReading(); setPhotos([]);
     const s0 = Math.floor(now / H) * H;
     exemptions.save([]);
     const blank: GdpEvalForm = { followTier: form.followTier, start: form.start, end: form.end, rate: form.rate, byHour: form.byHour, tier: form.tier, scopeText, programAt: form.programAt, adv: form.adv ?? null,
@@ -348,15 +389,22 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
           <div className="row-gap">
             <button className="btn btn-sm" disabled={ocrBusy} onClick={() => fileRef.current?.click()}><Icon.plus />{t('ge.readPhoto')}</button>
             <button className="btn btn-sm" disabled={ocrBusy} onClick={() => camRef.current?.click()}>{t('ge.takePhoto')}</button>
-            <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={async e => { for (const file of Array.from(e.target.files ?? [])) await readPhoto(file); e.target.value = ''; }} />
-            <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={async e => { const file = e.target.files?.[0]; if (file) await readPhoto(file); e.target.value = ''; }} />
+            <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={e => { stagePhotos(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
+            <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={e => { stagePhotos(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
             {ocrBusy && <span className="small muted">{t('ge.reading')}</span>}
-            {form.fsmText && <button className="btn btn-sm btn-quiet" onClick={() => set({ fsmText: '', mapping: null, overrides: {} })}>{t('ge.clear')}</button>}
+            {form.fsmText && <button className="btn btn-sm btn-quiet" disabled={ocrBusy} onClick={() => set({ fsmText: '', mapping: null, overrides: {} })}>{t('ge.clear')}</button>}
           </div>
-          {ocrMsg && <p className="note small">{ocrMsg}</p>}
+          {photos.length>0 && <div className="row-gap">
+            <span className="small muted">{t('ge.staged',{n:photos.length})}</span>
+            {!ocrBusy && <button className="btn btn-sm primary" data-ge-ocr type="button" onClick={readPhotos}>
+              {t('ge.sendPhotos',{provider:aiName(provider)})}</button>}
+            <button className="btn btn-sm btn-quiet" type="button" onClick={()=>{stopReading();setPhotos([]);}}>
+              {t(ocrBusy?'ask.stop':'ge.removePhotos')}</button>
+          </div>}
+          {ocrMsg && <p className="note small" role="status">{ocrMsg}</p>}
           <textarea className="gde-paste" rows={form.fsmText ? 6 : 3} value={form.fsmText} placeholder={t('ge.pastePh')} spellCheck={false} aria-label={t('ge.pasteLabel')}
             onChange={e => set({ fsmText: e.target.value, mapping: null })}
-            onPaste={async e => { const img = Array.from(e.clipboardData.items).find(i => i.type.startsWith('image/')); if (img) { e.preventDefault(); const file = img.getAsFile(); if (file) await readPhoto(file); } }} />
+            onPaste={e => { const img = Array.from(e.clipboardData.items).find(i => i.type.startsWith('image/')); if (img) { e.preventDefault(); const file = img.getAsFile(); if (file) stagePhotos([file]); } }} />
           {form.fsmText.trim() !== '' && <label className="small gde-chk"><input type="checkbox" checked={form.hasHeader} onChange={e => set({ hasHeader: e.target.checked, mapping: null })} /> {t('ge.firstHeaders')}</label>}
           {table.headers.length > 0 && (
             <div className="scroll">

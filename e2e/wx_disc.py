@@ -95,7 +95,7 @@ with sync_playwright() as p:
     ctx, page, sent = new_page(lang='fr', status=501)
     check('French labels', page.get_by_role('tab', name='Discussion', exact=True).count() == 1 and 'Rédiger la discussion' in page.locator('[data-wd-go]').inner_text() and page.get_by_role('radio', name='12 prochaines h').count() == 1)
     page.locator('[data-wd-go]').click(); time.sleep(.8)
-    check('Claude not set up: said plainly', 'ANTHROPIC_API_KEY' in page.locator('[data-wd] [role=alert]').inner_text())
+    check('Missing AI provider is named', 'OpenAI is not configured' in page.locator('[data-wd] [role=alert]').inner_text())
     ctx.close()
 
     ctx, page, sent = new_page(width=390)

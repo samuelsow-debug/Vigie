@@ -1,10 +1,10 @@
 import type { AtfmRules } from '../shared/capacity';
 import type { Inquiry } from '../shared/inquiry';
-import { streamClaude } from './assess';
+import { checkedStream, type Target } from './ai';
 import { json } from './http';
 
 interface Options {
-  key: string; model: string; effort: string; icao: string; lang: 'en' | 'fr';
+  target: Target; icao: string; lang: 'en' | 'fr';
   inquiry: Inquiry; sources: string | Array<Record<string, unknown>>;
   at: number; signal: AbortSignal; rules?: AtfmRules; briefing?: boolean;
 }
@@ -35,10 +35,10 @@ export async function answerInquiry(o: Options) {
     JSON.stringify({ reference, history, question }) }];
   const fail = () => json({ error: 'Answer unavailable' }, { status: 502 });
   try {
-    const result = await streamClaude({ key: o.key, model: o.model, effort: o.effort,
+    const result = await checkedStream({ ...o.target,
       maxTokens: 4096, signal: o.signal, system: instructions(o), user,
       timeoutMs: Math.max(1000, 110_000 - (Date.now() - o.at)) });
-    if (!result.ok) return result.status === 429 ? json({ error: 'Rate limited' }, { status: 429 }) : fail();
+    if (result instanceof Response) return result;
     const done = await result.done;
     if (done.error || done.stop !== 'end_turn' || !done.text.trim()) return fail();
     return json({ answer: done.text.trim(), at: new Date(o.at).toISOString() });

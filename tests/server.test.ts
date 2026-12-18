@@ -1,3 +1,4 @@
+import { _resetAILedger } from '../server/aiLedger';
 // Server pipeline tests with a mocked network. Payload shapes follow the live responses verified on 2026-11-30
 // (AWC JSON fields, CFPS {meta,data[]} with JSON-encoded NOTAM text, ECCC directory listing + citypage XML,
 // ARINC plain-text D-ATIS). These are SIMULATED network tests, not live verification.
@@ -129,6 +130,7 @@ function respond(url: string): Response {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
+  _resetAILedger();
   failHosts = new Set();
   calls = [];
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => { const url = String(input); calls.push(url); return respond(url); }));
@@ -547,7 +549,7 @@ describe('Diagram corrections endpoint (sealed data, 1.58)', () => {
 });
 
 describe('FSM photo reading (/api/ocr, Anthropic API mocked)', () => {
-  const post = (body: unknown) => new Request('http://localhost/api/ocr', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const post = (body: unknown) => new Request('http://localhost/api/ocr', { method: 'POST', headers: { 'x-vigie-ai':'claude','content-type': 'application/json' }, body: JSON.stringify(body) });
   it('says when the API key is not configured', async () => {
     const { handleOcr } = await import('../server/handlers');
     const r = await handleOcr(post({ image: 'AAAA', mediaType: 'image/jpeg' }));
@@ -593,13 +595,13 @@ describe('FSM photo reading (/api/ocr, Anthropic API mocked)', () => {
     const { handleOcr } = await import('../server/handlers');
     const r = await handleOcr(post({ image: '/9j/AAAA', mediaType: 'image/jpeg' }));
     expect(r.status).toBe(502);
-    expect((await r.json()).error).toMatch(/401: invalid x-api-key/);
+    expect((await r.json()).error).toBe('AI request unavailable');
     delete process.env.ANTHROPIC_API_KEY;
   });
 });
 
 describe('ATFM data and the Claude assessment (/api/tiers?what=atfm, /api/ocr?what=assess; invented data, API mocked)', () => {
-  const post = (body: unknown, path = '/api/ocr?what=assess') => new Request(`http://localhost${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const post = (body: unknown, path = '/api/ocr?what=assess') => new Request(`http://localhost${path}`, { method: 'POST', headers: { 'x-vigie-ai':'claude','content-type': 'application/json' }, body: JSON.stringify(body) });
   afterEach(() => { delete process.env.VIGIE_DATA_KEY; delete process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_MODEL; });
   it('serves the sealed tables only with the key, never cached, behind the passcode', async () => {
     const { handleTiers } = await import('../server/handlers');
@@ -676,7 +678,7 @@ describe('ATFM data and the Claude assessment (/api/tiers?what=atfm, /api/ocr?wh
       start(c) {
         const e = new TextEncoder();
         const ev = (o: unknown) => c.enqueue(e.encode(`event: x\ndata: ${JSON.stringify(o)}\n\n`));
-        ev({ type: 'message_start', message: { id: 'm' } });
+        ev({ type: 'message_start', message: { id: 'm', usage:{ input_tokens:1500 } } });
         ev({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } });
         ev({ type: 'content_block_stop', index: 0 });
         for (const p of parts) ev({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: p } });
@@ -748,7 +750,7 @@ describe('ATFM data and the Claude assessment (/api/tiers?what=atfm, /api/ocr?wh
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: { message: 'overloaded' } }, { status: 529 })));
     const bad = await handleOcr(post({ icao: 'CXXX', check: { a: 4 } }));
     expect(bad.status).toBe(502);
-    expect((await bad.json()).error).toMatch(/529: overloaded/);
+    expect((await bad.json()).error).toBe('AI request unavailable');
     process.env.ANTHROPIC_ASSESS_MODEL = 'claude-sonnet-5-5';
     vi.stubGlobal('fetch', vi.fn(async (_i: string | URL, init?: RequestInit) => { expect(JSON.parse(String(init!.body)).model).toBe('claude-sonnet-5-5'); return stream('ok', 'end_turn'); }));
     const m = await handleOcr(post({ icao: 'CXXX', check: { a: 5 } }));
@@ -759,7 +761,7 @@ describe('ATFM data and the Claude assessment (/api/tiers?what=atfm, /api/ocr?wh
 });
 
 describe('Weather discussion by Claude (/api/ocr?what=wxdisc; invented data, network and API mocked)', () => {
-  const post = (body: unknown) => new Request('http://localhost/api/ocr?what=wxdisc', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const post = (body: unknown) => new Request('http://localhost/api/ocr?what=wxdisc', { method: 'POST', headers: { 'x-vigie-ai':'claude','content-type': 'application/json' }, body: JSON.stringify(body) });
   afterEach(() => { delete process.env.ANTHROPIC_API_KEY; });
   // Each case must exercise its own image fetches, independent of the weather source cache.
   beforeEach(() => { vi.resetModules(); });
@@ -778,7 +780,7 @@ describe('Weather discussion by Claude (/api/ocr?what=wxdisc; invented data, net
     const j = (x: unknown) => new Response(JSON.stringify(x), { headers: { 'content-type': 'application/json' } });
     if (u.startsWith('https://api.anthropic.com/')) {
       sent.push({ headers: init!.headers, body: JSON.parse(String(init!.body)) });
-      return new Response(`data: ${JSON.stringify({ type: 'content_block_delta', delta: { type: 'text_delta', text: '## Summary\nIFR in snow.' } })}\n\ndata: ${JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'end_turn' } })}\n\n`);
+      return new Response(`data: ${JSON.stringify({ type: 'content_block_delta', delta: { type: 'text_delta', text: '## Summary\nIFR in snow.' } })}\n\ndata: ${JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage:{input_tokens:6000,output_tokens:24} })}\n\n`);
     }
     const id = /ids=([A-Z0-9]{4})/.exec(u)?.[1] ?? /site=([A-Z0-9]{4})/.exec(u)?.[1] ?? 'CXWD';
     if (u.includes('/api/data/metar?bbox=')) return j([

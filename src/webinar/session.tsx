@@ -1,12 +1,15 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useUpmeet } from './useUpmeet';
 import { useLive } from '../store';
+import { aiHeaders, useAIProvider, type AIProvider } from '../ai';
 import type { WebinarDraft } from '../../shared/webinar';
 import { initial, transcribe, type Input, type Progress } from './audio';
 import { cleanTranscript, readText } from './text';
 
 function useSession(active:boolean) {
   const up=useUpmeet(active);
+  const provider=useAIProvider();
+  const [draftProvider,markProvider]=useState<AIProvider>();
   const [recap,isRecap]=useState(false);
   const [source,setSource]=useState('');
   const [notes,setNotes]=useState('');
@@ -23,13 +26,18 @@ function useSession(active:boolean) {
     control.current?.cancel.abort(); control.current=null; busy('');
   };
   function clear() {
-    cancel();up.clearSelection();isRecap(false);setSource('');setNotes('');edit('');remember('');setDraft(undefined);report('');update(initial);
+    cancel();up.clearSelection();isRecap(false);setSource('');setNotes('');edit('');remember('');setDraft(undefined);markProvider(undefined);report('');update(initial);
   }
   useEffect(()=>{
     if (!active) clear();
     window.addEventListener('pagehide',cancel);
     return ()=>{window.removeEventListener('pagehide',cancel);control.current?.cancel.abort();};
   },[active]);
+  // Switching AI never interrupts an ongoing recording, transcription or Upmeet task.
+  useEffect(()=>{
+    if (job==='email') cancel();
+    report(current=>current.startsWith('ai:')?'':current);
+  },[provider]);
   async function start(item:Input|'email') {
     if (!active || control.current) return;
     const ctl={cancel:new AbortController(),stop:new AbortController()};
@@ -47,14 +55,14 @@ function useSession(active:boolean) {
     try {
       if (item==='email') {
         const response=await fetch('/api/ocr?what=webinar',{method:'POST',signal,cache:'no-store',
-          headers:{'content-type':'application/json'},body:JSON.stringify({source:input})});
+          headers:{'content-type':'application/json',...aiHeaders(provider)},body:JSON.stringify({source:input})});
         signal.throwIfAborted();
         if (response.status===401) { useLive.getState().setUi({authRequired:true}); return; }
-        if (!response.ok) throw Error(({413:'long',422:'empty',429:'rate',501:'config'} as Record<number,string>)[response.status]||'draft');
+        if (!response.ok) throw Error(({413:'long',422:'empty'} as Record<number,string>)[response.status]||'ai:'+response.status);
         const result:WebinarDraft=await response.json();
         signal.throwIfAborted();
         if (!result.body || !result.evidence?.length) throw Error('draft');
-        setDraft(result); isRecap(false); remember(input); edit(result.body);
+        setDraft(result); markProvider(provider); isRecap(false); remember(input); edit(result.body);
       } else if (item instanceof File && kind==='text') append(await readText(item));
       else {
         await transcribe(item,language,signal,ctl.stop.signal,p=>{if (!signal.aborted) update(p);},append);
@@ -68,9 +76,9 @@ function useSession(active:boolean) {
   }
   const useRecap=(text:string)=>{
     if (!text.trim() || control.current) return;
-    report(''); setDraft(undefined); remember(''); edit(text); isRecap(true);
+    report(''); setDraft(undefined); markProvider(undefined); remember(''); edit(text); isRecap(true);
   };
-  return {up,recap,useRecap,source,setSource,notes,setNotes,input,draft,body,edit,language,chooseLanguage,error,report,job,progress,
+  return {up,recap,useRecap,source,setSource,notes,setNotes,input,draft,draftProvider,provider,body,edit,language,chooseLanguage,error,report,job,progress,
     start,cancel,stop:()=>control.current?.stop.abort(),clear,stale:!!draft && original!==input,
     live:job==='mic'||job==='tab'};
 }

@@ -22,7 +22,7 @@ atfm=dict(configured=True,data=dict(source='Test',rateNote='Test',
     refs={},decisionFields=[],factors=[],matrix=[],excerpts={}))
 errors=[]
 with sync_playwright() as pw:
-    b=pw.chromium.launch(executable_path=os.getenv('CHROME_BIN','/usr/bin/google-chrome'),args=['--no-sandbox'])
+    b=pw.webkit.launch(executable_path=pw.webkit.executable_path) if os.getenv('AS_WEBKIT') else pw.chromium.launch(executable_path=os.getenv('CHROME_BIN','/usr/bin/google-chrome'),args=['--no-sandbox'])
     for width,lang in [(1440,'en'),(820,'fr'),(390,'en')]:
         pg=b.new_page(viewport={'width':width,'height':990},has_touch=width<1000)
         pg.set_default_timeout(5500)
@@ -33,6 +33,7 @@ with sync_playwright() as pw:
         pg.add_init_script("localStorage.setItem('vigie.v1',"+json.dumps(json.dumps(dict(state=st,version=2)))+")")
         pg.add_init_script("window.__clip=[];Object.defineProperty(navigator,'clipboard',{value:{writeText:t=>{window.__clip.push(t);return Promise.resolve()}}})")
         sent=[]
+        providers=[]
         parked=[]
         def serve(route):
             url=urlsplit(route.request.url)
@@ -40,6 +41,7 @@ with sync_playwright() as pw:
             elif 'what=advisories' in url.query: route.fulfill(json=dict(date=stamp(0)[:10],health='ok',checked=stamp(0),gaps=[],reports=[],notices=[]))
             elif 'what=atfm' in url.query: route.fulfill(json=atfm)
             elif 'what=assess' in url.query or 'what=wxdisc' in url.query:
+                providers.append(route.request.headers.get('x-vigie-ai'))
                 body=route.request.post_data_json
                 if 'inquiry' not in body:
                     route.fulfill(content_type='text/plain',body='## Summary\nOriginal briefing')
@@ -48,6 +50,7 @@ with sync_playwright() as pw:
                     q=body['inquiry']['question']
                     if q=='wait': parked.append(route)
                     elif q=='limit': route.fulfill(status=429,json=dict(error='limit'))
+                    elif q=='budget': route.fulfill(status=402,json=dict(error='budget'))
                     else: route.fulfill(json=dict(answer='Réponse de test.' if lang=='fr' else 'Simulated response to the test question.',at=stamp(len(sent))))
             elif url.path.startswith('/api/'): route.fulfill(json=fx.get(url.path.split('/')[-1],{'configured':False,'layers':[]}))
             else: route.continue_()
@@ -95,6 +98,9 @@ with sync_playwright() as pw:
         check('stop restores input',box.input_value()=='wait' and ask.is_enabled())
         pg.evaluate('document.activeElement.blur()')
         pg.keyboard.press('4')
+        expect(loc('[data-cc-ask]')).to_be_enabled()
+        check('no automatic briefings, only explicit OpenAI requests',providers==['openai']*(len(sent)+1))
+        loc('[data-cc-ask]').click()
         expect(loc('[data-cc-brief-text]')).to_contain_text('Original')
         expect(aq).to_have_attribute('data-questions','assess')
         box.fill('How long would recovery take?')
@@ -108,6 +114,32 @@ with sync_playwright() as pw:
             ask.click()
             expect(answer.locator('strong')).to_have_text('Alternative '+str(i))
         check('three exchanges maximum, private session',len(sent[-1]['inquiry']['history'])==3 and 'Alternative' not in pg.evaluate("localStorage.getItem('vigie.v1')") and fits())
+        def select_provider(name):
+            button=loc('.side-foot button').filter(has_text='Paramètres' if lang=='fr' else 'Settings')
+            if not button.is_visible() or not button.evaluate('e=>e.getBoundingClientRect().left>=0'):
+                loc('[aria-controls=sidebar]').click()
+            button.click()
+            loc('.ai-settings').get_by_role('radio',name=name).check()
+            pg.keyboard.press('Escape')
+            expect(aq).to_have_attribute('data-ai-provider',name.lower())
+        check('default provider on every briefing and question',set(providers)=={'openai'})
+        box.fill('budget')
+        count=len(providers)
+        select_provider('Claude')
+        expect(answer).to_have_count(0)
+        expect(loc('[data-cc-brief-text]')).to_have_count(0)
+        check('switch keeps unsent input and costs nothing',box.input_value()=='budget' and len(providers)==count)
+        ask.click()
+        expect(aq.locator('[role=alert]')).to_contain_text('budget')
+        check('budget block keeps the question, no retry or fallback',box.input_value()=='budget' and providers[count:]==['claude'])
+        box.fill('Claude question')
+        ask.click()
+        expect(answer.locator('strong')).to_have_text('Claude question')
+        check('no OpenAI briefing or exchanges sent to Claude',providers[-1]=='claude' and not sent[-1]['inquiry']['history'] and 'reference' not in sent[-1]['inquiry'])
+        select_provider('OpenAI')
+        expect(answer.locator('strong')).to_have_text('Alternative 3')
+        expect(loc('[data-cc-brief-text]')).to_contain_text('Original')
+        check('OpenAI state restored without another generation',providers[count:]==['claude','claude'])
         aq.locator('[data-ask-clear]').click()
         expect(answer).to_have_count(0)
         check('clear leaves original briefing', 'Original' in loc('[data-cc-brief-text]').inner_text())

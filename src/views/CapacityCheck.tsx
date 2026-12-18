@@ -1,8 +1,10 @@
-// Capacity check (Demand & capacity → fourth tab): a written briefing by Claude, on top of Vigie's hour-by-hour check —
+// Capacity check (Demand & capacity → fourth tab): an optional briefing on top of Vigie's hour-by-hour check —
 // the FSM AAR (as published in the FAA AADC) checked against the ATFM Policy Manual's rates for the configuration the
 // wind allows and the weather category, AADC demand, and the delay estimates. The manual's tables come from the
-// server (sealed, behind the passcode); the manual's text is added to Claude's request on the server.
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+// server (sealed, behind the passcode); the server adds the manual extracts only for the briefing.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { aiFailure, aiHeaders, aiName, useAIProvider } from '../ai';
+import { readBriefing } from '../aiReply';
 import type { DemandAirport } from '../../shared/aadc';
 import { rowLabel, rowShort, runCheck, type AtfmData, type CatKey, type CheckResult, type HourCheck } from '../../shared/capacity';
 import type { NotamFeed } from '../api';
@@ -51,6 +53,7 @@ export function CapacityCheck({ icao, d, v, now, tz, comparison }: { comparison?
   const lookup = useProgramLookup(icao, tiers?.update);
   const scopeError = !!(tiers?.updateError || tiers?.error) && ['CYUL', 'CYYZ'].includes(icao);
   const prefs = usePersist(s => s.prefs);
+  const provider = useAIProvider();
   const patch = usePersist(s => s.patchPrefs);
   const notam = useLive(s => s.feeds.notam.data) as NotamFeed | null;
   const data = atfm?.data ?? null;
@@ -135,7 +138,7 @@ export function CapacityCheck({ icao, d, v, now, tz, comparison }: { comparison?
           <p>{t('cc.aboutRwy')}</p>
           <p>{t('cc.aboutWx')}</p>
           <p>{t('cc.aboutDelay')}</p>
-          <p>{t('cc.aboutClaude')}</p>
+          <p>{t('cc.aboutAI',{provider:aiName(provider)})}</p>
           <div className="cc-winter"><span>{t('cc.winter')}</span>
             <Seg label={t('cc.winter')} small value={prefs.capWinter} onChange={x => patch({ capWinter: x })} options={[{ v: 'auto', label: t('cc.auto') }, { v: 'on', label: t('cc.on') }, { v: 'off', label: t('cc.off') }]} />
           </div>
@@ -145,7 +148,7 @@ export function CapacityCheck({ icao, d, v, now, tz, comparison }: { comparison?
   );
 }
 
-/** One to three plain sentences from Vigie's own reading (above the briefing, and alone when Claude is unavailable). */
+/** Vigie's local interpretation stays available without an AI provider. */
 function headline(res: CheckResult, t: T, hhmm: (ms: number) => string, catLabel: (c: CatKey | null) => string, affected: boolean): string {
   const a = res.assessment;
   if (!a) return t('cc.h.noDemand');
@@ -225,11 +228,11 @@ function HourRow({ h, res, hhmm, catLabel, tmi }: { tmi: TmiContext; h: HourChec
   );
 }
 
-// ---------------------------------------------------------------- Claude's briefing
+// ---------------------------------------------------------------- On-demand briefing
 
 interface Brief { tmiSig: string; text: string; model: string; at: string; sig: string; done: boolean }
 const briefs = new Map<string, Brief>();
-let claudeOff: string | null = null;
+useLive.subscribe((s,prev)=>{ if(s.ui.authRequired && !prev.ui.authRequired) briefs.clear(); });
 
 /** "## Title" lines as headings, "- " lines as bullets, the rest as paragraphs. */
 export function BriefText({ text }: { text: string }) {
@@ -248,10 +251,12 @@ export function BriefText({ text }: { text: string }) {
   return <div className="cc-brief-text" data-cc-brief-text>{blocks}</div>;
 }
 
-function Briefing({ icao, lang, payload, cacheKey, demo, hhmm, period }: { period: string; icao: string; lang: 'en' | 'fr'; payload: ReturnType<typeof checkPayload>; cacheKey: string; demo: boolean; hhmm: (ms: number) => string }) {
+function Briefing({ icao, lang, payload, cacheKey:scope, demo, hhmm, period }: { period: string; icao: string; lang: 'en' | 'fr'; payload: ReturnType<typeof checkPayload>; cacheKey: string; demo: boolean; hhmm: (ms: number) => string }) {
   const t = useT();
+  const provider = useAIProvider();
+  const cacheKey = provider+'|'+scope;
   const body = useMemo(() => ({ ...payload, generatedAt: undefined }), [payload]);
-  // ages tick every minute: they go to Claude but do not make a briefing out of date
+  // Send fresh ages without invalidating the briefing every minute.
   const sig = useMemo(() => hash(JSON.stringify({ ...body, metarAgeMin: undefined, atis: { ...body.atis, ageMin: undefined } })), [body]);
   const tmiSig = JSON.stringify(body.canadianAdvisories ?? null);
   const [storedBrief, setBrief] = useState<Brief | null>(() => briefs.get(cacheKey) ?? null);
@@ -269,50 +274,42 @@ function Briefing({ icao, lang, payload, cacheKey, demo, hhmm, period }: { perio
     setSt({ loading: true });
     const { body: check, sig: s } = bodyRef.current;
     try {
-      const r = await fetch('/api/ocr?what=assess', { method: 'POST', signal: ac.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ icao, lang, fresh, check }) });
+      const r = await fetch('/api/ocr?what=assess', { method: 'POST', signal: ac.signal, headers: { 'content-type': 'application/json', ...aiHeaders(provider) }, body: JSON.stringify({ icao, lang, fresh, check }) });
+      ac.signal.throwIfAborted();
       if (!r.ok || !(r.headers.get('content-type') ?? '').startsWith('text/plain') || !r.body) {
-        const j = await r.json().catch(() => ({}));
-        if (r.status === 501) claudeOff = j.error ?? `HTTP ${r.status}`;
-        setSt({ loading: false, error: j.error ?? `HTTP ${r.status}` });
+        setSt({ loading: false, error: aiFailure(r.status,lang,provider) ?? t('ask.error') });
         return;
       }
       const b: Brief = { tmiSig, text: '', model: r.headers.get('x-vigie-model') ?? '', at: r.headers.get('x-vigie-at') ?? new Date().toISOString(), sig: s, done: false };
       setBrief({ ...b });
-      const reader = r.body.getReader();
-      const dec = new TextDecoder();
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        b.text += dec.decode(value, { stream: true });
-        setBrief({ ...b });
-      }
+      b.text = await readBriefing(r.body,ac.signal,text=>setBrief({ ...b,text }));
+      ac.signal.throwIfAborted();
       b.done = true;
       briefs.set(cacheKey, b);
       setBrief({ ...b });
       setSt({ loading: false });
-    } catch (e) {
+    } catch {
       if (ac.signal.aborted) return;
-      setSt({ loading: false, error: e instanceof Error ? e.message : String(e) });
+      setBrief(briefs.get(cacheKey) ?? null);
+      setSt({ loading: false, error: t('ai.incomplete') });
     }
   };
-  useEffect(() => {
-    const have = briefs.get(cacheKey) ?? null;
-    setBrief(have);
+  useLayoutEffect(() => {
+    setBrief(briefs.get(cacheKey) ?? null);
     setSt({ loading: false });
-    if (!have && !demo && !claudeOff) run(false);
+    setCopied(false);
     return () => ctl.current?.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cacheKey, demo]);
+  }, [cacheKey]);
   const stale = brief?.done && brief.sig !== sig;
   const copyText = brief?.text.replace(/^## /gm, '') ?? '';
   return (
     <>
-    <AnalysisQuestions kind="assess" icao={icao} period={period} scope={cacheKey} demo={demo} dataKey={sig}
+    <AnalysisQuestions kind="assess" icao={icao} period={period} scope={scope} demo={demo} dataKey={sig}
       reference={brief?.done && !stale && briefs.get(cacheKey)?.at === brief.at ? brief : null}
       prepare={async () => ({ icao, lang, check: body })} />
     <section className="cc-brief" data-cc-brief aria-busy={st.loading}>
       <div className="raw-h">
-        <h4>{t('cc.brief')}</h4>
+        <h4>{t('cc.brief')} · {aiName(provider)}</h4>
         <span className="cc-brief-actions">
           {brief?.done && <button className="btn btn-sm" data-cc-copy onClick={() => navigator.clipboard?.writeText(copyText).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => {})}><Icon.copy />{copied ? t('gdp.copied') : t('cc.copy')}</button>}
           <button className={`btn btn-sm${st.loading ? ' spin' : ''}`} data-cc-ask disabled={st.loading} onClick={() => run(Boolean(brief))}><Icon.refresh />{brief ? t('cc.regenerate') : t('cc.generate')}</button>
@@ -320,7 +317,7 @@ function Briefing({ icao, lang, payload, cacheKey, demo, hhmm, period }: { perio
       </div>
       {changed && !st.loading && <p className="src-warn">{t('tm.changed')}</p>}
       {st.loading && !brief?.text && <p className="small muted cc-thinking">{t('cc.thinking')}</p>}
-      {!st.loading && !brief && !st.error && (demo ? <p className="small muted">{t('cc.demoNoAuto')}</p> : claudeOff ? <p className="small muted">{claudeOff}</p> : null)}
+      {!st.loading && !brief && !st.error && <p className="small muted">{demo && t('cc.demoNoAuto')+' '}{t('cc.requestAI',{provider:aiName(provider)})}</p>}
       {st.error && <p className="note warn" role="alert">{st.error}</p>}
       {brief?.text && <BriefText text={brief.text} />}
       {brief?.done && (
@@ -334,7 +331,7 @@ function Briefing({ icao, lang, payload, cacheKey, demo, hhmm, period }: { perio
   );
 }
 
-/** What goes to Claude: the live data used and the check, compact (no manual text: the server adds it). */
+/** Compact live data and check. Only the server can add the manual extracts. */
 export function checkPayload(icao: string, res: CheckResult, v: AirportView, closures: string[], tiers: Array<{ name: string; scope: string }>, catLabel: (c: CatKey | null) => string, update?: GdpUpdate, scopeError = false, tmi?: TmiContext) {
   const a = res.assessment;
   const program = a?.gdpByTier[0];

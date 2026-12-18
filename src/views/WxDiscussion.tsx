@@ -1,7 +1,9 @@
-// Weather discussion by Claude for the period the user chooses, for the selected airport or any other one.
+// Weather discussion by the selected provider, on request only.
 // The server gathers METAR/TAF, the GFA charts covering the period, AIRMET/SIGMET, PIREPs, upper winds and the ECCC
 // public forecast; the browser adds the ATIS and runways it knows. The answer streams in as plain text.
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { aiFailure, aiHeaders, aiName, useAIProvider } from '../ai';
+import { readBriefing } from '../aiReply';
 import { allEnds, getAirport } from '../airports';
 import { limitsFor } from '../../shared/wind';
 import { splitBriefing } from '../../shared/wxdisc';
@@ -18,7 +20,7 @@ import { TimeField } from './TimeField';
 const H = 3600_000;
 interface Disc { text: string; model: string; at: string; sources: Array<{ k: string; label: string; ok: boolean; note?: string }>; done: boolean; cached: boolean }
 const discs = new Map<string, Disc>();
-let claudeOff: string | null = null;
+useLive.subscribe((s,prev)=>{ if(s.ui.authRequired && !prev.ui.authRequired) discs.clear(); });
 
 /** The period for a preset: from the start of the current hour. */
 export function presetPeriod(preset: WxDiscPrefs['preset'], now: number, custom: { from: string; to: string }): [number, number] {
@@ -32,6 +34,7 @@ export function presetPeriod(preset: WxDiscPrefs['preset'], now: number, custom:
 
 export function WxDiscussion({ v, views, now }: { v: AirportView; views: AirportView[]; now: number }) {
   const t = useT();
+  const provider = useAIProvider();
   const f = useFmt();
   const lang = usePersist(s => s.prefs.lang);
   const demo = usePersist(s => s.prefs.demo);
@@ -46,13 +49,17 @@ export function WxDiscussion({ v, views, now }: { v: AirportView; views: Airport
   const ap = view?.ap ?? getAirport(icao) ?? null;
   const tz = view?.tz ?? ap?.tz ?? 'UTC';
   const [from, to] = presetPeriod(p.preset, now, p);
-  const key = `${icao}|${from}|${to}|${lang}|${demo}`;
+  const scope = `${icao}|${from}|${to}|${lang}|${demo}`;
+  const key = provider+'|'+scope;
   const [disc, setDisc] = useState<Disc | null>(() => discs.get(key) ?? null);
   const [st, setSt] = useState<{ loading: boolean; error?: string }>({ loading: false });
   const [copied, setCopied] = useState(false);
   const [briefCopied, setBriefCopied] = useState(false);
   const ctl = useRef<AbortController | null>(null);
-  useEffect(() => { setDisc(discs.get(key) ?? null); setSt({ loading: false }); return () => ctl.current?.abort(); }, [key]);
+  useLayoutEffect(() => {
+    setDisc(discs.get(key) ?? null); setSt({ loading:false }); setCopied(false); setBriefCopied(false);
+    return () => ctl.current?.abort();
+  }, [key]);
 
   const setPeriod = (a: number, b: number) => set({ preset: 'custom', from: new Date(a).toISOString(), to: new Date(b > a ? b : a + H).toISOString() });
   const z = (ms: number) => `${f.time(new Date(ms).toISOString(), tz)}`;
@@ -92,32 +99,26 @@ export function WxDiscussion({ v, views, now }: { v: AirportView; views: Airport
     const k = key;
     try {
       const body = await prepare(ac.signal);
-      const r = await fetch('/api/ocr?what=wxdisc', { method: 'POST', signal: ac.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body, fresh }) });
+      const r = await fetch('/api/ocr?what=wxdisc', { method: 'POST', signal: ac.signal, headers: { 'content-type': 'application/json', ...aiHeaders(provider) }, body: JSON.stringify({ ...body, fresh }) });
+      ac.signal.throwIfAborted();
       if (!r.ok || !(r.headers.get('content-type') ?? '').startsWith('text/plain') || !r.body) {
-        const j = await r.json().catch(() => ({}));
-        if (r.status === 501) claudeOff = j.error ?? `HTTP ${r.status}`;
-        setSt({ loading: false, error: j.error ?? `HTTP ${r.status}` });
+        setSt({ loading: false, error: aiFailure(r.status,lang,provider) ?? t(r.status===404?'ask.missing':'ask.error') });
         return;
       }
       let sources: Disc['sources'] = [];
       try { sources = JSON.parse(decodeURIComponent(r.headers.get('x-vigie-sources') ?? '[]')); } catch { /* none */ }
       const d: Disc = { text: '', model: r.headers.get('x-vigie-model') ?? '', at: r.headers.get('x-vigie-at') ?? new Date().toISOString(), sources, done: false, cached: r.headers.get('x-vigie-cached') === '1' };
       setDisc({ ...d });
-      const reader = r.body.getReader();
-      const dec = new TextDecoder();
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        d.text += dec.decode(value, { stream: true });
-        setDisc({ ...d });
-      }
+      d.text = await readBriefing(r.body,ac.signal,text=>setDisc({ ...d,text }));
+      ac.signal.throwIfAborted();
       d.done = true;
       discs.set(k, d);
       setDisc({ ...d });
       setSt({ loading: false });
-    } catch (e) {
+    } catch {
       if (ac.signal.aborted) return;
-      setSt({ loading: false, error: e instanceof Error ? e.message : String(e) });
+      setDisc(discs.get(k) ?? null);
+      setSt({ loading: false, error: t('ai.incomplete') });
     }
   };
   const applyOther = () => {
@@ -154,19 +155,19 @@ export function WxDiscussion({ v, views, now }: { v: AirportView; views: Airport
         <p className="small muted">{t('wd.periodIs', { a: span, h: hours })}{tooLong && <span className="src-warn"> · {t('wd.tooLong')}</span>}</p>
       </div>
 
-      {!tooLong && <AnalysisQuestions kind="wxdisc" icao={icao} period={span} scope={key} demo={demo}
+      {!tooLong && <AnalysisQuestions kind="wxdisc" icao={icao} period={span} scope={scope} demo={demo}
         dataKey={JSON.stringify([view?.metar?.raw, view?.taf?.raw, view?.atis?.raw, view?.atisStale, view?.limits])}
         reference={disc?.done && discs.get(key)?.at === disc.at && !demo ? disc : null}
         prepare={signal => prepare(signal, true)} />}
 
       <div className="raw-h">
-        <h4>{t('wd.title', { a: icao, p: span })}</h4>
+        <h4>{t('wd.title', { a: icao, p: span })} · {aiName(provider)}</h4>
         <span className="cc-brief-actions">
           {disc?.done && <button className="btn btn-sm" data-wd-copy onClick={() => navigator.clipboard?.writeText(copyText).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => {})}><Icon.copy />{copied ? t('gdp.copied') : t('cc.copy')}</button>}
           <button className={`btn btn-sm${st.loading ? ' spin' : ''}`} data-wd-go disabled={st.loading || tooLong} onClick={() => run(Boolean(disc))}><Icon.refresh />{disc ? t('cc.regenerate') : t('wd.write')}</button>
         </span>
       </div>
-      {!disc && !st.loading && !st.error && <p className="small muted">{claudeOff ?? (demo ? t('wd.demo') : t('wd.how'))}</p>}
+      {!disc && !st.loading && !st.error && <p className="small muted">{t(demo ? 'wd.demo' : 'wd.how',{provider:aiName(provider)})}</p>}
       {st.loading && !disc?.text && <p className="small muted cc-thinking">{t('wd.thinking')}</p>}
       {st.error && <p className="note warn" role="alert">{st.error}</p>}
       {parts?.briefing != null && (

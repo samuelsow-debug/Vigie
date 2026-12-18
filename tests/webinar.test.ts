@@ -67,7 +67,7 @@ it('streams mixed sample rates without dropping the tail or transcribing silent 
   expect(slices[1]).toBeGreaterThanOrEqual(hz-1);
 });
 const request=async(body:unknown,auth=true)=>handleOcr(new Request('https://example.test/api/ocr?what=webinar',{
-  method:'POST',headers:{'content-type':'application/json',cookie:auth?'vigie_session='+await sessionToken('test'):''},
+  method:'POST',headers:{'x-vigie-ai':'claude','content-type':'application/json',cookie:auth?'vigie_session='+await sessionToken('test'):''},
   body:JSON.stringify(body)}));
 afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();});
 it('uses only the provided text behind the session guard, never unrelated data or incomplete output',async()=>{

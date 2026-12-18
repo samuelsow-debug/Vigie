@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { answerLimit, historyLimit, questionLimit, referenceLimit, type Inquiry, type Turn } from '../../shared/inquiry';
 import { useT } from '../i18n';
-import { useLive } from '../store';
+import { useLive, usePersist } from '../store';
+import { aiFailure, aiHeaders, aiName, useAIProvider, type AIProvider } from '../ai';
 import { Icon } from '../ui';
 import './analysisQuestions.css';
 
@@ -24,18 +25,27 @@ useLive.subscribe((s, prev) => { if (s.ui.authRequired && !prev.ui.authRequired)
 export function AnalysisQuestions(props: Props) {
   const locked = useLive(s => s.ui.authRequired);
   const id = [props.kind, props.scope, props.demo].join('|');
-  return locked ? null : <Conversation key={id} {...props} id={id} />;
+  return locked ? null : <QuestionDraft key={id} {...props} id={id} />;
 }
 
-function Conversation({ kind, onAppend, icao, period, id, dataKey, demo, reference, prepare }: Props & { id: string }) {
+// An unsent question belongs to the user. Only submitted exchanges belong to a provider.
+function QuestionDraft({ id, ...props }: Props & { id: string }) {
+  const provider = useAIProvider();
+  const [draft, setDraft] = useState('');
+  return <Conversation key={provider} {...props} id={provider + '|' + id}
+    provider={provider} draft={draft} setDraft={setDraft}/>;
+}
+
+function Conversation({ kind, onAppend, icao, period, id, dataKey, demo, reference, prepare,
+  provider, draft, setDraft }: Props & { id: string; provider: AIProvider; draft: string; setDraft: (draft:string)=>void }) {
   const t = useT();
+  const lang = usePersist(s=>s.prefs.lang);
   const inputId = useId();
   const box = useRef<HTMLTextAreaElement>(null);
   const active = useRef<AbortController | null>(null);
   const [turns, setTurns] = useState<Exchange[]>(() => threads.get(id) ?? []);
-  const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<string|number>('');
   const [copied, setCopied] = useState('');
   const [tips, setTips] = useState(false);
   const latest = turns.at(-1);
@@ -71,13 +81,13 @@ function Conversation({ kind, onAppend, icao, period, id, dataKey, demo, referen
       const body = await prepare(signal);
       if (ac.signal.aborted) return;
       const response = await fetch('/api/ocr?what=' + kind, {
-        method: 'POST', signal, cache: 'no-store', headers: { 'content-type': 'application/json' },
+        method: 'POST', signal, cache: 'no-store', headers: { 'content-type': 'application/json', ...aiHeaders(provider) },
         body: JSON.stringify({ ...body, inquiry }),
       });
       if (ac.signal.aborted) return;
       if (!response.ok) {
-        const errors: Record<number,string> = { 400: 'check', 401: 'login', 404: 'missing', 413: 'check', 429: 'limit', 501: 'off' };
-        setError(errors[response.status] ?? 'error');
+        const errors: Record<number,string> = { 400: 'check', 401: 'login', 404: 'missing', 413: 'check' };
+        setError(errors[response.status] ?? response.status);
         return;
       }
       const result = await response.json();
@@ -117,13 +127,13 @@ function Conversation({ kind, onAppend, icao, period, id, dataKey, demo, referen
     {turn.dataKey !== dataKey && <div className="src-warn">{t('ask.changed')}</div>}
   </article>;
 
-  return <section className="aq" data-questions={kind} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setTips(false); }} aria-labelledby={inputId+'-label'}>
+  return <section className="aq" data-questions={kind} data-ai-provider={provider} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setTips(false); }} aria-labelledby={inputId+'-label'}>
     <div className="aq-head aq-line">
       <label id={inputId+'-label'} htmlFor={inputId}>
         <svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M3 3h14v11H9l-5 4v-4H3zM6 7h8m-8 3h5"/></svg>
         {t(`ask.${kind}`)}
       </label>
-      <span className="aq-scope">{icao} · {period}</span>
+      <span className="aq-scope">{aiName(provider)} · {icao} · {period}</span>
       {mode && <span className="src-warn">{mode}</span>}
       {latest && !busy && <button type="button" className="btn btn-sm btn-quiet" data-ask-clear
         onClick={() => { threads.delete(id); setTurns([]); setError(''); setDraft(''); setCopied(''); }}>{t('ask.clear')}</button>}
@@ -148,8 +158,8 @@ function Conversation({ kind, onAppend, icao, period, id, dataKey, demo, referen
       {[1,2,3].map(i => <button type="button" key={i} onMouseDown={e => e.preventDefault()} onClick={() => { setDraft(t(`ask.${kind}.${i}`)); box.current?.focus(); }}>{t(`ask.${kind}.${i}`)}</button>)}
     </div>}
     {busy && <div role="status" className="small cc-thinking">{t('ask.busy')}</div>}
-    {error && <div className="src-warn" role="alert">{t(`ask.${error}`)}</div>}
-    <div id={inputId+'-hint'} className={tips || draft || latest ? 'aq-hint' : 'sr'}>{t(kind === 'briefing' ? 'ask.briefHint' : 'ask.hint')}
+    {error && <div className="src-warn" role="alert">{typeof error === 'number' ? aiFailure(error,lang,provider) ?? t('ask.error') : t(`ask.${error}`)}</div>}
+    <div id={inputId+'-hint'} className={tips || draft || latest ? 'aq-hint' : 'sr'}>{t(kind === 'briefing' ? (onAppend ? 'ask.briefHint' : 'ask.scenarioHint') : 'ask.hint', { provider: aiName(provider) })}
       {draft.length >= questionLimit - 100 && <span> · {draft.length}/{questionLimit}</span>}</div>
   </section>;
 }

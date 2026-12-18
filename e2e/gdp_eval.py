@@ -35,6 +35,7 @@ PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
     errs = []
+    ocr_providers = []
     def new_page(lang='en', ocr=None, demo=True, demand=None, tiers=None):
         ctx = b.new_context(viewport={'width': 1440, 'height': 1100}, accept_downloads=True)
         page = ctx.new_page()
@@ -42,7 +43,10 @@ with sync_playwright() as p:
         page.clock.set_fixed_time(now)
         page.route('**/api/tiers', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(tiers or TIERS)))
         if ocr is not None:
-            page.route('**/api/ocr', lambda r: r.fulfill(status=ocr[0], content_type='application/json', body=json.dumps(ocr[1])))
+            def read_photo(r):
+                ocr_providers.append(r.request.headers.get('x-vigie-ai'))
+                r.fulfill(status=ocr[0], content_type='application/json', body=json.dumps(ocr[1]))
+            page.route('**/api/ocr', read_photo)
         if demand is not None:
             page.route('**/api/demand**', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps(demand)))
         st = {'state': {'prefs': {'lang': lang, 'view': 'demand', 'demo': demo, 'demandSel': 'CYYZ', 'timeMode': 'utc', 'demandMode': 'eval'}}, 'version': 2}
@@ -127,7 +131,10 @@ with sync_playwright() as p:
     check('Smallest tier shown per flight', 'Test tier 1' in page.locator('.gde-tab tbody tr', has_text='DAL200').inner_text() and 'Test tier 2' in page.locator('.gde-tab tbody tr', has_text='ACA102').inner_text())
     # photo (mocked server reading)
     page.locator('.gde-fsm input[type=file]').first.set_input_files(files=[{'name': 'fsm.png', 'mimeType': 'image/png', 'buffer': PNG}])
+    check('Picking a photo never sends it', not ocr_providers and 'OpenAI' in page.locator('[data-ge-ocr]').inner_text())
+    page.locator('[data-ge-ocr]').click()
     page.locator('.gde-fsm .note', has_text='Rows read').wait_for(timeout=10000)
+    check('Send to OpenAI submits a single photo',ocr_providers==['openai'])
     check('A photo is read on the server and its rows appended', 'POE500' in page.locator('.gde-paste').input_value() and page.locator('.gde-paste').input_value().count('ACID') == 1 and 'Rows read: 1' in page.locator('.gde-fsm').inner_text())
     check('The photo row joins the evaluation (4 captured, total ≥ 110)', captured(page) == 4 and kpi(page, 'total') == '≥ 110', (captured(page), kpi(page, 'total')))
     sels.nth(2).select_option('ignore'); time.sleep(.3)
@@ -146,8 +153,10 @@ with sync_playwright() as p:
 
     ctx, page = new_page(lang='fr', ocr=(501, {'configured': False, 'error': 'x'}))
     page.locator('.gde-fsm input[type=file]').first.set_input_files(files=[{'name': 'fsm.png', 'mimeType': 'image/png', 'buffer': PNG}])
+    page.locator('[data-ge-ocr]').click()
     page.locator('.gde-fsm .note').wait_for(timeout=10000)
-    check('Photo reading not configured: said plainly (French)', 'ANTHROPIC_API_KEY' in page.locator('.gde-fsm').inner_text() and 'Collez plutôt' in page.locator('.gde-fsm').inner_text())
+    check('No fallback occurs for an unavailable provider',ocr_providers==['openai','openai'])
+    check('Photo reading not configured: said plainly (French)', 'OpenAI n’est pas configuré' in page.locator('.gde-fsm').inner_text() and 'Collez plutôt' in page.locator('.gde-fsm').inner_text())
     ftxt = page.locator('.gde').inner_text()
     check('French labels', page.get_by_role('tab', name='Évaluation de GDP').count() == 1 and 'Période évaluée' in ftxt and 'Arrivées et retards du programme' in ftxt and 'La liste d’arrivées de la FAA n’est pas utilisée ici' in ftxt, ftxt[:900].replace(chr(10), ' | '))
     ctx.close()

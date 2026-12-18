@@ -1,6 +1,6 @@
-// Capacity briefing by Claude: the browser sends the live data and Vigie's capacity check for one airport; the server
+// Capacity briefing: the browser sends the live data and Vigie's capacity check for one airport; the server
 // adds the ATFM Policy Manual extracts from the sealed file (the browser never sends or receives the manual's text
-// here), asks the Anthropic Messages API and streams the answer back as plain text. Key in ANTHROPIC_API_KEY.
+// here), then sends the prompt to the selected provider on the server.
 // The briefing is advice for CDM: the ODM / NOC decide.
 import { createHash } from 'node:crypto';
 import type { AtfmData } from '../shared/capacity';
@@ -78,66 +78,3 @@ export const ASSESS_EFFORT = 'medium';
 export const ASSESS_MAX_TOKENS = 16000;
 
 export const cacheKey = (parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
-
-export interface StreamDone { text: string; stop: string | null; error: string | null }
-
-/** Calls the Messages API with streaming. Returns the upstream error, or a plain-text stream of the answer and a
- *  promise of the whole result (for the log and the cache). Thinking runs first (adaptive; not shown). */
-export async function streamClaude(o: { key: string; model: string; effort: string; system: string; user: string | Array<Record<string, unknown>>; timeoutMs?: number; maxTokens?: number; signal?: AbortSignal }):
-  Promise<{ ok: false; status: number; error: string } | { ok: true; stream: ReadableStream<Uint8Array>; done: Promise<StreamDone> }> {
-  const r = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'x-api-key': o.key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    signal: o.signal ? AbortSignal.any([o.signal, AbortSignal.timeout(o.timeoutMs ?? 115_000)]) : AbortSignal.timeout(o.timeoutMs ?? 115_000),
-    body: JSON.stringify({
-      model: o.model,
-      max_tokens: o.maxTokens ?? ASSESS_MAX_TOKENS,
-      stream: true,
-      output_config: { effort: o.effort },
-      system: [{ type: 'text', text: o.system, cache_control: { type: 'ephemeral' } }],
-      messages: [{ role: 'user', content: o.user }],
-    }),
-  });
-  if (!r.ok || !r.body) {
-    const j = await r.json().catch(() => ({})) as { error?: { message?: string } };
-    return { ok: false, status: r.status, error: `Anthropic API ${r.status}: ${j.error?.message ?? 'request failed'}` };
-  }
-  const enc = new TextEncoder();
-  let resolve!: (d: StreamDone) => void;
-  const done = new Promise<StreamDone>(res => { resolve = res; });
-  const upstream = r.body.getReader();
-  const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      const dec = new TextDecoder();
-      let buf = '', text = '', stop: string | null = null, error: string | null = null;
-      const handle = (data: string) => {
-        let ev: { type?: string; delta?: { type?: string; text?: string; stop_reason?: string }; error?: { message?: string } };
-        try { ev = JSON.parse(data); } catch { return; }
-        if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && typeof ev.delta.text === 'string') {
-          text += ev.delta.text;
-          controller.enqueue(enc.encode(ev.delta.text));
-        } else if (ev.type === 'message_delta') stop = ev.delta?.stop_reason ?? stop;
-        else if (ev.type === 'error') error = ev.error?.message ?? 'stream error';
-      };
-      try {
-        for (;;) {
-          const { value, done: end } = await upstream.read();
-          if (end) break;
-          buf += dec.decode(value, { stream: true });
-          let i: number;
-          while ((i = buf.indexOf('\n')) >= 0) {
-            const line = buf.slice(0, i).trim();
-            buf = buf.slice(i + 1);
-            if (line.startsWith('data:')) handle(line.slice(5).trim());
-          }
-        }
-        if (buf.trim().startsWith('data:')) handle(buf.trim().slice(5).trim());
-      } catch (e) { error = e instanceof Error ? (e.name === 'TimeoutError' ? 'timed out' : e.message) : String(e); }
-      const note = error ? `\n\n[${error}]` : stop === 'refusal' ? '\n\n[The AI model declined to answer this request.]' : stop === 'max_tokens' ? '\n\n[The answer was cut off at the length limit.]' : !text ? '\n\n[The AI model returned no text.]' : '';
-      if (note) controller.enqueue(enc.encode(note));
-      controller.close();
-      resolve({ text, stop, error });
-    },
-  });
-  return { ok: true, stream, done };
-}

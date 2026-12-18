@@ -7,7 +7,7 @@ const image = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AA
 const input = { mediaType:'image/png', image };
 const card = { date:'2026-11-30',plan:'First',mode:'Test',fromZ:'0600',untilZ:'0715',aar:'42.0',dep:'36',arrRwy:'06L/05' };
 const read = async (body:unknown=input, auth=true) => handleOcr(new Request('https://example.test/api/ocr?what=cpt',{
-  method:'POST',headers:{'content-type':'application/json',cookie:auth?'vigie_session='+await sessionToken('mock'):''},
+  method:'POST',headers:{'x-vigie-ai':'claude','content-type':'application/json',cookie:auth?'vigie_session='+await sessionToken('mock'):''},
   body:JSON.stringify(body)
 }));
 const transcribe = (data:unknown,stop_reason='end_turn')=>vi.fn(async (_url:string,_init:RequestInit)=>

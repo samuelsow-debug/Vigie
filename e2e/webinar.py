@@ -1,4 +1,4 @@
-"""Run on dist with simulated feeds and a mock Claude endpoint. Never transmits recordings."""
+"""Run on dist with simulated feeds and a mock AI endpoint. Never transmits recordings."""
 import io
 import json
 import os
@@ -16,10 +16,13 @@ def run(browser,w,h,fr):
     p=browser.new_page(viewport=dict(width=w,height=h),is_mobile=w<1200,has_touch=w<1200)
     p.set_default_timeout(6000)
     errors,requests=[],[]
+    provider='claude' if fr else 'openai'
+    headers=[]
     p.on('pageerror',lambda e:errors.append(str(e)))
     def route(r):
         url=r.request.url
         if url==base+'/api/ocr?what=webinar':
+            headers.append(r.request.headers.get('x-vigie-ai'))
             requests.append(r.request.post_data_json)
             if len(requests)==2:
                 r.fulfill(status=502,json={})
@@ -30,6 +33,7 @@ def run(browser,w,h,fr):
     p.route('**/*',route)
     prefs=dict(lang='fr' if fr else 'en',theme='dark' if fr else 'light',view='shift',demo=True,
                airports=['CYUL','CYYZ','CYYC','CYVR'],selected='CYUL',refreshSec=0)
+    if fr: prefs['aiProvider']=provider
     state=json.dumps(dict(state=dict(prefs=prefs),version=2))
     p.add_init_script(f"localStorage.setItem('vigie.v1',{json.dumps(state)})")
     p.goto(base+'/?view=shift&brief=webinar')
@@ -54,6 +58,7 @@ def run(browser,w,h,fr):
     assert not requests
     click(generate)
     expect(email).to_have_value(body)
+    assert headers==[provider]
     assert requests==[{'source':source.input_value()+'\n\n'+notes.input_value()}]
     click(loc('.web-draft summary').first)
     expect(loc('.web-proof')).to_contain_text('CYYZ ARR 05 AAR 32')
@@ -67,6 +72,7 @@ def run(browser,w,h,fr):
     assert len(requests)==1
     click(button('Replace current draft','Remplacer le brouillon'))
     expect(loc('.web-draft [role=alert]')).to_be_visible()
+    assert headers==[provider,provider]
     expect(email).to_have_value(body+'\n• Checked')
     if w==1440:
         with p.expect_download() as task:click(button('Save .eml','Enregistrer .eml'))

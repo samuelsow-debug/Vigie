@@ -1,3 +1,4 @@
+import { aiTarget, checkedComplete } from './ai';
 import { fields, maxOcrBytes, type CptScan, type Row } from '../shared/cptFields';
 import { env, errorJson, json } from './http';
 
@@ -39,8 +40,9 @@ const attempts: number[] = [];
 const maxEncoded = 4 * Math.ceil(maxOcrBytes / 3);
 export async function readCpt(req: Request): Promise<Response> {
   if (req.method !== 'POST') return errorJson('POST required',405);
-  const key = env('ANTHROPIC_API_KEY');
-  if (!key || !env('VIGIE_PASSCODE')?.trim()) return errorJson('CPT reader unavailable',501);
+  if(!env('VIGIE_PASSCODE')?.trim()) return errorJson('Service unavailable',501);
+  const target=aiTarget(req,'extract');
+  if(target instanceof Response) return target;
   if (req.headers.get('content-type')?.split(';')[0] !== 'application/json') return errorJson('JSON required',415);
   if (Number(req.headers.get('content-length')) > maxEncoded+256) return errorJson('Image too large',413);
   const raw = await req.text();
@@ -59,22 +61,13 @@ export async function readCpt(req: Request): Promise<Response> {
   while (attempts.length && now - attempts[0] > 60000) attempts.shift();
   if (attempts.length >= 8) return errorJson('Try again shortly',429);
   attempts.push(now);
-  let result;
+  const result=await checkedComplete({...target,signal:req.signal,timeoutMs:100000,maxTokens:8192,system:prompt,
+    user:[{type:'image',source:{type:'base64',media_type:mediaType,data}},
+          {type:'text',text:'Transcribe the visible CPT cards as JSON.'}]});
+  if(result instanceof Response) return result;
   try {
-    const response = await fetch('https://api.anthropic.com/v1/messages', {
-      method:'POST', headers:{'x-api-key':key,'anthropic-version':'2023-06-01','content-type':'application/json'},
-      signal:AbortSignal.any([req.signal,AbortSignal.timeout(100_000)]),
-      body:JSON.stringify({ model:env('ANTHROPIC_MODEL') || 'claude-sonnet-5-5', max_tokens:8192, system:prompt,
-        messages:[{role:'user',content:[{type:'image',source:{type:'base64',media_type:mediaType,data}},
-          {type:'text',text:'Transcribe the visible CPT cards as JSON.'}]}] }),
-    });
-    if (!response.ok) return errorJson('Reader unavailable',response.status===429 ? 429 : 502);
-    result = await response.json();
-  } catch { return errorJson('Reader unavailable',502); }
-  try {
-    if (result.stop_reason === 'end_turn') {
-      const text = result.content.filter((c:{type:string})=>c.type==='text').map((c:{text:string})=>c.text).join('');
-      const scan = parseCards(text);
+    if (result.stop === 'end_turn') {
+      const scan = parseCards(result.text);
       if (scan) return json(scan);
     }
   } catch { /* Never echo untrusted provider output or return partial cards. */ }

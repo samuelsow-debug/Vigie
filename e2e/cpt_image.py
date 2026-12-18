@@ -15,6 +15,7 @@ def test(b,w,h,fr):
     page=b.new_page(viewport={'width':w,'height':h},is_mobile=w<1200,has_touch=w<1200)
     page.set_default_timeout(8000)
     errors, sent = [], []
+    provider='claude' if fr else 'openai'
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.clock.set_fixed_time('2026-12-18T12:03:00Z')
     page.route('**/*', lambda r: r.continue_() if r.request.url.startswith('blob:') or urlsplit(r.request.url).netloc == urlsplit(base).netloc
@@ -25,6 +26,7 @@ Bravo,Dual,1300,1430,42,42,05/06L,05,,,,,,
 Charlie,Trial,1430,1900,42,28,05/06L,05,,,,,,"""
     cards=dict(airport='',timeBasis='',date='2026-12-18',rows=list(csv.DictReader(data.splitlines())))
     def mock(r):
+        assert r.request.headers.get('x-vigie-ai')==provider
         body=r.request.post_data_json
         blob=base64.b64decode(body['image'],validate=True)
         sent.append((body['mediaType'],len(blob),len(r.request.post_data_buffer)))
@@ -32,7 +34,7 @@ Charlie,Trial,1430,1900,42,28,05/06L,05,,,,,,"""
         assert 0<len(blob)<=2800000 and len(r.request.post_data_buffer)<3800000
         r.fulfill(json=cards)
     page.route('**/api/ocr?what=cpt',mock)
-    state=json.dumps(dict(version=2,state=dict(prefs=dict(demo=True,lang='fr' if fr else 'en',theme='dark' if fr else 'light',
+    state=json.dumps(dict(version=2,state=dict(prefs=dict(demo=True,aiProvider=provider,lang='fr' if fr else 'en',theme='dark' if fr else 'light',
         airports=['CYUL','CYYZ','CYYC','CYVR'],selected='CYUL',view='ops',refreshSec=0))))
     page.add_init_script(f"localStorage.setItem('vigie.v1',{json.dumps(state)})")
     page.goto(base+'/?view=demand&cpt=CYYZ')
@@ -73,6 +75,7 @@ Charlie,Trial,1430,1900,42,28,05/06L,05,,,,,,"""
             }""",base64.b64encode(img).decode())
             click(paste)
     expect(read).to_be_enabled()
+    expect(loc('.cp-shot')).to_contain_text('Claude' if fr else 'OpenAI')
     assert not sent
     click(read)
     use=btn('Use as draft','Utiliser comme brouillon')

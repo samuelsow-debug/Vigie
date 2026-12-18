@@ -17,6 +17,7 @@ export type View = 'overview' | Section;
 /** Emails section: hub update fields kept between visits (the call and date are set when the page opens) */
 export type HubDraft = Pick<HubMail, 'extras' | 's' | 'to' | 'cc'>;
 export type Lang = 'en' | 'fr';
+export type AIProvider = 'openai' | 'claude';
 export type NotamWindow = TimelineRange;
 export type AtisSourceKey = 'arinc' | 'aeroview' | 'custom' | 'manual';
 
@@ -72,6 +73,7 @@ export interface Prefs {
   experience: 'essential' | 'advanced';
   timeMode: TimeMode;
   lang: Lang;
+  aiProvider: AIProvider;
   theme: 'light' | 'dark' | 'auto';
   refreshSec: number; // 0 = manual only
   staleMetarMin: number;
@@ -174,6 +176,7 @@ export const defaultPrefs: Prefs = {
   experience: 'essential',
   timeMode: 'utc',
   lang: firstLang(),
+  aiProvider: 'openai',
   theme: 'dark',
   refreshSec: 120,
   staleMetarMin: 70,
@@ -400,6 +403,7 @@ function restorePrefs(saved: Partial<Prefs> = {}): Prefs {
   Object.assign(p, restoreSections(p.sectionOrder, p.hiddenSections));
   if (p.view !== 'overview' && !defaultSections.includes(p.view)) p.view = 'ops'; // legacy workspaces with an obsolete section
   if (!['en', 'fr'].includes(p.lang)) p.lang = defaultPrefs.lang;
+  if (p.aiProvider !== 'openai' && p.aiProvider !== 'claude') p.aiProvider = defaultPrefs.aiProvider;
   if (!['utc', 'local'].includes(p.timeMode)) p.timeMode = defaultPrefs.timeMode;
   if (!Number.isInteger(p.refreshSec) || p.refreshSec < 0 || p.refreshSec * 1000 > 2 ** 31 - 1) p.refreshSec = defaultPrefs.refreshSec;
   if (p.demandCustom.length !== 2 || !p.demandCustom.every(Number.isFinite)) p.demandCustom = defaultPrefs.demandCustom;

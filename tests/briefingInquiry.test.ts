@@ -10,7 +10,7 @@ it('answers scoped planning questions through the protected endpoint with bounde
   const payload = { scope: 'east', lang: 'fr', context: 'Report for CYUL', log: 'excluded private note',
     inquiry: { question: 'Montréal ?', history: [], demo: true } };
   const post = (body: unknown, auth = true) => handleOcr(new Request('https://example.test/api/ocr?what=briefing',
-    { method: 'POST', headers: { cookie: auth ? cookie : '', 'content-type':'application/json' }, body: JSON.stringify(body) }));
+    { method: 'POST', headers: { 'x-vigie-ai':'claude', cookie: auth ? cookie : '', 'content-type':'application/json' }, body: JSON.stringify(body) }));
   expect((await post(payload,false)).status).toBe(401);
   expect((await post({ ...payload, scope: 'other' })).status).toBe(400);
   expect((await post({ ...payload, inquiry: { question: '' } })).status).toBe(400);

@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { aiFailure, aiName } from '../ai';
 import { webinarLimit } from '../../shared/webinar';
 import { useShift } from '../shift/Provider';
 import { usePersist } from '../store';
@@ -48,8 +49,11 @@ export function WebinarStatus() {
 export function Webinar() {
   const {l}=useShift();
   const s=useWebinar();
+  const provider=aiName(s.provider);
+  const lang=usePersist(state=>state.prefs.lang);
   const textFile=useRef<HTMLInputElement>(null), media=useRef<HTMLInputElement>(null);
   const [confirm,ask]=useState<'clear'|'replace'|''>('');
+  useEffect(()=>ask(''),[s.provider]);
   const [copied,copy]=useState('');
   const busy=!!s.job;
   const [expanded,expand]=useState(false);
@@ -70,11 +74,11 @@ export function Webinar() {
     backlog:l('Audio processing fell behind. The transcript is incomplete. Try importing the recording.','Transcription incomplète. Importez l’enregistrement.'),
     long:l('Source too long. Split it into shorter parts.','Source trop longue. Divisez-la en plusieurs parties.'),
     empty:l('No supported airport updates found. Check the station names, rates and source wording.','Aucune mise à jour vérifiable. Vérifiez les indicatifs, les taux et le contenu.'),
-    rate:l('Please retry in a minute.','Réessayez dans une minute.'),
-    config:l('Claude is not configured for this session.','Claude n’est pas configuré pour cette session.'),
     draft:l('No complete draft returned. Your source is intact. Try again.','Aucun brouillon complet. La source est conservée. Réessayez.'),
   };
-  const draftError=['empty','rate','config','draft','long'].includes(s.error);
+  const draftError=s.error.startsWith('ai:') ?
+    (aiFailure(Number(s.error.slice(3)),lang,s.provider) ?? messages.draft) :
+    ['empty','draft','long'].includes(s.error) ? messages[s.error] : '';
   const importFile=(file?:File)=>{if(file && !busy){ask('');void s.start(file);}};
   const generate=()=>{
     copy(''); ask('');
@@ -143,14 +147,14 @@ export function Webinar() {
     <div className="web-draft" id="web-review" tabIndex={-1}>
       <div className="web-row web-heading">
         <h2><span aria-hidden="true">2</span>{l('Email draft','Brouillon')}</h2>
-        <span className="web-format">{s.recap?'Upmeet':'EN · NOC'}</span>
+        <span className="web-format">{s.recap?'Upmeet':s.draftProvider?aiName(s.draftProvider)+' · EN · NOC':'EN · NOC'}</span>
         <button className="btn btn-sm web-jump" onClick={()=>jump('web-start')}>Source ↑</button>
       </div>
-      <p>{s.up.shown?l('Use an Upmeet recap directly. Only Generate email sends your transcript and notes to Claude for a new draft.',
-        'Utilisez le résumé Upmeet tel quel. Seul le bouton Générer le courriel envoie la transcription et les notes à Claude pour un autre brouillon.'):
-        l('Generate email sends only your transcript and notes to Claude. No live data is added.',
-          'Générer le courriel envoie uniquement la transcription et les notes à Claude. Aucune donnée en direct n’est ajoutée.')}</p>
-      {(s.input.length>webinarLimit || draftError) && <p role="alert" className="web-warn">{s.input.length>webinarLimit?messages.long:messages[s.error]}</p>}
+      <p>{s.up.shown?l(`Use an Upmeet recap directly. Only Generate email sends your transcript and notes to ${provider} for a new draft.`,
+        `Utilisez le résumé Upmeet tel quel. Seul le bouton Générer le courriel envoie la transcription et les notes à ${provider} pour un autre brouillon.`):
+        l(`Generate email sends only your transcript and notes to ${provider}. No live data is added.`,
+          `Générer le courriel envoie uniquement la transcription et les notes à ${provider}. Aucune donnée en direct n’est ajoutée.`)}</p>
+      {(s.input.length>webinarLimit || draftError) && <p role="alert" className="web-warn">{s.input.length>webinarLimit?messages.long:draftError}</p>}
       {s.job==='email' && <div className="web-row web-progress"><Progress/></div>}
       {(!s.up.shown || !!s.input) && <div className="web-row">
         <button className={s.body?'btn':'btn web-primary'} disabled={busy || !s.input || s.input.length>webinarLimit} onClick={generate}>
