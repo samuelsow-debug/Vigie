@@ -8,11 +8,11 @@ import { readArchive, readDay, saveCapture, sealDay } from '../server/archiveSto
 import { sessionToken } from '../server/http';
 import { captureOnce } from '../server/capture';
 import { GET } from '../server/entries/health';
-import { get, put } from '@vercel/blob';
+import { BlobNotFoundError, BlobPreconditionFailedError, get, head, put } from '@vercel/blob';
 
 const cache=vi.hoisted(()=>new Map<string,string>());
 vi.mock('@vercel/functions',()=>({getCache:()=>cache}));
-vi.mock('@vercel/blob',()=>({get:vi.fn(),put:vi.fn()}));
+vi.mock('@vercel/blob',async original=>({...await original<typeof import('@vercel/blob')>(),get:vi.fn(),head:vi.fn(),put:vi.fn()}));
 const id='CYYZ',date='2026-12-18',at=Date.parse(date+'T15:37:00Z');
 const taf=parseTaf('TAF CYYZ 181140Z 1812/1912 22010KT P6SM SCT030 FM181800 24015KT 2SM -SN OVC008',new Date(at))!;
 const metar=parseMetar('METAR CYYZ 181500Z 24008KT 10SM SCT030 04/M01 A2999 RMK SC4',new Date(at))!;
@@ -33,6 +33,7 @@ beforeEach(()=>{
   vi.stubEnv('BLOB_STORE_ID','');
   vi.stubEnv('VIGIE_DATA_KEY',Buffer.alloc(32,42).toString('base64'));
   vi.useFakeTimers(); vi.setSystemTime(at); cache.clear();
+  vi.mocked(head).mockRejectedValue(new BlobNotFoundError());
 });
 afterEach(()=>{vi.useRealTimers();vi.unstubAllEnvs();vi.resetAllMocks();});
 describe('archive boundaries',()=>{
@@ -94,6 +95,7 @@ describe('archive boundaries',()=>{
     expect(vi.mocked(put).mock.calls[0][2]).toMatchObject({access:'private',allowOverwrite:false});
     expect(get).toHaveBeenCalledTimes(2);
     expect(file!.includes('CYYZ')).toBe(false);
+    vi.mocked(head).mockResolvedValue({etag:'v1'} as any);
     cache.clear();
     expect(await (await readArchive(await req())).json()).toEqual({mode:'private',partial:false,points:[earlier,point]});
     await saveCapture(point);
@@ -118,12 +120,34 @@ describe('archive boundaries',()=>{
   it('uses a private, conditional write and reads the complete UTC day',async()=>{
     vi.stubEnv('BLOB_READ_WRITE_TOKEN','mock');
     const prior={...point,at:at-3600000};
+    vi.mocked(head).mockResolvedValue({etag:'version'} as any);
     vi.mocked(get).mockResolvedValue({statusCode:200,stream:new Response(new Uint8Array(sealDay(date,[prior]))).body!,
-      blob:{size:800,etag:'version'}} as any);
+      blob:{size:800,etag:'"version"'}} as any);
     await saveCapture(point);
     const [name,bytes,opts]=vi.mocked(put).mock.calls[0];
     expect(name).toBe('vigie/v4/2026-12-18.bin');
     expect(opts).toMatchObject({access:'private',ifMatch:'version'});
     expect(readDay(date,bytes as Buffer)).toEqual([prior,point]);
+  });
+  it('rereads and merges after a concurrent write without making an unconditional update',async()=>{
+    vi.stubEnv('BLOB_STORE_ID','store_test');
+    const prior={...point,at:at-3600000},additional={...point,at:at-1800000};
+    const dayFile=(points:Capture[])=>({statusCode:200,
+      stream:new Response(new Uint8Array(sealDay(date,points))).body!,blob:{size:800,etag:'day'}} as any);
+    vi.mocked(head).mockResolvedValueOnce({etag:'a'} as any).mockResolvedValueOnce({etag:'b'} as any);
+    vi.mocked(get).mockResolvedValueOnce(dayFile([prior])).mockResolvedValueOnce(dayFile([prior,additional]));
+    vi.mocked(put).mockRejectedValueOnce(new BlobPreconditionFailedError()).mockResolvedValueOnce({} as any);
+    await saveCapture(point);
+    const writes=vi.mocked(put).mock.calls;
+    expect(writes.map(c=>c[2].ifMatch)).toEqual(['a','b']);
+    expect(readDay(date,writes[1][1] as Buffer)).toEqual([prior,additional,point]);
+  });
+  it('does not update a missing or inconsistent file after two conflicting reads',async()=>{
+    vi.stubEnv('BLOB_STORE_ID','store_test');
+    vi.mocked(head).mockResolvedValue({etag:'v1'} as any);
+    vi.mocked(get).mockResolvedValue(null);
+    await expect(saveCapture(point)).rejects.toBeInstanceOf(BlobPreconditionFailedError);
+    expect(head).toHaveBeenCalledTimes(2);
+    expect(put).not.toHaveBeenCalled();
   });
 });

@@ -923,11 +923,11 @@ function parseNotam(rawText, opts) {
   const raw = rawText.replace(/\r/g, "");
   const { en, fr } = splitBilingual(raw);
   const body = stripParens(en);
-  const head = /^([A-Z]\d{3,4}\/\d{2})\s+NOTAM([NRC])(?:\s+([A-Z]\d{3,4}\/\d{2}))?/.exec(body);
-  if (!head) return null;
-  const id = head[1];
-  const kind = head[2];
-  const ref = head[3];
+  const head2 = /^([A-Z]\d{3,4}\/\d{2})\s+NOTAM([NRC])(?:\s+([A-Z]\d{3,4}\/\d{2}))?/.exec(body);
+  if (!head2) return null;
+  const id = head2[1];
+  const kind = head2[2];
+  const ref = head2[3];
   let fir = null, qcode = null, scope = null;
   const q = /Q\)\s*([A-Z]{4})\/Q([A-Z]{4,5})\/([A-Z]*)\/([A-Z]*)\/([A-Z]*)\/(\d{3})\/(\d{3})\/(\S*)/.exec(body);
   if (q) {
@@ -8441,12 +8441,12 @@ async function assess(req) {
   const effort = env("ANTHROPIC_ASSESS_EFFORT") || ASSESS_EFFORT;
   const now = Date.now();
   const ck = cacheKey([icao, lang, model, effort, body.check]);
-  const head = (m, at2, cached2) => ({ "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", "x-vigie-model": m, "x-vigie-at": at2, "x-vigie-cached": cached2 ? "1" : "0" });
+  const head2 = (m, at2, cached2) => ({ "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", "x-vigie-model": m, "x-vigie-at": at2, "x-vigie-cached": cached2 ? "1" : "0" });
   for (const [k, v] of assessCache) if (v.exp < now) assessCache.delete(k);
   const hit = !inquiry && assessCache.get(ck);
   if (hit && !body.fresh) {
     console.log(`[assess] ${icao} cache ${model}`);
-    return new Response(hit.text, { headers: head(hit.model, hit.at, true) });
+    return new Response(hit.text, { headers: head2(hit.model, hit.at, true) });
   }
   while (assessLog.length && now - assessLog[0] > 6e4) assessLog.shift();
   if (assessLog.length >= ASSESS_PER_MIN) return json({ configured: true, error: `Too many requests: at most ${ASSESS_PER_MIN} per minute.` }, { status: 429 });
@@ -8476,7 +8476,7 @@ ${JSON.stringify(body.check)}`;
     if (d.text && !d.error && d.stop === "end_turn") assessCache.set(ck, { text: d.text, model, at, exp: Date.now() + 15 * 6e4 });
   }).catch(() => {
   });
-  return new Response(r.stream, { headers: head(model, at, false) });
+  return new Response(r.stream, { headers: head2(model, at, false) });
 }
 var WXD_PER_MIN = 6;
 var wxdLog = [];
@@ -8509,12 +8509,12 @@ async function wxDiscussion(req) {
   if (!g.notes.some((n) => (n.k === "metar" || n.k === "taf") && n.ok)) return json({ configured: true, error: `No METAR or TAF found for ${icao}.`, sources: g.notes }, { status: 404 });
   const sources = encodeURIComponent(JSON.stringify(g.notes));
   const ck = cacheKey([icao, lang, model, effort, from, to, g.text.replace(/^Now: .*$/m, ""), g.blocks.filter((b) => b.type === "text")]);
-  const head = (m, at2, cachedHit, src) => ({ "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", "x-vigie-model": m, "x-vigie-at": at2, "x-vigie-cached": cachedHit ? "1" : "0", "x-vigie-sources": src });
+  const head2 = (m, at2, cachedHit, src) => ({ "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", "x-vigie-model": m, "x-vigie-at": at2, "x-vigie-cached": cachedHit ? "1" : "0", "x-vigie-sources": src });
   for (const [k, v] of wxdCache) if (v.exp < now) wxdCache.delete(k);
   const hit = !inquiry && wxdCache.get(ck);
   if (hit && !body.fresh) {
     console.log(`[wxdisc] ${icao} cache ${model}`);
-    return new Response(hit.text, { headers: head(hit.model, hit.at, true, hit.sources) });
+    return new Response(hit.text, { headers: head2(hit.model, hit.at, true, hit.sources) });
   }
   while (wxdLog.length && now - wxdLog[0] > 6e4) wxdLog.shift();
   if (wxdLog.length >= WXD_PER_MIN) return json({ configured: true, error: `Too many requests: at most ${WXD_PER_MIN} per minute.` }, { status: 429 });
@@ -8533,7 +8533,7 @@ ${g.text}` }, ...g.blocks];
     if (d.text && !d.error && d.stop === "end_turn") wxdCache.set(ck, { text: d.text, model, at, sources, exp: Date.now() + 15 * 6e4 });
   }).catch(() => {
   });
-  return new Response(r.stream, { headers: head(model, at, false, sources) });
+  return new Response(r.stream, { headers: head2(model, at, false, sources) });
 }
 function bedposts() {
   const raw = env("VIGIE_BEDPOST_POS");
@@ -8604,7 +8604,7 @@ var handleHealth = wrap(async (_req, url) => {
 
 // server/archiveStore.ts
 import { getCache } from "@vercel/functions";
-import { get, put } from "@vercel/blob";
+import { BlobNotFoundError, BlobPreconditionFailedError, get, head, put } from "@vercel/blob";
 import { createCipheriv, createDecipheriv as createDecipheriv2, hkdfSync, randomBytes } from "node:crypto";
 import { gzipSync as gzipSync2, gunzipSync as gunzipSync2 } from "node:zlib";
 

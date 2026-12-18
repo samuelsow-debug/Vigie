@@ -1,5 +1,5 @@
 import { getCache } from '@vercel/functions';
-import { get, put } from '@vercel/blob';
+import { BlobNotFoundError, BlobPreconditionFailedError, get, head, put } from '@vercel/blob';
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { isCapture, utcDay, type Capture } from '../shared/archive';
@@ -50,24 +50,37 @@ async function remember(day:string,bytes:Buffer){
   await cache().set(cacheKey(day),bytes.toString('base64'),{ttl:durable()?600:7*86400,name:'vigie-history'});
 }
 
-export async function saveCapture(point:Capture) {
+async function saveOnce(point:Capture,stage:(name:string)=>void) {
   if(!isCapture(point)||point.source!=='server') throw Error('Invalid capture');
   const day=utcDay(point.at);
+  // Read the storage API's version before the content. A concurrent change will
+  // reject our conditional PUT instead of letting an older snapshot win.
+  stage('metadata');
+  const meta=durable()?await head(pathOf(day)).catch(error=>{
+    if(error instanceof BlobNotFoundError) return null;
+    throw error;
+  }):null;
+  stage('read');
   const stored=durable()?await privateDay(day):null;
+  if(stored && Boolean(meta)!==Boolean(stored.etag)) throw new BlobPreconditionFailedError();
+  if(meta && !meta.etag) throw Error('Missing file version');
   // On the first private write only, carry over this UTC day's encrypted server samples.
   // Never replace a private file with a stale cache, even after a temporary read error.
   const firstWrite=stored!==null && stored.etag===undefined;
+  stage('merge');
   const points=stored && !firstWrite ? stored.points : (await cachedDay(day,day))??[];
   const duplicate=points.some(p=>Math.abs(p.at-point.at)<60_000);
   if(duplicate && !firstWrite) return;
   if(!duplicate && points.length>=100) throw Error('Daily capture limit');
   const data=sealDay(day,duplicate?points:[...points,point]);
   if(durable()){
-    const etag=stored?.etag;
+    const etag=meta?.etag;
+    stage(firstWrite?'create':'update');
     await put(pathOf(day),data,{access:'private',addRandomSuffix:false,contentType:'application/octet-stream',
-      ...(etag?{allowOverwrite:true,ifMatch:etag}:{allowOverwrite:false})});
+      ...(etag?{ifMatch:etag}:{allowOverwrite:false})});
     // Verify each new file directly before serving it, including earlier server captures.
     if(firstWrite){
+      stage('verify');
       const saved=await privateDay(day);
       const times=new Set(saved.points.map(p=>p.at));
       if(points.some(p=>!times.has(p.at)) || (!duplicate && !times.has(point.at))) throw Error('Incomplete archive');
@@ -77,6 +90,22 @@ export async function saveCapture(point:Capture) {
     await remember(day,data);
     // The runtime cache is best effort. A successful invocation must have a readable result.
     if(!(await cachedDay(day))?.some(p=>p.at===point.at)) throw Error('Capture not retained');
+  }
+}
+
+export async function saveCapture(point:Capture) {
+  let phase='validation';
+  for(let attempt=0;attempt<2;attempt++){
+    try { return await saveOnce(point,name=>{phase=name;}); }
+    catch(error){
+      if(attempt===0 && error instanceof BlobPreconditionFailedError) continue;
+      // Keep request data, provider messages, and credentials out of the logs.
+      if(env('VERCEL')==='1'){
+        const kind=error instanceof Error?error.constructor.name:'Error';
+        console.error('Archive failure',phase,/^Blob[A-Za-z]+Error$/.test(kind)?kind:'Error');
+      }
+      throw error;
+    }
   }
 }
 
