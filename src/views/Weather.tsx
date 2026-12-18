@@ -16,7 +16,8 @@ import { fieldAirports } from '../../shared/aeroStations';
 import { TmiBadge } from '../components/Tmi';
 import { assessWinds, useNow, type AirportView } from '../derive';
 import { useT } from '../i18n';
-import { useLive, usePersist, type Lang } from '../store';
+import { HUBS, useLive, usePersist, type Lang } from '../store';
+import { useShift } from '../shift/Provider';
 import './weatherUx.css';
 import { CatBadge, Disclosure, Fresh, Icon, Kv, Panel, Seg, SourceTag, useFmt } from '../ui';
 import { CrosswindDetail, RunwayWindDiagram, XwSummary } from '../components/Wind';
@@ -701,6 +702,8 @@ function WxStack({ views, all }: { views: WxAirport[]; all: WxAirport[] }) {
 }
 
 export function WeatherView({ views: airports }: { views: AirportView[] }) {
+  const { ready, focusImpact, open } = useShift();
+  const shiftVisible = usePersist(s => !s.prefs.hiddenSections.includes('shift'));
   const views = useWeatherAirports(airports);
   const t = useT();
   const selected = usePersist(s => s.prefs.selected);
@@ -730,13 +733,18 @@ export function WeatherView({ views: airports }: { views: AirportView[] }) {
     document.querySelector('.wx-list')?.scrollTo({ top: 0 });
   };
   const fr = usePersist(s => s.prefs.lang === 'fr');
-  const filters = counts.length > 0 && (
+  const filters = <>
+    {ready && shiftVisible && v && HUBS.includes(v.icao) && <button className="btn btn-sm" style={{marginBottom:10}}
+      onClick={() => { focusImpact(v.icao); open('impact'); setPref('view','shift'); }}>
+      {t('find.impact')} · {v.icao}
+    </button>}
+    {counts.length > 0 && (
     <div className="wx-filter" role="group" aria-label={fr ? 'Filtrer par catégorie de vol observée' : 'Filter by observed flight category'}>
       <button aria-pressed={!filter} onClick={() => choose('')}>{fr ? 'Tous' : 'All'} <b>{views.length}</b></button>
       {counts.map(([c, n]) => <button key={c} className={`tc-${c}`} aria-pressed={filter === c}
         onClick={() => choose(c)}>{c} <b>{n}</b></button>)}
     </div>
-  );
+  )}</>;
   const layoutSeg = <Seg label={t('wx.layout')} small value={layout} onChange={x => setPref('wxLayout', x)} options={[{ v: 'cards', label: t('wx.cards') }, { v: 'stack', label: t('wx.stack') }]} />;
   if (layout === 'stack') {
     return (

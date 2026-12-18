@@ -44,6 +44,7 @@ export const DICT: Record<string, Entry> = {
   'find.quick': ['Quick access', 'Accès rapide'],
   'find.call': ['Next briefing', 'Prochain briefing'],
   'find.webinar': ['Webinar email · Upmeet', 'Courriel du webinaire · Upmeet'],
+  'find.impact': ['Weather & capacity', 'Météo et capacité'],
   'find.cpt': ['CPT plans', 'Plans CPT'],
   'find.details': ['Airport details', 'Fiche aéroport'],
   'find.example': ['Airport, city or tool', 'Aéroport, ville ou outil'],

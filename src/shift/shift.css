@@ -360,7 +360,7 @@
     white-space: normal;
     font-size: 13px;
   }
-  .sd-tabs button:nth-last-child(-n+3) { grid-column: span 4; }
+  .sd-tabs button { min-width: 0; overflow-wrap: anywhere; }
   .sd-tabs span { margin-left: 3px; }
   .sd-header .btn.sd-next, .sd-header .sd-webinar { font-size: 13px; }
   .sd-header .btn.sd-next { flex-grow: 1.25; }

@@ -24,8 +24,10 @@ import { planningDay, type Morning } from './schedule';
 import { exchange, type Pair } from './pair';
 import './shift.css';
 import { WebinarProvider } from '../webinar/session';
+import { hubData, type Study } from './impact';
+import { useImpactHistory } from './impactHistory';
 
-export const tabs = ['now', 'log', 'scenario', 'brief', 'fir', 'alerts', 'post'] as const;
+export const tabs = ['now', 'impact', 'log', 'scenario', 'brief', 'fir', 'alerts', 'post'] as const;
 export type Tab = (typeof tabs)[number];
 function read(storage: string): Book {
   try {
@@ -73,17 +75,20 @@ function useDesk(views: AirportView[]) {
     return p.get('view') === 'demand' && HUBS.includes(id) ? id : '';
   });
   const [callDrafts, setCallDrafts] = useState<Record<string, { text: string; at: number }>>({});
-  useEffect(() => { if (locked) { setCallDrafts({}); setCptSheets({}); } }, [locked]);
+  const [studies, setStudies] = useState<Record<string, Study>>({});
+  useEffect(() => { if (locked) { setCallDrafts({}); setCptSheets({}); setStudies({}); } }, [locked]);
   const [callScope, selectCall] = useState<Morning | 'general' | 'webinar' | null>(() => {
     const requested = new URLSearchParams(window.location.search).get('brief');
     return requested === 'east' || requested === 'national' || requested === 'webinar' ? requested : null;
   });
   const [tab, open] = useState<Tab>(() => {
     const params = new URLSearchParams(window.location.search);
+    if (params.get('view') === 'shift' && params.get('tab') === 'impact') return 'impact';
     return params.get('view') === 'shift' && ['east','national','webinar'].includes(params.get('brief') ?? '') ? 'brief' : 'now';
   }),
     [draft, edit] = useState<Note>(blank);
   const [hub, choose] = useState(HUBS.includes(prefs.selected) ? prefs.selected : HUBS[0]);
+  const [impactHub, focusImpact] = useState(hub);
   const [pair, connect] = useState<Pair | null>(null),
     [sync, status] = useState(0);
   const sites = useMemo(
@@ -109,6 +114,19 @@ function useDesk(views: AirportView[]) {
       }),
     [views, prefs, feeds, now, feed, demo],
   );
+  // Observe the scheduled minute even when another section is on screen.
+  const mode = usePersist(s => s.trackMode);
+  const observing = ready && mode === (demo ? 'demo' : 'live');
+  const due = now - callWindow(now).last < 60_000;
+  const settled = [feeds.demand, feeds.wx, feeds.atis].every(f => f.data || f.error);
+  const needed = observing && (due || (prefs.view === 'shift' && tab === 'impact'));
+  const impact = useMemo(() => needed ? HUBS.map(id => {
+    const e = feeds.demand.data?.airports?.[id];
+    return hubData(id, sites.find(s => s.v.icao === id), e?.ok ? e.data : undefined,
+      aarSpecOf(prefs,id), cptSheets[id], now);
+  }) : [], [needed, sites, feeds.demand, prefs, cptSheets, now]);
+  const snapshots = useMemo(() => impact.map(h => h.snapshot), [impact]);
+  const impactHistory = useImpactHistory(snapshots, now, observing && (!due || settled), demo);
   useEffect(() => {
     if (!ready || useLive.getState().feeds !== feeds || usePersist.getState().trackMode !== (demo ? 'demo' : 'live'))
       return;
@@ -120,6 +138,7 @@ function useDesk(views: AirportView[]) {
       edit(blank());
       set(book());
       setCallDrafts({}); setCptSheets({});
+      setStudies({});
       open('now');
       try {
         for (const mode of ['demo', 'live']) localStorage.removeItem('vigie.shift.v3.' + mode);
@@ -242,6 +261,7 @@ function useDesk(views: AirportView[]) {
     l,
     callDrafts, setCallDrafts, callScope, selectCall,
     cptSheets, setCptSheets, cptAirport, setCptAirport,
+    impact, impactHistory, studies, setStudies, impactHub, focusImpact,
     openNextCall: () => {
       const { today } = planningDay(now);
       selectCall(now < today[0].at ? 'east' : now < today[1].at ? 'national' : 'general');

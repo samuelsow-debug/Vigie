@@ -7,6 +7,7 @@ import { when, z, type L, type Note } from './model';
 import { planningDay } from './schedule';
 import { activeClosures, eventText, gaps, outlook, programs, situation } from './facts';
 import { CallBrief } from './CallBrief';
+import { ImpactPins } from './ImpactBrief';
 import { Webinar } from '../webinar/Webinar';
 export { activeClosures, eventText, gaps, outlook, programs, situation } from './facts';
 
@@ -209,6 +210,7 @@ export function Brief() {
       {options.map(([id, label, call]) => <button className="btn" key={id} aria-pressed={scope === id}
         onClick={() => selectCall(id)}>{label}{call && ' · ' + call.et + ' ET / ' + z(call.at)}</button>)}
     </div>
+    {scope !== 'webinar' && <ImpactPins scope={scope}/>}
     {scope === 'webinar' && <Webinar />}
     {(scope === 'east' || scope === 'national') && <CallBrief scope={scope} date={date} call={today[scope === 'east' ? 0 : 1]} />}
     <div hidden={scope !== 'general'}><GeneralBrief /></div>

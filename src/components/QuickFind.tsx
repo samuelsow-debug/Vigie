@@ -59,6 +59,8 @@ function Finder({ close }: { close: () => void }) {
     { id: 'overview', label: t('nav.overview'), hint: '0', icon: <BrandMark/>, run: () => go('overview') },
   ];
   if (ready && !prefs.hiddenSections.includes('shift')) tools.push(
+    { id: 'impact', label: t('find.impact'), extra: 'critical windows fenêtres critiques TAF simulation what if',
+      hint: t('nav.shift'), icon: <NavIcon.demand/>, run: () => { open('impact'); go('shift'); } },
     { id: 'brief', label: t('find.call'), extra: 'NOC planning briefing appel', hint: t('nav.shift'), icon: <Icon.calendar/>,
       run: () => { openNextCall(); go('shift'); } },
     { id: 'webinar', label: t('find.webinar'), extra: 'Upmeet Teams recording record enregistrer transcript courriel recap résumé',

@@ -496,7 +496,7 @@ function CompareDemand({ feed, failed, ids, now, close }: {
 // ---------------------------------------------------------------- view
 
 export function DemandView({ views }: { views: AirportView[] }) {
-  const {cptAirport, setCptAirport, l} = useShift();
+  const {cptAirport, setCptAirport, l, open, focusImpact, ready} = useShift();
   const t = useT();
   const f = useFmt();
   const prefs = usePersist(s => s.prefs);
@@ -561,6 +561,13 @@ export function DemandView({ views }: { views: AirportView[] }) {
         <p role="status">{feedState.loading ? t('loading') : !shown.length ? t('dc.noneShown') : failed.length || !feed ? t('dc.unreachable') : t('dc.none')}</p>
         <button className="btn" onClick={()=>refreshDemand(true)} disabled={feedState.loading}><Icon.refresh/>{t('ol.retrieve')}</button>
       </Drawer>);
+  const impactLink = ready && !prefs.hiddenSections.includes('shift') &&
+    <button className="btn btn-sm" onClick={() => {
+      const id = cptAirport || sel;
+      if (id && HUBS.includes(id)) focusImpact(id);
+      open('impact');
+      patch({view:'shift'});
+    }}>{t('find.impact')}</button>;
   if (cptAirport) {
     const e = feed?.airports[cptAirport];
     const fresh = e?.ok && !e.stale && !feedState.error && !!e.fetchedAt &&
@@ -569,6 +576,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
     const site = views.find(v=>v.icao===cptAirport);
     return <Panel id="demand" title={t('dc.title')} actions={<>
       <button className="btn btn-sm" onClick={()=>setCptAirport('')}>← {l('Charts','Graphiques')}</button>
+      {impactLink}
       <button className="btn btn-sm" onClick={()=>refreshDemand(true)} disabled={feedState.loading}><Icon.refresh />{t('ol.retrieve')}</button>
     </>}>
       {comparison}
@@ -579,6 +587,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
   return (
     <Panel id="demand" title={t('dc.title')} actions={
       <>
+        {impactLink}
         {chartIds.length > 0 && <button type="button" className="btn btn-sm dc-compare-trigger" aria-haspopup="dialog" onClick={() => setComparing(true)}>
           <NavIcon.demand />{l('Compare airports', 'Comparer les aéroports')}
         </button>}

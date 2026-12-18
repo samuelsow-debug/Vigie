@@ -11,9 +11,10 @@ import { activeClosures, outlook, eventText, Brief, gaps, situation, programs, f
 import { Journal } from './Journal';
 import { Alerts, Post } from './Review';
 import { Scenario } from './Scenario';
+import { Impact } from './Impact';
 
 function Now() {
-  const { l, now, b, sites, open, choose, log } = useShift(),
+  const { l, now, b, sites, open, choose, focusImpact, log } = useShift(),
     t = useT();
   const [hours, span] = useState(3);
   const ahead = useRef<HTMLElement>(null);
@@ -135,6 +136,7 @@ function Now() {
                 <button onClick={() => go(id, 'ops')}>{t('nav.ops')}</button>
                 <button onClick={() => go(id, 'notams')}>NOTAM</button>
                 <button onClick={() => go(id, 'wx')}>WX</button>
+                {HUBS.includes(id) && <button onClick={() => { focusImpact(id); open('impact'); }}>{t('find.impact')}</button>}
                 {HUBS.includes(id) && (
                   <button
                     onClick={() => {
@@ -222,6 +224,7 @@ export default function Shift() {
   }, [tab]);
   const labels = {
     now: l('Priorities', 'Priorités'),
+    impact: l('Weather & capacity', 'Météo et capacité'),
     log: l('NOM log', 'Journal NOM'),
     scenario: l('What if', 'Scénarios'),
     brief: l('Briefing', 'Briefing'),
@@ -282,6 +285,7 @@ export default function Shift() {
         </p>
       )}
       {tab === 'now' && <Now />}
+      {tab === 'impact' && <Impact />}
       {tab === 'log' && <Journal />}
       {tab === 'fir' && <Journal fir />}
       <div hidden={tab !== 'scenario'}>{(tab === 'scenario' || visited.has('scenario')) && <Scenario key={hub} />}</div>
