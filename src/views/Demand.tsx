@@ -8,13 +8,15 @@ import { getAirport } from '../airports';
 import type { AirportView } from '../derive';
 import { useNow } from '../derive';
 import { useT } from '../i18n';
-import { aarSpecOf, DEMAND_MAX, demandAirports, useLive, usePersist, type Lang } from '../store';
+import { aarSpecOf, HUBS, DEMAND_MAX, demandAirports, useLive, usePersist, type Lang } from '../store';
 import { CatBadge, Disclosure, Fresh, Icon, Panel, Seg, useFmt } from '../ui';
 import { GdpModel, useTiers } from './GdpModel';
 import { activeUpdate, distanceTrial } from '../../shared/gdpPolicy';
 import { GdpEval } from './GdpEval';
 import { FieldPanel } from '../components/FieldPanel';
 import { TmiPanel, useTmi } from '../components/Tmi';
+import { CptPlans } from './CptPlans';
+import { useShift } from '../shift/Provider';
 import { CapacityCheck } from './CapacityCheck';
 import { AarPeriods, AarPeriodsToggle, AarSingle, useOwnRateLabel } from './AarRates';
 import { TimeField } from './TimeField';
@@ -380,6 +382,7 @@ function DemandAirportsEditor({ shown, coverage, uncovered, onDone }: { shown: s
 // ---------------------------------------------------------------- view
 
 export function DemandView({ views }: { views: AirportView[] }) {
+  const {cptAirport, setCptAirport, l} = useShift();
   const t = useT();
   const f = useFmt();
   const prefs = usePersist(s => s.prefs);
@@ -430,9 +433,25 @@ export function DemandView({ views }: { views: AirportView[] }) {
   const statusOfFlight = (fl: { etd: string; eta: string }) => (fl.eta.startsWith('A') ? 'arrived' : /^[AE]/.test(fl.etd) ? 'active' : 'departing') as DemandStatus;
   const series = d ? seriesFor(colorBy, d, list, t) : [];
   const chartTitle = d && sel ? t('dc.chartTitle', { a: sel, d: f.date(hourly[0]?.start ?? new Date().toISOString(), tz, { day: '2-digit', month: 'short', year: 'numeric' }), u: d.updated ? `${f.time(d.updated, tz)}` : '—' }) : '';
+  if (cptAirport) {
+    const e = feed?.airports[cptAirport];
+    const fresh = e?.ok && !e.stale && !feedState.error && !!e.fetchedAt &&
+      now-Date.parse(e.fetchedAt)<600000 && now-Date.parse(e.fetchedAt)>=-60000;
+    const data = fresh && e?.data?.icao===cptAirport ? e.data : null;
+    const site = views.find(v=>v.icao===cptAirport);
+    return <Panel id="demand" title={t('dc.title')} actions={<>
+      <button className="btn btn-sm" onClick={()=>setCptAirport('')}>← {l('Charts','Graphiques')}</button>
+      <button className="btn btn-sm" onClick={()=>refreshDemand(true)} disabled={feedState.loading}><Icon.refresh />{t('ol.retrieve')}</button>
+    </>}>
+      {data ? <CapacityCheck d={data} icao={cptAirport} v={site} now={now} tz="UTC"
+        comparison={hours=><CptPlans key={cptAirport} icao={cptAirport} d={data} fetched={e?.fetchedAt} hours={hours} now={now}/>} />
+        : <CptPlans key={cptAirport} icao={cptAirport} d={null} now={now}/>}
+    </Panel>;
+  }
   return (
     <Panel id="demand" title={t('dc.title')} actions={
       <>
+        <button className="btn btn-sm" data-cpt-open onClick={()=>setCptAirport(sel && HUBS.includes(sel) ? sel : HUBS.includes(prefs.demandSel)?prefs.demandSel:HUBS[0])}>{l('CPT plans','Plans CPT')}</button>
         {d?.updated && <Fresh stale={Date.now() - Date.parse(d.updated) > 20 * 60_000} label={t('dc.updated', { t: f.time(d.updated, tz) })} />}
         <button className={`btn btn-sm${editing ? ' on' : ''}`} onClick={() => setEditing(e => !e)} aria-expanded={editing} data-edit-ap>{t('dc.editAp')}</button>
         <button className={`btn btn-sm${feedState.loading ? ' spin' : ''}`} onClick={() => refreshDemand(true)} disabled={feedState.loading}><Icon.refresh />{t('ol.retrieve')}</button>

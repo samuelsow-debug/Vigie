@@ -6,7 +6,7 @@ import { TmiProvider } from './components/Tmi';
 import { useLiveData } from './api';
 import { useAirportViews } from './derive';
 import { useT } from './i18n';
-import { airSitTrial, useLive, usePersist, useStorageIssue } from './store';
+import { airSitTrial, HUBS, useLive, usePersist, useStorageIssue } from './store';
 import { sectionForKey } from './sections';
 import { installTouchTips } from './touchTips';
 import { Sidebar } from './components/Sidebar';
@@ -68,7 +68,9 @@ export default function App() {
   const title = t(`nav.${view}`);
   useEffect(() => {
     const route = new URLSearchParams(window.location.search).get('view');
-    if (route === 'shift' || route === 'notams') patch({ view: route });
+    const cpt = new URLSearchParams(window.location.search).get('cpt') ?? '';
+    if (route === 'demand' && HUBS.includes(cpt)) patch({ view: route, demandSel: cpt });
+    else if (route === 'shift' || route === 'notams' || route === 'demand') patch({ view: route });
     if (!airSitTrial && new URLSearchParams(window.location.search).get('view') === 'airsit') {
       patch({ view: 'map' });
     }

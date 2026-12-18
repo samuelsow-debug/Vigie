@@ -1,3 +1,4 @@
+import type { Sheet } from '../cpt';
 import { createContext, useContext, useState, useEffect, useRef, useMemo, type ReactNode } from 'react';
 import { useNationalTmi } from '../components/Tmi';
 import { tmiContext } from '../../shared/canadianTmi';
@@ -64,8 +65,14 @@ function useDesk(views: AirportView[]) {
   const storage = 'vigie.shift.v3.' + (demo ? 'demo' : 'live');
   const [b, set] = useState(() => read(storage)),
     [volatile, warn] = useState(false);
+  // CPT plans live in this tab only. Do not put them in the shared log or settings.
+  const [cptSheets, setCptSheets] = useState<Record<string,Sheet>>({});
+  const [cptAirport, setCptAirport] = useState(() => {
+    const p = new URLSearchParams(window.location.search), id = p.get('cpt') ?? '';
+    return p.get('view') === 'demand' && HUBS.includes(id) ? id : '';
+  });
   const [callDrafts, setCallDrafts] = useState<Record<string, { text: string; at: number }>>({});
-  useEffect(() => { if (locked) setCallDrafts({}); }, [locked]);
+  useEffect(() => { if (locked) { setCallDrafts({}); setCptSheets({}); } }, [locked]);
   const [callScope, selectCall] = useState<Morning | 'general' | null>(() => {
     const requested = new URLSearchParams(window.location.search).get('brief');
     return requested === 'east' || requested === 'national' ? requested : null;
@@ -111,7 +118,7 @@ function useDesk(views: AirportView[]) {
       connect(null);
       edit(blank());
       set(book());
-      setCallDrafts({});
+      setCallDrafts({}); setCptSheets({});
       open('now');
       try {
         for (const mode of ['demo', 'live']) localStorage.removeItem('vigie.shift.v3.' + mode);
@@ -157,7 +164,7 @@ function useDesk(views: AirportView[]) {
         connect(null);
         edit(blank());
         set(book());
-        setCallDrafts({});
+        setCallDrafts({}); setCptSheets({});
         open('now');
         return;
       }
@@ -233,6 +240,7 @@ function useDesk(views: AirportView[]) {
   return {
     l,
     callDrafts, setCallDrafts, callScope, selectCall,
+    cptSheets, setCptSheets, cptAirport, setCptAirport,
     openNextCall: () => {
       const { today } = planningDay(now);
       selectCall(now < today[0].at ? 'east' : now < today[1].at ? 'national' : 'general');

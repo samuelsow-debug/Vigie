@@ -42,7 +42,7 @@ const range = (lo: number, hi: number, open = false, upper = false) => `${upper 
 const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 type T = (k: string, p?: Record<string, string | number>) => string;
 
-export function CapacityCheck({ icao, d, v, now, tz }: { icao: string; d: DemandAirport; v: AirportView | undefined; now: number; tz: string }) {
+export function CapacityCheck({ icao, d, v, now, tz, comparison }: { comparison?: (hours:HourCheck[]) => ReactElement; icao: string; d: DemandAirport; v: AirportView | undefined; now: number; tz: string }) {
   const t = useT();
   const f = useFmt();
   const atfm = useAtfm();
@@ -64,7 +64,7 @@ export function CapacityCheck({ icao, d, v, now, tz }: { icao: string; d: Demand
     const ends = (subject: string) => subject.replace(/^RWY\s+/, '').split('/');
     const rvr = v.rvr.filter(r => !v.arr.length || v.arr.includes(r.rwy)).map(r => toFt(r.min, r.unit));
     return runCheck({
-      icao, data, now, hours: prefs.capHours, rowId,
+      icao, data, now, hours: comparison ? 12 : prefs.capHours, rowId,
       arr: v.arr, dep: v.dep, metar: v.metar, metarFresh: !v.metarStale, taf: v.taf,
       rvrFt: rvr.length ? Math.min(...rvr) : null,
       surfaceNow: rwy => condFor(v, rwy, v.condOverride).cond,
@@ -88,6 +88,7 @@ export function CapacityCheck({ icao, d, v, now, tz }: { icao: string; d: Demand
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [res, v, closures, tiers, icao, prefs.lang, update, scopeError, tmi]);
 
+  if (comparison) return comparison(res?.hours ?? []);
   if (!atfm || !tiers) return <p className="empty">{t('loading')}</p>;
   if (!atfm.configured || !data) return <p className="note warn">{t('cc.notConfigured')}{atfm.error ? ` (${atfm.error})` : ''}</p>;
   if (!ap) return <p className="note">{t('cc.noTable', { x: Object.keys(data.airports).sort().join(', ') })}</p>;

@@ -3,6 +3,7 @@ import { AnalysisQuestions } from '../components/AnalysisQuestions';
 import { usePersist } from '../store';
 import { useShift } from './Provider';
 import { z } from './model';
+import { briefNotes } from '../cpt';
 import { prepareCall } from './planning';
 import type { Morning } from './schedule';
 import { referenceLimit } from '../../shared/inquiry';
@@ -10,7 +11,7 @@ import { referenceLimit } from '../../shared/inquiry';
 export function CallBrief({ scope, date, call }: {
   scope: Morning; date: string; call: { et: string; at: number };
 }) {
-  const { l, sites, now, demo, callDrafts, setCallDrafts } = useShift();
+  const { l, sites, now, demo, cptSheets, callDrafts, setCallDrafts } = useShift();
   const lang = usePersist(s => s.prefs.lang);
   const [spoken, setSpoken] = useState(false);
   const [copied, setCopied] = useState('');
@@ -23,7 +24,14 @@ export function CallBrief({ scope, date, call }: {
   const data = prepareCall(scope, sites, now, call.at, lang);
   const heading = (demo ? 'DEMO · ' : '') + label + ' · ' + date + ' · ' + period;
   const asOf = l('Snapshot ', 'Situation à ') + z(draft?.at ?? now);
-  const value = draft?.text ?? (spoken ? data.script : data.notes);
+  const [include, setInclude] = useState<Record<string, number>>({});
+  const candidates = data.ids.flatMap(icao => {
+    const s = cptSheets[icao];
+    const text = s && briefNotes(icao,s,Math.max(now,call.at),l);
+    return text ? [{icao, key: thread+'|'+icao, text, reviewed:s.reviewed!}] : [];
+  });
+  const extras = candidates.filter(c=>include[c.key]===c.reviewed).map(c=>c.text);
+  const value = draft?.text ?? (spoken ? data.script : [data.notes,...extras].filter(Boolean).join('\n\n'));
   const update = (text?: string) => {
     setCopied('');
     setCallDrafts(old => {
@@ -74,6 +82,12 @@ export function CallBrief({ scope, date, call }: {
       {loading && <strong> · {l('Some feeds are still loading.', 'Chargement des sources en cours.')}</strong>}
       {copied === 'error' && l(' Select and copy manually.', ' Sélectionnez et copiez le texte.')}
     </p>
+    {!spoken && !!candidates.length && !draft && <div className="sd-row cp-checks">
+      {candidates.map(c=><label key={c.key}><input type="checkbox" checked={include[c.key]===c.reviewed}
+        onChange={e=>setInclude({...include,[c.key]:e.target.checked?c.reviewed:0})}/>
+        {l('Include CPT','Inclure CPT')} · {c.icao} (QA)</label>)}
+      <small>{l('Notes only. Ask AI sends the displayed draft.', 'Notes seulement. L’IA reçoit le brouillon affiché sur demande.')}</small>
+    </div>}
     <div className="call-layout">
       <div>
         <textarea className="call-text" key={id} aria-label={spoken ? l('Speaking script', 'Texte à lire') : l('Call notes', 'Notes d’appel')}
@@ -82,7 +96,7 @@ export function CallBrief({ scope, date, call }: {
       </div>
       <div className="call-tools">
         <AnalysisQuestions kind="briefing" icao={label} period={period} scope={thread} demo={demo}
-          dataKey={context + '|' + (draft?.text ?? '')}
+          dataKey={context + '|' + (draft?.text ?? (spoken?'':extras.join('\n')))}
           reference={{ text: value, at: new Date(draft?.at ?? now).toISOString() }}
           prepare={async () => ({ scope, lang, context: [l('As of ', 'Situation à ') + z(now), context, ...data.weatherReports].join('\n').slice(0, 24000) })}
           onAppend={answer => update([value, answer].filter(Boolean).join('\n\n'))} />
