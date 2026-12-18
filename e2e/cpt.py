@@ -31,10 +31,12 @@ def test(b,w,h,fr):
     expect(loc('.cp-airports button[aria-pressed="true"]')).to_contain_text('CYYZ')
     click(button('Importer ou coller' if fr else 'Import or paste'))
     if w==1440 or w==390:
-        loc('.cp-import textarea').fill(sample)
+        loc('.cp-import textarea').fill(sample.replace('Charlie',' '*36000+'Charlie'))
         click(button('Charger pour vérification' if fr else 'Load for review'))
     else:
-        loc('.cp-import input').set_input_files(dict(name='test.csv',mimeType='text/csv',buffer=sample.encode()))
+        loc('.cp-import input').set_input_files(dict(name='big.csv',mimeType='text/csv',buffer=b'x'*(1024**2+1)))
+        expect(loc('.cpt [role="alert"]')).to_contain_text('1 Mo' if fr else '1 MB')
+        loc('.cp-import input').set_input_files(dict(name='test.csv',mimeType='text/csv',buffer=sample.replace('Charlie',' '*36000+'Charlie').encode()))
     expect(loc('.cp-row')).to_have_count(3)
     expect(loc('.cp-strip .gap')).to_contain_text('1200–1300Z')
     expect(loc('.cp-change')).to_contain_text('42 → 28')

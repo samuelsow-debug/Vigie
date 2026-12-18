@@ -56,3 +56,22 @@
 .cpt .btn.primary, .cpt .cp-airports button[aria-pressed=true] { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); }
 .view-demand .workspace:has(.cpt) .work-tools > :is(.v2-select,.seg) { display:none; }
 .cp-checks input[type=checkbox] { min-height:18px; }
+
+.cp-shot { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:15px; border:1px dashed var(--line); border-radius:12px; background:var(--panel-2); }
+.cp-shot.dragging { border-color:var(--accent); background:var(--accent-soft); }
+.cp-shot-heading { display:grid; gap:3px; margin-right:auto; }
+.cp-shot .btn { min-height:44px; white-space:normal; }
+.cp-shot [hidden] { display:none; }
+.cp-preview { overflow:auto; max-height:60vh; border-radius:8px; background:var(--panel); }
+.cp-preview img { display:block; width:100%; max-height:320px; object-fit:contain; }
+.cp-preview.full img { width:auto; max-width:none; max-height:none; }
+.cp-shot .cp-scroll { background:var(--panel); }
+.cp-shot .cp-scroll :is(th,td):nth-child(2) { white-space:normal; overflow-wrap:anywhere; }
+.cp-shot .cp-scroll td span { display:block; }
+@container (max-width:440px) {
+  .cp-shot { padding:10px; }
+  .cp-shot .cp-scroll :is(th,td) { padding:7px 5px; font-size:13px; }
+  .cp-shot .cp-scroll td:first-child { font-size:12px; }
+  .cp-shot-heading { width:100%; }
+  .cp-shot .btn { flex:1 1 auto; }
+}

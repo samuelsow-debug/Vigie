@@ -3,8 +3,9 @@ import type { DemandAirport } from '../shared/aadc';
 import type { HourCheck } from '../shared/capacity';
 import type { L } from './shift/model';
 
-export const fields = ['plan','mode','fromZ','untilZ','aar','dep','arrRwy','depRwy','wind','mrs','intervalSec','dpd','primary','secondary'] as const;
-export type Row = Record<typeof fields[number], string>;
+import { fields, type Row } from '../shared/cptFields';
+export { fields, type Row };
+export const maxCsvBytes = 1024 * 1024;
 export type Sheet = { date: string; rows: Row[]; reviewed?: number };
 export type Window = { from: number; to: number; row?: Row };
 const H = 3600000;

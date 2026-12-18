@@ -22,6 +22,7 @@ import { gzipSync } from 'node:zlib';
 import { ASSESS_EFFORT, ASSESS_MODEL, assessPrompt, cacheKey, streamClaude, type AssessBody } from './assess';
 import { gatherWx, wxDiscPrompt, type WxDiscBody } from './wxdisc';
 import { answerInquiry } from './inquiry';
+import { readCpt } from './cptOcr';
 import { parseInquiry } from '../shared/inquiry';
 import { periodError } from '../shared/wxdisc';
 import type { AtfmData } from '../shared/capacity';
@@ -284,6 +285,7 @@ const OCR_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']
  *  When the answer is cut off at max_tokens, the last partial row is dropped and the rest is requested again
  *  from the last complete row, up to five times. */
 export const handleOcr = wrap(async (req, url) => {
+  if (url.searchParams.get('what') === 'cpt') return readCpt(req);
   if (url.searchParams.get('what') === 'briefing') return briefingQuestion(req);
   // "Ask Claude" capacity assessment rides on this function (Hobby plan: 12 functions): POST /api/ocr?what=assess
   if (url.searchParams.get('what') === 'assess') return assess(req);

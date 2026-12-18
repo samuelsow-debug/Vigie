@@ -42,11 +42,11 @@ const range = (lo: number, hi: number, open = false, upper = false) => `${upper 
 const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 type T = (k: string, p?: Record<string, string | number>) => string;
 
-export function CapacityCheck({ icao, d, v, now, tz, comparison }: { comparison?: (hours:HourCheck[]) => ReactElement; icao: string; d: DemandAirport; v: AirportView | undefined; now: number; tz: string }) {
+export function CapacityCheck({ icao, d, v, now, tz, comparison }: { comparison?: (hours:HourCheck[]) => ReactElement; icao: string; d: DemandAirport | null; v: AirportView | undefined; now: number; tz: string }) {
   const t = useT();
   const f = useFmt();
   const atfm = useAtfm();
-  const tmi = useTmi(icao, d.control);
+  const tmi = useTmi(icao, d?.control);
   const tiers = useTiers();
   const lookup = useProgramLookup(icao, tiers?.update);
   const scopeError = !!(tiers?.updateError || tiers?.error) && ['CYUL', 'CYYZ'].includes(icao);
@@ -59,7 +59,7 @@ export function CapacityCheck({ icao, d, v, now, tz, comparison }: { comparison?
   const closures = useMemo(() => (notam?.notams ?? []).filter(n => n.locations.includes(icao) && n.relation === 'AD' && n.category === 'RWY_CLOSURE'), [notam, icao]);
   const hourStart = Math.floor(now / H) * H;
   const res: CheckResult | null = useMemo(() => {
-    if (!data || !ap || !v || !tiers) return null;
+    if (!d || !data || !ap || !v || !tiers) return null;
     const apDb = getAirport(icao);
     const ends = (subject: string) => subject.replace(/^RWY\s+/, '').split('/');
     const rvr = v.rvr.filter(r => !v.arr.length || v.arr.includes(r.rwy)).map(r => toFt(r.min, r.unit));

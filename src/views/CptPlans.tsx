@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { DemandAirport } from '../../shared/aadc';
 import type { HourCheck } from '../../shared/capacity';
-import { blankRow, checkSheet, compare, csv, csvHeader, day, delta, fields, hh, interval, parseSheet, type Row, type Sheet } from '../cpt';
+import { blankRow, checkSheet, compare, csv, csvHeader, day, delta, fields, hh, interval, maxCsvBytes, parseSheet, type Row, type Sheet } from '../cpt';
 import { useShift } from '../shift/Provider';
 import { HUBS, usePersist } from '../store';
+import { CptScreenshot, type ScreenshotControl } from './CptScreenshot';
 import './cpt.css';
 
 interface Props {
@@ -13,6 +14,7 @@ interface Props {
 export function CptPlans({icao, now, d, hours = [], fetched}:Props) {
   const {l, cptSheets, setCptSheets, setCptAirport, open, selectCall, demo, ready} = useShift();
   const patch = usePersist(s=>s.patchPrefs);
+  const screenshot = useRef<ScreenshotControl>(null);
   const [message, show] = useState('');
   const [text, paste] = useState('');
   const [entry, setEntry] = useState(false);
@@ -30,8 +32,9 @@ export function CptPlans({icao, now, d, hours = [], fetched}:Props) {
   };
   const load = (input:string) => {
     try {
-      if(input.length>32768) throw Error(l('Maximum 32 KB.', 'Maximum 32 ko.'));
+      if(new Blob([input]).size>maxCsvBytes) throw Error(l('CSV · Maximum 1 MB.', 'CSV · Maximum 1 Mo.'));
       const next=parseSheet(input,icao,l);
+      screenshot.current?.select(null);
       update(next);
       paste('');
       setEntry(false);
@@ -41,7 +44,8 @@ export function CptPlans({icao, now, d, hours = [], fetched}:Props) {
     update({date:sheet.date,rows:sheet.rows.map((r,j)=>i===j?{...r,[key]:value}:r)});
   };
   const file = async (f:File) => {
-    if(f.size>32768) { show(l('Maximum 32 KB.', 'Maximum 32 ko.')); return; }
+    if(f.type.startsWith('image/')) { screenshot.current?.select(f); show(''); return; }
+    if(f.size>maxCsvBytes) { show(l('CSV · Maximum 1 MB.', 'CSV · Maximum 1 Mo.')); return; }
     try { load(await f.text()); } catch {show(l('Cannot open file.', 'Impossible de lire le fichier.'));}
   };
   const add = () => {
@@ -71,7 +75,7 @@ export function CptPlans({icao, now, d, hours = [], fetched}:Props) {
   return <section className="cpt" aria-label={l('CPT comparison','Comparaison CPT')}>
     <div className="cp-bar">
       <h3>{icao} · {l('Capacity plans','Plans de capacité')}</h3>
-      <span className="cp-tag">{demo?'DEMO · ':''}CPT QA · {l('Manual','Manuel')}</span>
+      <span className="cp-tag">{demo?'DEMO · ':''}CPT QA · {l('User input','Saisie utilisateur')}</span>
       <a href="https://app-cpt-qa-101.azurewebsites.net/" target="_blank" rel="noreferrer">{l('Open CPT','Ouvrir CPT')} ↗</a>
     </div>
     <div className="cp-bar">
@@ -85,6 +89,9 @@ export function CptPlans({icao, now, d, hours = [], fetched}:Props) {
     </div>
     <p className="small muted">{l('Comparison only. Published rates and simulations stay unchanged. Entries stay in this tab until reload.',
       'Comparaison uniquement. Les taux publiés et les simulations restent inchangés. Les données restent dans cet onglet jusqu’au rechargement.')}</p>
+    <CptScreenshot ref={screenshot} icao={icao} sheet={sheet} onUse={draft=>{
+      update(draft); paste(''); setEntry(false);
+    }}/>
     {!saved && <>
       <div className="cp-bar">
         <button className="btn btn-sm" disabled={sheet.rows.length>=40} onClick={add}>+ {l('Add period','Ajouter une période')}</button>
@@ -93,15 +100,15 @@ export function CptPlans({icao, now, d, hours = [], fetched}:Props) {
       </div>
       {entry && <div className="cp-import">
         <b>{l('Import a Vigie CPT table','Importer un tableau CPT Vigie')}</b>
-        <p>{l('Choose a CSV file or paste the header and rows below. Import replaces this airport’s draft.',
-          'Choisissez un CSV ou collez l’en-tête et les lignes. L’importation remplace le brouillon de cet aéroport.')}</p>
-        <input type="file" aria-label="CSV" accept=".csv,.tsv,.txt,text/csv" onChange={e=>{
+        <p>{l('Choose a CSV (up to 1 MB) or paste the header and rows below. Import replaces this airport’s draft.',
+          'Choisissez un CSV (1 Mo max.) ou collez l’en-tête et les lignes. L’importation remplace le brouillon de cet aéroport.')}</p>
+        <input type="file" aria-label="CSV" accept=".csv,.tsv,.txt,text/csv,image/png,image/jpeg,image/webp,image/heic,image/heif" onChange={e=>{
           const f=e.target.files?.[0];e.target.value='';if(f) void file(f);
         }}/>
         <details open>
           <summary>{l('Paste rows','Coller les lignes')}</summary>
           <code>{csvHeader}</code>
-          <textarea rows={4} maxLength={32768} aria-label="CPT CSV" value={text} onChange={e=>paste(e.target.value)}/>
+          <textarea rows={4} aria-label="CPT CSV" value={text} onChange={e=>paste(e.target.value)}/>
           <button className="btn btn-sm" disabled={!text.trim()} onClick={()=>load(text)}>{l('Load for review','Charger pour vérification')}</button>
         </details>
       </div>}
@@ -152,7 +159,7 @@ export function CptPlans({icao, now, d, hours = [], fetched}:Props) {
       {saved && <details><summary>{l('Runways, wind and spacing','Pistes, vent et espacement')}</summary>
         {sheet.rows.map(r=><p key={r.fromZ}><b>{r.plan}</b>{fields.slice(6).filter(k=>r[k]).map(k=>' · '+labels[k]+' '+r[k]).join('')}</p>)}</details>}
       <div className="cp-bar">
-        {!saved ? <button className="btn primary" onClick={()=>update({...sheet,reviewed:Date.now()})}>{l('Mark as reviewed','Marquer comme vérifié')}</button> :
+        {!saved ? <button className="btn primary" onClick={()=>{screenshot.current?.select(null);update({...sheet,reviewed:Date.now()});}}>{l('Mark as reviewed','Marquer comme vérifié')}</button> :
           <>
             <button className="btn" onClick={()=>update({...sheet,reviewed:undefined})}>{l('Edit plans','Modifier les plans')}</button>
             <button className="btn" onClick={()=>{ selectCall(icao==='CYYZ'||icao==='CYUL'?'east':'national');open('brief');patch({view:'shift'}); }}>

@@ -443,9 +443,8 @@ export function DemandView({ views }: { views: AirportView[] }) {
       <button className="btn btn-sm" onClick={()=>setCptAirport('')}>← {l('Charts','Graphiques')}</button>
       <button className="btn btn-sm" onClick={()=>refreshDemand(true)} disabled={feedState.loading}><Icon.refresh />{t('ol.retrieve')}</button>
     </>}>
-      {data ? <CapacityCheck d={data} icao={cptAirport} v={site} now={now} tz="UTC"
+      <CapacityCheck d={data} icao={cptAirport} v={site} now={now} tz="UTC"
         comparison={hours=><CptPlans key={cptAirport} icao={cptAirport} d={data} fetched={e?.fetchedAt} hours={hours} now={now}/>} />
-        : <CptPlans key={cptAirport} icao={cptAirport} d={null} now={now}/>}
     </Panel>;
   }
   return (
