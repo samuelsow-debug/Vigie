@@ -2,7 +2,7 @@ import type { Conditions, TafGroup } from '../../shared/types';
 import { getAirport } from '../airports';
 import { visText, wxText } from '../decode';
 import { translate } from '../i18n';
-import { HOUR } from '../overview';
+import { closureNotices, closureSubject, HOUR } from '../overview';
 import type { Lang } from '../store';
 import { activeClosures, eventText, gaps, outlook, programs, situation } from './facts';
 import { fresh, z, type L, type Site } from './model';
@@ -29,10 +29,23 @@ function significant(c: Partial<Conditions>) {
 export function weatherWindows(site: Site, start: number, end: number) {
   const taf = site.v.taf;
   if (!taf || !fresh(site, 'TAF')) return [];
-  const found = taf.groups.filter(g => {
+  const candidates = taf.groups.filter(g => {
     if (Date.parse(g.to) <= start || Date.parse(g.from) >= end) return false;
     return significant(g.stated) || (g.stated.clouds && (g.cond.ceilingFt ?? Infinity) <= 1000);
   }).sort((a,b) => Date.parse(a.from) - Date.parse(b.from));
+  // A BECMG and its subsequent FM often state the same material conditions.
+  // Keep distinct probability windows even when the weather codes match.
+  const signature = (g: TafGroup) => JSON.stringify([
+    g.stated.wx, !g.stated.vis?.plus && (g.stated.vis?.sm ?? Infinity) <= 6 ? g.stated.vis?.raw : null,
+    g.stated.clouds && (g.cond.ceilingFt ?? Infinity) <= 1000 ? g.cond.ceilingFt : null,
+    (g.stated.wind?.gust ?? g.stated.wind?.speed ?? 0) >= 25 ? g.stated.wind : null,
+    !!convective(g.stated),
+  ]);
+  const found = candidates.filter((g,i) => {
+    const prev = candidates[i - 1];
+    return !prev || g.kind !== 'FM' || prev.to !== g.from || ['TEMPO','PROB'].includes(prev.kind) ||
+      signature(prev) !== signature(g);
+  });
   const score = (g: TafGroup) => (g.cat.cat === 'LIFR' ? 8 : g.cat.cat === 'IFR' ? 4 : 0) +
     (g.stated.wx?.some(w => /TS|FZ/.test(w)) ? 4 : winter(g.stated) ? 2 : 0);
   if (found.length < 3) return found;
@@ -66,6 +79,24 @@ function forecast(g: TafGroup, lang: Lang, l: L, now: number) {
   return l('The forecast calls for ', 'On prévoit ') + detail + (underway ? '' : l(' from ', ' à partir de ') + start) + '.';
 }
 
+function spokenClosures(r: Site, now: number, start: number, end: number, l: L) {
+  if (!fresh(r, 'NOTAM')) return [];
+  return closureNotices(r.v).flatMap(n => {
+    const label = l(closureSubject(n), closureSubject(n, 'fr')).replace(/\bRWY\b/g, l('Runway', 'Piste'));
+    if (!label || (n.schedule && !n.scheduleParsed)) return [];
+    return n.intervals.flatMap(i => {
+      const from = Date.parse(i.start), to = i.end ? Date.parse(i.end) : Infinity;
+      if (from >= end || to <= start) return [];
+      const estimated = i.estEnd || (n.endEst && i.end === n.end);
+      const ongoing = from <= now;
+      const until = i.end && to <= end ? l(' until ', ' jusqu’à ') + z(i.end) : '';
+      const finish = estimated && until ? l(' (estimated)', ' (heure estimée)') : '';
+      if (ongoing) return [label + l(' is closed', ' est fermée') + until + finish + '.'];
+      return [label + l(' is scheduled to close at ', ' devrait fermer à ') + z(i.start) + until + finish + '.'];
+    });
+  });
+}
+
 export function prepareCall(scope: Morning, sites: Site[], now: number, call: number, lang: Lang) {
   const l: L = (en,fr) => lang === 'fr' ? fr : en;
   const start = Math.max(call, now), end = start + 10 * HOUR;
@@ -89,7 +120,7 @@ export function prepareCall(scope: Morning, sites: Site[], now: number, call: nu
     const windows = weatherWindows(r, start, end);
     const wx = windows.map(g => forecast(g, lang, l, now));
     const snow = [m, ...windows.map(g => g.stated)].some(c => c?.wx?.some(w => /SN|FZRA|FZDZ/.test(w)));
-    const active = activeClosures(r, now, l);
+    const closures = spokenClosures(r, now, start, end, l);
     const upcoming = outlook([r], now, (end-now)/HOUR)
       .filter(c => 'n' in c).map(c => z(c.at) + ' ' + eventText(c, l));
     const measures = [...programs(r, l), ...r.tmi.notices.filter(n => n.phase === 'proposed')
@@ -101,7 +132,7 @@ export function prepareCall(scope: Morning, sites: Site[], now: number, call: nu
     const peak = rows.sort((a,b) => (b.total - b.cap!) - (a.total - a.cap!))[0];
     const single = !!atis && !atis.arrInferred && v.arr.length === 1 && v.dep.length === 1 &&
       v.arr[0] === v.dep[0] && ['CYYZ','CYUL','CYYC','CYVR'].includes(id);
-    const attention = r.tmi.conflict || observed || wx.length || active.length || upcoming.length || measures.length ||
+    const attention = r.tmi.conflict || observed || wx.length || closures.length || measures.length ||
       alerts.length || r.excess || peak?.over || single;
     const stamps = [
       m && m.type + ' ' + z(m.time),
@@ -136,8 +167,14 @@ export function prepareCall(scope: Morning, sites: Site[], now: number, call: nu
     const capacity = rate != null ? (d.manual ? l('The manual rate is ', 'Le taux manuel est ') :
       l('The posted arrival rate is ', 'Le taux d’arrivée affiché est ')) + rate + '.' : '';
     const confirmed = r.tmi.conflict ? [l('Please confirm the GDP status with NTMU', 'Veuillez confirmer le statut du GDP avec la NTMU')] : measures;
-    const constraints = [...active, ...upcoming, ...alerts, ...confirmed].map(s =>
-      s.replace(/\bRWY\b/g,l('Runway','Piste')).replace(/\bCLSD\b/g,l('is closed','fermée')) + '.');
+    const spokenAlerts = alerts.map(text => {
+      const match = /^(XWIND|TAILWIND) (\S+) (≤?[\d.]+)\/[\d.]+ kt$/.exec(text);
+      if (!match) return text + '.';
+      const direction = match[1] === 'XWIND' ? l('crosswind','vent de travers') : l('tailwind','vent arrière');
+      return l('The ', 'Le ') + direction + l(' on runway ', ' sur la piste ') + match[2] +
+        l(' is ', ' est de ') + match[3].replace('≤', l('up to ', 'jusqu’à ')) + l(' knots.', ' nœuds.');
+    });
+    const constraints = [...closures, ...spokenAlerts, ...confirmed.map(s => s + '.')];
     const current = r.excess && d.current && fresh(r, 'AADC') && d.current.cap != null && d.current.start !== peak?.start
       ? l('Demand this hour is ', 'La demande pour cette heure est de ') + d.current.total +
         l(' against a capacity of ', ' pour une capacité de ') + d.current.cap + '.' : '';

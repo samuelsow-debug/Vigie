@@ -4,8 +4,8 @@ import { isWx, parseCloud, parseVis, parseWind, parseWindVar } from './elements'
 import { resolveDayTime } from './time';
 import type { CloudLayer, Metar, Token, Visibility, Wind } from './types';
 
-/** Normalise whitespace and strip a trailing "=". */
-export const normaliseRaw = (raw: string) => raw.replace(/\s+/g, ' ').replace(/\s*=\s*$/, '').trim();
+/** CFPS may encode the light intensity prefix as the Unicode minus sign (−SN). */
+export const normaliseRaw = (raw: string) => raw.replace(/\u2212/g, '-').replace(/\s+/g, ' ').replace(/\s*=\s*$/, '').trim();
 
 export function tokenize(text: string): Array<{ text: string; start: number; end: number }> {
   const out: Array<{ text: string; start: number; end: number }> = [];

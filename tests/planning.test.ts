@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { parseNotam } from '../shared/notam';
 import { parseTaf } from '../shared/taf';
 import { getAirport } from '../src/airports';
 import { callWindow, planningDay } from '../src/shift/schedule';
@@ -54,6 +55,16 @@ describe('Planning teleconferences', () => {
     expect(brief.checks.join(' ')).toContain('NOC restrictions');
     expect(brief.script).not.toContain('NOC restrictions');
     expect(prepareCall('east',[ul],now,call,'fr').script).toContain('neige faible');
+  });
+  it('recognizes CFPS minus signs and speaks a scheduled closure as a single sentence', () => {
+    const item = fixture('CYYZ', '24010KT P6SM OVC040 TEMPO 1811/1816 4SM −SN BECMG 1816/1818 26015G25KT FM181800 26015G25KT P6SM BKN050');
+    item.v.closures = [parseNotam('(X0001/26 NOTAMN\nQ) CZYZ/QMRLC/IV/NBO/A/000/999/4341N07938W005\nA) CYYZ B) 2612181500 C) 2612182100\nE) RWY 15L/33R CLSD.)', {queriedFor:'CYYZ',source:'cfps'})!];
+    const text = prepareCall('east',[item],now,call,'en').script;
+    expect(text).toContain('light snow');
+    expect(text).toContain('Runway 15L/33R is scheduled to close at 1500Z until 2100Z.');
+    expect(text.match(/gusts to 25 knots/g)).toHaveLength(1);
+    const wg = fixture('CYWG','17010KT P6SM FEW020 BECMG 1816/1818 17020G30KT FM181800 17020G30KT P6SM FEW020 BKN080');
+    expect(prepareCall('national',[wg],now,call,'en').script.match(/30 knots/g)).toHaveLength(1);
   });
   it('identifies an inferred arrival and a GDP conflict without announcing either as confirmed', () => {
     const item = fixture('CYUL');

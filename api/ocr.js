@@ -752,7 +752,7 @@ function parseCloud(tok) {
 }
 
 // shared/metar.ts
-var normaliseRaw = (raw) => raw.replace(/\s+/g, " ").replace(/\s*=\s*$/, "").trim();
+var normaliseRaw = (raw) => raw.replace(/\u2212/g, "-").replace(/\s+/g, " ").replace(/\s*=\s*$/, "").trim();
 function tokenize(text) {
   const out = [];
   const re = /\S+/g;
