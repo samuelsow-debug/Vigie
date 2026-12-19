@@ -110,6 +110,12 @@ with sync_playwright() as p:
           (page.locator('.ac.ac-arr').count(), page.locator('.ac.ac-dep').count(), page.locator('.ac.ac-oth').count()))
     fills = page.evaluate("""['DEMO101','DEMO104','DEMO203','DEMO106'].map(c => getComputedStyle(document.querySelector(`i[data-ac="${c}"] path`)).fill)""")
     check('Fill colours as drawn: amber #f59e0b, blue #48bfff, grey #94a3b8; the emergency stays red', fills == ['rgb(245, 158, 11)', 'rgb(72, 191, 255)', 'rgb(148, 163, 184)', 'rgb(220, 38, 38)'], fills)
+    # Measure the SVG itself, since the parent rotates each aircraft to its own heading.
+    sizes = page.locator('.ac-arr svg, .ac-dep svg').evaluate_all("""els => els.map(el => {
+      const style = getComputedStyle(el), scale = new DOMMatrix(style.transform);
+      return [parseFloat(style.width) * scale.a, parseFloat(style.height) * scale.d];
+    })""")
+    check('Amber arrivals and blue departures share the larger 24 px symbol', sizes == [[24, 24]] * 5, sizes)
     key = page.locator('[data-role-key]').inner_text() if page.locator('[data-role-key]').count() else ''
     check('Legend switches to Arrival ↓ / Departure ↑ / Other / emergency squawk', all(w in key for w in ['Arrival ↓', 'Departure ↑', 'Other / unknown', 'emergency squawk']), key)
     dep_key = page.locator('[data-role-key] span').filter(has_text='Departure ↑').locator('i')
