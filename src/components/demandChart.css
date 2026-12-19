@@ -1,0 +1,67 @@
+.d-chart-titlebar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 5px 10px; margin: 5px 0 8px;
+}
+.d-chart-titlebar .d-ctitle { flex: 1 1 180px; line-height: 1.45; }
+.d-chart-titlebar .seg { flex: none; }
+.d-plot { position: relative; }
+.d-plot > svg { display: block; max-width: 100%; }
+.dchart .d-gap rect { fill: #677481; fill-opacity: .15; }
+.dchart svg .d-gap text { fill: #263748; text-anchor: middle; font-weight: 700; }
+.dchart .d-legend > span { white-space: nowrap; }
+.dchart-compact .d-chart-titlebar { margin: 0 0 4px; }
+.dchart-compact .d-ctitle { flex-basis: auto; font: 500 12px/1.3 var(--font); padding: 0; color: var(--muted); }
+.dchart-compact .seg.sm { border-radius: 9px; padding: 2px; }
+.dchart-compact .seg.sm button { padding: 3px 9px; font-size: 12px; border-radius: 6px; }
+.dchart-compact .d-legend { gap: 5px 10px; padding: 4px 0 0; font-size: 11.5px; }
+.dchart-compact .dc-picked { display: flex; align-items: center; gap: 3px; background: var(--panel-2); padding: 3px; border-radius: 8px; }
+.dchart-compact .dc-picked button { flex: none; width: 32px; }
+.dchart-compact .dc-picked span { flex: 1; text-align: center; font-size: 13px; }
+.dchart-compact .dc-picked-summary { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; padding: 7px 0; }
+.dchart-compact .d-hit:focus-visible, .dchart-compact .d-hit[aria-pressed="true"] {
+  stroke: var(--ink); stroke-width: 2; stroke-dasharray: 4 3; outline: none;
+}
+/* The chart style is local to demand, including its previews, table and legend.
+   The GDP model and its legend keep the original FSM colours. */
+[data-chart-style="aadc"] {
+  --fsm-plot: #fff; --fsm-arrived: #000; --fsm-active: #ed171b; --fsm-edct: #984b1b;
+  --fsm-irregular: #ffe000; --fsm-departing: #00d52a; --fsm-pastDept: #007b19;
+  --fsm-now: #ed7600; --aadc-own: #2842ad;
+}
+:root[data-theme="dark"] [data-chart-style="aadc"] { --fsm-plot: #e4ecf4; }
+.d-mini .m-own { stroke: var(--aadc-own, #fff); stroke-width: 2; stroke-dasharray: 4 2; }
+[data-chart-style="aadc"] .fsm-plot { stroke: #95a6b6; stroke-width: 1px; }
+[data-chart-style="aadc"] .d-hband { fill: transparent; }
+[data-chart-style="aadc"] .d-hsep { stroke: #526b85; stroke-opacity: .13; }
+[data-chart-style="aadc"] .d-hsep.day { stroke-opacity: .75; }
+[data-chart-style="aadc"] .d-grid line { stroke: #4d6478; stroke-opacity: .25; }
+[data-chart-style="aadc"] .fsm-frame { fill: #178ee8; fill-opacity: .075; }
+[data-chart-style="aadc"] .fsm-bracket { stroke: var(--accent); }
+[data-chart-style="aadc"] .fsm-seg { stroke: #142a3d; stroke-opacity: .5; stroke-width: .65px; }
+[data-chart-style="aadc"] .fsm-aar, .d-mini[data-chart-style="aadc"] .m-cap { stroke: #000; stroke-width: 2.3; }
+[data-chart-style="aadc"] .fsm-aar-halo, [data-chart-style="aadc"] .fsm-model-halo { stroke: #fff; stroke-opacity: .88; stroke-width: 4; }
+[data-chart-style="aadc"] .fsm-model { stroke: var(--aadc-own); stroke-width: 2.5; stroke-dasharray: 6 4; }
+[data-chart-style="aadc"] .fsm-model-halo { stroke-dasharray: 6 4; }
+[data-chart-style="aadc"] .fsm-now { stroke-width: 2; }
+[data-chart-style="aadc"] svg .d-total {
+  fill: #0e2339; font: 600 12px var(--mono); text-anchor: middle;
+  paint-order: stroke; stroke: var(--fsm-plot); stroke-width: 3px; stroke-linejoin: round;
+}
+[data-chart-style="aadc"] svg .d-total.small { font-size: 10px; stroke-width: 2px; }
+[data-chart-style="aadc"] svg .d-total.over { fill: #ab1222; font-weight: 700; }
+[data-chart-style="aadc"] .d-hit:hover { fill: rgba(4, 32, 63, .06); }
+:is(#demand, #focus-demand, .solo-demand) [data-chart-style="aadc"] .d-hit:is(:focus-visible,[aria-pressed="true"]) {
+  stroke: #205bb6; stroke-width: 2; fill: rgba(16, 97, 190, .08);
+}
+[data-chart-style="aadc"] .sw-line {
+  background: linear-gradient(var(--fsm-plot) 4px, black 4px 7px, var(--fsm-plot) 7px);
+}
+[data-chart-style="aadc"] .sw-line.dashed {
+  background: linear-gradient(var(--fsm-plot) 4px, transparent 4px 7px, var(--fsm-plot) 7px),
+    repeating-linear-gradient(to right, var(--aadc-own) 0 5px, var(--fsm-plot) 5px 8px);
+}
+[data-chart-style="aadc"] .sw-frame { background: #c9e3fb; }
+.dchart[data-chart-style="aadc"]:not(.dchart-compact) .d-legend { padding: 0 4px 4px; }
+@media (pointer:coarse) {
+  .dchart .d-chart-titlebar .seg button { min-height: 38px; }
+}

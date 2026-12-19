@@ -128,6 +128,7 @@ export interface Prefs {
   /** custom period typed by hand (UTC ms, end exclusive, to the minute) */
   demandCustomAt?: [number, number];
   demandGran: 60 | 30 | 15;
+  demandStyle: 'aadc' | 'fsm';
   demandColor: 'status' | 'afix' | 'center';
   /** user-entered arrival rate per airport (replaces the FAA AAR in the analysis) */
   aarOverride: Record<string, number>;
@@ -211,6 +212,7 @@ export const defaultPrefs: Prefs = {
   demandFrame: 'next6',
   demandCustom: [0, 6],
   demandGran: 60,
+  demandStyle: 'aadc',
   demandColor: 'status',
   aarOverride: {},
   aarPlan: {},
@@ -407,6 +409,7 @@ function restorePrefs(saved: Partial<Prefs> = {}): Prefs {
   if (!['utc', 'local'].includes(p.timeMode)) p.timeMode = defaultPrefs.timeMode;
   if (!Number.isInteger(p.refreshSec) || p.refreshSec < 0 || p.refreshSec * 1000 > 2 ** 31 - 1) p.refreshSec = defaultPrefs.refreshSec;
   if (p.demandCustom.length !== 2 || !p.demandCustom.every(Number.isFinite)) p.demandCustom = defaultPrefs.demandCustom;
+  if (p.demandStyle !== 'fsm' && p.demandStyle !== 'aadc') p.demandStyle = defaultPrefs.demandStyle;
   if (![15, 30, 60].includes(p.demandGran)) p.demandGran = defaultPrefs.demandGran;
   if (!RANGES.includes(p.notamWindow)) p.notamWindow = defaultPrefs.notamWindow;
   try { new Intl.DateTimeFormat('en-CA', { timeZone: p.homeTz }); }

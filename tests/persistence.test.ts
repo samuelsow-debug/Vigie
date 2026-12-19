@@ -26,6 +26,16 @@ async function boot(state: unknown, version = 2, full = false) {
   return { ...module, current: module.usePersist.getState, storage };
 }
 
+describe('Demand presentation', () => {
+  it.each([undefined, 'unknown'])('defaults to AADC for %s and remembers FSM across reloads', async demandStyle => {
+    const { current, usePersist } = await boot({ prefs: { demandStyle, demandGran: 30, selected: 'CYUL' } });
+    expect(current().prefs.demandStyle).toBe('aadc');
+    current().setPref('demandStyle', 'fsm');
+    await usePersist.persist.rehydrate();
+    expect(current().prefs).toMatchObject({ demandStyle: 'fsm', demandGran: 30, selected: 'CYUL' });
+  });
+});
+
 describe('Section menu', () => {
   const ids = ['shift', 'ops', 'notams', 'wx', 'outlook', 'demand', 'map', 'mail', 'liveatc', 'flightaware'];
 

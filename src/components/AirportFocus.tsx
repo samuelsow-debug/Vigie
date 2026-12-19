@@ -1,5 +1,6 @@
 // Full-viewport single-airport workspace. The usual page, scope and drafts stay in place.
 import { useId, useState, type ReactNode } from 'react';
+import { DemandChart, statusSeries } from './DemandChart';
 import { isActiveAt } from '../../shared/notam';
 import { refreshAll, refreshDemand } from '../api';
 import { feet, tafNext, visShort, windShort } from '../decode';
@@ -37,34 +38,28 @@ function Section({ tab, go, label, source, children }: {
 
 // Identical hour boundaries and complete 15-minute samples to the national overview.
 // Gaps retain their time slot. Never substitute AAR now for an hourly capacity.
-function Hourly({ row }: { row: Summary }) {
+function Hourly({ row, now }: { row: Summary; now: number }) {
   const { d, v } = row;
-  const t = useT();
-  const f = useFmt();
-  const bins = Array.from({ length: 6 }, (_, i) => {
-    const ms = d.hour + i * HOUR;
-    return { at: new Date(ms).toISOString(), p: d.rows.find(x => Date.parse(x.start) === ms) };
-  });
-  const max = Math.max(1, ...bins.map(({p}) => Math.max(p?.total ?? 0, p?.cap ?? 0)));
-  const cap = (n: number) => +n.toFixed(1);
+  const t = useT(), f = useFmt();
+  const style = usePersist(s => s.prefs.demandStyle);
+  const [pickedAt, pick] = useState<string | null>(null);
+  const end = d.hour + 6 * HOUR;
+  const list = d.rows.filter(p => Date.parse(p.start) < end);
+  const index = list.findIndex(p => p.start === pickedAt);
+  const own = d.manual || list.some(p => p.cap !== p.faaCap);
+  const zone = f.zone(new Date(d.hour).toISOString(), v.tz);
   return <>
     <div className="solo-facts">
       <div><span>{t('ov.hour')}</span><b>{d.current?.total ?? '—'}</b></div>
-      <div><span>{t('ov.hourly')}</span><b>{d.current?.cap == null ? '—' : cap(d.current.cap)}</b></div>
+      <div><span>{t('ov.hourly')}</span><b>{d.current?.cap == null ? '—' : +d.current.cap.toFixed(1)}</b></div>
       <div><span>{t('ov.rate')}{d.manual ? ' · ' + t('ov.own') : ''}</span><b>{d.rate ?? '—'}</b></div>
     </div>
     {d.stale ? <p className="src-warn">{t('ov.stale')} · AADC</p>
-      : !d.available || !bins.some(x => x.p) ? <p className="muted">{!d.covered ? t('dc.noAadc') : row.pending ? t('loading') : 'AADC · ' + t('ov.missing')}</p>
+      : !d.available || !list.length ? <p className="muted">{!d.covered ? t('dc.noAadc') : row.pending ? t('loading') : 'AADC · ' + t('ov.missing')}</p>
       : <div className="solo-hourly" role="group" aria-label={t('ov.forecast')}>
-        <div className="solo-hour-key"><span>{f.zone(bins[0].at, v.tz)}</span><span>{t('airport.arrivals')} / {t('airport.capacity')}</span></div>
-        {bins.map(({at, p}) => <div key={at} className={p?.over ? 'over' : ''}>
-          <time dateTime={at}>{f.time(at, v.tz)}</time>
-          <span className="solo-meter" aria-hidden>
-            {p && <i style={{width: 100*p.total/max + '%'}}/>}
-            {p?.cap != null && <em style={{left: 100*p.cap/max + '%'}}/>}
-          </span>
-          <b>{p?.total ?? '—'}</b><span>/</span><span>{p?.cap != null ? cap(p.cap) : '—'}</span>
-        </div>)}
+        <DemandChart compact style={style} title={[t('airport.arrivals'), '6 h', zone].join(' · ')}
+          list={list} series={statusSeries(style, t)} frame={[d.hour, end]} now={now} tz={v.tz} own={own}
+          picked={index < 0 ? null : index} onPick={i => pick(i == null ? null : list[i].start)} />
       </div>}
   </>;
 }
@@ -131,8 +126,8 @@ function Snapshot({ v, go }: { v: AirportView; go: Go }) {
       <Section label={t('ov.wx')} tab="wx" go={go} source={source('METAR', v.metar?.time)}>
         <WeatherSnapshot row={row} now={now}/>
       </Section>
-      <Section label={t('nav.demand')} tab="demand" go={go} source={source('AADC', d.fetchedAt)}>
-        <Hourly row={row}/>
+      <Section label={t('nav.demand')} tab="demand" go={go} source={source('AADC', sameAirport && d.available ? entry.data.updated ?? d.fetchedAt : d.fetchedAt)}>
+        <Hourly row={row} now={now}/>
       </Section>
     </div>
     <div className="solo-tmi">

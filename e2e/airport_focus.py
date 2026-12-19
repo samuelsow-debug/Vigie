@@ -11,6 +11,8 @@ base = sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:5371'
 assert urlsplit(base).hostname in ('localhost', '127.0.0.1', '::1')
 ids = ['CYUL', 'CYYZ', 'CYOW']
 feeds = json.loads(subprocess.check_output(['node', '--import', 'tsx', 'e2e/feed_fixture.ts', ','.join(ids)]))
+# A missing quarter in CYUL's third forecast hour must leave a gap, not a low bar.
+del feeds['demand']['airports']['CYUL']['data']['buckets'][13]
 # A station with no AADC coverage must not inherit another airport's chart.
 feeds['demand']['airports']['CYOW'] = dict(ok=False, covered=False)
 expect.set_options(timeout=10000)
@@ -39,15 +41,28 @@ def verify(browser, width, height, lang, theme):
                  sidebar=False, refreshSec=0, demo=False, wxTab='metar', wxLayout='stack',
                  wxDisc=dict(other='CYOW'), notamScope='all', demandAirports=['CYUL'])
     initial = json.dumps(dict(version=2, state=dict(prefs=prefs)))
-    page.add_init_script(f"localStorage.setItem('vigie.v1', {json.dumps(initial)})")
+    page.clock.set_fixed_time(feeds['demand']['generatedAt'])
+    page.add_init_script(f"if (!localStorage.getItem('vigie.v1')) localStorage.setItem('vigie.v1', {json.dumps(initial)})")
     page.goto(base)
     focus = page.locator('[data-airport-focus]')
     airport = focus.locator('select[data-airport-select]')
     toolbar = page.locator('[data-work-tools]')
     summary = focus.locator('[data-airport-summary]')
+    detail = focus.locator('#focus-demand')
 
     def press(button):
         button.tap() if touch else button.click()
+
+    def chart(scope, style):
+        plot = scope.locator('.dchart')
+        expect(plot).to_be_visible()
+        expect(plot).to_have_attribute('data-chart-style', style)
+        expect(scope.get_by_role('radio', name=style.upper(), exact=True)).to_be_checked()
+        return plot
+
+    def switch_style(scope, style):
+        press(scope.get_by_role('radio', name=style.upper(), exact=True))
+        chart(scope, style)
 
     def check(icao):
         expect(focus).to_have_attribute('data-airport-focus', icao)
@@ -78,7 +93,30 @@ def verify(browser, width, height, lang, theme):
     open_from(page.locator('#rw-CYYZ'), 'CYYZ')
     expect(summary.locator('.solo-ops')).to_contain_text('06R')
     expect(summary.locator('.solo-wx')).to_contain_text('SHRA')
-    expect(summary.locator('.solo-hourly time')).to_have_count(6)
+    plot = chart(summary, 'aadc')
+    expect(plot.locator('.d-hit')).to_have_count(6)
+    quarters = feeds['demand']['airports']['CYYZ']['data']['buckets']
+    totals = [str(sum(b['total'] for b in quarters[i:i+4])) for i in range(4, 28, 4)]
+    expect(plot.locator('.d-total')).to_have_text(totals)
+    expect(plot.locator('.fsm-aar')).to_have_css('stroke', 'rgb(0, 0, 0)')
+    press(plot.locator('.d-hit').nth(2))
+    expect(plot.locator('.d-hit').nth(2)).to_have_attribute('aria-pressed', 'true')
+    expect(plot.locator('.dc-picked')).to_be_visible()
+    check('CYYZ')
+    show('demand', '#focus-demand .d-chartbox', 'CYYZ')
+    chart(detail, 'aadc')
+    if width == 1440:
+        # Sub-hourly bins scale capacity, while the published AAR stays hourly.
+        rate = detail.locator('.d-aar-l').first.text_content()
+        for minutes in [15, 30, 60]:
+            press(detail.get_by_role('radio', name=f'{minutes} min', exact=True))
+            expect(detail.locator('.d-aar-l').first).to_have_text(rate)
+            expect(detail.locator('.d-hit')).to_have_count(len(quarters)*15//minutes)
+    switch_style(detail, 'fsm')
+    expect(detail.locator('.fsm-aar')).to_have_css('stroke', 'rgb(255, 255, 255)')
+    show('summary', '[data-airport-summary]', 'CYYZ')
+    chart(summary, 'fsm')
+    switch_style(summary, 'aadc')
     press(summary.locator('.solo-events button.solo-line').filter(has_text='TAF PROB').first)
     expect(focus.locator('.tafline.k-PROB[aria-pressed=true]')).to_be_visible()
     show('ops', '.rwcard', 'CYYZ')
@@ -98,6 +136,7 @@ def verify(browser, width, height, lang, theme):
     expect(focus.locator('[data-g=CYYZ]')).to_have_count(0)
     check('CYUL')
     show('demand', '#focus-demand .d-chartbox', 'CYUL')
+    chart(detail, 'aadc')
     expect(focus.locator('.d-title b').first).to_have_text('CYUL')
     airport.select_option('CYYZ')
     expect(focus.locator('.d-title b').first).to_have_text('CYYZ')
@@ -110,6 +149,7 @@ def verify(browser, width, height, lang, theme):
     show('map', '#focus-map', 'CYOW')
     expect(focus.locator('[data-home]')).to_contain_text('CYOW')
     show('summary', '[data-airport-summary]', 'CYOW')
+    expect(summary.locator('.dchart')).to_have_count(0)
     close()
     expect(page.locator('#rw-CYUL .rwc-id')).to_have_attribute('aria-pressed', 'true')
     expect(page.locator('.rwcard')).to_have_count(len(ids))
@@ -118,14 +158,27 @@ def verify(browser, width, height, lang, theme):
         assert saved[key] == prefs[key], (key, saved[key])
     assert saved['wxDisc']['other'] == 'CYOW'
     open_from(toolbar, 'CYUL')
+    plot = chart(summary, 'aadc')
+    expect(plot.locator('.d-hit')).to_have_count(5)
+    expect(plot.locator('.d-gap')).to_have_count(1)
+    assert plot.locator('.fsm-aar').get_attribute('d').count('M') == 2
+    switch_style(summary, 'fsm')
+    expect(plot.locator('.d-gap')).to_have_count(1)
     close(escape=True)
+    page.keyboard.press('4')
+    main = page.locator('#demand')
+    chart(main, 'fsm')
+    page.reload()
+    chart(main, 'fsm')
+    switch_style(main, 'aadc')
     press(page.locator('.home-link'))
     press(page.locator('[data-hub=CYYZ]'))
     open_from(page.locator('dialog .ov-detail'), 'CYYZ')
+    chart(summary, 'aadc')
     close()
     expect(page.locator('.ov')).to_be_visible()
     assert not errors, errors
-    print('PASS', width, lang, theme, 'summary, single-station details, scope and return', flush=True)
+    print('PASS', width, lang, theme, 'AADC/FSM, touch details, gaps, persistence, scope and return', flush=True)
     page.close()
 
 

@@ -14,7 +14,7 @@ import { useT } from '../i18n';
 import { usePersist, type GdpForm } from '../store';
 import { Disclosure, Icon, useFmt } from '../ui';
 import { AarByHour, programHours } from './AarByHour';
-import { DemandChart, seriesFor } from './Demand';
+import { DemandChart, seriesFor } from '../components/DemandChart';
 import { TierBuildUp } from './TierBuildUp';
 import { TimeField } from './TimeField';
 

@@ -1,7 +1,7 @@
 // Demand & capacity: FAA AADC arrival demand per hour (stacked by flight status) against the arrival rate,
 // with a time-frame selector and a factual analysis of that time frame. Times in the feed are UTC.
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { analyse, DEMAND_STATUSES, hasOwnRate, hasRatePeriods, periods, type AarSpec, type DemandAirport, type DemandAnalysis, type DemandPeriod, type DemandStatus } from '../../shared/aadc';
+import { useEffect, useMemo, useState } from 'react';
+import { analyse, DEMAND_STATUSES, hasOwnRate, hasRatePeriods, periods, type AarPlan, type DemandAirport, type DemandAnalysis, type DemandPeriod, type DemandStatus } from '../../shared/aadc';
 import type { FlightCat, Taf } from '../../shared/types';
 import { refreshDemand } from '../api';
 import { getAirport } from '../airports';
@@ -9,6 +9,7 @@ import type { AirportView } from '../derive';
 import { useNow } from '../derive';
 import { useT } from '../i18n';
 import { aarSpecOf, HUBS, DEMAND_MAX, demandAirports, useLive, usePersist, type Lang, type Prefs } from '../store';
+import { DemandChart, seriesFor, statusOrder, type ColorBy } from '../components/DemandChart';
 import { AirportFocusButton } from '../components/AirportFocusButton';
 import { CatBadge, Disclosure, Drawer, Fresh, Icon, NavIcon, Panel, Seg, useFmt, useMedia } from '../ui';
 import { GdpModel, useTiers } from './GdpModel';
@@ -71,209 +72,6 @@ function tafIn(taf: Taf | null, from: number, to: number) {
   return { expired: false as const, prev, temp, partial: Date.parse(taf.validTo) < to ? taf.validTo : null };
 }
 
-// ---------------------------------------------------------------- chart (FSM Bar Graph conventions)
-// FSM User's Guide v13: Status tab colours, solid arrival bars, white AAR line, dashed white modelled rate,
-// orange current-time line, 60-minute bins by default with 30- and 15-minute options, colour-by tabs.
-
-export type ColorBy = 'status' | 'afix' | 'center';
-/** Categorical slots for AFIX / Centers (fixed order, never cycled); "OTHER" is always neutral. */
-const CAT = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
-export const OTHER_COL = '#d9d9d9';
-
-export interface Series { key: string; label: string; color: string; cls?: string; get: (p: DemandPeriod) => number }
-
-export function seriesFor(colorBy: ColorBy, d: DemandAirport, all: DemandPeriod[], t: (k: string) => string): Series[] {
-  if (colorBy === 'status') return DEMAND_STATUSES.map(s => ({ key: s, label: t(`dc.st.${s}`), color: '', cls: `fsm-${s}`, get: (p: DemandPeriod) => p.status[s] }));
-  const pick = (p: DemandPeriod) => (colorBy === 'afix' ? p.fix : p.center);
-  const totals = new Map<string, number>();
-  for (const p of all) for (const [k, v] of Object.entries(pick(p))) totals.set(k, (totals.get(k) ?? 0) + v);
-  const names = colorBy === 'afix' ? d.fixes.filter(f => f !== 'OTHER' && (totals.get(f) ?? 0) > 0) : [...totals.entries()].filter(([k, v]) => k !== 'OTHER' && v > 0).sort((a, b) => b[1] - a[1]).map(([k]) => k);
-  const top = names.slice(0, 7);
-  const rest = new Set(names.slice(7));
-  const series: Series[] = top.map((k, i) => ({ key: k, label: k, color: CAT[i], get: (p: DemandPeriod) => pick(p)[k] ?? 0 }));
-  series.push({ key: 'OTHER', label: t('dc.otherGroup'), color: OTHER_COL, get: (p: DemandPeriod) => (pick(p).OTHER ?? 0) + [...rest].reduce((a, k) => a + (pick(p)[k] ?? 0), 0) });
-  return series;
-}
-
-export function DemandChart({ list, series, frame, now, tz, onPick, picked, own, title, rateLabel, rateLegend, frameLegend }: {
-  list: DemandPeriod[]; series: Series[]; frame: [number, number]; now: number; tz: string; onPick: (i: number | null) => void; picked: number | null;
-  /** draw the period capacity (`cap`) as a dashed line: the user's rates, or the GDP program rate */
-  own: boolean; title: string;
-  /** label for the dashed rate line (default: "your rate") */
-  rateLabel?: string; rateLegend?: string; frameLegend?: string;
-}) {
-  const t = useT();
-  const yours = rateLabel ?? t('dc.yours');
-  const f = useFmt();
-  const ref = useRef<HTMLDivElement>(null);
-  const [w, setW] = useState(760);
-  const [hover, setHover] = useState<number | null>(null);
-  const pinned = picked == null ? null : list[picked];
-  useEffect(() => {
-    if (!ref.current) return;
-    const ro = new ResizeObserver(e => setW(Math.max(300, e[0].contentRect.width)));
-    ro.observe(ref.current);
-    return () => ro.disconnect();
-  }, []);
-  if (!list.length) return <p className="empty">{t('noData')}</p>;
-  const mins = list[0].minutes;
-  // on a phone the margins shrink and the AAR label moves inside the plot, so the hours keep a readable width
-  const narrow = w < 480;
-  const HGT = 300, ML = narrow ? 30 : 54, MR = narrow ? 10 : 74, MT = 34, MB = 40;
-  const iw = w - ML - MR, ih = HGT - MT - MB;
-  const slot = iw / list.length;
-  const bw = Math.max(3, Math.min(slot * (mins === 60 ? 0.72 : 0.8), 48));
-  const maxV = Math.max(4, ...list.map(p => Math.max(p.total, p.cap ?? 0, p.faaCap ?? 0))) * 1.1;
-  const step = maxV > 80 ? 20 : maxV > 40 ? 10 : maxV > 16 ? 5 : 2;
-  const top = Math.ceil(maxV / step) * step;
-  const y = (v: number) => MT + ih - (v / top) * ih;
-  const xOf = (i: number) => ML + i * slot + slot / 2;
-  const t0 = Date.parse(list[0].start), span = mins * 60_000;
-  const xAt = (ms: number) => ML + ((ms - t0) / span) * slot;
-  const hourLbl = (iso: string) => (f.mode === 'utc' ? `${iso.slice(11, 13)}Z` : f.time(iso, tz).slice(0, 2));
-  const step2 = (get: (p: DemandPeriod) => number | null | undefined) => {
-    let d = '';
-    list.forEach((p, i) => {
-      const v = get(p);
-      if (v == null) return;
-      const x0 = ML + i * slot, x1 = x0 + slot, yy = y(v);
-      d += `${d && get(list[i - 1]) != null ? 'L' : 'M'}${x0},${yy}L${x1},${yy}`;
-    });
-    return d;
-  };
-  const aarPath = step2(p => p.faaCap);
-  const modelPath = own ? step2(p => p.cap) : '';
-  const lastFaa = [...list].reverse().find(p => p.faaCap != null)?.faaCap ?? null;
-  const lastCap = [...list].reverse().find(p => p.cap != null)?.cap ?? null;
-  const fx0 = Math.max(ML, xAt(frame[0])), fx1 = Math.min(ML + iw, xAt(frame[1]));
-  const hv = hover ?? picked;
-  const hp = hv != null ? list[hv] : null;
-  // AAR / demand per hour above the plot (as in the FSM Time Line header, e.g. "48/52")
-  const hourHeads = list.map((p, i) => ({ p, i })).filter(({ p }) => p.start.slice(14, 16) === '00');
-  const hourTotals = (i: number) => list.slice(i, i + 60 / mins).reduce((a, p) => a + p.total, 0);
-  const hourCap = (p: DemandPeriod) => (p.cap == null ? null : (p.cap * 60) / mins);
-  // hour columns: consecutive bins of the same hour, shaded every other hour and ruled at each hour (heavier at midnight),
-  // so 15- and 30-minute bins read as parts of their hour
-  const bands: { h: number; i: number; n: number; start: string }[] = [];
-  list.forEach((p, i) => {
-    const h = Math.floor(Date.parse(p.start) / 3_600_000), b = bands[bands.length - 1];
-    if (b && b.h === h) b.n++; else bands.push({ h, i, n: 1, start: p.start });
-  });
-  const isMidnight = (iso: string) => (f.mode === 'utc' ? iso.slice(11, 13) === '00' : hourLbl(iso) === '00');
-  const colW = slot * (60 / mins);
-  // labels of the hours and of the AAR/demand header: every hour when there is room, otherwise every 2nd, 3rd… so
-  // that neighbours never run into each other (a "21Z" needs about 26 px, a "48/52" about 42 px)
-  const xEvery = colW >= 34 ? 1 : Math.max(2, Math.ceil(26 / colW));
-  const hEvery = colW >= 40 ? 1 : Math.ceil(Math.max(2, Math.ceil(42 / colW)) / xEvery) * xEvery;
-  return (
-    <div className="dchart" ref={ref}>
-      <div className="d-ctitle">{title}</div>
-      <svg width={w} height={HGT} viewBox={`0 0 ${w} ${HGT}`} role="group" aria-label={t('dc.chartLabel')}>
-        <rect className="fsm-plot" x={ML} y={MT} width={iw} height={ih} />
-        {bands.map(b => (b.h % 2 ? <rect key={'hb' + b.h} className="d-hband" x={ML + b.i * slot} y={MT} width={b.n * slot} height={ih} /> : null))}
-        {fx1 > fx0 && <rect className="fsm-frame" x={fx0} y={MT} width={fx1 - fx0} height={ih} />}
-        {fx1 > fx0 && <path className="fsm-bracket" d={`M${fx0},${MT - 4}L${fx0},${MT - 9}L${fx1},${MT - 9}L${fx1},${MT - 4}`} />}
-        {Array.from({ length: top / step + 1 }, (_, k) => k * step).map(v => (
-          <g key={v} className="d-grid">
-            {v > 0 && <line x1={ML} x2={ML + iw} y1={y(v)} y2={y(v)} />}
-            <text x={ML - 6} y={y(v) + 4}>{v}</text>
-          </g>
-        ))}
-        {bands.slice(1).map(b => {
-          const x = ML + b.i * slot;
-          return <line key={'hs' + b.h} className={`d-hsep${isMidnight(b.start) ? ' day' : ''}`} x1={x} x2={x} y1={MT} y2={MT + ih + 6} />;
-        })}
-        {list.map((p, i) => {
-          const x = xOf(i) - bw / 2;
-          let acc = 0;
-          return (
-            <g key={p.start} className={`d-bar${picked === i ? ' picked' : ''}`}>
-              {series.map(s => {
-                const n = s.get(p);
-                if (!n) return null;
-                const v0 = acc, v1 = acc + n;
-                acc = v1;
-                return <rect key={s.key} className={`fsm-seg ${s.cls ?? ''}`} style={s.cls ? undefined : { fill: s.color }} x={x} y={y(v1)} width={bw} height={Math.max(0, y(v0) - y(v1))} />;
-              })}
-              {p.over > 0 && mins === 60 && <text className="d-over" x={xOf(i)} y={y(p.total) - 5}>+{Math.round(p.over)}</text>}
-            </g>
-          );
-        })}
-        {aarPath && <path className="fsm-aar-halo" d={aarPath} />}
-        {aarPath && <path className="fsm-aar" d={aarPath} />}
-        {modelPath && <path className="fsm-model-halo" d={modelPath} />}
-        {modelPath && <path className="fsm-model" d={modelPath} />}
-        {lastFaa != null && (narrow
-          ? <text className="d-aar-l in" x={ML + iw - 4} y={y(lastFaa) - 5}>AAR {Math.round(lastFaa * 10) / 10}</text>
-          : <text className="d-aar-l" x={ML + iw + 6} y={y(lastFaa) + 4}>AAR {Math.round(lastFaa * 10) / 10}</text>)}
-        {own && lastCap != null && !narrow && <text className="d-aar-l model" x={ML + iw + 6} y={y(lastCap) + (Math.abs(lastCap - (lastFaa ?? -99)) * 60 / mins < 3 ? 16 : 4)}>{yours}</text>}
-        {now >= t0 && now <= t0 + list.length * span && <line className="fsm-now" x1={xAt(now)} x2={xAt(now)} y1={MT} y2={MT + ih} />}
-        {narrow ? <text className="fsm-head-k start" x={2} y={MT - 26}>{t('dc.headKey')}</text> : <text className="fsm-head-k" x={ML - 6} y={MT - 14}>{t('dc.headKey')}</text>}
-        {hourHeads.map(({ p, i }) => {
-          const tot = hourTotals(i), cap = hourCap(p);
-          if (Number(p.start.slice(11, 13)) % hEvery) return null;
-          return <text key={'h' + p.start} className={`fsm-head${cap != null && tot > cap ? ' over' : ''}`} x={ML + i * slot + (slot * 60) / mins / 2} y={MT - 14}>{cap != null ? Math.round(cap) : '—'}/{tot}</text>;
-        })}
-        {bands.map(b => {
-          // label each hour in the middle of its column; every other hour when columns are narrow; a cut first or last hour only when there is room
-          const lbl = hourLbl(b.start), midnight = isMidnight(b.start), wpx = b.n * slot;
-          if (wpx < 18 && wpx < colW - 0.5) return null;   // a cut first or last hour without room
-          if (Number(b.start.slice(11, 13)) % xEvery && !(midnight && xEvery <= 2)) return null;
-          const cx = ML + b.i * slot + wpx / 2;
-          return (
-            <g key={'x' + b.h} className={`d-x${midnight ? ' day' : ''}`}>
-              <text x={cx} y={MT + ih + 18}>{lbl}</text>
-              {midnight && <text className="d-day" x={cx} y={MT + ih + 33}>{f.date(b.start, tz, { weekday: 'short', day: 'numeric' })}</text>}
-            </g>
-          );
-        })}
-        {list.map((p, i) => (
-          <rect key={'hit' + p.start} className="d-hit" x={ML + i * slot} y={MT - 24} width={slot} height={ih + 24}
-            role="button" tabIndex={i===(picked??0)?0:-1} aria-pressed={picked===i}
-            aria-label={`${f.timeZ(p.start,tz)} · ${t('dc.demand')} ${p.total} · ${t('dc.capacity')} ${p.cap ?? '—'}`}
-            onKeyDown={e=>{
-              if (e.key==='Enter'||e.key===' ') {e.preventDefault();onPick(picked===i?null:i);return;}
-              if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
-              e.preventDefault(); setHover(null);
-              const last=list.length-1;
-              const n=e.key==='Home'?0:e.key==='End'?last:Math.min(last,Math.max(0,i+(e.key==='ArrowLeft'?-1:1)));
-              e.currentTarget.ownerSVGElement?.querySelectorAll<SVGRectElement>('.d-hit')[n]?.focus();
-              onPick(n);
-            }}
-            onPointerEnter={e => {if(e.pointerType==='mouse')setHover(i);}} onPointerLeave={() => setHover(null)} onClick={() => onPick(picked === i ? null : i)}>
-            <title>{`${hourLbl(p.start)} — ${p.total} / ${p.cap != null ? Math.round(p.cap * 10) / 10 : '—'}`}</title>
-          </rect>
-        ))}
-      </svg>
-      {hp && hover!==null && (
-        <div className="d-tip" style={{ left: Math.min(w - 220, Math.max(0, xOf(hv!) + 14)), top: 30 }} role="status">
-          <b>{f.time(hp.start, tz)}–{f.time(new Date(Date.parse(hp.start) + hp.minutes * 60_000).toISOString(), tz)} {f.zone(hp.start, tz)}</b>
-          <span>{t('dc.demand')}: <b>{hp.total}</b>{hp.faaCap != null && <> · AAR {Math.round(hp.faaCap * 10) / 10}</>}{own && hp.cap != null && <> · {yours} {Math.round(hp.cap * 10) / 10}</>}{hp.over > 0 && <span className="over"> · +{Math.round(hp.over * 10) / 10}</span>}</span>
-          {series.filter(s => s.get(hp)).map(s => <span key={s.key}><i className={`sw ${s.cls ?? ''}`} style={s.cls ? undefined : { background: s.color }} />{s.label} {s.get(hp)}</span>)}
-          <span className="muted small">{t(picked === hv ? 'dc.tipPicked' : 'dc.tipClick')}</span>
-        </div>
-      )}
-      {picked!=null && pinned && <div className="dc-picked">
-        <button type="button" className="icon-btn" aria-label={f.lang==='fr'?'Période précédente':'Previous interval'} disabled={!picked} onClick={()=>onPick(picked-1)}><Icon.back/></button>
-        <span role="status"><b>{f.timeZ(pinned.start,tz)}</b> · {t('dc.demand')} <b>{pinned.total}</b> · {t('dc.capacity')} <b>{pinned.cap==null?'—':+pinned.cap.toFixed(2)}</b></span>
-        <button type="button" className="icon-btn" aria-label={f.lang==='fr'?'Période suivante':'Next interval'} disabled={picked===list.length-1} onClick={()=>onPick(picked+1)}><Icon.chevron/></button>
-        <button type="button" className="icon-btn" aria-label={t('close')} onClick={()=>onPick(null)}><Icon.x/></button>
-      </div>}
-      {pinned && <div className="dc-states dc-picked-summary">
-        {own && <span>FAA · {pinned.faaCap ?? '—'}</span>}
-        {series.filter(s=>s.get(pinned)).map(s=><span key={s.key}><i className={`sw ${s.cls ?? ''}`} style={s.cls ? undefined : {background:s.color}}/>{s.label} <b>{s.get(pinned)}</b></span>)}
-      </div>}
-      <div className="d-legend" aria-label={t('dc.legend')}>
-        {series.map(s => <span key={s.key}><i className={`sw ${s.cls ?? ''}`} style={s.cls ? undefined : { background: s.color }} />{s.label}</span>)}
-        <span><i className="sw-line" />{t('dc.aarLine')}</span>
-        {own && <span><i className="sw-line dashed" />{rateLegend ?? t('dc.yourLine')}</span>}
-        <span><i className="sw-now" />{t('dc.nowLine')}</span>
-        <span><i className="sw-frame" />{frameLegend ?? t('dc.frameLegend')}</span>
-      </div>
-    </div>
-  );
-}
-
 // ---------------------------------------------------------------- analysis
 
 function Analysis({ a, v, d, tz, lang, ownLabel }: { a: DemandAnalysis; v: AirportView | undefined; d: DemandAirport; tz: string; lang: Lang; ownLabel: string | null }) {
@@ -322,33 +120,35 @@ function Analysis({ a, v, d, tz, lang, ownLabel }: { a: DemandAnalysis; v: Airpo
 
 // ---------------------------------------------------------------- overview mini charts
 
-function Mini({ icao, d, now, on, onClick, spec, stale }: { stale: boolean; icao: string; d: DemandAirport; now: number; on: boolean; onClick: () => void; spec: AarSpec }) {
+function Mini({ icao, d, now, on, onClick, spec, stale }: { stale: boolean; icao: string; d: DemandAirport; now: number; on: boolean; onClick: () => void; spec: AarPlan }) {
   const t = useT();
+  const style = usePersist(s => s.prefs.demandStyle);
   const nowH = Math.floor(now / H) * H;
-  const list = periods(d, 60, spec).filter(p => Date.parse(p.start) >= nowH).slice(0, 8);
+  const list = traffic({ok: true, data: d}, spec, now, stale).rows.filter(p => Date.parse(p.start) < nowH + 8 * H);
   const a = analyse(d, nowH, nowH + 6 * H, spec);
-  const max = Math.max(4, ...list.map(p => Math.max(p.total, p.cap ?? 0)));
+  const max = Math.max(4, ...list.map(p => Math.max(p.total, p.cap ?? 0, p.faaCap ?? 0)));
   const W = 150, Hh = 40, bw = W / 8 - 3;
-  const slots=d.buckets.map(b=>Date.parse(b.start)).filter(ms=>ms>=nowH && ms<nowH+6*H);
-  const hasRates = a.capacity!=null && slots.length===24 && new Set(slots).size===24 && slots.every(ms=>ms%900000===0);
+  const hasRates = a.capacity != null && list.filter(p => Date.parse(p.start) < nowH + 6 * H).length === 6;
   return (
-    <button className={`d-mini${on ? ' on' : ''}${a.overHours.length ? ' over' : ''}`} onClick={onClick} aria-pressed={on}>
+    <button data-chart-style={style} className={`d-mini${on ? ' on' : ''}${a.overHours.length ? ' over' : ''}`} onClick={onClick} aria-pressed={on}>
       <span className="d-mini-h"><b>{icao}</b><span className="muted">{getAirport(icao)?.city ?? ''}</span></span>
       <svg width={W} height={Hh} viewBox={`0 0 ${W} ${Hh}`} preserveAspectRatio="none" aria-hidden className="m-svg">
         <rect className="fsm-plot" x={0} y={0} width={W} height={Hh} />
-        {list.map((p, i) => {
+        {list.map(p => {
           let acc = 0;
-          const x = i * (W / 8) + 1.5;
+          const x = (Date.parse(p.start) - nowH) / H * (W / 8) + 1.5;
+          const rateY = (n: number) => Hh - (n / max) * (Hh - 2);
           return (
             <g key={p.start}>
-              {DEMAND_STATUSES.map(s => {
+              {statusOrder(style).map(s => {
                 const n = p.status[s];
                 if (!n) return null;
                 const y1 = Hh - ((acc + n) / max) * (Hh - 2), y0 = Hh - (acc / max) * (Hh - 2);
                 acc += n;
                 return <rect key={s} className={`fsm-seg fsm-${s}`} x={x} y={y1} width={bw} height={Math.max(0, y0 - y1)} />;
               })}
-              {p.cap != null && <line className="m-cap" x1={x - 1.5} x2={x + bw + 1.5} y1={Hh - (p.cap / max) * (Hh - 2)} y2={Hh - (p.cap / max) * (Hh - 2)} />}
+              {p.faaCap != null && <line className="m-cap" x1={x - 1.5} x2={x + bw + 1.5} y1={rateY(p.faaCap)} y2={rateY(p.faaCap)} />}
+              {p.cap != null && p.cap !== p.faaCap && <line className="m-own" x1={x - 1.5} x2={x + bw + 1.5} y1={rateY(p.cap)} y2={rateY(p.cap)} />}
             </g>
           );
         })}
@@ -569,7 +369,7 @@ export function DemandView({ views, focusIcao }: { views: AirportView[]; focusIc
   const frameRows = hourly.filter(p => Date.parse(p.start) >= frame[0] && Date.parse(p.start) < frame[1]);
   // eta A = arrived; etd A or E = airborne — matches the FAA's own per-bucket status counts (checked 2026-11-30)
   const statusOfFlight = (fl: { etd: string; eta: string }) => (fl.eta.startsWith('A') ? 'arrived' : /^[AE]/.test(fl.etd) ? 'active' : 'departing') as DemandStatus;
-  const series = d ? seriesFor(colorBy, d, list, t) : [];
+  const series = d ? seriesFor(colorBy, d, list, t, prefs.demandStyle) : [];
   const chartTitle = d && sel ? t('dc.chartTitle', { a: sel, d: f.date(hourly[0]?.start ?? new Date().toISOString(), tz, { day: '2-digit', month: 'short', year: 'numeric' }), u: d.updated ? `${f.time(d.updated, tz)}` : '—' }) : '';
   const comparison = !focusIcao && comparing && (feed && chartIds.length
     ? <CompareDemand feed={feed} failed={!!feedState.error} ids={extra ? [prefs.demandSel, ...shown] : shown} now={now} close={()=>setComparing(false)}/>
@@ -721,7 +521,7 @@ export function DemandView({ views, focusIcao }: { views: AirportView[]; focusIc
                       <button key={c} role="tab" aria-selected={colorBy === c} className={colorBy === c ? 'on' : ''} onClick={() => patch({ demandColor: c })}>{t(`dc.tab.${c}`)}</button>
                     ))}
                   </div>}
-                  <DemandChart list={list} series={series} frame={frame} now={now} tz={tz} onPick={setPicked} picked={picked} own={own} title={chartTitle} />
+                  <DemandChart style={prefs.demandStyle} list={list} series={series} frame={frame} now={now} tz={tz} onPick={setPicked} picked={picked} own={own} title={chartTitle} />
                   {pickedP && (
                     <div className="d-flights">
                       <div className="raw-h">
@@ -749,14 +549,14 @@ export function DemandView({ views, focusIcao }: { views: AirportView[]; focusIc
               </div>
               <Disclosure summary={<>{t('dc.table')} ({frameRows.length})</>}>
                 <div className="scroll">
-                  <table className="xwtab d-htab">
-                    <thead><tr><th>{t('dc.hour')}</th><th className="num">{t('dc.demand')}</th>{DEMAND_STATUSES.map(s => <th key={s} className="num"><i className={`sw fsm-${s}`} />{t(`dc.stShort.${s}`)}</th>)}<th className="num">AAR</th><th className="num">Δ</th></tr></thead>
+                  <table className="xwtab d-htab" data-chart-style={prefs.demandStyle}>
+                    <thead><tr><th>{t('dc.hour')}</th><th className="num">{t('dc.demand')}</th>{statusOrder(prefs.demandStyle).map(s => <th key={s} className="num"><i className={`sw fsm-${s}`} />{t(`dc.stShort.${s}`)}</th>)}<th className="num">AAR</th><th className="num">Δ</th></tr></thead>
                     <tbody>
                       {frameRows.map(p => (
                         <tr key={p.start} className={p.over > 0 ? 'over' : ''}>
                           <td className="mono">{f.timeDay(p.start, tz, new Date(now).toISOString())}</td>
                           <td className="num"><b>{p.total}</b></td>
-                          {DEMAND_STATUSES.map(s => <td key={s} className={p.status[s] ? 'num' : 'num zero'}>{p.status[s] || 0}</td>)}
+                          {statusOrder(prefs.demandStyle).map(s => <td key={s} className={p.status[s] ? 'num' : 'num zero'}>{p.status[s] || 0}</td>)}
                           <td className="num">{p.cap != null ? Math.round(p.cap * 10) / 10 : '—'}</td>
                           <td className={`num${p.over > 0 ? ' over' : ''}`}>{p.cap != null ? (() => { const x = Math.round((p.total - p.cap) * 10) / 10; return x > 0 ? `+${x}` : x; })() : '—'}</td>
                         </tr>

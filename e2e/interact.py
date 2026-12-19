@@ -228,6 +228,9 @@ with sync_playwright() as p:
     check('Default list restores only the active hubs and Done closes the editor', mini_ids() == hubs and page.locator('.d-edit').count() == 0, mini_ids())
     page.locator('.d-mini:has-text("CYYZ")').click(); time.sleep(.3)
     check('Hourly bars stacked by status with the AAR line', page.locator('.d-bar').count() >= 14 and page.locator('.fsm-aar').count() == 1)
+    check('AADC shows bar totals with a black published rate line', page.locator('.dchart[data-chart-style="aadc"] .d-total').count() > 0 and
+          page.locator('.dchart .fsm-aar').evaluate("e => getComputedStyle(e).stroke") == 'rgb(0, 0, 0)')
+    page.locator('.dchart').get_by_role('radio', name='FSM', exact=True).click()
     fsm = page.evaluate("""(() => { const c = s => getComputedStyle(document.querySelector(s)); return [c('.fsm-seg.fsm-arrived').fill, c('.fsm-seg.fsm-active').fill, c('.fsm-seg.fsm-departing').fill, c('.fsm-aar').stroke, c('.fsm-now').stroke]; })()""")
     check('FSM Status colours: Arrived black, Flight Active red, Departing (No CTD) light green; AAR white; current time orange', fsm == ['rgb(0, 0, 0)', 'rgb(224, 0, 0)', 'rgb(144, 238, 144)', 'rgb(255, 255, 255)', 'rgb(255, 140, 0)'], fsm)
     check('FSM-style title and AAR/demand per hour above the bars', 'Arrivals' in page.locator('.d-ctitle').inner_text() and page.locator('.fsm-head').count() >= 6)
