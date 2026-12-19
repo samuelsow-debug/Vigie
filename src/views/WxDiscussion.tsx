@@ -32,19 +32,21 @@ export function presetPeriod(preset: WxDiscPrefs['preset'], now: number, custom:
   return Number.isFinite(a) && Number.isFinite(b) && b > a ? [a, b] : [h0, h0 + 6 * H];
 }
 
-export function WxDiscussion({ v, views, now }: { v: AirportView; views: AirportView[]; now: number }) {
+export function WxDiscussion({ v, views, now, focusIcao }: { v: AirportView; views: AirportView[]; now: number; focusIcao?: string }) {
   const t = useT();
   const provider = useAIProvider();
   const f = useFmt();
   const lang = usePersist(s => s.prefs.lang);
   const demo = usePersist(s => s.prefs.demo);
-  const p = usePersist(s => s.prefs.wxDisc);
+  const saved = usePersist(s => s.prefs.wxDisc);
+  const [local, setLocal] = useState(() => ({ ...saved, other: '' }));
+  const p = focusIcao ? local : saved;
   const wl = usePersist(s => s.prefs.windLimits);
   const wlAp = usePersist(s => s.prefs.windLimitsAp);
   const setPref = usePersist(s => s.setPref);
-  const set = (x: Partial<WxDiscPrefs>) => setPref('wxDisc', { ...p, ...x });
+  const set = (x: Partial<WxDiscPrefs>) => focusIcao ? setLocal(prev => ({ ...prev, ...x })) : setPref('wxDisc', { ...p, ...x });
   const [otherText, setOtherText] = useState(p.other);
-  const icao = p.other || v.icao;
+  const icao = focusIcao || p.other || v.icao;
   const view = views.find(x => x.icao === icao) ?? null;
   const ap = view?.ap ?? getAirport(icao) ?? null;
   const tz = view?.tz ?? ap?.tz ?? 'UTC';
@@ -136,12 +138,12 @@ export function WxDiscussion({ v, views, now }: { v: AirportView; views: Airport
       <div className="wd-ap">
         <span className="small muted">{t('wd.airport')}</span>
         <b className="mono" data-wd-icao>{icao}</b>{ap && <span className="small muted">{ap.name}</span>}
-        <label className="wd-other">
+        {!focusIcao && <label className="wd-other">
           <span className="small">{t('wd.other')}</span>
           <input type="text" maxLength={4} autoCapitalize="characters" spellCheck={false} placeholder="ICAO" value={otherText} aria-label={t('wd.otherLabel')}
             onChange={e => setOtherText(e.target.value.toUpperCase())} onKeyDown={e => { if (e.key === 'Enter') applyOther(); }} onBlur={applyOther} />
-        </label>
-        {p.other && <button className="btn btn-sm btn-quiet" onClick={() => { set({ other: '' }); setOtherText(''); }}>{t('wd.backTo', { a: v.icao })}</button>}
+        </label>}
+        {!focusIcao && p.other && <button className="btn btn-sm btn-quiet" onClick={() => { set({ other: '' }); setOtherText(''); }}>{t('wd.backTo', { a: v.icao })}</button>}
       </div>
 
       <div className="wd-period">

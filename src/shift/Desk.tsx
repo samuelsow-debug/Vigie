@@ -1,3 +1,4 @@
+import { AirportFocusButton } from '../components/AirportFocusButton';
 import { useState, useEffect, useRef } from 'react';
 import { useT } from '../i18n';
 import { Icon, NavIcon } from '../ui';
@@ -135,6 +136,7 @@ function Now() {
                 </p>
               )}
               <div className="sd-actions" role="group" aria-label={id}>
+                <AirportFocusButton icao={id} compact />
                 <button onClick={() => go(id, 'ops')}>{t('nav.ops')}</button>
                 <button onClick={() => go(id, 'notams')}>NOTAM</button>
                 <button onClick={() => go(id, 'wx')}>WX</button>

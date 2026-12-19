@@ -1,5 +1,6 @@
 // Runways in use: one card per monitored airport, driven by the selected arrival ATIS.
 // Large runway numbers first; crosswind and the evidence (bulletin, selection, diagnostics) one tap away.
+import { AirportFocusButton } from '../components/AirportFocusButton';
 import './airfieldUx.css';
 import { FieldPanel } from '../components/FieldPanel';
 import { TmiBadge } from '../components/Tmi';
@@ -253,15 +254,19 @@ function FlightPath({ arrival = false }: { arrival?: boolean }) {
   </svg>;
 }
 
-function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolean; compact: boolean }) {
+function RunwayCard({ v, selected, compact, onNotams }: { v: AirportView; selected: boolean; compact: boolean; onNotams?: () => void }) {
   const t = useT();
   const f = useFmt();
-  const expanded = useLive(s => s.ui.expanded);
-  const toggle = useLive(s => s.toggleExpanded);
+  const focused = !!onNotams;
+  const shared = useLive(s => s.ui.expanded);
+  const toggleShared = useLive(s => s.toggleExpanded);
+  const [local, setLocal] = useState<Record<string, boolean>>(() => ({ ['adm:' + v.icao]: !!v.ap }));
+  const expanded = focused ? local : shared;
+  const toggle = focused ? (k: string) => setLocal(state => ({ ...state, [k]: !state[k] })) : toggleShared;
   const setPref = usePersist(s => s.setPref);
   const ackAll = usePersist(s => s.ackAll);
   const demo = usePersist(s => s.prefs.demo);
-  const simple = usePersist(s => s.prefs.experience === 'essential');
+  const simple = usePersist(s => s.prefs.experience === 'essential') && !focused;
   const [more, setMore] = useState(false);
   const xwOpen = Boolean(expanded[`xw:${v.icao}`]);
   const detOpen = Boolean(expanded[`rw:${v.icao}`]);
@@ -274,9 +279,9 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
   const dot = !v.atis ? 'none' : v.atisStale ? 'stale' : '';
   const obs = v.metar ? `METAR ${f.time(v.metar.time, v.tz)}` : undefined;
   return (
-    <article id={`rw-${v.icao}`} data-severity={v.attention.some(a => a.level === 'crit') ? 'critical' : undefined} className={`rwcard${selected ? ' sel' : ''}${cfg ? ' changed' : ''}${compact ? ' compact' : ''}`} aria-label={`${v.icao} ${v.ap?.name ?? ''}`}>
+    <article id={`${focused ? 'focus-' : ''}rw-${v.icao}`} data-severity={v.attention.some(a => a.level === 'crit') ? 'critical' : undefined} className={`rwcard${selected ? ' sel' : ''}${cfg ? ' changed' : ''}${compact ? ' compact' : ''}`} aria-label={`${v.icao} ${v.ap?.name ?? ''}`}>
       <div className="rwc-top">
-        <button type="button" className="rwc-id" aria-pressed={selected} onClick={() => setPref('selected', v.icao)}>
+        <button type="button" className="rwc-id" aria-pressed={selected} disabled={focused} onClick={() => setPref('selected', v.icao)}>
           <span className="rwc-code"><i className={`dot ${dot}`} aria-hidden /><b>{v.icao}</b><CatBadge cat={v.metar?.cat.cat} partial={v.metar?.cat.partial} small /></span>
           <span className="rwc-city">{v.ap?.city ?? v.ap?.name ?? ''} <TmiBadge icao={v.icao} /></span>
           {v.atis ? (
@@ -298,6 +303,7 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
         {compact && <CompactXw v={v} open={xwOpen} onClick={() => toggle(`xw:${v.icao}`)} />}
         <SideInfo v={v} />
         <div className="rwc-actions">
+          {!focused && <AirportFocusButton icao={v.icao} compact />}
           {cfg && <button className="btn btn-sm btn-ack" onClick={() => ackAll(v.icao)}>{t('ack')}</button>}
           {simple && <button className="btn btn-sm v2-more" data-rw-more={v.icao} aria-expanded={more || admOpen || ilsOpen || detOpen}
             onClick={() => {
@@ -315,7 +321,7 @@ function RunwayCard({ v, selected, compact }: { v: AirportView; selected: boolea
           </button>
           <button className={`btn btn-sm${detOpen ? '' : ' btn-quiet'}`} aria-expanded={detOpen} onClick={() => toggle(`rw:${v.icao}`)} aria-label={t('rw.evidence')} title={t('rw.evidence')}><span className="lbl-long">{t('rw.evidence')}</span><span className="lbl-short" aria-hidden>ATIS</span></button>
           <button className="btn btn-sm btn-quiet rwc-notams" aria-label={notices} title={notices}
-            onClick={() => usePersist.getState().patchPrefs({ selected: v.icao, view: 'notams', notamScope: 'selected' })}>
+            onClick={onNotams ?? (() => usePersist.getState().patchPrefs({ selected: v.icao, view: 'notams', notamScope: 'selected' }))}>
             NOTAM <Icon.chevron />
           </button>
           </>}
@@ -395,7 +401,14 @@ function AttentionStrip({ views }: { views: AirportView[] }) {
   );
 }
 
-export function RunwaysPanel({ views }: { views: AirportView[] }) {
+export function RunwaysPanel({ views, onNotams }: { views: AirportView[]; onNotams?: () => void }) {
+  if (onNotams) return <div id="focus-runways" className="rw-list">
+    {views.map(v => <RunwayCard key={v.icao} v={v} selected compact={false} onNotams={onNotams} />)}
+  </div>;
+  return <RunwaysList views={views} />;
+}
+
+function RunwaysList({ views }: { views: AirportView[] }) {
   const t = useT();
   const selected = usePersist(s => s.prefs.selected);
   const simple = usePersist(s => s.prefs.experience === 'essential');

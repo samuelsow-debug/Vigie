@@ -1,3 +1,4 @@
+import { AirportFocusButton } from './AirportFocusButton';
 import { useEffect, useState } from 'react';
 import { useNow, type AirportView } from '../derive';
 import { observe, reading, sinceUtc, DAY, type ChangeRecord } from '../handover';
@@ -52,6 +53,7 @@ export function WorkTools({ views }: { views: AirportView[] }) {
       {!views.some(v => v.icao === chosen) && <option value={chosen} disabled>{chosen || t('v2.airport')}</option>}
       {views.map(v => <option key={v.icao} value={v.icao}>{v.icao} · {v.ap?.city ?? v.ap?.name}</option>)}
     </select>}
+    {showAirport && views.some(v => v.icao === chosen) && <AirportFocusButton icao={chosen} />}
     {prefs.view === 'ops' && <button className="btn btn-sm quick-nt" onClick={() => {
       patch({ view: 'notams' });
     }}>NOTAM →</button>}

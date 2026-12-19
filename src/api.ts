@@ -175,6 +175,7 @@ export function useLiveData() {
   const demo = usePersist(s => s.prefs.demo);
   const srcKey = usePersist(s => JSON.stringify(s.prefs.atisSources));
   const view = usePersist(s => s.prefs.view);
+  const airportOpen = useLive(s => !!s.ui.airportFocus);
   const demandKey = usePersist(s => demandAirports(s.prefs).join(','));
   // Demonstration and live data never mix. When the mode changes, everything received in the other mode is dropped
   // before anything is loaded (a failed live refresh would otherwise leave demonstration data on screen as if it
@@ -209,7 +210,7 @@ export function useLiveData() {
   // (used to measure program delays) keeps up while Vigie stays open.
   useEffect(() => {
     if (locked) return;
-    const onDemand = view === 'demand';
+    const onDemand = view === 'demand' || airportOpen;
     const last = useLive.getState().feeds.demand.lastOk ?? 0;
     const loaded = useLive.getState().feeds.demand.data?.airports;
     const missing = [...airports.split(','), ...demandKey.split(',')].some(id => id && !loaded?.[id]);
@@ -217,7 +218,7 @@ export function useLiveData() {
     const every = onDemand ? Math.max(120, refreshSec || 120) * 1000 : 300_000;
     const id = window.setInterval(() => refreshDemand(), every);
     return () => window.clearInterval(id);
-  }, [view, demo, airports, demandKey, refreshSec, locked]);
+  }, [view, demo, airports, demandKey, refreshSec, locked, airportOpen]);
   useEffect(() => {
     if (locked || view !== 'outlook') return;
     const catchUp = () => {

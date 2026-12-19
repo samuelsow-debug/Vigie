@@ -185,12 +185,12 @@ export function AlertsModal({ onClose }: { onClose: () => void }) {
                 <div className="al-b" data-al-proc>
                   <b className="mono">{a.procs}</b>{a.effect && a.effect !== 'other' && <> <span className={`tag ${a.effect === 'restricted' ? 'tag-warn' : ''}`}>{t(`al.eff.${a.effect}`)}</span></>}{' '}
                   <span className="mono">{a.notamId}</span>{a.from && <span className="muted"> ← {a.from}</span>}{' '}
-                  {a.kind !== 'proc-removed' && a.notamId && <button className="linkish" onClick={() => setUi({ modal: null, drawer: { kind: 'notam', id: a.notamId! } })}>{t('al.open')}</button>}
+                  {a.kind !== 'proc-removed' && a.notamId && <button className="linkish" onClick={() => setUi({ modal: null, drawer: { kind: 'notam', id: a.notamId!, icao: a.icao } })}>{t('al.open')}</button>}
                 </div>
               ) : (
                 <div className="al-b">
                   <span className="mono">{a.notamId}</span>{a.from && <span className="muted"> ← {a.from}</span>}{' '}
-                  {a.kind !== 'notam-removed' && a.notamId && <button className="linkish" onClick={() => setUi({ modal: null, drawer: { kind: 'notam', id: a.notamId! } })}>{t('al.open')}</button>}
+                  {a.kind !== 'notam-removed' && a.notamId && <button className="linkish" onClick={() => setUi({ modal: null, drawer: { kind: 'notam', id: a.notamId!, icao: a.icao } })}>{t('al.open')}</button>}
                 </div>
               )}
               <div className="al-f small muted">{t('al.detected', { t: f.timeDay(a.at, tz, new Date().toISOString()) })}</div>

@@ -11,7 +11,7 @@ import type { NotamFeed } from '../api';
 import { findEnd, getAirport } from '../airports';
 import { condFor, type AirportView } from '../derive';
 import { useT } from '../i18n';
-import { useLive, usePersist } from '../store';
+import { useLive, type Prefs } from '../store';
 import { Disclosure, Icon, Seg, useFmt } from '../ui';
 import { activeUpdate, distanceTrial, publishedTiers, type GdpUpdate } from '../../shared/gdpPolicy';
 import { ScopeComparison, ScopeNotice, useProgramExemptions, useProgramLookup } from './GdpScope';
@@ -44,7 +44,13 @@ const range = (lo: number, hi: number, open = false, upper = false) => `${upper 
 const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 type T = (k: string, p?: Record<string, string | number>) => string;
 
-export function CapacityCheck({ icao, d, v, now, tz, comparison }: { comparison?: (hours:HourCheck[]) => ReactElement; icao: string; d: DemandAirport | null; v: AirportView | undefined; now: number; tz: string }) {
+export function CapacityCheck({ icao, d, v, now, tz, comparison, prefs, patch, focused }: {
+  comparison?: (hours: HourCheck[]) => ReactElement;
+  icao: string; d: DemandAirport | null; v: AirportView | undefined; now: number; tz: string;
+  prefs: Pick<Prefs, 'capRow' | 'capHours' | 'capWinter' | 'lang' | 'demo'>;
+  patch: (change: Partial<Pick<Prefs, 'capRow' | 'capHours' | 'capWinter'>>) => void;
+  focused?: boolean;
+}) {
   const t = useT();
   const f = useFmt();
   const atfm = useAtfm();
@@ -52,9 +58,7 @@ export function CapacityCheck({ icao, d, v, now, tz, comparison }: { comparison?
   const tiers = useTiers();
   const lookup = useProgramLookup(icao, tiers?.update);
   const scopeError = !!(tiers?.updateError || tiers?.error) && ['CYUL', 'CYYZ'].includes(icao);
-  const prefs = usePersist(s => s.prefs);
   const provider = useAIProvider();
-  const patch = usePersist(s => s.patchPrefs);
   const notam = useLive(s => s.feeds.notam.data) as NotamFeed | null;
   const data = atfm?.data ?? null;
   const ap = data?.airports[icao] ?? null;
@@ -94,7 +98,9 @@ export function CapacityCheck({ icao, d, v, now, tz, comparison }: { comparison?
   if (comparison) return comparison(res?.hours ?? []);
   if (!atfm || !tiers) return <p className="empty">{t('loading')}</p>;
   if (!atfm.configured || !data) return <p className="note warn">{t('cc.notConfigured')}{atfm.error ? ` (${atfm.error})` : ''}</p>;
-  if (!ap) return <p className="note">{t('cc.noTable', { x: Object.keys(data.airports).sort().join(', ') })}</p>;
+  if (!ap) return <p className="note">{focused
+    ? (prefs.lang === 'fr' ? `Aucun tableau de taux ATFM disponible pour ${icao}.` : `No ATFM rate table is available for ${icao}.`)
+    : t('cc.noTable', { x: Object.keys(data.airports).sort().join(', ') })}</p>;
   if (!v) return <p className="note">{t('cc.notMonitored', { x: icao })}</p>;
   if (!res || !payload) return null;
   const horizon = hourStart + H * prefs.capHours;

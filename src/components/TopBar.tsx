@@ -43,7 +43,7 @@ export function FeedBanner() {
   );
 }
 
-function Clock() {
+export function Clock() {
   const [now, setNow] = useState(new Date());
   const feed = useFeedState();
   useEffect(() => { const id = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(id); }, []);

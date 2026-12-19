@@ -1,7 +1,7 @@
 // Airport weather: decoded list + selected-airport detail.
 // Detail = Current observations | TAF forecast (time slider, elements in force at the chosen time, decoded wind,
 // weather, cloud bases, visibility and ceiling). The original message is always on the same screen.
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
 import { CAT_ORDER } from '../../shared/flightcat';
 import { overlaysAt, prevailingAt } from '../../shared/taf';
 import type { CatResult, CloudLayer, Conditions, Taf, TafGroup, Token, Wind } from '../../shared/types';
@@ -9,6 +9,7 @@ import { hasTailwind, maxCross, runwayWind } from '../../shared/wind';
 import { rvrText } from '../../shared/rvr';
 import { allEnds, findEnd } from '../airports';
 import { ceilingText, condSummary, coverName, feet, isCeilingLayer, metresAfter, oktas, tafNext, visShort, visText, windLong, windShort, wxText } from '../decode';
+import { AirportFocusButton } from '../components/AirportFocusButton';
 import { CloudProfile } from '../components/CloudProfile';
 import { FieldPanel, CurrentWind } from '../components/FieldPanel';
 import { useAeroViewReports } from '../components/FieldData';
@@ -280,6 +281,7 @@ function TafTimeline({ taf, tz, at, activeIdx, selIdx, onCursor, onSelect }: {
   const t = useT();
   const f = useFmt();
   const ref = useRef<HTMLDivElement>(null);
+  const stripeId = useId();
   const [w, setW] = useState(640);
   useEffect(() => {
     if (!ref.current) return;
@@ -314,7 +316,7 @@ function TafTimeline({ taf, tz, at, activeIdx, selIdx, onCursor, onSelect }: {
     <div className="taftl" ref={ref}>
       <svg width={w} height={H} role="img" aria-label={t('wx.tafTimeline')} onPointerDown={pick} style={{ touchAction: 'pan-y' }}>
         <defs>
-          <pattern id="becmg-stripes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <pattern id={stripeId} width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
             <rect width="8" height="8" fill="var(--cf, #5d6f74)" /><rect width="3" height="8" fill="rgba(255,255,255,.35)" />
           </pattern>
         </defs>
@@ -335,7 +337,7 @@ function TafTimeline({ taf, tz, at, activeIdx, selIdx, onCursor, onSelect }: {
             <g key={i} className={`tt-seg cat-${s.cat.cat ?? 'none'}${s.transition ? ' trans' : ''}${isAt ? ' at' : ''}`}
               onPointerDown={e => { e.stopPropagation(); onSelect(s.groupIdx, Math.max(sf, Math.min(at, st - 1))); }}>
               <title>{taf.groups[s.groupIdx]?.raw ?? ''}{'\n'}{s.cat.cat ?? ''}</title>
-              <rect x={x(sf)} y={rowY('p') + 5} width={Math.max(2, x(st) - x(sf) - 1.5)} height={RH - 10} rx={4} />
+              <rect style={s.transition ? { fill: `url(#${stripeId})` } : undefined} x={x(sf)} y={rowY('p') + 5} width={Math.max(2, x(st) - x(sf) - 1.5)} height={RH - 10} rx={4} />
               {x(st) - x(sf) > 38 && <text x={x(sf) + 6} y={rowY('p') + 21}>{s.transition ? 'BECMG' : s.cat.cat ?? '—'}</text>}
             </g>
           );
@@ -361,14 +363,15 @@ function TafTimeline({ taf, tz, at, activeIdx, selIdx, onCursor, onSelect }: {
   );
 }
 
-function TafPanel({ v }: { v: AirportView }) {
+type TafCursor = { at: number | null; group: number | null };
+type InitialGroup = { at: number; idx: number };
+
+function TafPanel({ v, cursor, onCursor }: { v: AirportView; cursor: TafCursor; onCursor: (next: Partial<TafCursor>) => void }) {
   const visM = usePersist(s => s.prefs.visMetres);
   const t = useT();
   const f = useFmt();
   const lang = usePersist(s => s.prefs.lang);
-  const tafAt = useLive(s => s.ui.tafAt[v.icao]) ?? null;
-  const selRaw = useLive(s => s.ui.tafGroup[v.icao]) ?? null;
-  const setUi = useLive(s => s.setUi);
+  const { at: tafAt, group: selRaw } = cursor;
   const taf = v.taf!;
   const t0 = Date.parse(taf.validFrom), t1 = Date.parse(taf.validTo);
   const now = Date.now();
@@ -379,8 +382,8 @@ function TafPanel({ v }: { v: AirportView }) {
   const overlays = overlaysAt(taf, new Date(at));
   const activeIdx = [...(prev ? [prev.groupIdx] : []), ...overlays.map(g => g.idx)];
   const selIdx = selRaw != null && activeIdx.includes(selRaw) ? selRaw : prev?.groupIdx ?? null;
-  const setAt = (ms: number | null) => setUi({ tafAt: { ...useLive.getState().ui.tafAt, [v.icao]: ms == null ? null : clamp(ms) } });
-  const select = (idx: number | null, ms?: number) => setUi({ tafGroup: { ...useLive.getState().ui.tafGroup, [v.icao]: idx }, ...(ms != null ? { tafAt: { ...useLive.getState().ui.tafAt, [v.icao]: clamp(ms) } } : {}) });
+  const setAt = (ms: number | null) => onCursor({ at: ms == null ? null : clamp(ms) });
+  const select = (idx: number | null, ms?: number) => onCursor({ group: idx, ...(ms != null ? { at: clamp(ms) } : {}) });
   const nudge = (h: number) => setAt(at + h * HOUR);
   const rel = Math.round((at - now) / (15 * 60_000)) * 15;
   const relLabel = following || Math.abs(rel) < 15 ? t('wx.now') : rel > 0 ? t('wx.fromNow', { h: fmtRel(rel) }) : t('wx.ago', { h: fmtRel(-rel) });
@@ -415,7 +418,7 @@ function TafPanel({ v }: { v: AirportView }) {
         </div>
         <div className="cursor-btns">
           <button className="btn btn-sm" onClick={() => nudge(-1)} disabled={at <= t0}>−1 h</button>
-          <button className={`btn btn-sm${following ? ' btn-quiet' : ''}`} onClick={() => { setAt(null); select(null); }} disabled={now < t0 || now >= t1}>{t('wx.now')}</button>
+          <button className={`btn btn-sm${following ? ' btn-quiet' : ''}`} onClick={() => onCursor({ at: null, group: null })} disabled={now < t0 || now >= t1}>{t('wx.now')}</button>
           <button className="btn btn-sm" onClick={() => nudge(1)} disabled={at >= t1 - HOUR / 2}>+1 h</button>
         </div>
       </div>
@@ -463,14 +466,19 @@ function TafPanel({ v }: { v: AirportView }) {
 const fmtRel = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${String(min % 60).padStart(2, '0')}` : ''}`);
 
 // ---------------------------------------------------------------- detail
-function WxDetail({ v, views, onBack }: { v: WxAirport; views: AirportView[]; onBack?: () => void }) {
+function WxDetail({ v, views, onBack, focusIcao, initialGroup }: {
+  v: WxAirport; views: AirportView[]; onBack?: () => void; focusIcao?: string; initialGroup?: InitialGroup;
+}) {
   const visM = usePersist(s => s.prefs.visMetres);
   const t = useT();
   const f = useFmt();
-  const tab = usePersist(s => s.prefs.wxTab);
+  const savedTab = usePersist(s => s.prefs.wxTab);
+  const [localTab, setLocalTab] = useState<typeof savedTab>(initialGroup ? 'taf' : savedTab);
+  const tab = focusIcao ? localTab : savedTab;
   const lang = usePersist(s => s.prefs.lang);
   const rvrM = usePersist(s => s.prefs.rvrMetres);
   const setPref = usePersist(s => s.setPref);
+  const chooseTab = (next: typeof savedTab) => focusIcao ? setLocalTab(next) : setPref('wxTab', next);
   const back = useRef<HTMLButtonElement>(null);
   const active = !!onBack;
   // On small screens a tapped card can be several screens down the list. Bring the
@@ -481,10 +489,24 @@ function WxDetail({ v, views, onBack }: { v: WxAirport; views: AirportView[]; on
     back.current.scrollIntoView({ block: 'start' });
   }, [active, v.icao]);
   const simple = usePersist(s => s.prefs.experience === 'essential');
-  const xwOpen = useLive(s => Boolean(s.ui.expanded[`wxw:${v.icao}`]));
+  const sharedOpen = useLive(s => Boolean(s.ui.expanded[`wxw:${v.icao}`]));
+  const [localOpen, setLocalOpen] = useState(sharedOpen);
+  const xwOpen = focusIcao ? localOpen : sharedOpen;
   const toggle = useLive(s => s.toggleExpanded);
-  const tafAt = useLive(s => s.ui.tafAt[v.icao]) ?? null;
-  const tafSel = useLive(s => s.ui.tafGroup[v.icao]) ?? null;
+  const sharedAt = useLive(s => s.ui.tafAt[v.icao]) ?? null;
+  const sharedGroup = useLive(s => s.ui.tafGroup[v.icao]) ?? null;
+  const [localCursor, setLocalCursor] = useState<TafCursor>(() => initialGroup
+    ? { at: initialGroup.at, group: initialGroup.idx } : { at: sharedAt, group: sharedGroup });
+  const cursor = focusIcao ? localCursor : { at: sharedAt, group: sharedGroup };
+  const { at: tafAt, group: tafSel } = cursor;
+  const moveCursor = (next: Partial<TafCursor>) => {
+    if (focusIcao) return setLocalCursor(prev => ({ ...prev, ...next }));
+    const { ui, setUi } = useLive.getState();
+    setUi({
+      ...(next.at !== undefined && { tafAt: { ...ui.tafAt, [v.icao]: next.at } }),
+      ...(next.group !== undefined && { tafGroup: { ...ui.tafGroup, [v.icao]: next.group } }),
+    });
+  };
   const now = useNow(60_000);
   const m = v.metar, taf = v.taf;
   const selected = useLive(s => s.ui.rwySel[v.icao]);
@@ -520,9 +542,11 @@ function WxDetail({ v, views, onBack }: { v: WxAirport; views: AirportView[]; on
     <div className="wxd">
       <header className="wxd-h">
         <div>
-          <button ref={back} className="btn btn-sm btn-quiet back-btn" onClick={onBack}><Icon.back />{t('wx.allAirports')}</button>
+          {onBack && <button ref={back} className="btn btn-sm btn-quiet back-btn" onClick={onBack}><Icon.back />{t('wx.allAirports')}</button>}
           <div className="name">{v.ap?.name ?? v.icao} <TmiBadge icao={v.icao} /></div>
-          <div className="big">{v.icao}<CatBadge cat={m?.cat.cat} partial={m?.cat.partial} large />{m?.type === 'SPECI' && <span className="tag tag-info">SPECI</span>}</div>
+          <div className="big">{v.icao}<CatBadge cat={m?.cat.cat} partial={m?.cat.partial} large />{m?.type === 'SPECI' && <span className="tag tag-info">SPECI</span>}
+            {!focusIcao && <AirportFocusButton icao={v.icao} compact />}
+          </div>
         </div>
         <div className="small" style={{ textAlign: 'right' }}>
           {m ? <Fresh stale={v.metarStale} label={m.type + ' · ' + t('wx.obsAge', { t: f.timeZ(m.time, v.tz), a: f.age(v.metarAge) })} /> : <span className="muted">{t('wx.noMetar')}</span>}
@@ -530,16 +554,16 @@ function WxDetail({ v, views, onBack }: { v: WxAirport; views: AirportView[]; on
         </div>
       </header>
       <div className="pill-tabs" role="tablist" aria-label={t('wx.title')}>
-        <button role="tab" aria-selected={tab === 'metar'} className={tab === 'metar' ? 'on' : ''} onClick={() => setPref('wxTab', 'metar')}>{observed.source === 'AeroView' ? 'AeroView' : t('wx.tabMetar')}</button>
-        <button role="tab" aria-selected={tab === 'taf'} className={tab === 'taf' ? 'on' : ''} onClick={() => setPref('wxTab', 'taf')}>{t('wx.tabTaf')}</button>
-        <button role="tab" aria-selected={tab === 'disc'} className={tab === 'disc' ? 'on' : ''} onClick={() => setPref('wxTab', 'disc')}>{t('wx.tabDisc')}</button>
+        <button role="tab" aria-selected={tab === 'metar'} className={tab === 'metar' ? 'on' : ''} onClick={() => chooseTab('metar')}>{observed.source === 'AeroView' ? 'AeroView' : t('wx.tabMetar')}</button>
+        <button role="tab" aria-selected={tab === 'taf'} className={tab === 'taf' ? 'on' : ''} onClick={() => chooseTab('taf')}>{t('wx.tabTaf')}</button>
+        <button role="tab" aria-selected={tab === 'disc'} className={tab === 'disc' ? 'on' : ''} onClick={() => chooseTab('disc')}>{t('wx.tabDisc')}</button>
       </div>
 
-      {tab === 'metar' && <FieldPanel icao={v.icao} v={v} />}
+      {tab === 'metar' && <FieldPanel icao={v.icao} v={v} weather />}
 
       {(tab !== 'taf' || tafWind) && <>
         <div>
-          <button className={`xw-bar st-${xw.status}`} aria-expanded={xwOpen} onClick={() => toggle(`wxw:${v.icao}`)}>
+          <button className={`xw-bar st-${xw.status}`} aria-expanded={xwOpen} onClick={() => focusIcao ? setLocalOpen(!xwOpen) : toggle(`wxw:${v.icao}`)}>
             <XwSummary assess={xw.assess} rw={xw.worst} tail={xw.tail} allEnds={!v.windsInUse} obsLabel={tafLabel ?? (crossSource.at ? label(crossSource) : undefined)} />
           </button>
           {xwOpen && <div className="xw-drop"><CrosswindDetail v={v} wind={wind} caption={tafWind ? 'TAF' : observed.source}
@@ -572,8 +596,8 @@ function WxDetail({ v, views, onBack }: { v: WxAirport; views: AirportView[]; on
           </>
         ) : <>{v.hasSensors && rose}<p className="empty">{t('wx.noMetar')}</p></>
       )}
-      {tab === 'taf' && (taf ? <TafPanel v={v} /> : <p className="empty">{t('wx.noTaf')}</p>)}
-      {tab === 'disc' && <WxDiscussion v={v} views={views} now={now} />}
+      {tab === 'taf' && (taf ? <TafPanel v={v} cursor={cursor} onCursor={moveCursor} /> : <p className="empty">{t('wx.noTaf')}</p>)}
+      {tab === 'disc' && <WxDiscussion v={v} views={views} now={now} focusIcao={focusIcao} />}
       {(tab !== 'taf' || tafWind) &&
         <Disclosure key={simple ? 'simple' : 'full'} className="v2-rec" open={!simple} summary={t('v2.runwayAnalysis')}>
           <RwyRec v={v} pick={pick} atEnd={!tafWind && v.hasSensors ? v.atEnd : undefined} wind={tafWind ? wind : pickSource.wind}
@@ -709,10 +733,12 @@ function WxStack({ views, all }: { views: WxAirport[]; all: WxAirport[] }) {
   );
 }
 
-export function WeatherView({ views: airports }: { views: AirportView[] }) {
+export function WeatherView({ views: airports, focusIcao, initialGroup }: {
+  views: AirportView[]; focusIcao?: string; initialGroup?: InitialGroup;
+}) {
   const { ready, focusImpact, open, archive } = useShift();
   const shiftVisible = usePersist(s => !s.prefs.hiddenSections.includes('shift'));
-  const views = useWeatherAirports(airports);
+  const views = useWeatherAirports(focusIcao ? airports.filter(a => a.icao === focusIcao) : airports);
   const t = useT();
   const selected = usePersist(s => s.prefs.selected);
   const layout = usePersist(s => s.prefs.wxLayout);
@@ -728,9 +754,9 @@ export function WeatherView({ views: airports }: { views: AirportView[] }) {
   const visible = filter ? views.filter(x => x.metar?.cat.cat === filter) : views;
   const v = selectedView ?? views[0];
   useEffect(() => {
-    if (focus) setUi({ focusAirport: null });
+    if (!focusIcao && focus) setUi({ focusAirport: null });
     if (category && !filter) setCategory('');
-  }, [setUi, focus, category, filter]);
+  }, [setUi, focusIcao, focus, category, filter]);
   const choose = (key: string) => {
     const next = key === filter ? '' : key;
     setCategory(next);
@@ -741,6 +767,19 @@ export function WeatherView({ views: airports }: { views: AirportView[] }) {
     document.querySelector('.wx-list')?.scrollTo({ top: 0 });
   };
   const fr = usePersist(s => s.prefs.lang === 'fr');
+  const detail = v && (
+    <section className="panel wxd-panel" aria-label={`${v.icao} ${t('wx.title')}`}>
+      <div className="panel-b" style={{ paddingTop: 18 }}>
+        <Confidence id={v.icao} history={archive.weather}/>
+        <WxDetail key={focusIcao} v={v} views={views} focusIcao={focusIcao}
+          initialGroup={focusIcao ? initialGroup : undefined} onBack={!focusIcao && mobileDetail ? () => {
+            setUi({ mobileDetail: false });
+            returnToAirport('#wxlist .wxcard.on');
+          } : undefined} />
+      </div>
+    </section>
+  );
+  if (focusIcao) return detail ?? <p className="empty">{t('noData')}</p>;
   const filters = <>
     {ready && shiftVisible && v && HUBS.includes(v.icao) && <button className="btn btn-sm" style={{marginBottom:10}}
       onClick={() => { focusImpact(v.icao); open('impact'); setPref('view','shift'); }}>
@@ -772,14 +811,7 @@ export function WeatherView({ views: airports }: { views: AirportView[] }) {
           {!views.length && <p className="empty">{t('side.noneMonitored')}</p>}
         </div>
       </Panel>
-      {v && (
-        <section className="panel wxd-panel" aria-label={`${v.icao} ${t('wx.title')}`}>
-          <div className="panel-b" style={{ paddingTop: 18 }}><Confidence id={v.icao} history={archive.weather}/><WxDetail v={v} views={views} onBack={mobileDetail ? () => {
-            setUi({ mobileDetail: false });
-            returnToAirport('#wxlist .wxcard.on');
-          } : undefined} /></div>
-        </section>
-      )}
+      {detail}
     </div>
   );
 }

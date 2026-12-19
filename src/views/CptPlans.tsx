@@ -9,9 +9,10 @@ import './cpt.css';
 
 interface Props {
   icao:string; now:number; d:DemandAirport | null; hours?:HourCheck[]; fetched?:string;
+  locked?: boolean;
 }
 
-export function CptPlans({icao, now, d, hours = [], fetched}:Props) {
+export function CptPlans({icao, now, d, hours = [], fetched, locked}:Props) {
   const {l, cptSheets, setCptSheets, setCptAirport, open, selectCall, demo, ready} = useShift();
   const patch = usePersist(s=>s.patchPrefs);
   const screenshot = useRef<ScreenshotControl>(null);
@@ -79,10 +80,10 @@ export function CptPlans({icao, now, d, hours = [], fetched}:Props) {
       <a href="https://app-cpt-qa-101.azurewebsites.net/" target="_blank" rel="noreferrer">{l('Open CPT','Ouvrir CPT')} ↗</a>
     </div>
     <div className="cp-bar">
-      <div className="cp-airports">
+      {!locked && <div className="cp-airports">
         {HUBS.map(id=><button key={id} className={'btn btn-sm'+(id===icao?' primary':'')} aria-pressed={id===icao}
           onClick={()=>{setCptAirport(id);patch({demandSel:id});}}>{id}{cptSheets[id]?.reviewed?' ✓':''}</button>)}
-      </div>
+      </div>}
       <span className="muted">{saved ? sheet.date+' UTC' :
         <label>{l('Date','Date')} UTC <input type="date" value={sheet.date} onChange={e=>update({date:e.target.value,rows:sheet.rows})}/></label>}</span>
       {saved && <span className="cp-reviewed">{l('Reviewed','Vérifié')} · {hh(sheet.reviewed!)}Z</span>}
@@ -162,8 +163,8 @@ export function CptPlans({icao, now, d, hours = [], fetched}:Props) {
         {!saved ? <button className="btn primary" onClick={()=>{screenshot.current?.select(null);update({...sheet,reviewed:Date.now()});}}>{l('Mark as reviewed','Marquer comme vérifié')}</button> :
           <>
             <button className="btn" onClick={()=>update({...sheet,reviewed:undefined})}>{l('Edit plans','Modifier les plans')}</button>
-            <button className="btn" onClick={()=>{ selectCall(icao==='CYYZ'||icao==='CYUL'?'east':'national');open('brief');patch({view:'shift'}); }}>
-              {l('Briefing notes','Notes du briefing')} <span aria-hidden="true">→</span></button>
+            {!locked && <button className="btn" onClick={()=>{ selectCall(icao==='CYYZ'||icao==='CYUL'?'east':'national');open('brief');patch({view:'shift'}); }}>
+              {l('Briefing notes','Notes du briefing')} <span aria-hidden="true">→</span></button>}
           </>}
         <button className="btn" onClick={saveCopy}>{l('Save CSV','Enregistrer CSV')}</button>
         {clear ? <><button className="btn" onClick={()=>update({date:day(now),rows:[]})}>{l('Confirm clear','Confirmer la suppression')}</button>

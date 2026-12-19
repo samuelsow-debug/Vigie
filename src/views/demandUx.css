@@ -1,65 +1,65 @@
 /* The FSM colours belong to the plot. Selection elsewhere uses Vigie's teal. */
-#demand .dc-compare-trigger { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); }
-#demand .dc-compare-trigger svg { width:17px; height:17px; }
-#demand .panel-actions .btn, #demand .d-controls :is(button,input) { min-height:38px; }
-#demand .d-minis:not(.slim) { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(195px,100%),1fr)); margin-inline:0; padding:2px; overflow:visible; gap:10px; margin-bottom:16px; }
-#demand .d-minis:not(.slim) .d-mini { min-width:0; gap:7px; padding:10px 12px; }
-#demand .d-mini .m-svg { width:100%; height:40px; }
-#demand .d-mini-h .muted { max-width:none; font-size:13px; }
-#demand .d-mini-h b { font:600 16px var(--font); letter-spacing:.02em; }
-#demand .d-mini-f { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:2px 5px; font-variant-numeric:tabular-nums; }
-#demand .d-mini.on { border-color:var(--accent); background:var(--accent-soft); box-shadow:inset 0 0 0 1px var(--accent); }
-#demand .d-mini.on .d-mini-h b { color:var(--accent); }
-#demand .d-minis.slim { flex-wrap:wrap; padding:1px; overflow:visible; margin-inline:0; }
-#demand .d-minis.slim .d-mini { min-height:40px; }
-#demand .d-title b { font:600 23px var(--font); }
-#demand .d-mode { display:flex; flex-wrap:wrap; gap:6px; margin:0; padding:4px; border-radius:11px; background:var(--panel-2); border:1px solid var(--line); }
-#demand .d-mode button { flex:1 1 auto; display:flex; align-items:center; justify-content:center; gap:7px; padding:8px 10px; margin:0; min-height:38px; color:var(--ink-2); border:1px solid transparent; border-radius:8px; font-size:14px; }
-#demand .d-mode button:hover { background:var(--accent-soft); }
-#demand .d-mode button.on { color:var(--accent); background:var(--panel); border-color:var(--line); box-shadow:var(--shadow); }
-#demand .d-mode svg { width:17px; height:17px; flex:none; }
-#demand .d-kpi { padding:10px 12px; font-variant-numeric:tabular-nums; }
-#demand .d-analysis .d-kpi { background:var(--panel); border-color:var(--line); }
-#demand .d-analysis .d-kpi.over { background:color-mix(in srgb,var(--crit) 7%,var(--panel)); border-color:color-mix(in srgb,var(--crit) 35%,var(--line)); }
-#demand .d-analysis .d-kpi .eyebrow { letter-spacing:.06em; font-size:11px; }
-#demand .d-kpi b { font-variant-numeric:tabular-nums; }
-#demand .d-points { gap:9px; }
-#demand .d-points li::marker { color:var(--muted); }
-#demand .d-points li.warn::marker { color:var(--crit); }
-#demand .dchart svg { max-width:100%; }
-#demand .dchart .d-hit:focus-visible { outline:none; stroke:var(--ink); stroke-width:2; }
-#demand .dchart .d-hit[aria-pressed="true"] { stroke:var(--ink); stroke-width:1.5; stroke-dasharray:4 3; }
-#demand .d-ctitle { margin-top:7px; color:var(--muted); }
-#demand .d-chartbox > .fsm-tabs button { min-height:38px; }
-#demand .d-legend { row-gap:7px; }
-#demand .dc-picked { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:5px; font-variant-numeric:tabular-nums; background:var(--panel); border-radius:10px; text-align:center; color:var(--ink-2); font-size:14px; margin-bottom:7px; }
-#demand .dc-picked b { color:var(--ink); }
-#demand .dc-picked button { flex:none; }
-#demand .dc-picked-summary { padding:0 4px 7px; }
+:is(#demand, #focus-demand) .dc-compare-trigger { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); }
+:is(#demand, #focus-demand) .dc-compare-trigger svg { width:17px; height:17px; }
+:is(#demand, #focus-demand) .panel-actions .btn, :is(#demand, #focus-demand) .d-controls :is(button,input) { min-height:38px; }
+:is(#demand, #focus-demand) .d-minis:not(.slim) { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(195px,100%),1fr)); margin-inline:0; padding:2px; overflow:visible; gap:10px; margin-bottom:16px; }
+:is(#demand, #focus-demand) .d-minis:not(.slim) .d-mini { min-width:0; gap:7px; padding:10px 12px; }
+:is(#demand, #focus-demand) .d-mini .m-svg { width:100%; height:40px; }
+:is(#demand, #focus-demand) .d-mini-h .muted { max-width:none; font-size:13px; }
+:is(#demand, #focus-demand) .d-mini-h b { font:600 16px var(--font); letter-spacing:.02em; }
+:is(#demand, #focus-demand) .d-mini-f { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:2px 5px; font-variant-numeric:tabular-nums; }
+:is(#demand, #focus-demand) .d-mini.on { border-color:var(--accent); background:var(--accent-soft); box-shadow:inset 0 0 0 1px var(--accent); }
+:is(#demand, #focus-demand) .d-mini.on .d-mini-h b { color:var(--accent); }
+:is(#demand, #focus-demand) .d-minis.slim { flex-wrap:wrap; padding:1px; overflow:visible; margin-inline:0; }
+:is(#demand, #focus-demand) .d-minis.slim .d-mini { min-height:40px; }
+:is(#demand, #focus-demand) .d-title b { font:600 23px var(--font); }
+:is(#demand, #focus-demand) .d-mode { display:flex; flex-wrap:wrap; gap:6px; margin:0; padding:4px; border-radius:11px; background:var(--panel-2); border:1px solid var(--line); }
+:is(#demand, #focus-demand) .d-mode button { flex:1 1 auto; display:flex; align-items:center; justify-content:center; gap:7px; padding:8px 10px; margin:0; min-height:38px; color:var(--ink-2); border:1px solid transparent; border-radius:8px; font-size:14px; }
+:is(#demand, #focus-demand) .d-mode button:hover { background:var(--accent-soft); }
+:is(#demand, #focus-demand) .d-mode button.on { color:var(--accent); background:var(--panel); border-color:var(--line); box-shadow:var(--shadow); }
+:is(#demand, #focus-demand) .d-mode svg { width:17px; height:17px; flex:none; }
+:is(#demand, #focus-demand) .d-kpi { padding:10px 12px; font-variant-numeric:tabular-nums; }
+:is(#demand, #focus-demand) .d-analysis .d-kpi { background:var(--panel); border-color:var(--line); }
+:is(#demand, #focus-demand) .d-analysis .d-kpi.over { background:color-mix(in srgb,var(--crit) 7%,var(--panel)); border-color:color-mix(in srgb,var(--crit) 35%,var(--line)); }
+:is(#demand, #focus-demand) .d-analysis .d-kpi .eyebrow { letter-spacing:.06em; font-size:11px; }
+:is(#demand, #focus-demand) .d-kpi b { font-variant-numeric:tabular-nums; }
+:is(#demand, #focus-demand) .d-points { gap:9px; }
+:is(#demand, #focus-demand) .d-points li::marker { color:var(--muted); }
+:is(#demand, #focus-demand) .d-points li.warn::marker { color:var(--crit); }
+:is(#demand, #focus-demand) .dchart svg { max-width:100%; }
+:is(#demand, #focus-demand) .dchart .d-hit:focus-visible { outline:none; stroke:var(--ink); stroke-width:2; }
+:is(#demand, #focus-demand) .dchart .d-hit[aria-pressed="true"] { stroke:var(--ink); stroke-width:1.5; stroke-dasharray:4 3; }
+:is(#demand, #focus-demand) .d-ctitle { margin-top:7px; color:var(--muted); }
+:is(#demand, #focus-demand) .d-chartbox > .fsm-tabs button { min-height:38px; }
+:is(#demand, #focus-demand) .d-legend { row-gap:7px; }
+:is(#demand, #focus-demand) .dc-picked { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:5px; font-variant-numeric:tabular-nums; background:var(--panel); border-radius:10px; text-align:center; color:var(--ink-2); font-size:14px; margin-bottom:7px; }
+:is(#demand, #focus-demand) .dc-picked b { color:var(--ink); }
+:is(#demand, #focus-demand) .dc-picked button { flex:none; }
+:is(#demand, #focus-demand) .dc-picked-summary { padding:0 4px 7px; }
 @media (min-width:670px) and (max-width:1190px) {
-  #demand .d-minis:not(.slim) { grid-template-columns:repeat(auto-fit,minmax(min(158px,100%),1fr)); }
-  #demand .d-minis:not(.slim) .d-mini { padding:9px; }
+  :is(#demand, #focus-demand) .d-minis:not(.slim) { grid-template-columns:repeat(auto-fit,minmax(min(158px,100%),1fr)); }
+  :is(#demand, #focus-demand) .d-minis:not(.slim) .d-mini { padding:9px; }
 }
 @media (max-width:669px) {
-  #demand .d-minis:not(.slim) { grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
-  #demand .d-minis:not(.slim) .d-mini { padding:8px; gap:4px; }
-  #demand .d-minis:not(.slim) .m-svg { height:32px; }
-  #demand .d-mode { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px; }
-  #demand .d-mode button { font-size:13px; padding:5px 4px; line-height:1.25; min-height:42px; }
-  #demand .d-mini-h { gap:4px; }
-  #demand .d-mini-h .muted { font-size:12px; }
-  #demand .d-minis.slim .d-mini { padding-inline:7px; }
-  #demand .d-title { gap:5px 8px; }
-  #demand .d-title > span:not(.cat):not(.tag) { flex-basis:100%; order:1; font-size:14px; }
-  #demand .d-chartbox > .fsm-tabs button { flex:1; padding-inline:2px; }
-  #demand .d-analysis .d-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  #demand .d-controls > .seg { flex-wrap:wrap; max-width:100%; }
-  #demand .d-controls > .seg button { flex:auto; }
-  #demand .dc-picked { font-size:12px; gap:3px; }
-  #demand .dc-picked button { width:34px; }
+  :is(#demand, #focus-demand) .d-minis:not(.slim) { grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
+  :is(#demand, #focus-demand) .d-minis:not(.slim) .d-mini { padding:8px; gap:4px; }
+  :is(#demand, #focus-demand) .d-minis:not(.slim) .m-svg { height:32px; }
+  :is(#demand, #focus-demand) .d-mode { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px; }
+  :is(#demand, #focus-demand) .d-mode button { font-size:13px; padding:5px 4px; line-height:1.25; min-height:42px; }
+  :is(#demand, #focus-demand) .d-mini-h { gap:4px; }
+  :is(#demand, #focus-demand) .d-mini-h .muted { font-size:12px; }
+  :is(#demand, #focus-demand) .d-minis.slim .d-mini { padding-inline:7px; }
+  :is(#demand, #focus-demand) .d-title { gap:5px 8px; }
+  :is(#demand, #focus-demand) .d-title > span:not(.cat):not(.tag) { flex-basis:100%; order:1; font-size:14px; }
+  :is(#demand, #focus-demand) .d-chartbox > .fsm-tabs button { flex:1; padding-inline:2px; }
+  :is(#demand, #focus-demand) .d-analysis .d-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  :is(#demand, #focus-demand) .d-controls > .seg { flex-wrap:wrap; max-width:100%; }
+  :is(#demand, #focus-demand) .d-controls > .seg button { flex:auto; }
+  :is(#demand, #focus-demand) .dc-picked { font-size:12px; gap:3px; }
+  :is(#demand, #focus-demand) .dc-picked button { width:34px; }
 }
 @media (pointer:coarse) {
-  #demand :is(.d-mode button,.d-controls button,.d-chartbox .fsm-tabs button,.d-minis.slim .d-mini,.panel-actions .btn) { min-height:44px; }
+  :is(#demand, #focus-demand) :is(.d-mode button,.d-controls button,.d-chartbox .fsm-tabs button,.d-minis.slim .d-mini,.panel-actions .btn) { min-height:44px; }
 }
 .dc-compare { display:grid; gap:15px; font-variant-numeric:tabular-nums; }
 .dc-compare p { margin:0; }

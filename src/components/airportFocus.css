@@ -1,0 +1,138 @@
+/* The station workspace lives above the current screen. Only its content scrolls. */
+.shell .airport-open { color: var(--accent); flex: none; }
+.shell .airport-open.btn { min-height: 38px; background: var(--accent-soft); border-color: transparent; }
+.shell .airport-open:hover { border-color: var(--accent); }
+.rwc-actions .airport-open { grid-column: 1/-1; justify-self: stretch; align-self: stretch; width: auto; }
+#focus-runways .rwc-id:disabled { cursor: default; opacity: 1; }
+#focus-runways { grid-template-columns: minmax(0, 1fr); }
+#focus-runways .rwcard { margin: 0; }
+.airport-focus {
+  --pad: clamp(14px, 1.5vw, 26px);
+  --space: clamp(12px, 1.1vw, 20px);
+  width: 100%; height: 100%; min-height: 0; display: flex; flex-direction: column;
+  background: var(--bg); color: var(--ink); padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+.airport-focus .panel-fullscreen { display: none; }
+.solo-content { min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; padding: var(--pad); padding-bottom: calc(var(--pad) + env(safe-area-inset-bottom)); }
+.solo-content.view-map { display: flex; flex-direction: column; padding: 0; }
+.solo-content.view-map .mappanel { border: 0; border-radius: 0; }
+.solo-nav button, .solo-card h3 button, .solo-line, .solo-more, .solo-rsc button, .solo-top .solo-other {
+  border: 0; background: none; appearance: none;
+}
+.solo-top, .solo-nav { display: flex; align-items: center; gap: 10px; flex: none; padding-inline: var(--pad); background: var(--panel); }
+.solo-top { padding-block: 12px 6px; }
+.solo-top h2 { margin: 0; display: flex; align-items: center; gap: 12px; flex: 1; }
+.solo-top h2 > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-weight: 400; font-size: 14px; }
+.solo-top select { border: 1px solid var(--line); cursor: pointer; font: 600 clamp(17px,1.4vw,22px)/1.2 var(--font); height: 44px; padding: 0 10px; letter-spacing: -.02em; background-color: var(--panel-2); border-radius: 9px; color: var(--ink); max-width: min(32vw, 320px); }
+.solo-top :is(.cat,.clock,.btn,.icon-btn) { flex: none; }
+.solo-top .clock { display: inline-flex; gap: 8px; align-items: center; }
+.solo-top .solo-other { display: inline-flex; flex: none; align-items: center; gap: 5px; color: var(--warn); font-weight: 600; padding: 8px; }
+.solo-top .solo-exit { min-height: 40px; }
+.solo-nav { border-bottom: 1px solid var(--line); gap: 4px; }
+.solo-nav button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 14px 11px; border-bottom: 3px solid transparent; color: var(--ink-2); min-height: 48px; font-size: 15px; font-weight: 500; }
+.solo-nav [aria-current] { background: linear-gradient(transparent 25%, var(--accent-soft)); color: var(--accent); border-bottom-color: currentColor; font-weight: 600; }
+.solo-nav button:hover, .solo-card h3 button:hover, .solo-line:hover, .solo-other:hover { color: var(--accent); background: var(--accent-soft); }
+.solo-summary, .solo-grid, .solo-events { display: grid; gap: var(--space); }
+.solo-summary { max-width: 2000px; margin: 0 auto; }
+.solo-grid { grid-template-columns: 1fr 1.1fr 1.12fr; }
+.solo-events { grid-template-columns: 1.1fr 1fr; align-items: start; }
+.solo-note { padding: 9px 14px; border-radius: 6px; border-left: 3px solid currentColor; color: var(--warn); background: color-mix(in srgb, currentColor 6%, var(--panel)); font-size: 14px; }
+.solo-note.critical { color: var(--crit); }
+.solo-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
+.solo-card h3, .solo-card h3 button { display: flex; align-items: center; gap: 9px; margin: 0; padding: 0; width: 100%; color: var(--ink); font: 600 16px/1.3 var(--font); letter-spacing: -.015em; text-align: left; }
+.solo-card h3 { border-bottom: 1px solid var(--line); }
+.solo-card h3:not(:has(button)), .solo-card h3 button { min-height: 50px; padding: 10px var(--space); border-radius: var(--r) var(--r) 0 0; }
+.solo-card h3 svg { color: var(--accent); flex: none; }
+.solo-card h3 small { font: 500 12.5px/1.3 var(--mono); color: var(--muted); margin-left: auto; text-align: right; }
+.solo-card h3 button > svg:last-child { color: var(--muted); }
+.solo-card > p { margin: var(--space); color: var(--muted); font-size: 14px; }
+.solo-card .ov-config { padding: var(--space) clamp(14px,1.6vw,32px); }
+.solo-card .ov-runways { display: grid; padding: 0; gap: 8px 12px; }
+.solo-card .ov-runways b { font: 600 clamp(18px,1.6vw,28px)/1.2 var(--mono); }
+.solo-card .ov-mark { position: static; width: clamp(94px,7.5vw,125px); }
+.solo-rsc, .solo-source, .solo-forecast > div, .solo-tail, .solo-tail > div { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.solo-rsc { margin: 0 var(--space) 12px; font: 500 13px var(--mono); }
+.solo-rsc button, .solo-tail summary, .solo-more { color: var(--accent); }
+.solo-card .ils-line { margin: 0 var(--space) 10px; }
+.solo-card .af-panel { margin: 0; }
+.solo-card .af-summary { flex-wrap: wrap; }
+.solo-ops:has(.af-content) { grid-column: 1/-1; }
+.solo-grid:has(.af-content) { grid-template-columns: repeat(2, minmax(0,1fr)); }
+.solo-facts { display: grid; grid-template-columns: repeat(3,1fr); gap: 8px; padding: var(--space); }
+.solo-facts span { display: block; color: var(--muted); font-size: 13px; font-weight: 500; }
+.solo-facts b { display: block; margin-top: 4px; font: 600 clamp(19px, 1.45vw, 25px)/1.3 var(--mono); }
+.solo-wx .solo-facts { grid-template-columns: 1.25fr 1fr 1fr; padding-bottom: 8px; }
+.solo-wx .solo-facts b { font-size: clamp(15px, 1.2vw, 20px); }
+.solo-source { margin: 0 var(--space); font-size: 13px; color: var(--muted); }
+.solo-source b { color: var(--ink); }
+.solo-forecast { border-top: 1px solid var(--line); margin: var(--space); padding-top: 12px; }
+.solo-forecast > div { margin-top: 6px; font-size: 14px; }
+.solo-forecast > div > span { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
+.solo-forecast small { color: var(--muted); }
+.solo-hour-key { display:flex; justify-content:space-between; gap:5px; color:var(--muted); font-size:12px; line-height:1.3; font-weight:500; margin-bottom:3px; }
+.solo-hourly { display: grid; gap: 5px; margin: 0 var(--space) var(--space); }
+.solo-hourly > div:not(.solo-hour-key) { display: grid; align-items: center; gap: 7px; grid-template-columns: 5ch 1fr 3ch auto 4ch; color: var(--ink-2); font: 500 13px/1.25 var(--mono); }
+.solo-hourly b { text-align: right; color: var(--ink); }
+.solo-meter { background: var(--raised); display: block; height: 8px; border-radius: 3px; position: relative; }
+.solo-meter i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+.solo-meter em { position: absolute; width: 2px; top: -3px; bottom: -3px; box-shadow: 0 0 0 1px var(--panel); background: var(--ink); }
+.solo-hourly .over b { color: var(--warn); }
+.solo-hourly .over .solo-meter i { background: var(--warn); }
+.solo-tmi { display:flex; align-items:baseline; gap:8px 14px; flex-wrap:wrap; }
+.solo-tmi:empty { display:none; }
+.solo-summary .tm-panel { margin: 0; flex: 1 1 300px; }
+.solo-line { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; width: 100%; padding: 10px var(--space); text-align: left; min-height: 44px; color: var(--ink-2); font-size: 14px; }
+.solo-line + .solo-line { border-top: 1px solid var(--line); }
+.solo-line b { font: 500 13px var(--mono); color: var(--accent); }
+.solo-line span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.solo-line svg { color: var(--muted); }
+.solo-more { font-weight: 500; padding: 10px var(--space); }
+.solo-tail { justify-content: space-between; font-size: 14px; }
+.solo-tail a { text-decoration:none; }
+.solo-tail summary { cursor: pointer; padding: 10px 0; }
+.solo-tail p { overflow-wrap: anywhere; padding: 12px; margin: 4px 0; background: var(--panel); border-radius: 8px; }
+@media(max-width: 1160px) {
+  .solo-grid { grid-template-columns: 1fr 1fr; }
+  .solo-demand { grid-column: 1/-1; }
+  .solo-demand:has(.solo-hourly) { display: grid; grid-template-columns: 1fr 1.25fr; align-items: center; }
+  .solo-demand h3 { grid-column: 1/-1; }
+  .solo-hourly { margin-top: 12px; }
+  .solo-nav button { padding-inline: 10px; font-size: 14px; }
+  .solo-top h2 > span:last-child { display: none; }
+  .solo-ops:has(.af-content) + .solo-wx { grid-column: 1/-1; }
+}
+@media(max-width: 825px) {
+  .solo-nav { justify-content: space-between; }
+  .solo-nav button { gap: 5px; padding-inline: 5px; }
+  .solo-events { grid-template-columns: 1fr; }
+  .solo-top select { max-width: 44vw; }
+}
+@media(max-width: 700px) {
+  .work-tools .airport-open { order: 3; }
+  .solo-top { gap: 5px; padding: 6px 10px; }
+  .solo-top h2 { gap: 6px; }
+  .solo-top .clock, .solo-top .solo-exit span { display: none; }
+  .solo-top .solo-exit { padding-inline: 10px; }
+  .solo-nav { display: grid; grid-template-columns: repeat(3,1fr); gap: 0; padding-inline: 6px; }
+  .solo-nav button { font-size: 13px; padding: 5px 2px; min-height: 40px; }
+  .solo-nav button svg { width: 16px; height: 16px; flex: none; }
+  .solo-grid, .solo-grid:has(.af-content) { grid-template-columns: 1fr; }
+  .solo-demand:has(.solo-hourly) { display:block; }
+  .solo-hourly { margin-top: 0; }
+  .solo-card .ov-runways { display: grid; }
+  .solo-facts { gap: 6px; }
+  .solo-content { padding: 10px; }
+  .solo-line { gap: 8px; }
+}
+@media(max-width: 520px) {
+  .work-tools .airport-open span, .solo-nav button svg { display:none; }
+  .solo-nav button { font-size: 12px; line-height: 1.15; }
+  .solo-facts b { overflow-wrap: anywhere; }
+  .solo-top select { padding-inline: 4px; min-width: 0; }
+  .solo-top .solo-other { font-size: 12px; padding: 6px; }
+}
+@media(max-height: 460px) {
+  .solo-top { padding-block: 3px; }
+  .solo-nav button { min-height: 34px; padding-block: 4px; }
+  .solo-nav { display: flex; }
+}

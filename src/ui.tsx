@@ -170,7 +170,7 @@ export function Panel({ id, title, sub, actions, children, className = '' }: { i
         </div>
         <div className="panel-actions">
           {actions}
-          <button className="icon-btn" onClick={toggle} aria-pressed={active} title={active ? t('fullscreen.exit') : t('fullscreen')} aria-label={active ? t('fullscreen.exit') : t('fullscreen')}>
+          <button className="icon-btn panel-fullscreen" onClick={toggle} aria-pressed={active} title={active ? t('fullscreen.exit') : t('fullscreen')} aria-label={active ? t('fullscreen.exit') : t('fullscreen')}>
             {active ? <Icon.collapse /> : <Icon.expand />}
           </button>
         </div>

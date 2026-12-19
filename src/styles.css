@@ -722,7 +722,6 @@ html:has(dialog.overlay[open], .shell.menu-open, .panel.is-max) { overflow: hidd
 .tt-rl { fill: var(--ink-2) !important; font-family: var(--font) !important; font-size: 11.5px !important; font-weight: 600; }
 .tt-seg rect, .tt-ovl rect { fill: var(--cf); }
 .tt-seg text, .tt-ovl text { fill: var(--cft) !important; font-weight: 700; pointer-events: none; }
-.tt-seg.trans rect { fill: url(#becmg-stripes); }
 .tt-ovl rect { stroke: var(--cf); stroke-width: 1.5; stroke-dasharray: 4 3; fill-opacity: .85; }
 .tt-ovl.prob rect { fill-opacity: .45; }
 .tt-ovl.prob text { fill: var(--ink) !important; }

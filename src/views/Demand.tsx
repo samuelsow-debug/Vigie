@@ -8,7 +8,8 @@ import { getAirport } from '../airports';
 import type { AirportView } from '../derive';
 import { useNow } from '../derive';
 import { useT } from '../i18n';
-import { aarSpecOf, HUBS, DEMAND_MAX, demandAirports, useLive, usePersist, type Lang } from '../store';
+import { aarSpecOf, HUBS, DEMAND_MAX, demandAirports, useLive, usePersist, type Lang, type Prefs } from '../store';
+import { AirportFocusButton } from '../components/AirportFocusButton';
 import { CatBadge, Disclosure, Drawer, Fresh, Icon, NavIcon, Panel, Seg, useFmt, useMedia } from '../ui';
 import { GdpModel, useTiers } from './GdpModel';
 import { activeUpdate, distanceTrial } from '../../shared/gdpPolicy';
@@ -495,12 +496,24 @@ function CompareDemand({ feed, failed, ids, now, close }: {
 
 // ---------------------------------------------------------------- view
 
-export function DemandView({ views }: { views: AirportView[] }) {
-  const {cptAirport, setCptAirport, l, open, focusImpact, ready} = useShift();
+type DisplayOptions = Partial<Pick<Prefs, 'demandMode' | 'demandGran' | 'demandFrame' | 'demandCustomAt' | 'demandColor'
+  | 'capHours' | 'capWinter' | 'capRow'>>;
+
+export function DemandView({ views, focusIcao }: { views: AirportView[]; focusIcao?: string }) {
+  const {cptAirport: deskCpt, setCptAirport: setDeskCpt, l, open, focusImpact, ready} = useShift();
   const t = useT();
   const f = useFmt();
-  const prefs = usePersist(s => s.prefs);
-  const patch = usePersist(s => s.patchPrefs);
+  const saved = usePersist(s => s.prefs);
+  const save = usePersist(s => s.patchPrefs);
+  // Keep the underlying dashboard's tabs, time frame and airport selections intact.
+  // Explicit edits to the airport's AAR, CPT or GDP draft still use their existing stores.
+  const [local, setLocal] = useState<DisplayOptions>({ demandMode: 'demand' });
+  const prefs = focusIcao ? { ...saved, ...local } : saved;
+  const patch = (change: DisplayOptions) => focusIcao ? setLocal(prev => ({ ...prev, ...change })) : save(change);
+  const [focusCpt, setFocusCpt] = useState('');
+  const cptAirport = focusIcao ? (focusCpt === focusIcao ? focusIcao : '') : deskCpt;
+  const setCptAirport = focusIcao ? setFocusCpt : setDeskCpt;
+  const panelId = focusIcao ? 'focus-demand' : 'demand';
   const feedState = useLive(s => s.feeds.demand);
   const feed = feedState.data as DemandFeed | null;
   const now = useNow(30_000);
@@ -513,8 +526,8 @@ export function DemandView({ views }: { views: AirportView[] }) {
   // the Demand page's own list (see demandAirports); airports not monitored elsewhere still get a graph
   const simple = prefs.experience === 'essential';
   const [settings, setSettings] = useState(false);
-  const shown = demandAirports(prefs);
-  const covered = shown.filter(i => feed?.airports[i]?.ok);
+  const shown = focusIcao ? [focusIcao] : demandAirports(prefs);
+  const covered = shown.filter(i => feed?.airports[i]?.ok && (!focusIcao || feed.airports[i].data?.icao === i));
   const notCovered = shown.filter(i => feed?.airports[i] && feed.airports[i].covered === false);
   const failed = shown.filter(i => feed && (feed.airports[i]
     ? !feed.airports[i].ok && feed.airports[i].covered !== false
@@ -523,9 +536,12 @@ export function DemandView({ views }: { views: AirportView[] }) {
   // shown from the last list received, because the last retrieval failed (1.55)
   const kept = shown.filter(i => feed?.airports[i]?.ok && feed.airports[i].stale);
   // A deliberate airport selection can temporarily show a monitored station outside the saved chart list.
-  const extra = prefs.demandContext === prefs.demandSel && !shown.includes(prefs.demandSel) && views.some(v => v.icao === prefs.demandSel) && !!feed?.airports[prefs.demandSel]?.ok;
+  const extra = !focusIcao && prefs.demandContext === prefs.demandSel && !shown.includes(prefs.demandSel) && views.some(v => v.icao === prefs.demandSel) && !!feed?.airports[prefs.demandSel]?.ok;
   const sel = extra ? prefs.demandSel : covered.find(i => i === prefs.demandSel) ?? covered[0] ?? null;
   const chartIds = extra ? [prefs.demandSel, ...covered] : covered;
+  // The shared dashboard can suggest another CPT hub. Focus must never do so.
+  const cptTarget = focusIcao ? (HUBS.includes(focusIcao) ? focusIcao : null)
+    : sel && HUBS.includes(sel) ? sel : HUBS.includes(prefs.demandSel) ? prefs.demandSel : HUBS[0];
   const entry = sel ? feed?.airports[sel] : null;
   const scopes = useTiers();
   const policy = activeUpdate(scopes?.update, sel ?? '', now);
@@ -555,18 +571,18 @@ export function DemandView({ views }: { views: AirportView[] }) {
   const statusOfFlight = (fl: { etd: string; eta: string }) => (fl.eta.startsWith('A') ? 'arrived' : /^[AE]/.test(fl.etd) ? 'active' : 'departing') as DemandStatus;
   const series = d ? seriesFor(colorBy, d, list, t) : [];
   const chartTitle = d && sel ? t('dc.chartTitle', { a: sel, d: f.date(hourly[0]?.start ?? new Date().toISOString(), tz, { day: '2-digit', month: 'short', year: 'numeric' }), u: d.updated ? `${f.time(d.updated, tz)}` : '—' }) : '';
-  const comparison = comparing && (feed && chartIds.length
+  const comparison = !focusIcao && comparing && (feed && chartIds.length
     ? <CompareDemand feed={feed} failed={!!feedState.error} ids={extra ? [prefs.demandSel, ...shown] : shown} now={now} close={()=>setComparing(false)}/>
     : <Drawer wide title={l('Compare airports','Comparer les aéroports')} onClose={()=>setComparing(false)}>
         <p role="status">{feedState.loading ? t('loading') : !shown.length ? t('dc.noneShown') : failed.length || !feed ? t('dc.unreachable') : t('dc.none')}</p>
         <button className="btn" onClick={()=>refreshDemand(true)} disabled={feedState.loading}><Icon.refresh/>{t('ol.retrieve')}</button>
       </Drawer>);
-  const impactLink = ready && !prefs.hiddenSections.includes('shift') &&
+  const impactLink = !focusIcao && ready && !prefs.hiddenSections.includes('shift') &&
     <button className="btn btn-sm" onClick={() => {
       const id = cptAirport || sel;
       if (id && HUBS.includes(id)) focusImpact(id);
       open('impact');
-      patch({view:'shift'});
+      save({view:'shift'});
     }}>{t('find.impact')}</button>;
   if (cptAirport) {
     const e = feed?.airports[cptAirport];
@@ -574,42 +590,48 @@ export function DemandView({ views }: { views: AirportView[] }) {
       now-Date.parse(e.fetchedAt)<600000 && now-Date.parse(e.fetchedAt)>=-60000;
     const data = fresh && e?.data?.icao===cptAirport ? e.data : null;
     const site = views.find(v=>v.icao===cptAirport);
-    return <Panel id="demand" title={t('dc.title')} actions={<>
+    return <Panel id={panelId} title={t('dc.title')} actions={<>
       <button className="btn btn-sm" onClick={()=>setCptAirport('')}>← {l('Charts','Graphiques')}</button>
       {impactLink}
       <button className="btn btn-sm" onClick={()=>refreshDemand(true)} disabled={feedState.loading}><Icon.refresh />{t('ol.retrieve')}</button>
     </>}>
       {comparison}
-      <CapacityCheck d={data} icao={cptAirport} v={site} now={now} tz="UTC"
-        comparison={hours=><CptPlans key={cptAirport} icao={cptAirport} d={data} fetched={e?.fetchedAt} hours={hours} now={now}/>} />
+      <CapacityCheck d={data} icao={cptAirport} v={site} now={now} tz="UTC" prefs={prefs} patch={patch}
+        comparison={hours=><CptPlans key={cptAirport} locked={!!focusIcao} icao={cptAirport} d={data} fetched={e?.fetchedAt} hours={hours} now={now}/>} />
     </Panel>;
   }
+  const unavailable = focusIcao
+    ? l(`No arrival demand is available for ${focusIcao}.`, `Aucune donnée de demande à l’arrivée pour ${focusIcao}.`)
+    : t('dc.none');
   return (
-    <Panel id="demand" title={t('dc.title')} actions={
+    <Panel id={panelId} title={t('dc.title')} actions={
       <>
         {impactLink}
-        {chartIds.length > 0 && <button type="button" className="btn btn-sm dc-compare-trigger" aria-haspopup="dialog" onClick={() => setComparing(true)}>
+        {!focusIcao && chartIds.length > 0 && <button type="button" className="btn btn-sm dc-compare-trigger" aria-haspopup="dialog" onClick={() => setComparing(true)}>
           <NavIcon.demand />{l('Compare airports', 'Comparer les aéroports')}
         </button>}
-        <button className="btn btn-sm" data-cpt-open onClick={()=>setCptAirport(sel && HUBS.includes(sel) ? sel : HUBS.includes(prefs.demandSel)?prefs.demandSel:HUBS[0])}>{l('CPT plans','Plans CPT')}</button>
-        {d?.updated && <Fresh stale={Date.now() - Date.parse(d.updated) > 20 * 60_000} label={t('dc.updated', { t: f.time(d.updated, tz) })} />}
-        <button className={`btn btn-sm${editing ? ' on' : ''}`} onClick={() => setEditing(e => !e)} aria-expanded={editing} data-edit-ap>{t('dc.editAp')}</button>
+        {cptTarget && <button className="btn btn-sm" data-cpt-open onClick={()=>setCptAirport(cptTarget)}>{l('CPT plans','Plans CPT')}</button>}
+        {d?.updated && <Fresh stale={Date.now() - Date.parse(d.updated) > 20 * 60_000
+          || !!focusIcao && (!!feedState.error || !!entry?.stale || !entry?.fetchedAt || now - Date.parse(entry.fetchedAt) > 600000)}
+          label={t('dc.updated', { t: f.time(d.updated, tz) })} />}
+        {!focusIcao && <button className={`btn btn-sm${editing ? ' on' : ''}`} onClick={() => setEditing(e => !e)} aria-expanded={editing} data-edit-ap>{t('dc.editAp')}</button>}
         <button className={`btn btn-sm${feedState.loading ? ' spin' : ''}`} onClick={() => refreshDemand(true)} disabled={feedState.loading}><Icon.refresh />{t('ol.retrieve')}</button>
       </>
     }>
       {comparison}
       {feedState.error && <p className="note warn" role="alert">{feedState.error}</p>}
-      {editing && <DemandAirportsEditor shown={shown} coverage={feed?.coverage ?? null} uncovered={notCovered} onDone={() => setEditing(false)} />}
+      {!focusIcao && editing && <DemandAirportsEditor shown={shown} coverage={feed?.coverage ?? null} uncovered={notCovered} onDone={() => setEditing(false)} />}
       {!shown.length && !editing && !extra && <p className="empty">{t('dc.noneShown')}</p>}
       {!!shown.length && !feed && feedState.loading && <p className="empty" role="status">{t('loading')}</p>}
+      {focusIcao && !feed && !feedState.loading && <p className="empty" data-dc-empty="none">{unavailable}</p>}
       {(!!shown.length || extra) && feed && (
         <>
           {/* on the working tabs the charts shrink to a row of airport chips, so the work starts higher on the page */}
-          {sel && sel !== prefs.demandSel && <p role="status" className="note warn v2-switch">{t('v2.unavailable', { a: prefs.demandSel, b: sel })}</p>}
+          {!focusIcao && sel && sel !== prefs.demandSel && <p role="status" className="note warn v2-switch">{t('v2.unavailable', { a: prefs.demandSel, b: sel })}</p>}
           {extra && <p className="small muted v2-switch">{t('v2.extra', { a: prefs.demandSel })}{entry?.stale && ' · ' + t('stale')}</p>}
-          <div className={`d-minis${simple || prefs.demandMode !== 'demand' ? ' slim' : ''}`} data-minis={simple || prefs.demandMode !== 'demand' ? 'slim' : 'full'}>
-            {chartIds.map(x => <Mini key={x} icao={x} d={feed.airports[x].data!} stale={!!(feedState.error || feed.airports[x].stale || !feed.airports[x].fetchedAt || now-Date.parse(feed.airports[x].fetchedAt!)>600000)} now={now} on={x === sel} spec={aarSpecOf(prefs, x)} onClick={() => patch({ demandSel: x })} />)}
-          </div>
+          {!focusIcao && <div className={`d-minis${simple || prefs.demandMode !== 'demand' ? ' slim' : ''}`} data-minis={simple || prefs.demandMode !== 'demand' ? 'slim' : 'full'}>
+            {chartIds.map(x => <Mini key={x} icao={x} d={feed.airports[x].data!} stale={!!(feedState.error || feed.airports[x].stale || !feed.airports[x].fetchedAt || now-Date.parse(feed.airports[x].fetchedAt!)>600000)} now={now} on={x === sel} spec={aarSpecOf(prefs, x)} onClick={() => save({ demandSel: x })} />)}
+          </div>}
           {(notCovered.length > 0 || failed.length > 0 || pending.length > 0 || kept.length > 0) && (
             <p className="small muted d-cover">
               {kept.length > 0 && <span className="src-warn" data-dc-kept>{t('dc.kept', { x: kept.map(x => `${x} (${feed.airports[x].fetchedAt ? f.time(feed.airports[x].fetchedAt!, 'UTC') : '—'})`).join(', ') })} </span>}
@@ -618,12 +640,14 @@ export function DemandView({ views }: { views: AirportView[] }) {
               {pending.length > 0 && <span> {t('dc.fetching', { x: pending.join(', ') })}</span>}
             </p>
           )}
-          {!covered.length && !extra && <p className="empty" data-dc-empty={failed.length ? 'failed' : pending.length ? 'pending' : 'none'}>{failed.length ? t('dc.unreachable') : pending.length ? t('loading') : t('dc.none')}</p>}
+          {!covered.length && !extra && <p className="empty" data-dc-empty={failed.length ? 'failed' : pending.length ? 'pending' : 'none'}>
+            {failed.length ? t('dc.unreachable') : pending.length ? t('loading') : unavailable}
+          </p>}
           {d && sel && a && (
             <div className="d-main">
               <div className="d-head">
                 <div className="d-title">
-                  <b>{sel}</b><span>{getAirport(sel)?.name ?? ''}</span>
+                  <b>{sel}</b>{!focusIcao && v && <AirportFocusButton icao={sel} compact />}<span>{getAirport(sel)?.name ?? ''}</span>
                   {v?.metar && <CatBadge cat={v.metar.cat.cat} small />}
                   <span className={`tag ${!tmi.conflict && /no gdp|none/i.test(d.control ?? '') ? 'tag-ok' : 'tag-warn'}`}>AADC · {d.control ?? '—'}</span>
                   {prefs.demandMode === 'demand' && policy && (sel === 'CYYZ' || distanceTrial(policy)) && (
@@ -660,7 +684,7 @@ export function DemandView({ views }: { views: AirportView[] }) {
                 </>
               )}
               {prefs.demandMode === 'eval' && <GdpEval icao={sel} d={d} tz={tz} now={now} />}
-              {prefs.demandMode === 'check' && <CapacityCheck icao={sel} d={d} v={v} now={now} tz={tz} />}
+              {prefs.demandMode === 'check' && <CapacityCheck icao={sel} d={d} v={v} now={now} tz={tz} prefs={prefs} patch={patch} focused={!!focusIcao} />}
               {prefs.demandMode === 'demand' && <>
               <div className="d-controls">
                 <Seg label={t('dc.frame')} small value={prefs.demandFrame} onChange={x => patch({ demandFrame: x })} options={[

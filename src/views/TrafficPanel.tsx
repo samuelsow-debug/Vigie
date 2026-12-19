@@ -12,16 +12,17 @@ export interface TrafficPrefs { alt?: 'all' | 'high' | 'low'; ground?: boolean; 
 export const DEFAULT_TRAIL: TrailMin = 5;
 /** past trails filled in at opening (adsb.lol recent traces) */
 export interface TrailPre { n: number; asked: number; none: number; loading: boolean; error?: string; retryAt?: string; configured?: boolean }
-export interface FlowProps { st: RolesState; ap: string; choices: string[]; shown: TrafficAc[]; demo: boolean; counts: { arr: number; dep: number }; coloured: boolean }
+export interface FlowProps { st: RolesState; ap: string; fixed?: boolean; choices: string[]; shown: TrafficAc[]; demo: boolean; counts: { arr: number; dep: number }; coloured: boolean }
 
 /** Airport arrivals pages remain available when the live traffic layer is off. */
-export function FlightAwareArrivals({ t }: { t: T }) {
+export function FlightAwareArrivals({ t, focusIcao }: { t: T; focusIcao?: string }) {
+  const titleId = focusIcao ? 'focus-tf-flightaware-title' : 'tf-flightaware-title';
   return (
-    <section className="tf-flightaware" aria-labelledby="tf-flightaware-title">
-      <h3 id="tf-flightaware-title">{t('tf.fa.title')}</h3>
+    <section className="tf-flightaware" aria-labelledby={titleId}>
+      <h3 id={titleId}>{t('tf.fa.title')}</h3>
       <p className="small muted">{t('tf.fa.hint')}</p>
       <div className="tf-flightaware-links">
-        {(['CYUL', 'CYYZ', 'CYYC', 'CYVR'] as const).map(icao => {
+        {(focusIcao ? [focusIcao] : ['CYUL', 'CYYZ', 'CYYC', 'CYVR']).map(icao => {
           const city = getAirport(icao)?.city ?? '';
           return (
             <a key={icao} className="btn btn-sm" href={`https://www.flightaware.com/live/airport/${icao}`}
@@ -112,11 +113,11 @@ function FlowControls({ fl, flow, set, t, now }: { fl: FlowProps; flow: Flow; se
     <div className="tf-flow">
       <Seg label={t('tf.flow')} value={flow} onChange={v => set({ flow: v })}
         options={[{ v: 'all', label: t('tf.flow.all') }, { v: 'arr', label: t('tf.flow.arr') }, { v: 'dep', label: t('tf.flow.dep') }, { v: 'both', label: t('tf.flow.both') }]} />
-      <label className="tf-ap"><span className="muted">{t('tf.flow.ap')}</span>
+      {fl.fixed ? <p className="tf-ap">{t('tf.flow.ap')} · {ap}</p> : <label className="tf-ap"><span className="muted">{t('tf.flow.ap')}</span>
         <select value={ap} onChange={e => set({ ap: e.target.value })} data-flow-ap>
           {fl.choices.map(c => <option key={c} value={c}>{c}</option>)}
           <option value={ALL_MONITORED}>{t('tf.flow.allAp')}</option>
-        </select></label>
+        </select></label>}
       <div className="tf-flow-st" data-flow-st>
         {fl.demo && <p>{t('tf.flow.demo')}</p>}
         {!fl.demo && showArr && <p data-flow-arr><b className="tf-role arr"><i aria-hidden="true" />{t('tf.flow.arr')}</b>{' '}

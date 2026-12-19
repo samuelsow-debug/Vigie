@@ -1,3 +1,4 @@
+import { AirportFocusButton } from '../components/AirportFocusButton';
 import { useMemo, useState, type ReactNode } from 'react';
 import { isActiveAt } from '../../shared/notam';
 import { NationalTmi, TmiPanel, TmiBadge } from '../components/Tmi';
@@ -54,7 +55,7 @@ function RunwayMark({ v, fresh }: { v: AirportView; fresh: boolean }) {
   </svg>;
 }
 
-function Config({ row }: { row: Summary }) {
+export function Config({ row }: { row: Summary }) {
   const t = useT();
   const { v, old } = row;
   return <span className="ov-config" data-old={old.includes('ATIS') || undefined}>
@@ -67,7 +68,7 @@ function Config({ row }: { row: Summary }) {
   </span>;
 }
 
-function Gaps({ row }: { row: Summary }) {
+export function Gaps({ row }: { row: Summary }) {
   const t = useT();
   const { old, missing, pending } = row;
   return <>{[old.length ? t('ov.stale') + ' · ' + old.join(', ') : '',
@@ -119,7 +120,7 @@ function AirportCard({ row }: { row: Summary }) {
   </button>;
 }
 
-function issueText({ issues, excess, d, v }: Summary, t: T) {
+export function issueText({ issues, excess, d, v }: Summary, t: T) {
   const labels = issues.map(a => {
     if ((a.code === 'RVR1' || a.code === 'RVR2') && a.detail) {
       const [rwy, ...distance] = a.detail.split(' ');
@@ -133,7 +134,7 @@ function issueText({ issues, excess, d, v }: Summary, t: T) {
   return labels.join('  ·  ');
 }
 
-function describe(change: Change, t: T, lang: 'en' | 'fr') {
+export function describe(change: Change, t: T, lang: 'en' | 'fr') {
   if (change.kind === 'demand') return t('ov.over', { d: change.demand, c: capacity(change.capacity) });
   if (change.kind === 'taf') {
     const g = change.group;
@@ -232,6 +233,7 @@ function Detail({ row, now, airports, index }: { row: Summary; now: number; airp
       <span aria-live="polite"><b>{v.icao}</b> · {index+1} / {airports.length}</span>
     </div>}
     <div className="ov-detail" key={v.icao}>
+      <AirportFocusButton icao={v.icao} />
       <div className="ov-actions">
         <button className="btn" onClick={() => go('ops')}><NavIcon.ops />{t('adm.btn')}</button>
         <button className="btn" onClick={() => {

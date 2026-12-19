@@ -19,7 +19,7 @@ import { drawProcedures } from './MapProcedures';
 import { NavLayer, NavPanel, navDate, navText, useNavData, type NavOpts } from './MapNav';
 import { SectorLayer, SectorPanel, useSectorData } from './MapSectors';
 import type { DemandAirport } from '../../shared/aadc';
-import { getAirport } from '../airports';
+import { getAirport, type Airport } from '../airports';
 import { Icon, Panel, useFmt, useModeControlsLayers } from '../ui';
 import { CA_FIRS, canadianFirs, extractKml, firAt, firFromName, repPoint, type FirCode, type FirPoly, type KmlPart } from '../kml';
 import { demoTracks } from '../fixtures';
@@ -215,14 +215,36 @@ const OpacityRow = ({ k, label, value, set, t }: { k: string; label: string; val
   </div>
 );
 
-export function MapView({ views }: { views: AirportView[] }) {
+const AIRPORT_ZOOM = 10; // First zoom level that includes individual runway designators.
+
+export function MapView({ views, focusIcao }: { views: AirportView[]; focusIcao?: string }) {
+  const t = useT();
+  const scope = useMemo(() => focusIcao ? views.filter(v => v.icao === focusIcao) : views, [views, focusIcao]);
+  const airport = focusIcao ? scope[0]?.ap : null;
+  if (focusIcao && !airport) return <p className="empty">{focusIcao} · {t('nav.map')} {t('unavailable')}</p>;
+  return <MapCanvas key={focusIcao} airport={airport} views={scope} />;
+}
+
+function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport | null }) {
   const t = useT();
   const f = useFmt();
-  const lp = usePersist(s => s.layerPrefs);
-  const setLayer = usePersist(s => s.setLayer);
-  const setLayerPrefs = usePersist(s => s.setLayerPrefs);
+  const focusIcao = airport?.icao;
+  const stored = usePersist(s => s.layerPrefs);
+  const saveLayer = usePersist(s => s.setLayer);
+  const savePrefs = usePersist(s => s.setLayerPrefs);
+  // The airport map borrows the active overlays. Its presentation is temporary,
+  // while explicit edits to saved selections, fixes and tracks still persist.
+  const [local, update] = useState<Partial<typeof stored>>(() => focusIcao ? {
+    on: { ...stored.on, airports: true, runways: true }, beforePreset: undefined, panel: false,
+  } : {});
+  const lp = focusIcao ? { ...stored, ...local } : stored;
+  const setLayerPrefs: typeof savePrefs = patch => {
+    if (!focusIcao || 'saved' in patch || 'fixPos' in patch || 'bpLists' in patch || 'pastedTracks' in patch) savePrefs(patch);
+    else update(prev => ({ ...prev, ...patch }));
+  };
+  const setLayer: typeof saveLayer = focusIcao ? (key, on) => setLayerPrefs({ on: { ...lp.on, [key]: on } }) : saveLayer;
   const theme = usePersist(s => s.prefs.theme);
-  const homeTz = usePersist(s => s.prefs.homeTz);
+  const homeTz = usePersist(s => airport?.tz ?? s.prefs.homeTz);
   const demo = usePersist(s => s.prefs.demo);
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
@@ -267,7 +289,8 @@ export function MapView({ views }: { views: AirportView[] }) {
     document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', escape); };
   }, [extOpen]);
-  const [website, setWebsite] = useState(() => !demo && new URLSearchParams(location.search).get('view') === 'airsit');
+  const siteId = focusIcao ? 'focus-airsit-website' : 'airsit-website';
+  const [website, setWebsite] = useState(() => !focusIcao && !demo && new URLSearchParams(location.search).get('view') === 'airsit');
   const [directSite, setDirectSite] = useState(false);
   const [wide, setWide] = useState(false);
   const webButton = useRef<HTMLButtonElement>(null);
@@ -307,10 +330,11 @@ export function MapView({ views }: { views: AirportView[] }) {
     // reopen where the user left the map (kept in this browser)
     const { prefs, layerPrefs } = usePersist.getState();
     const follow = layerPrefs.follow && getAirport(prefs.selected);
-    const v = follow ? { ...follow, zoom: Math.max(layerPrefs.view?.zoom ?? 7, 7) } : layerPrefs.view;
+    const v = airport ? { ...airport, zoom: AIRPORT_ZOOM }
+      : follow ? { ...follow, zoom: Math.max(layerPrefs.view?.zoom ?? 7, 7) } : layerPrefs.view;
     const m = L.map(box.current, { center: v ? [v.lat, v.lon] : [52, -92], zoom: v?.zoom ?? 4, minZoom: box.current.clientWidth < 515 ? 2 : 3, worldCopyJump: true, zoomControl: true, attributionControl: true });
     if (!v && !layerPrefs.saved.length && monitored.length > 1 && layerPrefs.on.airports) fitAirports(m);
-    m.on('moveend', () => { const c = m.getCenter(); usePersist.getState().setLayerPrefs({ view: { lat: Math.round(c.lat * 1e4) / 1e4, lon: Math.round(c.lng * 1e4) / 1e4, zoom: m.getZoom() } }); });
+    if (!airport) m.on('moveend', () => { const c = m.getCenter(); usePersist.getState().setLayerPrefs({ view: { lat: Math.round(c.lat * 1e4) / 1e4, lon: Math.round(c.lng * 1e4) / 1e4, zoom: m.getZoom() } }); });
     // OSM stays the bottom tile layer (zIndex 0) and is marked so the dark theme can filter it alone
     baseTiles.current = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 12, attribution: '© OpenStreetMap contributors', className: 'base-osm', zIndex: 0 }).addTo(m);
     map.current = m;
@@ -546,7 +570,7 @@ export function MapView({ views }: { views: AirportView[] }) {
   const tmiMap = useMapTmis();
   // Keep the four hub labels and nearby airport names readable at national scale.
   // Offset labels only. All markers remain at their actual geographic positions.
-  const [zoom, setZoom] = useState(() => usePersist.getState().layerPrefs.view?.zoom ?? 4);
+  const [zoom, setZoom] = useState(() => airport ? AIRPORT_ZOOM : usePersist.getState().layerPrefs.view?.zoom ?? 4);
   useEffect(() => {
     const m = map.current;
     if (!m) return;
@@ -659,7 +683,8 @@ export function MapView({ views }: { views: AirportView[] }) {
       .then(async r => {
         if (!r.ok) { setProcs({ state: 'error', airports: {}, error: `HTTP ${r.status}` }); return; }
         const j = await r.json();
-        setProcs(j.configured ? { state: 'ok', airports: j.airports ?? {} } : { state: j.error ? 'error' : 'none', airports: {}, error: j.error });
+        const airports = focusIcao ? (j.airports?.[focusIcao] ? { [focusIcao]: j.airports[focusIcao] } : {}) : j.airports ?? {};
+        setProcs(j.configured ? { state: 'ok', airports } : { state: j.error ? 'error' : 'none', airports: {}, error: j.error });
       })
       .catch(e => setProcs({ state: 'error', airports: {}, error: e instanceof Error ? e.message : String(e) }));
   }, [lp.on.procs, procs.state]);
@@ -675,9 +700,10 @@ export function MapView({ views }: { views: AirportView[] }) {
     layers.current.__pr = g;
   }, [views, lp.on.procs, procs, procOpts.all, procOpts.stars, procOpts.iaps, procOpts.sids, procOpts.sidAcft, procOffKey, lang]); // eslint-disable-line react-hooks/exhaustive-deps
   // live traffic (adsb.lol through the server, or invented demo aircraft)
-  const selected = usePersist(s => s.prefs.selected);
-  const air = useAirSit(Boolean(lp.on.airsit), demo, selected);
-  const community = useTraffic(map, mapReady, Boolean(lp.on.traffic), demo, lp.traffic?.every ?? 30);
+  const selected = usePersist(s => focusIcao ?? s.prefs.selected);
+  const background = useLive(s => !focusIcao && !!s.ui.airportFocus);
+  const air = useAirSit(!background && Boolean(lp.on.airsit), demo, selected);
+  const community = useTraffic(map, mapReady, !background && Boolean(lp.on.traffic), demo, lp.traffic?.every ?? 30);
   const displayed = useMemo(() => partitionTraffic(community.ac, air.shown), [community.ac, air.shown]);
   useAirSitMarkers(map, mapReady, Boolean(lp.on.airsit), displayed.air, selected, t, lang);
   const tf = { ...community, ac: displayed.adsb };
@@ -686,7 +712,7 @@ export function MapView({ views }: { views: AirportView[] }) {
   // Flightradar24 on request); coloured, filtered, with history trails built since the map opened
   const tfFlow = lp.traffic?.flow ?? 'all';
   const apChoices = views.map(v => v.icao);
-  const tfAp = lp.traffic?.ap === ALL_MONITORED ? ALL_MONITORED : lp.traffic?.ap && apChoices.includes(lp.traffic.ap) ? lp.traffic.ap : apChoices.includes('CYYZ') ? 'CYYZ' : apChoices[0] ?? 'CYYZ';
+  const tfAp = focusIcao ?? (lp.traffic?.ap === ALL_MONITORED ? ALL_MONITORED : lp.traffic?.ap && apChoices.includes(lp.traffic.ap) ? lp.traffic.ap : apChoices.includes('CYYZ') ? 'CYYZ' : apChoices[0] ?? 'CYYZ');
   const roles = useRoles(Boolean(lp.on.traffic), tfAp, apChoices, demo);
   const roleSets = useMemo(() => ({ arr: roles.arr.set, dep: roles.dep.set }), [roles.arr.set, roles.dep.set]);
   const coloured = Boolean(roleSets.arr || roleSets.dep);
@@ -803,7 +829,7 @@ export function MapView({ views }: { views: AirportView[] }) {
     if (!m || !polys.length) return;
     const b = L.latLngBounds(polys.flatMap(p => p[0].map(([x, y]) => [y, x] as [number, number])));
     // keep clear of the layer panel on the right
-    const pw = (document.querySelector('.layerpanel') as HTMLElement | null)?.getBoundingClientRect().width ?? 0;
+    const pw = box.current?.parentElement?.querySelector('.layerpanel')?.getBoundingClientRect().width ?? 0;
     const view = m.getBounds(), sz = m.getSize();
     const visible = L.latLngBounds(view.getSouthWest(), m.containerPointToLatLng([Math.max(0, sz.x - pw), 0]));
     if (b.isValid() && !visible.contains(b)) m.flyToBounds(b, { paddingTopLeft: [30, 30], paddingBottomRight: [Math.min(pw + 30, sz.x / 2), 30], duration: 0.5, maxZoom: 8 });
@@ -827,7 +853,7 @@ export function MapView({ views }: { views: AirportView[] }) {
 
   // Optional: fly to an airport when the user picks it in the side menu while on the map.
   // Only a change of selection moves the map — data refreshes never do — and it is off unless the user turns it on.
-  const jump = useLive(s => s.ui.focusAirport);
+  const jump = useLive(s => focusIcao ? null : s.ui.focusAirport);
   useEffect(() => {
     if (!jump || !mapReady) return;
     const ap = getAirport(jump);
@@ -996,7 +1022,7 @@ export function MapView({ views }: { views: AirportView[] }) {
       openWebsite={demo || website ? undefined : () => { setPanelOpen(false); setWebsite(true); webButton.current?.focus(); }}
       adsb={!!lp.on.traffic} enableAdsb={() => setLayer('traffic', true)}
       focus={() => { const ap = getAirport(selected); if (ap) map.current?.setView([ap.lat, ap.lon], demo && window.innerWidth < 640 ? 8 : 9); }} />;
-    if (key === 'traffic') return <TrafficPanel st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: roles, ap: tfAp, choices: apChoices, shown: tfList, demo, counts: roleCounts, coloured }} pre={trailPre} />;
+    if (key === 'traffic') return <TrafficPanel st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: roles, ap: tfAp, fixed: !!focusIcao, choices: apChoices, shown: tfList, demo, counts: roleCounts, coloured }} pre={trailPre} />;
     if (key === 'adm') {
       const shown = views.filter(v => admData[v.icao]);
       return (
@@ -1051,14 +1077,14 @@ export function MapView({ views }: { views: AirportView[] }) {
     setLayerPrefs({ beforePreset, on: Object.fromEntries(keys.map(k => [k, true])), kmlOn: {}, kmlFirOn: [], kmlFirNodes: {}, panel: false });
     const ap = getAirport(selected);
     if (name === 'airport' && ap) m.setView([ap.lat, ap.lon], 12, { animate: false });
-    if (name === 'airspace') m.setView([55, -95], 4, { animate: false });
+    if (name === 'airspace' && !focusIcao) m.setView([55, -95], 4, { animate: false });
     if (name === 'traffic' && ap && m.getZoom() < 7) m.setView([ap.lat, ap.lon], 8, { animate: false });
   };
   const chosen = Object.entries(presets).find(([, keys]) => keys.length === nOn() && keys.every(k => lp.on[k]))?.[0];
   return (
-    <Panel id="map" title={t('nav.map')} className={`mappanel${website && !demo ? ' with-site' : ''}${wide ? ' site-wide' : ''}`} actions={<>
+    <Panel id={focusIcao ? 'focus-map' : 'map'} title={t('nav.map')} className={`mappanel${website && !demo ? ' with-site' : ''}${wide ? ' site-wide' : ''}`} actions={<>
       {!demo && <button type="button" className="btn btn-sm as-launch" data-site-toggle ref={webButton}
-        aria-expanded={website} aria-controls={website ? 'airsit-website' : undefined} title={t(website ? 'site.close' : 'site.toggle')}
+        aria-expanded={website} aria-controls={website ? siteId : undefined} title={t(website ? 'site.close' : 'site.toggle')}
         onClick={() => {
           if (website) return closeWebsite();
           setDirectSite(true);
@@ -1078,11 +1104,17 @@ export function MapView({ views }: { views: AirportView[] }) {
         onDragLeave={e => { if (e.currentTarget === e.target || !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setDragging(false); }} onDrop={onDrop}>
         <div ref={box} className="mapbox" role="application" aria-label={t('nav.map')} />
         <div className="map-tools">
-          <button className="btn btn-sm map-tool" data-home onClick={() => map.current?.flyTo([52, -92], 4, { duration: 0.5 })} title={t('map.resetView')}>{t('map.home')}</button>
-          <button className={`btn btn-sm map-tool${lp.follow ? ' on' : ''}`} data-follow aria-pressed={Boolean(lp.follow)} onClick={() => {
-            setLayerPrefs({ follow: !lp.follow });
-            if (!lp.follow && selected) useLive.getState().setUi({ focusAirport: selected });
-          }} title={t('map.follow')}>{t('map.followShort')}</button>
+          {airport ? (
+            <button className="btn btn-sm map-tool" data-home
+              onClick={() => map.current?.setView([airport.lat, airport.lon], AIRPORT_ZOOM, { animate: false })}
+              title={(lang === 'fr' ? 'Recentrer sur ' : 'Recenter on ') + focusIcao}>{focusIcao}</button>
+          ) : <>
+            <button className="btn btn-sm map-tool" data-home onClick={() => map.current?.flyTo([52, -92], 4, { duration: 0.5 })} title={t('map.resetView')}>{t('map.home')}</button>
+            <button className={`btn btn-sm map-tool${lp.follow ? ' on' : ''}`} data-follow aria-pressed={Boolean(lp.follow)} onClick={() => {
+              setLayerPrefs({ follow: !lp.follow });
+              if (!lp.follow && selected) useLive.getState().setUi({ focusAirport: selected });
+            }} title={t('map.follow')}>{t('map.followShort')}</button>
+          </>}
           <div className="map-ext" ref={ext}>
             <button className="btn btn-sm map-tool" data-ext-btn aria-expanded={extOpen} onClick={() => setExtOpen(!extOpen)}>{t('map.ext')} ▾</button>
             {extOpen && (
@@ -1095,7 +1127,7 @@ export function MapView({ views }: { views: AirportView[] }) {
               </nav>
             )}
           </div>
-          {monitored.length > 0 && lp.on.airports && <button className="btn btn-sm map-tool fit-scope" data-fit-scope
+          {!focusIcao && monitored.length > 0 && lp.on.airports && <button className="btn btn-sm map-tool fit-scope" data-fit-scope
             title={lang === 'fr' ? 'Cadrer les aéroports suivis' : 'Fit monitored airports'}
             aria-label={lang === 'fr' ? 'Cadrer les aéroports suivis' : 'Fit monitored airports'}
             onClick={() => { if (map.current) fitAirports(map.current); }}>
@@ -1156,7 +1188,7 @@ export function MapView({ views }: { views: AirportView[] }) {
               {localBase && <p className={`small ${baseErr ? 'note warn' : 'muted'}`}>{baseErr ? t('map.base.err') : t('map.base.aviationNote')}</p>}
               </>}
               {GROUPS.map(g => group(g, t(`map.grp.${g}`), nOn(g), <>
-                  {g === 'live' && !filtering && <FlightAwareArrivals t={t} />}
+                  {g === 'live' && !filtering && <FlightAwareArrivals t={t} focusIcao={focusIcao} />}
                   {list.filter(l => l.group === g).map(row)}
                   {g === 'wx' && !filtering && LAYERS.some(l => l.group === 'wx' && lp.on[l.key] && lp.opacity?.[l.key] != null) && <button className="btn btn-sm btn-quiet" onClick={() => { const o = { ...(lp.opacity ?? {}) }; for (const l of LAYERS) if (l.group === 'wx') delete o[l.key]; setLayerPrefs({ opacity: o }); }}>{t('map.opacityReset')}</button>}
                   {g === 'live' && list.some(l => l.key === 'nat') && (
@@ -1250,7 +1282,7 @@ export function MapView({ views }: { views: AirportView[] }) {
         )}
         {cur?.k === 'fcst' && (lp.on.radar || lp.on.radarSnow) && <p className="map-note">{t('map.radarRange')}</p>}
       </div>
-      {website && !demo && <AirSitWebsite direct={directSite} map={mapReady?map.current:null} base={baseTiles.current} site={selected} wide={wide} toggle={() => setWide(!wide)} close={closeWebsite} />}
+      {website && !demo && <AirSitWebsite id={siteId} direct={directSite} map={mapReady?map.current:null} base={baseTiles.current} site={selected} wide={wide} toggle={() => setWide(!wide)} close={closeWebsite} />}
     </Panel>
   );
 }

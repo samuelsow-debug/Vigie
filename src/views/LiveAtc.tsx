@@ -1,3 +1,4 @@
+import { AirportFocusButton } from '../components/AirportFocusButton';
 import { airportTz } from '../airports';
 import { useT } from '../i18n';
 import { useShift } from '../shift/Provider';
@@ -65,6 +66,7 @@ export function HubLinks({ provider }: { provider: 'liveatc' | 'flightaware' }) 
                   <Glyph />{t(radio ? 'latc.listen' : 'fa.open')}<Icon.ext />
                 </a>
                 {site && <>
+                  <AirportFocusButton icao={icao} compact />
                   <button type="button" className="btn" aria-label={icao + ' · ' + l('Details', 'Détails')} onClick={() => open(icao, 'overview')}>
                     <Icon.info />{l('Details', 'Détails')}
                   </button>

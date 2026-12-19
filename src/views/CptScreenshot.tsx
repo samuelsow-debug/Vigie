@@ -34,6 +34,8 @@ export function CptScreenshot({ref,icao,sheet,onUse}:Props) {
   useEffect(()=>{
     const paste = (e:ClipboardEvent)=>{
       if (e.defaultPrevented || !e.clipboardData) return;
+      // A background CPT panel must not intercept pastes made in a foreground dialog.
+      if (panel.current?.closest('[hidden], [inert]') || (document.querySelector('dialog[open]') && !panel.current?.closest('dialog[open]'))) return;
       const image = Array.from(e.clipboardData.files).find(f=>f.type.startsWith('image/')) ??
         Array.from(e.clipboardData.items).find(i=>i.type.startsWith('image/'))?.getAsFile();
       if (image) { e.preventDefault(); select(image); }

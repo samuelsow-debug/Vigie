@@ -19,13 +19,16 @@ const isCanadian = (s: string) => /^C[A-Z]{3}$/.test(s);
 export function FieldProvider({ children }: { children: ReactNode }) {
   const locked = useLive(s => s.ui.authRequired);
   const demo = usePersist(s => s.prefs.demo);
-  const active = usePersist(s => ['ops','demand','wx'].includes(s.prefs.view));
+  const solo = useLive(s => s.ui.airportFocus);
+  const regular = usePersist(s => ['ops','demand','wx'].includes(s.prefs.view));
+  const active = regular || !!solo;
   const auto = usePersist(s => Boolean(s.prefs.refreshSec));
   const ids = usePersist(s => {
     const p = s.prefs;
+    if (solo && !regular) return isCanadian(solo) ? solo : '';
     const focus = p.view === 'demand' ? p.demandSel : p.selected;
     const visible = p.view === 'demand' ? demandAirports(p) : activeAirports(p);
-    return [...new Set([...(visible.includes(focus) || (p.view === 'demand' && p.demandContext === focus) ? [focus] : []),
+    return [...new Set([...(solo ? [solo] : []), ...(visible.includes(focus) || (p.view === 'demand' && p.demandContext === focus) ? [focus] : []),
       ...fieldAirports.filter(id => visible.includes(id)), ...visible])].filter(isCanadian).slice(0,16).sort().join(',');
   });
   const [source,setSource] = useState<State['source']>(null);

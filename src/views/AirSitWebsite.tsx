@@ -28,7 +28,7 @@ function checkGraphics() {
   } catch { return 'none'; }
 }
 
-export function AirSitWebsite({wide, toggle, close, map, base, site, direct}:MapTarget & {wide:boolean; toggle:()=>void; close:()=>void; direct:boolean}) {
+export function AirSitWebsite({id, wide, toggle, close, map, base, site, direct}:MapTarget & {id:string; wide:boolean; toggle:()=>void; close:()=>void; direct:boolean}) {
   const [graphics, setGraphics]=useState<string|null>(null);
   const t = useT();
   const expand = t(wide ? 'site.split' : 'site.expand');
@@ -108,7 +108,7 @@ export function AirSitWebsite({wide, toggle, close, map, base, site, direct}:Map
     {t('site.tab')} <Icon.ext />
   </a>;
   return (
-    <section className="as-site" id="airsit-website" aria-label={t('site.source')}>
+    <section className="as-site" id={id} aria-label={t('site.source')}>
       <header>
         <strong>NC-AirSit</strong>
         {view === 'tab' ? <button className="btn btn-sm as-stop" onClick={() => reset()}>{t('site.stop')}</button>

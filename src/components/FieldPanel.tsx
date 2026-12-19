@@ -75,7 +75,7 @@ function Reading({end,value}:{end:string;value:string|null}) {
   </span>;
 }
 
-function FieldRow({row,v,icao,example,aeroView}:{row:Row;v?:AirportView;icao:string;example:boolean;aeroView:boolean}) {
+function FieldRow({row,v,icao,example,aeroView,weather}:{row:Row;v?:AirportView;icao:string;example:boolean;aeroView:boolean;weather:boolean}) {
   const f=useFmt(),t=useT();
   const {lang,magnetic}=usePersist(s=>s.prefs);
   const tz=v?.tz ?? getAirport(icao)?.tz ?? 'UTC';
@@ -83,7 +83,6 @@ function FieldRow({row,v,icao,example,aeroView}:{row:Row;v?:AirportView;icao:str
   const metar=example || !v?.metar || v.metarStale ? null : v.metar;
   const fallback=metar?.wind && !metar.wind.missing ? metar.wind : null;
   const {runway,rvr,wind,aids}=row;
-  const weather=usePersist(s=>s.prefs.view==='wx');
   const windData=wind && ((weather && aeroView) || !metar || !fallback || Date.parse(wind.observedAt)>=Date.parse(metar.time)) ? wind : null;
   const peaks=windData?.peaks?.[runway];
   const component=(kt:number|null|undefined)=>kt==null ? '—' : kt+' kt';
@@ -155,18 +154,17 @@ function RunwayRvr({rows,tz,configured,other=false}:{rows:Row[];tz:string;config
   </span>;
 }
 
-type FieldProps={icao:string;v?:AirportView;runwayCard?:boolean};
+type FieldProps={icao:string;v?:AirportView;runwayCard?:boolean;weather?:boolean};
 export function FieldPanel(props:FieldProps) {
   return <AirportPanel key={props.icao} {...props}/>;
 }
-function AirportPanel({icao,v,runwayCard}:FieldProps) {
+function AirportPanel({icao,v,runwayCard,weather=false}:FieldProps) {
   const [example,setExample]=useState<FieldReport|null>(null);
   const [all,setAll]=useState(false);
   const [editing,setEditing]=useState(false);
   const [expanded,setExpanded]=useState(false);
   const t=useT(),f=useFmt();
   const {lang,magnetic}=usePersist(s=>s.prefs);
-  const weather=usePersist(s=>s.prefs.view==='wx');
   const field=useField(icao,v?.atisStale ? [] : v?.arr ?? [],v?.atisStale ? [] : v?.dep ?? [],example);
   if (!field || !field.runways.length) return null;
   const {mode,rows,local,setLocal,report}=field;
@@ -215,7 +213,7 @@ function AirportPanel({icao,v,runwayCard}:FieldProps) {
       {timedOut && <p className="src-warn">{t('field.expiry')}</p>}
       {!report && <p className="small muted">{t(mode==='failed'?'field.failInfo':mode==='offline'?'field.offlineInfo':'field.loading')}</p>}
       {report && <div className={aeroView ? "af-rows af-stations" : "af-rows"}>
-        {shown.map(row=><FieldRow key={row.runway} row={row} v={v} icao={icao} example={!!example} aeroView={aeroView}/>)}
+        {shown.map(row=><FieldRow key={row.runway} row={row} v={v} icao={icao} example={!!example} aeroView={aeroView} weather={weather}/>)}
       </div>}
       {!example && current && v?.metar && <div className="af-metar">
         <b>METAR · {f.timeZ(v.metar.time,tz)}</b>

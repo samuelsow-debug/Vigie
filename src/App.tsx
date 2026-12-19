@@ -10,6 +10,7 @@ import { useT } from './i18n';
 import { airSitTrial, HUBS, useLive, usePersist, useStorageIssue } from './store';
 import { sectionForKey } from './sections';
 import { installTouchTips } from './touchTips';
+import { AirportFocus } from './components/AirportFocus';
 import { Sidebar } from './components/Sidebar';
 import { FeedBanner, OverviewLinks, TopBar } from './components/TopBar';
 import { AboutModal, AddAirportModal, AlertsModal, AuthGate, SettingsModal } from './components/Modals';
@@ -65,6 +66,10 @@ export default function App() {
   const setUi = useLive(s => s.setUi);
   const views = useAirportViews();
   useJournal(views);
+  const solo = ui.airportFocus && !ui.authRequired ? views.find(v => v.icao === ui.airportFocus) : null;
+  useEffect(() => {
+    if (ui.airportFocus && !solo) setUi({ airportFocus: null });
+  }, [ui.airportFocus, solo, setUi]);
   const storageIssue = useStorageIssue(s => s.issue);
   const title = t(`nav.${view}`);
   useEffect(() => {
@@ -164,7 +169,18 @@ export default function App() {
       </div>
       {ui.menuOpen && <div className="scrim" onClick={() => setUi({ menuOpen: false })} aria-hidden />}
       {ui.overviewAirport && !ui.authRequired && <AirportSheet icao={ui.overviewAirport} views={views}/>}
-      {ui.drawer?.kind === 'notam' && <NotamDrawer id={ui.drawer.id} onClose={() => setUi({ drawer: null })} />}
+      {solo && <AirportFocus v={solo} views={views}>{(tab, go, group) =>
+        <ViewBoundary key={tab + solo.icao} fallback={<p className="empty" role="alert">{t('view.error')}</p>}>
+          <Suspense fallback={<p className="empty" role="status">{t('loading')}</p>}>
+            {tab === 'ops' && <RunwaysPanel views={[solo]} onNotams={() => go('notams')} />}
+            {tab === 'wx' && <WeatherView views={[solo]} focusIcao={solo.icao} initialGroup={group} />}
+            {tab === 'demand' && <DemandView views={[solo]} focusIcao={solo.icao} />}
+            {tab === 'notams' && <NotamPanel views={[solo]} focusIcao={solo.icao} />}
+            {tab === 'map' && <MapView views={[solo]} focusIcao={solo.icao} />}
+          </Suspense>
+        </ViewBoundary>}
+      </AirportFocus>}
+      {ui.drawer?.kind === 'notam' && <NotamDrawer id={ui.drawer.id} focusIcao={ui.drawer.icao ?? solo?.icao} onClose={() => setUi({ drawer: null })} />}
       {ui.modal === 'handover' && <Handover views={views} />}
       {ui.modal === 'settings' && <SettingsModal onClose={() => setUi({ modal: null })} />}
       {ui.modal === 'alerts' && <AlertsModal onClose={() => setUi({ modal: null })} />}
