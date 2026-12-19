@@ -31,7 +31,7 @@ import { ProcPanel, type ProcFeed } from './ProcPanel';
 import { AirSitWebsite } from './AirSitWebsite';
 import { AirSitBadge, AirSitPanel, useAirSit, useAirSitMarkers } from './AirSit';
 import { partitionTraffic } from '../../shared/airsit';
-import { createTrafficLayer, useTraffic } from './MapTraffic';
+import { createTrafficLayer, ROLE_COL, useTraffic } from './MapTraffic';
 import { openAircraftCard } from './Fr24Card';
 import { ALL_MONITORED, useRoles } from './TrafficFlow';
 import { TRACE_MAX, TrailStore, demoPast, roleAirport, roleOf, showFilter, traceCandidates, type TraceResult, type TrafficAc } from '../../shared/traffic';
@@ -1100,7 +1100,8 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
       </select>
       {before && <button className="btn btn-sm" data-undo-preset onClick={() => preset('undo')}><Icon.back />{t('side.undo')}</button>}
       <button className={`btn${panelOpen ? '' : ' btn-quiet'}`} data-layers-btn onClick={() => { if (wide) setWide(false); setPanelOpen(wide || !panelOpen); }} aria-expanded={panelOpen}>{t('map.layers')}{totalOn > 0 && <span className="lp-badge">{totalOn}</span>}</button></>}>
-      <div className={`mapwrap${panelOpen ? ' lp-open' : ''}`} onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDragging(true); } }}
+      <div className={`mapwrap${panelOpen ? ' lp-open' : ''}`} style={{ '--traffic-dep': ROLE_COL.dep } as React.CSSProperties}
+        onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDragging(true); } }}
         onDragLeave={e => { if (e.currentTarget === e.target || !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setDragging(false); }} onDrop={onDrop}>
         <div ref={box} className="mapbox" role="application" aria-label={t('nav.map')} />
         <div className="map-tools">

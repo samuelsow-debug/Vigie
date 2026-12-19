@@ -105,13 +105,15 @@ with sync_playwright() as p:
     check('Label: callsign and altitude in hundreds (FL330 → 330)', lbl == 'DEMO203 330', lbl)
     lbl = page.locator('.ac:has(i[data-ac="DEMO104"]) .ac-l').inner_text()
     check('A departure of the chosen airport (CYYZ, invented) gets ↑ in its label; an arrival ↓', lbl == 'DEMO104 350 ↑' and page.locator('.ac:has(i[data-ac="DEMO101"]) .ac-l').inner_text().endswith('↓'), lbl)
-    check('Colours: arrivals amber, departures purple, others grey (classes and data-role)',
+    check('Colours: arrivals amber, departures blue, others grey (classes and data-role)',
           page.locator('.ac.ac-arr i[data-role="arr"]').count() == 3 and page.locator('.ac.ac-dep i[data-role="dep"]').count() == 2 and page.locator('.ac.ac-oth').count() == 4 and page.locator('.ac.ac-em.ac-oth').count() == 0,
           (page.locator('.ac.ac-arr').count(), page.locator('.ac.ac-dep').count(), page.locator('.ac.ac-oth').count()))
     fills = page.evaluate("""['DEMO101','DEMO104','DEMO203','DEMO106'].map(c => getComputedStyle(document.querySelector(`i[data-ac="${c}"] path`)).fill)""")
-    check('Fill colours as drawn: amber #f59e0b, purple #a855f7, grey #94a3b8; the emergency stays red', fills == ['rgb(245, 158, 11)', 'rgb(168, 85, 247)', 'rgb(148, 163, 184)', 'rgb(220, 38, 38)'], fills)
+    check('Fill colours as drawn: amber #f59e0b, blue #187cff, grey #94a3b8; the emergency stays red', fills == ['rgb(245, 158, 11)', 'rgb(24, 124, 255)', 'rgb(148, 163, 184)', 'rgb(220, 38, 38)'], fills)
     key = page.locator('[data-role-key]').inner_text() if page.locator('[data-role-key]').count() else ''
     check('Legend switches to Arrival ↓ / Departure ↑ / Other / emergency squawk', all(w in key for w in ['Arrival ↓', 'Departure ↑', 'Other / unknown', 'emergency squawk']), key)
+    dep_key = page.locator('[data-role-key] span').filter(has_text='Departure ↑').locator('i')
+    check('Departure legend matches the blue aircraft', dep_key.evaluate('el => getComputedStyle(el).backgroundColor') == fills[1])
     check('Altitude bands as classes (below 10,000 ft / to FL240 / FL250 and above)',
           page.locator('.ac.ac-low').count() >= 3 and page.locator('.ac.ac-mid').count() >= 3 and page.locator('.ac.ac-high').count() >= 3)
     em = page.locator('.ac.ac-em')
@@ -239,7 +241,7 @@ with sync_playwright() as p:
     check('Arr + Dep: both status lines (arrivals from the FAA list; departures on request) and only the arrival drawn so far',
           page.locator('[data-flow-arr]').count() == 1 and page.locator('[data-flow-dep]').count() == 1 and 'FAA arrival list' in st and 'on request' in st and ids(page) == ['TEST01'], (st, ids(page)))
     page.locator('[data-flow-fr24="out"]').click(); page.wait_for_timeout(800)
-    check('After the departures query: arrival amber ↓ and departure purple ↑ together; the unknown ground aircraft hidden',
+    check('After the departures query: arrival amber ↓ and departure blue ↑ together; the unknown ground aircraft hidden',
           ids(page) == ['TEST01', 'TEST02'] and role('TEST02') == 'dep' and 'ac-dep' in cls('TEST02') and page.locator('.ac:has(i[data-ac="TEST02"]) .ac-l').inner_text().endswith('↑') and len(fr) == 1, (ids(page), fr))
     st = page.locator('[data-flow-st]').inner_text()
     check('Counts per role on the map, and the credits spent', '1 on the map · FAA arrival list' in st and '1 departures' in st and '6 credits' in st, st)
@@ -260,7 +262,7 @@ with sync_playwright() as p:
     ctx.close()
 
     # ---------------------------------------------------------------- 1.46: history trails, built from the refreshes since the map opened
-    TRAIL_JS = """() => { const want = {arr: [245,158,11], dep: [168,85,247]}; const n = {arr: 0, dep: 0, canvases: 0};
+    TRAIL_JS = """() => { const want = {arr: [245,158,11], dep: [24,124,255]}; const n = {arr: 0, dep: 0, canvases: 0};
       for (const c of document.querySelectorAll('.leaflet-overlay-pane canvas')) { n.canvases++;
         const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
         for (let i = 0; i < d.length; i += 4) { if (d[i+3] < 20) continue;
@@ -271,7 +273,7 @@ with sync_playwright() as p:
     t0 = page.evaluate(TRAIL_JS)
     note = page.locator('[data-trail-note]').inner_text() if page.locator('[data-trail-note]').count() else ''
     check('Demo: trail 5 min by default, said to be invented', 'Last 5 min' in note and 'invented past' in note, note)
-    check('Demo: trails already there when the map opens (amber arrivals, purple departures), nothing asked', t0['arr'] > 40 and t0['dep'] > 40 and trh == [], (t0, trh))
+    check('Demo: trails already there when the map opens (amber arrivals, blue departures), nothing asked', t0['arr'] > 40 and t0['dep'] > 40 and trh == [], (t0, trh))
     page.screenshot(path='/tmp/traffic-trails-open.png')
     for _ in range(3):
         page.clock.fast_forward(31_000); page.wait_for_timeout(700)
@@ -309,7 +311,7 @@ with sync_playwright() as p:
     page.locator('.tf-flow button:has-text("Arr + Dep")').click(); page.wait_for_timeout(300)
     page.locator('[data-flow-fr24="out"]').click(); page.wait_for_timeout(1000)
     t1 = page.evaluate(TRAIL_JS)
-    check('Departures found: their past trail is asked once more (only the new one) and drawn in purple', trh == [['aaaaa1'], ['aaaaa2']] and t1['dep'] > 40, (trh, t1))
+    check('Departures found: their past trail is asked once more (only the new one) and drawn in blue', trh == [['aaaaa1'], ['aaaaa2']] and t1['dep'] > 40, (trh, t1))
     page.locator('[data-flow-ap]').select_option('CYQM'); page.wait_for_timeout(600)
     page.locator('[data-flow-ap]').select_option('CYYZ'); page.wait_for_timeout(1200)
     check('Choosing an airport again starts a new opening (asked again; the server shares each trace for 2 min)', len(trh) >= 3 and sorted(trh[2]) == ['aaaaa1', 'aaaaa2'], trh)

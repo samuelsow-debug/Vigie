@@ -183,9 +183,8 @@ export function useTraffic(map: React.MutableRefObject<L.Map | null>, mapReady: 
 
 // ---------------------------------------------------------------- drawing
 
-/** Role colours (1.46): amber arrivals, purple departures, grey others — checked apart for colour-blind readers and from the emergency red, and
- * doubled by an arrow in the label (↓ arrival, ↑ departure). Plain trails (no role known) in the aircraft blue. */
-export const ROLE_COL = { arr: '#f59e0b', dep: '#a855f7', oth: '#94a3b8', plain: '#60a5fa' } as const;
+/** Amber arrivals (↓), blue departures (↑) and grey others. Emergency markers keep priority. */
+export const ROLE_COL = { arr: '#f59e0b', dep: '#187cff', oth: '#94a3b8', plain: '#60a5fa' } as const;
 const FADE = [0.25, 0.5, 0.9] as const;
 
 export interface DrawOpts {
