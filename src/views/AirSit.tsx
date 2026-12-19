@@ -160,6 +160,7 @@ export function AirSitPanel({layer, count, t, focus, adsb, enableAdsb, openWebsi
         <Seg small label={'NC-AirSit · ' + airport} value={flow} onChange={setFlow}
           options={(['all','arr','dep'] as const).map(v => ({v,label:t(`tf.flow.${v}`)}))} />
         <div className="as-key"><span>↓ {t('tf.flow.arr')}</span><span>↑ {t('tf.flow.dep')}</span></div>
+        <span className="muted">{t('tf.dragLabel')}</span>
         <span className="muted" role="status">{t(status === 'sample' ? 'as.invented' : 'as.age')} · {t('as.count',{n:count})}</span>
       </> : <><span role="status">{t(`as.hint.${status}`)}</span>
         {status !== 'loading' && <>

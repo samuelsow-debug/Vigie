@@ -1,13 +1,14 @@
 // One screen-space layout for both traffic feeds, scoped to this Leaflet map.
 // Only the text moves. The underlying marker, hit target and trail stay georeferenced.
 import type L from 'leaflet';
+import { watchLabelDrag } from './trafficLabelDrag';
 
 type Rect = Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom'>;
 type Offset = readonly [number, number];
-type Placement = { slot: Offset; box: Rect };
+type Placement = { slot: Offset; box: Rect; manual?: boolean };
 type Target = {
   marker: HTMLElement; label: HTMLElement; x: number; y: number; w: number; h: number;
-  priority: number; left: boolean; previous?: Offset;
+  priority: number; left: boolean; previous?: Offset; pin?: Offset;
 };
 
 // Bucket by screen area so checking a candidate doesn't scan the entire feed.
@@ -56,7 +57,46 @@ function offsets(left: boolean, gap = 14): Offset[] {
 const rightSlots = offsets(false), leftSlots = offsets(true);
 const emergencySlots = offsets(false, 18);
 
+// Keep the whole label on screen. If the drop hits a symbol or another pinned
+// label, try nearby positions before falling back to automatic placement.
+function* manualPositions(t: Target, bounds: Rect, pin: Offset): Generator<Placement> {
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  const cx = t.x + pin[0], cy = t.y + pin[1];
+  for (const radius of [0, 16, 32, 52, 80]) {
+    for (let i = 0; i < (radius ? 8 : 1); i++) {
+      const x = cx + Math.round(radius * Math.sin(i * Math.PI / 4));
+      const y = cy - Math.round(radius * Math.cos(i * Math.PI / 4));
+      const left = clamp(x - t.w / 2, bounds.left, bounds.right - t.w);
+      const top = clamp(y - t.h / 2, bounds.top, bounds.bottom - t.h);
+      const box = { left, top, right: left + t.w, bottom: top + t.h };
+      // Closest point on the label edge, measured from the actual aircraft.
+      const dx = clamp(t.x, left, box.right) - t.x, dy = clamp(t.y, top, box.bottom) - t.y;
+      if (Math.hypot(dx, dy) >= 24) yield { slot: [dx, dy], box, manual: true };
+    }
+  }
+}
+
+// Do not cross text or a marker centre. For automatic placement also prefer
+// a route clear of the margins around other symbols and their leaders.
+function lineStatus(t: Target, slot: Offset, reserved: Occupied, busy?: Occupied) {
+  const [dx, dy] = slot, length = Math.hypot(dx, dy);
+  let obstructed = false;
+  for (let d = 15; d < length; d += 5) {
+    const px = t.x + dx * d / length, py = t.y + dy * d / length;
+    const point = { left: px - 1, right: px + 1, top: py - 1, bottom: py + 1 };
+    if (reserved.overlaps(point)) return 'blocked';
+    if (d >= (t.priority === 3 ? 26 : 22) && busy?.overlaps(point)) obstructed = true;
+  }
+  return obstructed ? 'obstructed' : 'clear';
+}
+
 function place(t: Target, bounds: Rect, busy: Occupied, reserved: Occupied): Placement | undefined {
+  if (t.pin && t.w <= bounds.right - bounds.left && t.h <= bounds.bottom - bounds.top) {
+    for (const candidate of manualPositions(t, bounds, t.pin)) {
+      if (!busy.overlaps(candidate.box) && !reserved.overlaps(candidate.box) &&
+          lineStatus(t, candidate.slot, reserved) === 'clear') return candidate;
+    }
+  }
   const slots = t.priority === 3 ? emergencySlots : t.left ? leftSlots : rightSlots;
   // Keep a working side between reports. Return to a short adjacent label when space opens.
   const previousIndex = t.previous ? slots.indexOf(t.previous) : -1;
@@ -74,23 +114,15 @@ function place(t: Target, bounds: Rect, busy: Occupied, reserved: Occupied): Pla
     const box = { left, top, right: left + t.w, bottom: top + t.h };
     if (left < bounds.left || box.right > bounds.right || top < bounds.top || box.bottom > bounds.bottom ||
         busy.overlaps(box) || reserved.overlaps(box)) continue;
-    // Avoid drawing a connector through another label. Prefer a clear route past nearby symbols.
-    const length = Math.hypot(dx, dy);
-    let obstructed = false, blocked = false;
-    for (let d = 15; d < length; d += 5) {
-      const px = t.x + dx * d / length, py = t.y + dy * d / length;
-      const point = { left: px - 1, right: px + 1, top: py - 1, bottom: py + 1 };
-      if (reserved.overlaps(point)) { blocked = true; break; }
-      if (d >= (t.priority === 3 ? 26 : 22) && busy.overlaps(point)) obstructed = true;
-    }
-    if (blocked) continue;
-    if (obstructed) { fallback ??= { slot, box }; continue; }
+    const status = lineStatus(t, slot, reserved, busy);
+    if (status === 'blocked') continue;
+    if (status === 'obstructed' || (t.pin && Math.hypot(dx, dy) < 24)) { fallback ??= { slot, box }; continue; }
     return { slot, box };
   }
   return fallback;
 }
 
-function layout(map: L.Map, previous: WeakMap<HTMLElement, Offset>) {
+function layout(map: L.Map, previous: WeakMap<HTMLElement, Offset>, drag: ReturnType<typeof watchLabelDrag>) {
   const host = map.getContainer();
   if (map.getZoom() < 8) return;
   const markers = host.querySelectorAll<HTMLElement>('.leaflet-marker-icon.ac');
@@ -126,10 +158,12 @@ function layout(map: L.Map, previous: WeakMap<HTMLElement, Offset>) {
     const size = label.getBoundingClientRect();
     targets.push({ marker, label, x, y,
       w: Math.ceil(size.width), h: Math.ceil(size.height), priority, left: classes.contains('as-left'),
-      previous: previous.get(marker) });
+      previous: previous.get(marker), pin: drag.offset(marker, x, y) });
   }
 
-  targets.sort((a, b) => b.priority - a.priority);
+  // Emergencies first, then manual positions, then the automatic layout.
+  const rank = (t: Target) => t.priority === 3 ? 4 : t.pin ? 3 : t.priority;
+  targets.sort((a, b) => rank(b) - rank(a));
   for (const t of targets) {
     const placement = place(t, bounds, busy, reserved);
     if (!placement) { hidden.push(t.label); continue; }
@@ -143,10 +177,14 @@ function layout(map: L.Map, previous: WeakMap<HTMLElement, Offset>) {
       busy.add({ left: px, top: py, right: px, bottom: py }, 3);
     }
     const { label, marker } = t;
-    previous.set(marker, slot);
+    if (!placement.manual) previous.set(marker, slot);
+    label.toggleAttribute('data-manual', !!placement.manual);
+    label.toggleAttribute('data-dragging', drag.dragging(marker));
     label.dataset.side = dx < 0 ? 'left' : dx > 0 ? 'right' : dy < 0 ? 'above' : 'below';
     label.style.left = `calc(50% + ${box.left - t.x}px)`;
     label.style.top = `calc(50% + ${box.top + t.h / 2 - t.y}px)`;
+    label.style.setProperty('--leader-x', (t.x + dx - box.left) + 'px');
+    label.style.setProperty('--leader-y', (t.y + dy - box.top) + 'px');
     label.style.setProperty('--leader-length', Math.max(0, distance - 14) + 'px');
     label.style.setProperty('--leader-angle', Math.atan2(-dy, -dx) + 'rad');
   }
@@ -165,10 +203,11 @@ export function watchTrafficLabels(map: L.Map) {
     queueMicrotask(() => {
       pending = false;
       if (zooming || stopped) return;
-      layout(map, previous);
+      layout(map, previous, drag);
       host.classList.remove('ac-zooming');
     });
   };
+  const drag = watchLabelDrag(host, schedule);
   const startZoom = () => { zooming = true; host.classList.add('ac-zooming'); };
   const endZoom = () => { zooming = false; schedule(); };
   const events = 'trafficupdate moveend resize';
@@ -179,6 +218,7 @@ export function watchTrafficLabels(map: L.Map) {
   if (host.parentElement) controls.observe(host.parentElement, { childList: true });
   return () => {
     stopped = true;
+    drag.dispose();
     map.off(events, schedule).off('zoomstart', startZoom).off('zoomend', endZoom);
     window.removeEventListener('resize', schedule);
     document.fonts.removeEventListener('loadingdone', schedule);

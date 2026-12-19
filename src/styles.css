@@ -880,17 +880,25 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .ac-l {
   position: absolute; width: max-content; transform: translateY(-50%);
   white-space: nowrap; font: 600 13px/16px var(--mono); color: #fff;
-  text-shadow: 0 0 2px #000, 0 0 3px #000, 0 0 4px #000; pointer-events: none;
+  text-shadow: 0 0 2px #000, 0 0 3px #000, 0 0 4px #000;
+  pointer-events: auto; cursor: grab; touch-action: none; user-select: none;
+  -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
 }
 .ac-l:not([data-side]), .ac-zooming .ac-l { visibility: hidden; }
 .ac-l::before {
-  content: ''; position: absolute; left: 0; top: 50%; width: var(--leader-length, 0); height: 1px;
+  content: ''; position: absolute; left: var(--leader-x); top: var(--leader-y);
+  width: var(--leader-length, 0); height: 1px; pointer-events: none;
   background: var(--ac-fill); box-shadow: 0 0 2px #031120;
   transform-origin: left center; transform: translateY(-50%) rotate(var(--leader-angle, 0rad)) translateX(2px);
 }
-.ac-l[data-side="left"]::before { left: 100%; }
-.ac-l[data-side="above"]::before { left: 50%; top: 100%; }
-.ac-l[data-side="below"]::before { left: 50%; top: 0; }
+.ac-l[data-manual]::before { height: 1.5px; }
+.ac .ac-l[data-dragging] {
+  cursor: grabbing; background: #05121ef5; border-radius: 3px;
+  box-shadow: 0 0 0 2px #05121ef5, 0 0 0 3px var(--ac-fill); opacity: 1;
+}
+@media (any-pointer: coarse) {
+  .ac-l::after { content: ''; position: absolute; inset: -4px 0; }
+}
 /* Keep tablet labels readable even when a trackpad is attached. */
 @media (any-pointer: coarse) and (min-width: 701px) { .ac-l { font-size: 14px; } }
 @media (max-width: 700px) { .ac-l { font-size: 12px; } }

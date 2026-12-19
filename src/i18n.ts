@@ -854,6 +854,7 @@ export const DICT: Record<string, Entry> = {
   'tf.flow': ['Show', 'Afficher'],
   'tf.flow.all': ['All', 'Tous'],
   'tf.flow.arr': ['Arrivals', 'Arrivées'],
+  'tf.dragLabel': ['Drag a label to move it. Double-tap it to restore automatic placement.', 'Faites glisser une étiquette pour la déplacer. Touchez-la deux fois pour rétablir le placement automatique.'],
   'tf.flow.dep': ['Departures', 'Départs'],
   'tf.flow.ap': ['Airport', 'Aéroport'],
   'tf.flow.both': ['Arr + Dep', 'Arr. + Dép.'],
