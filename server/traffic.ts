@@ -61,7 +61,7 @@ let retryUntil = 0;
 class QuotaError extends Error { constructor(public until: number) { super('adsb.lol rate limit reached'); } }
 
 /** Retry-After can be seconds or an HTTP date. Missing/invalid values pause for a minute, not until a guessed daily reset. */
-function rateLimitUntil(resp: Response): number {
+export function rateLimitUntil(resp: Response): number {
   const now = Date.now(), value = resp.headers.get('retry-after')?.trim();
   if (value) {
     const seconds = Number(value);

@@ -7,9 +7,10 @@ const routes = { wx: 'handleWx', notam: 'handleNotam', atis: 'handleAtis', outlo
 fs.mkdirSync('api', { recursive: true });
 fs.rmSync('api/wms-times.js', { force: true });
 for (const [route, fn] of Object.entries(routes)) {
+  if (process.argv.includes('--tracks-only') && route !== 'tracks') continue;
   const entry = `server/entries/${route}.ts`;
   const module = route === 'wx' ? 'airfieldWeather' : route === 'atis' ? 'aeroAtis' : route === 'tracks' ? 'airsit' : 'handlers';
-  if (route !== 'capture' && route !== 'health') fs.writeFileSync(entry, `import { ${fn} } from '../${module}';\nexport const GET = (req: Request) => ${fn}(req);\n${route === 'auth' || route === 'ocr' ? `export const POST = (req: Request) => ${fn}(req);\n` : ''}`);
+  if (route !== 'capture' && route !== 'health') fs.writeFileSync(entry, `import { ${fn} } from '../${module}';\nexport const GET = (req: Request) => ${fn}(req);\n${route === 'auth' || route === 'ocr' || route === 'tracks' ? `export const POST = (req: Request) => ${fn}(req);\n` : ''}`);
   await build({
     external: ['@vercel/blob', '@vercel/schedules', '@vercel/functions', '@sparticuz/chromium', 'playwright-core'],
     entryPoints: [entry], outfile: `api/${route}.js`, bundle: true, platform: 'node', format: 'esm', target: 'node20',

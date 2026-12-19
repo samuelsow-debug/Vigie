@@ -31,6 +31,7 @@ import { ProcPanel, type ProcFeed } from './ProcPanel';
 import { AirSitWebsite } from './AirSitWebsite';
 import { AirSitBadge, AirSitPanel, useAirSit, useAirSitMarkers } from './AirSit';
 import { partitionTraffic } from '../../shared/airsit';
+import { useAdsbExchange } from './useAdsbExchange';
 import { createTrafficLayer, departureBlue, useTraffic } from './MapTraffic';
 import { watchTrafficLabels } from './trafficLabels';
 import { openAircraftCard } from './Fr24Card';
@@ -707,9 +708,14 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   const background = useLive(s => !focusIcao && !!s.ui.airportFocus);
   const air = useAirSit(!background && Boolean(lp.on.airsit), demo, selected);
   const community = useTraffic(map, mapReady, !background && Boolean(lp.on.traffic), demo, lp.traffic?.every ?? 30);
-  const displayed = useMemo(() => partitionTraffic(community.ac, air.shown), [community.ac, air.shown]);
+  const { snapshot, controls: exchangeControls } = useAdsbExchange(map, mapReady && !background && !!lp.on.traffic && !demo, lang);
+  const feed = snapshot ?? community;
+  const displayed = useMemo(() => partitionTraffic(feed.ac, air.shown), [feed.ac, air.shown]);
+  useEffect(() => {
+    if (map.current?.getContainer().querySelector('.fr24-pop')) map.current.closePopup();
+  }, [snapshot]);
   useAirSitMarkers(map, mapReady, Boolean(lp.on.airsit), displayed.air, selected, t, lang, demo);
-  const tf = { ...community, ac: displayed.adsb };
+  const tf = { ...feed, ac: displayed.adsb };
   const tfAlt = lp.traffic?.alt ?? 'all', tfGround = lp.traffic?.ground ?? false;
   // arrivals / departures (1.46): one airport or all monitored; confirmed sources only (FAA arrival list free,
   // Flightradar24 on request); coloured, filtered, with history trails built since the map opened
@@ -728,9 +734,9 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   const trails = useRef(new TrailStore());
   const trafficLayer = useRef<ReturnType<typeof createTrafficLayer> | null>(null);
   useEffect(() => () => { trafficLayer.current?.clear(); trafficLayer.current = null; }, []);
-  const tfTrail = lp.traffic?.trail ?? DEFAULT_TRAIL;
+  const tfTrail = snapshot ? 0 : lp.traffic?.trail ?? DEFAULT_TRAIL;
   useEffect(() => { if (!lp.on.traffic) trails.current.clear(); }, [lp.on.traffic]);
-  useEffect(() => { if (tf.fetchedAt && tf.ac.length) trails.current.add(tf.ac, tf.fetchedAt); }, [tf.fetchedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!snapshot && tf.fetchedAt && tf.ac.length) trails.current.add(tf.ac, tf.fetchedAt); }, [tf.fetchedAt, snapshot]); // eslint-disable-line react-hooks/exhaustive-deps
   // past trails at opening (1.46.1): the coloured aircraft (emergencies, arrivals, departures) get their recent trace
   // from adsb.lol once — at most 25 per opening, layer switch or airport change; the server shares each for 2 min.
   // Demonstration aircraft get their invented past at once. The others build up from the refreshes.
@@ -796,10 +802,10 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   useEffect(() => {
     const m = map.current;
     if (!m || !lp.on.traffic) return;
-    const a = 'Traffic: <a href="https://www.adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL)';
+    const a = snapshot ? 'Traffic: ADS-B Exchange' : 'Traffic: <a href="https://www.adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL)';
     m.attributionControl.addAttribution(a);
     return () => { m.attributionControl.removeAttribution(a); };
-  }, [lp.on.traffic, mapReady]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [lp.on.traffic, mapReady, snapshot]); // eslint-disable-line react-hooks/exhaustive-deps
   const [tfNow, setTfNow] = useState(Date.now());
   useEffect(() => { if (!lp.on.traffic) return; const i = window.setInterval(() => setTfNow(Date.now()), 5000); return () => window.clearInterval(i); }, [lp.on.traffic]);
   // enroute waypoints and navaids (FAA live, DAH behind the passcode, OurAirports bundled), on one canvas
@@ -1025,7 +1031,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
       openWebsite={demo || website ? undefined : () => { setPanelOpen(false); setWebsite(true); webButton.current?.focus(); }}
       adsb={!!lp.on.traffic} enableAdsb={() => setLayer('traffic', true)}
       focus={() => { const ap = getAirport(selected); if (ap) map.current?.setView([ap.lat, ap.lon], demo && window.innerWidth < 640 ? 8 : 9); }} />;
-    if (key === 'traffic') return <TrafficPanel st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: roles, ap: tfAp, fixed: !!focusIcao, choices: apChoices, shown: tfList, demo, counts: roleCounts, coloured }} pre={trailPre} />;
+    if (key === 'traffic') return <TrafficPanel exchange={!!snapshot} st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: roles, ap: tfAp, fixed: !!focusIcao, choices: apChoices, shown: tfList, demo, counts: roleCounts, coloured }} pre={trailPre} />;
     if (key === 'adm') {
       const shown = views.filter(v => admData[v.icao]);
       return (
@@ -1145,6 +1151,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
           {!localBase && tileError && <button className="btn map-tool base-warning" onClick={() => setLayerPrefs({ base: 'aviation' })}>
             {lang === 'fr' ? 'Fond incomplet · Utiliser Aviation' : 'Incomplete map · Use Aviation'}
           </button>}
+          {exchangeControls}
           {lp.on.airsit && <AirSitBadge layer={air} count={displayed.air.length} t={t} open={() => {
             resetFilter();
             setLayerPrefs({ panel: true, lpOpen: { ...lp.lpOpen, live: true } });

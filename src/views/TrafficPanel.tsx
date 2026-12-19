@@ -36,7 +36,7 @@ export function FlightAwareArrivals({ t, focusIcao }: { t: T; focusIcao?: string
   );
 }
 
-export function TrafficPanel({ st, prefs, set, t, now, flow: fl, pre }: { st: TrafficState; prefs: TrafficPrefs; set: (p: TrafficPrefs) => void; t: T; now: number; flow?: FlowProps; pre?: TrailPre | null }) {
+export function TrafficPanel({ exchange, st, prefs, set, t, now, flow: fl, pre }: { exchange?: boolean; st: TrafficState; prefs: TrafficPrefs; set: (p: TrafficPrefs) => void; t: T; now: number; flow?: FlowProps; pre?: TrailPre | null }) {
   const alt = prefs.alt ?? 'all', ground = prefs.ground ?? false, every = prefs.every ?? 30;
   const flow = prefs.flow ?? 'all';
   const shown = filterTraffic(fl && flow !== 'all' ? fl.shown : st.ac, { alt, ground }).length;
@@ -50,6 +50,7 @@ export function TrafficPanel({ st, prefs, set, t, now, flow: fl, pre }: { st: Tr
   return (
     <div className="bp-panel small tf-panel" data-state={st.state} data-stale={st.stale || undefined}>
       <p className="tf-status">
+        {!st.demo && <strong>{exchange ? "ADS-B Exchange · 50 NM" : "adsb.lol"} · </strong>}
         {st.state === 'loading' && t('tf.loading')}
         {st.state !== 'idle' && st.fetchedAt != null && <>{t('tf.count', { n: shown, all: st.ac.length })} · {t('tf.updated', { s: ago ?? 0 })}{st.quotaLeft != null && <> · <span data-quota>{t('tf.left', { n: st.quotaLeft })}</span></>}</>}
         {st.state === 'quota' && st.retryAt && <span className="src-warn"> {t('tf.quota', { t: hhmm(st.retryAt) })}</span>}
@@ -62,6 +63,7 @@ export function TrafficPanel({ st, prefs, set, t, now, flow: fl, pre }: { st: Tr
       {fl && <FlowControls fl={fl} flow={flow} set={(p: Partial<TrafficPrefs>) => set({ ...prefs, ...p })} t={t} now={now} />}
       <Seg label={t('tf.alt')} value={alt} onChange={v => set({ ...prefs, alt: v })} options={[{ v: 'all', label: t('tf.alt.all') }, { v: 'high', label: t('tf.alt.high') }, { v: 'low', label: t('tf.alt.low') }]} />
       <label className="lyr tf-gnd"><input type="checkbox" checked={ground} onChange={e => set({ ...prefs, ground: e.target.checked })} /><span>{t('tf.ground')}</span></label>
+      {!exchange && <>
       <div className="tf-every"><span className="muted">{t('tf.every')}</span>
         <Seg label={t('tf.every')} value={every} onChange={v => set({ ...prefs, every: v })} options={[{ v: 15, label: '15 s' }, { v: 30, label: '30 s' }, { v: 60, label: '60 s' }]} />
       </div>
@@ -75,6 +77,7 @@ export function TrafficPanel({ st, prefs, set, t, now, flow: fl, pre }: { st: Tr
         {pre.retryAt && <span className="src-warn"> {t('tf.trail.preQuota', { t: new Date(pre.retryAt).toISOString().slice(11, 16) + 'Z' })}</span>}
         {pre.error && <span className="src-warn"> {t('tf.trail.preErr', { e: pre.error })}</span>}
       </p>}
+      </>}
       {fl?.coloured ? (
         <p className="muted tf-key" data-role-key>
           <span><i className="ac-k" style={{ background: ROLE_COL.arr }} />{t('tf.k.arr')} ↓</span><span><i className="ac-k ac-dep" />{t('tf.k.dep')} ↑</span>
@@ -84,7 +87,7 @@ export function TrafficPanel({ st, prefs, set, t, now, flow: fl, pre }: { st: Tr
         <p className="muted tf-key"><span><i className="ac-k ac-low" />{t('tf.k.low')}</span><span><i className="ac-k ac-mid" />{t('tf.k.mid')}</span><span><i className="ac-k ac-high" />{t('tf.k.high')}</span><span><i className="ac-k ac-em" />{t('tf.k.em')}</span></p>
       )}
       <p className="muted">{t('tf.dragLabel')}</p>
-      <p className="muted">{t('tf.source')}</p>
+      {!exchange && <p className="muted">{t('tf.source')}</p>}
       <p className="muted tf-fr24">{t('tf.fr24.hint')}</p>
     </div>
   );
