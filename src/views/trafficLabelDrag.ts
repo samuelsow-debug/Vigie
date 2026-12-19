@@ -7,6 +7,8 @@ type Drag = {
 };
 
 export function watchLabelDrag(host: HTMLElement, redraw: () => void) {
+  const controller = new AbortController();
+  watchAircraftTaps(host, controller.signal);
   const pins = new WeakMap<HTMLElement, Offset>();
   let drag: Drag | undefined;
   let tap: { marker: HTMLElement; time: number } | undefined;
@@ -74,7 +76,6 @@ export function watchLabelDrag(host: HTMLElement, redraw: () => void) {
     e.stopPropagation();
   }
   const lost = (e: PointerEvent) => { if (drag?.pointer === e.pointerId) cancel(); };
-  const controller = new AbortController();
   const options = { capture: true, signal: controller.signal, passive: false };
   host.addEventListener('pointerdown', down, options);
   host.addEventListener('pointermove', move, options);
@@ -93,4 +94,37 @@ export function watchLabelDrag(host: HTMLElement, redraw: () => void) {
     dragging: (marker: HTMLElement) => drag?.marker === marker && !!drag.centre,
     dispose: () => { controller.abort(); cancel(); },
   };
+}
+
+// WebKit can retarget the compatibility click from an aircraft SVG to the map
+// canvas. Keep the original Leaflet marker (its children can change on refresh).
+function watchAircraftTaps(host: HTMLElement, signal: AbortSignal) {
+  let pending: { marker: HTMLElement; start: Touch; time: number } | undefined;
+  const clear = () => { pending = undefined; };
+  const options = { capture: true, passive: true, signal };
+  host.addEventListener('touchstart', e => {
+    clear();
+    if (e.touches.length !== 1 || !(e.target instanceof Element) || e.target.closest('.ac-l')) return;
+    const marker = e.target.closest<HTMLElement>('.leaflet-marker-icon.ac');
+    if (marker) pending = { marker, start: e.touches[0], time: e.timeStamp };
+  }, options);
+
+  function moved(start: Touch, touch: Touch) {
+    return touch.identifier !== start.identifier ||
+      Math.hypot(touch.clientX - start.clientX, touch.clientY - start.clientY) > 5;
+  }
+  host.addEventListener('touchmove', e => {
+    if (pending && (e.touches.length !== 1 || moved(pending.start, e.touches[0]))) clear();
+  }, options);
+  host.addEventListener('touchcancel', clear, options);
+  window.addEventListener('blur', clear, { signal });
+  host.addEventListener('touchend', e => {
+    const tap = pending;
+    clear();
+    if (!tap || e.touches.length || e.changedTouches.length !== 1 || moved(tap.start, e.changedTouches[0]) ||
+        e.timeStamp - tap.time >= 500 || !host.contains(tap.marker) || !e.cancelable) return;
+    // Replace only the browser's synthetic click. Leaflet still gets touchend.
+    e.preventDefault();
+    tap.marker.click();
+  }, { ...options, passive: false });
 }

@@ -1,4 +1,4 @@
-"""Exercise real Chromium touch gestures with synthetic Live Traffic and NC-AirSit reports."""
+"""Chromium gesture tests. Set WEBKIT_TAPS=1 for iPad WebKit single-tap regression tests."""
 import json
 import math
 import os
@@ -61,9 +61,14 @@ def drag(session, start, delta, cancel=False):
 
 
 with sync_playwright() as p:
-    browser = p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'), args=['--no-sandbox'])
-    page = browser.new_page(viewport={'width': 1024, 'height': 1366}, has_touch=True, is_mobile=True)
-    session = page.context.new_cdp_session(page)
+    webkit = os.environ.get('WEBKIT_TAPS') == '1'
+    if webkit:
+        browser = p.webkit.launch(executable_path=p.webkit.executable_path)
+        page = browser.new_page(**p.devices['iPad Pro 11'])
+    else:
+        browser = p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'), args=['--no-sandbox'])
+        page = browser.new_page(viewport={'width': 1024, 'height': 1366}, has_touch=True, is_mobile=True)
+        session = page.context.new_cdp_session(page)
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.clock.install()
@@ -77,6 +82,25 @@ with sync_playwright() as p:
     page.goto(BASE + '/', wait_until='networkidle')
     page.evaluate('document.fonts.ready')
     markers = [page.locator('.ac:not(.ac-airsit)'), page.locator('.ac-airsit')]
+    for marker, track in zip(markers, tracks):
+        origin = centre(marker)
+        marker.locator('i').tap()
+        card = page.locator('.leaflet-popup')
+        expect(card).to_contain_text(track['c'])
+        expect(card.locator('.aircraft-link')).to_have_attribute('href', 'https://globe.adsbexchange.com/?icao=' + track['h'])
+        assert math.dist(origin, centre(marker)) < 1, 'Tap shifted map'
+        card.locator('.leaflet-popup-close-button').tap()
+        expect(card).to_have_count(0)
+    assert not errors, errors
+    print('PASS A single tap selects the correct aircraft on each layer')
+    if webkit:
+        browser.close()
+        sys.exit(0)
+
+    start = centre(markers[0])
+    touch(session, 'touchStart', start)
+    touch(session, 'touchCancel')
+    expect(page.locator('.leaflet-popup')).to_have_count(0)
     moved = []
     for marker, (dx, dy) in zip(markers, [(90, -110), (-90, 110)]):
         origin, (ox, oy), _ = position(marker)
@@ -186,4 +210,10 @@ with sync_playwright() as p:
         expect(page.locator('.leaflet-popup')).to_have_count(0)
     assert not errors, errors
     print('PASS ADS-B Exchange opens the panned area and both aircraft in separate tabs')
+    start = centre(markers[0])
+    drag(session, start, (-85, 30))
+    assert math.dist(start, centre(markers[0])) > 40, 'Pan starting on aircraft was blocked'
+    expect(page.locator('.leaflet-popup')).to_have_count(0)
+    assert not errors, errors
+    print('PASS Panning from an aircraft does not select it')
     browser.close()
