@@ -107,3 +107,7 @@
 .traffic-tags .btn { flex:1 0 auto; min-height:40px; }
 .traffic-tags .btn[aria-pressed=true] { border-color:var(--accent); color:var(--accent); }
 .traffic-tags span { padding:0 3px; font-size:12px; color:var(--ink); }
+
+.ac-dep.ac-probable, .ac-k.ac-probable { --ac-fill: #abe6ff; }
+.ac.ac-probable svg { stroke: #144563; stroke-dasharray: 3 2; }
+.ac-k.ac-probable { border: 1px dashed #144563; }

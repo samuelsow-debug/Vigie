@@ -12,7 +12,7 @@ export interface TrafficPrefs { alt?: 'all' | 'high' | 'low'; ground?: boolean; 
 export const DEFAULT_TRAIL: TrailMin = 5;
 /** past trails filled in at opening (adsb.lol recent traces) */
 export interface TrailPre { n: number; asked: number; none: number; loading: boolean; error?: string; retryAt?: string; configured?: boolean }
-export interface FlowProps { st: RolesState; ap: string; fixed?: boolean; choices: string[]; shown: TrafficAc[]; demo: boolean; counts: { arr: number; dep: number }; coloured: boolean }
+export interface FlowProps { st: RolesState; ap: string; fixed?: boolean; choices: string[]; shown: TrafficAc[]; demo: boolean; counts: { arr: number; dep: number; probable: number; faa: number }; coloured: boolean }
 
 /** Airport arrivals pages remain available when the live traffic layer is off. */
 export function FlightAwareArrivals({ t, focusIcao }: { t: T; focusIcao?: string }) {
@@ -81,6 +81,7 @@ export function TrafficPanel({ exchange, st, prefs, set, t, now, flow: fl, pre }
       {fl?.coloured ? (
         <p className="muted tf-key" data-role-key>
           <span><i className="ac-k" style={{ background: ROLE_COL.arr }} />{t('tf.k.arr')} ↓</span><span><i className="ac-k ac-dep" />{t('tf.k.dep')} ↑</span>
+          {!fl.demo && <span><i className="ac-k ac-probable" />{t('tf.k.probable')} ↑?</span>}
           <span><i className="ac-k" style={{ background: ROLE_COL.oth }} />{t('tf.k.oth')}</span><span><i className="ac-k ac-em" />{t('tf.k.em')}</span>
         </p>
       ) : (
@@ -103,6 +104,7 @@ function FlowControls({ fl, flow, set, t, now }: { fl: FlowProps; flow: Flow; se
     <>{onMap(n)} · {t(dir === 'out' ? 'tf.flow.fr24Dep' : 'tf.flow.fr24Arr', { n: fr.ac.length, t: zulu(fr.fetchedAt), m: age(fr.fetchedAt) ?? 0 })}{fr.capped ? ` ${t('tf.flow.capped', { n: fr.limit })}` : ''} · {fr.cached ? t('tf.flow.free') : t('tf.flow.cost', { n: fr.credits })}</>
   ) : null;
   const notCov = arr.faa?.notCovered ?? [];
+  const frDepartures = fl.counts.dep - fl.counts.probable - fl.counts.faa;
   const showArr = flow !== 'dep', showDep = flow !== 'arr';
   const fr24Btn = (dir: 'in' | 'out') => {
     const fr = (dir === 'out' ? dep : arr).fr24;
@@ -134,8 +136,9 @@ function FlowControls({ fl, flow, set, t, now }: { fl: FlowProps; flow: Flow; se
           {errs(arr.fr24)}
         </p>}
         {!fl.demo && showDep && <p data-flow-dep><b className="tf-role dep"><i aria-hidden="true" />{t('tf.flow.dep')}</b>{' '}
-          {all ? (dep.source === 'fr24' ? <>{onMap(fl.counts.dep)} · {t('tf.flow.depKept', { list: [...new Set(dep.set?.airport?.values() ?? [])].sort().join(', ') })}</> : t('tf.flow.depOneAp'))
-            : dep.source === 'fr24' ? fr24Line(dep.fr24, 'out', fl.counts.dep) : t('tf.flow.depAsk')}
+          {t('tf.flow.summary', { n: fl.counts.probable, k: fl.counts.dep - fl.counts.probable })} ·{' '}
+          {all ? (dep.source === 'fr24' ? <>{onMap(frDepartures)} · {t('tf.flow.depKept', { list: [...new Set(dep.set?.airport?.values() ?? [])].sort().join(', ') })}</> : t('tf.flow.depOneAp'))
+            : dep.source === 'fr24' ? fr24Line(dep.fr24, 'out', frDepartures) : t('tf.flow.depAsk')}
           {errs(dep.fr24)}
         </p>}
       </div>

@@ -28,8 +28,8 @@ const fromFr24 = (r: Fr24AirportResult): FlowSet => {
   return s;
 };
 /** Departures (or arrivals) already fetched from Flightradar24 this session: one airport, or all of them. */
-const cachedFr24 = (dir: 'in' | 'out', ap: string): { set: FlowSet; last: Fr24AirportResult } | null => {
-  const rs = ap === ALL_MONITORED ? [...fr24Cache.entries()].filter(([k]) => k.startsWith(`${dir}:`)).map(([, r]) => r) : [fr24Cache.get(`${dir}:${ap}`)].filter((r): r is Fr24AirportResult => !!r);
+const cachedFr24 = (dir: 'in' | 'out', ap: string, monitored: string[] = []): { set: FlowSet; last: Fr24AirportResult } | null => {
+  const rs = ap === ALL_MONITORED ? [...fr24Cache.entries()].filter(([k, r]) => k.startsWith(`${dir}:`) && monitored.includes(r.ap)).map(([, r]) => r) : [fr24Cache.get(`${dir}:${ap}`)].filter((r): r is Fr24AirportResult => !!r);
   if (!rs.length) return null;
   return { set: mergeFlowSets(rs.map(r => ({ ap: r.ap, set: fromFr24(r) }))), last: rs[rs.length - 1] };
 };
@@ -52,7 +52,7 @@ export function useRoles(on: boolean, ap: string, monitored: string[], demo: boo
       setDep({ set: mergeFlowSets(ids.map(a => ({ ap: a, set: demoFlow(a, 'dep') }))), source: 'demo' });
       return;
     }
-    const d = cachedFr24('out', ap);
+    const d = cachedFr24('out', ap, ids);
     setDep(d ? { set: d.set, source: 'fr24', fr24: d.last } : { set: null, source: null });
   }, [on, ap, idsKey, demo]); // eslint-disable-line react-hooks/exhaustive-deps
 

@@ -119,7 +119,7 @@ with sync_playwright() as p:
     })""")
     check('Amber arrivals and blue departures share the larger 24 px symbol', sizes == [[24, 24]] * 5, sizes)
     key = page.locator('[data-role-key]').inner_text() if page.locator('[data-role-key]').count() else ''
-    check('Legend switches to Arrival ↓ / Departure ↑ / Other / emergency squawk', all(w in key for w in ['Arrival ↓', 'Departure ↑', 'Other / unknown', 'emergency squawk']), key)
+    check('Legend switches to Arrival ↓ / Departure ↑ / Other / emergency squawk', all(w in key for w in ['Arrival ↓', 'Confirmed departure ↑', 'Other / unknown', 'emergency squawk']), key)
     dep_key = page.locator('[data-role-key] span').filter(has_text='Departure ↑').locator('i')
     check('Departure legend matches the blue aircraft', dep_key.evaluate('el => getComputedStyle(el).backgroundColor') == fills[1])
     check('Altitude bands as classes (below 10,000 ft / to FL240 / FL250 and above)',
@@ -247,7 +247,7 @@ with sync_playwright() as p:
     page.locator('.tf-flow button:has-text("Arr + Dep")').click(); page.wait_for_timeout(400)
     st = page.locator('[data-flow-st]').inner_text()
     check('Arr + Dep: both status lines (arrivals from the FAA list; departures on request) and only the arrival drawn so far',
-          page.locator('[data-flow-arr]').count() == 1 and page.locator('[data-flow-dep]').count() == 1 and 'FAA arrival list' in st and 'on request' in st and ids(page) == ['TEST01'], (st, ids(page)))
+          page.locator('[data-flow-arr]').count() == 1 and page.locator('[data-flow-dep]').count() == 1 and 'FAA arrival list' in st and '0 probable' in st and ids(page) == ['TEST01'], (st, ids(page)))
     page.locator('[data-flow-fr24="out"]').click(); page.wait_for_timeout(800)
     check('After the departures query: arrival amber ↓ and departure blue ↑ together; the unknown ground aircraft hidden',
           ids(page) == ['TEST01', 'TEST02'] and role('TEST02') == 'dep' and 'ac-dep' in cls('TEST02') and page.locator('.ac:has(i[data-ac="TEST02"]) .ac-l').inner_text().endswith('↑') and len(fr) == 1, (ids(page), fr))
@@ -266,7 +266,7 @@ with sync_playwright() as p:
     ctx.close()
     ctx, page = new_page({'traffic': True}, demo=False, lang='fr', traffic={'flow': 'both', 'ap': '*'})
     txt = page.locator('.tf-flow').inner_text()
-    check('French: Arr. + Dép., Tous les aéroports suivis, sources confirmées', 'Arr. + Dép.' in txt and 'Tous les aéroports suivis' in page.locator('[data-flow-ap]').inner_text() and 'Sources confirmées seulement' in txt, txt[:200])
+    check('French: Arr. + Dép., Tous les aéroports suivis, sources confirmées', 'Arr. + Dép.' in txt and 'Tous les aéroports suivis' in page.locator('[data-flow-ap]').inner_text() and 'Bleu clair' in txt, txt[:200])
     ctx.close()
 
     # ---------------------------------------------------------------- 1.46: history trails, built from the refreshes since the map opened

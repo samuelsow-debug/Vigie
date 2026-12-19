@@ -33,6 +33,7 @@ import { AirSitBadge, AirSitPanel, useAirSit, useAirSitMarkers } from './AirSit'
 import { partitionTraffic } from '../../shared/airsit';
 import { useAdsbExchange } from './useAdsbExchange';
 import { createTrafficLayer, departureBlue, useTraffic } from './MapTraffic';
+import { departureRoles } from './departures';
 import { useTrafficTags } from './useTrafficTags';
 import { watchTrafficLabels } from './trafficLabels';
 import { openAircraftCard } from './Fr24Card';
@@ -719,21 +720,25 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   useAirSitMarkers(map, mapReady, Boolean(lp.on.airsit), displayed.air, selected, t, lang, demo, tags);
   const tf = { ...feed, ac: displayed.adsb };
   const tfAlt = lp.traffic?.alt ?? 'all', tfGround = lp.traffic?.ground ?? false;
-  // arrivals / departures (1.46): one airport or all monitored; confirmed sources only (FAA arrival list free,
-  // Flightradar24 on request); coloured, filtered, with history trails built since the map opened
   const tfFlow = lp.traffic?.flow ?? 'all';
   const apChoices = views.map(v => v.icao);
-  const tfAp = focusIcao ?? (lp.traffic?.ap === ALL_MONITORED ? ALL_MONITORED : lp.traffic?.ap && apChoices.includes(lp.traffic.ap) ? lp.traffic.ap : apChoices.includes('CYYZ') ? 'CYYZ' : apChoices[0] ?? 'CYYZ');
+  const tfAp = focusIcao ?? (lp.traffic?.ap && apChoices.includes(lp.traffic.ap) ? lp.traffic.ap :
+    demo && !lp.traffic?.ap && apChoices.includes('CYYZ') ? 'CYYZ' : ALL_MONITORED);
   const roles = useRoles(Boolean(lp.on.traffic), tfAp, apChoices, demo);
-  const roleSets = useMemo(() => ({ arr: roles.arr.set, dep: roles.dep.set }), [roles.arr.set, roles.dep.set]);
-  const coloured = Boolean(roleSets.arr || roleSets.dep);
+  const known = useMemo(() => ({ arr: roles.arr.set, dep: roles.dep.set }), [roles.arr.set, roles.dep.set]);
+  const trails = useRef(new TrailStore());
+  const scope = tfAp === ALL_MONITORED ? apChoices.join(',') : tfAp;
+  const fields = useMemo(() => scope.split(',').map(getAirport).filter((a): a is Airport => !!a), [scope]);
+  const roleSets = useMemo(() => departureRoles(tf.ac,
+    demo || tf.stale || !tf.fetchedAt ? [] : fields, trails.current, tf.fetchedAt ?? 0, known),
+    [tf.ac, fields, demo, tf.stale, tf.fetchedAt, known]);
+  const coloured = Boolean(roleSets.arr || roleSets.dep || (!demo && fields.length));
   const tfList = useMemo(() => showFilter(tf.ac, tfFlow, roleSets), [tf.ac, tfFlow, roleSets]);
   const roleCounts = useMemo(() => {
-    const c = { arr: 0, dep: 0 };
+    const c = { arr: 0, dep: 0, probable: roleSets.probable.size, faa: roleSets.faa.size };
     for (const x of tf.ac) { const r = roleOf(x, roleSets); if (r) c[r]++; }
     return c;
   }, [tf.ac, roleSets]);
-  const trails = useRef(new TrailStore());
   const trafficLayer = useRef<ReturnType<typeof createTrafficLayer> | null>(null);
   useEffect(() => () => { trafficLayer.current?.clear(); trafficLayer.current = null; }, []);
   const tfTrail = snapshot ? 0 : lp.traffic?.trail ?? DEFAULT_TRAIL;
@@ -755,13 +760,22 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
     setTrailTick(x => x + 1);
   }, [lp.on.traffic, demo, tfTrail > 0]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!lp.on.traffic || demo || !tfTrail || !coloured || tf.stale || !tf.ac.length) return;
+    if (!lp.on.traffic || demo || !tfTrail || !(known.arr || known.dep) || tf.stale || !tf.ac.length) return;
     const room = TRACE_MAX - preAsked.current.size;
     if (room <= 0) return;
     const a = tfAp !== ALL_MONITORED ? getAirport(tfAp) : null;
     const c = map.current?.getCenter();
     const ref = a ? { lat: a.lat, lon: a.lon } : c ? { lat: c.lat, lon: c.lng } : { lat: tf.ac[0].lat, lon: tf.ac[0].lon };
-    const hexes = traceCandidates(tf.ac, x => roleOf(x, roleSets), preAsked.current, ref, room);
+    // Broadening the default display must not broaden paid or quota-limited lookups.
+    // New departure matches use the local trail. Existing confirmed flights keep
+    // the prior lookup scope unless the user explicitly chose all airports.
+    const traceAp = tfAp === ALL_MONITORED && lp.traffic?.ap !== ALL_MONITORED
+      ? (apChoices.includes('CYYZ') ? 'CYYZ' : apChoices[0]) : null;
+    const hexes = traceCandidates(tf.ac, x => {
+      if (roleSets.probable.has(x.h) || roleSets.faa.has(x.h)) return null;
+      const r = roleOf(x, known);
+      return r && traceAp && roleAirport(x, known[r]) !== traceAp ? null : r;
+    }, preAsked.current, ref, room);
     if (!hexes.length) return;
     hexes.forEach(h => preAsked.current.add(h));
     const gen = preGen.current;
@@ -778,7 +792,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
         setTrailTick(x => x + 1);
       })
       .catch(e => { if (gen === preGen.current) setTrailPre(p => ({ ...(p ?? zero), loading: false, error: e instanceof Error ? e.message : String(e) })); });
-  }, [tf.fetchedAt, tf.stale, roleSets, lp.on.traffic, demo, tfTrail > 0, tfAp]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tf.fetchedAt, tf.stale, known, lp.on.traffic, demo, tfTrail > 0, tfAp, lp.traffic?.ap]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const m = map.current;
     if (!m) return;
@@ -791,12 +805,13 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
     const note = (x: TrafficAc) => {
       const r = roleOf(x, roleSets);
       if (!r) return null;
-      if (r === 'dep') return t('tf.flow.roleDep', { ap: roleAirport(x, roleSets.dep) ?? tfAp });
+      if (r === 'dep') return t(roleSets.probable.has(x.h) ? 'tf.flow.probable' :
+        roleSets.faa.has(x.h) ? 'tf.flow.faaDep' : 'tf.flow.roleDep', { ap: roleAirport(x, roleSets.dep) ?? tfAp });
       const ap = roleAirport(x, roleSets.arr) ?? tfAp, o = x.c ? roleSets.arr?.origin.get(x.c.toUpperCase()) : undefined;
       return roles.arr.source === 'faa' ? t('tf.flow.roleArrFaa', { ap, o: o ?? '?' }) : t('tf.flow.roleArr', { ap });
     };
     const layer = trafficLayer.current ?? (trafficLayer.current = createTrafficLayer(m));
-    layer.update(tfList, { tags, alt: tfAlt, ground: tfGround, stale: tf.stale, role: roleFn, roleNote: note, departureColor, trail: tfTrail ? { store: trails.current, windowMs: tfTrail * 60_000, now: tf.fetchedAt ?? Date.now() } : null }, t, lang,
+    layer.update(tfList, { tags, probable: roleSets.probable, alt: tfAlt, ground: tfGround, stale: tf.stale, role: roleFn, roleNote: note, departureColor, trail: tfTrail ? { store: trails.current, windowMs: tfTrail * 60_000, now: tf.fetchedAt ?? Date.now() } : null }, t, lang,
       x => { if (map.current) openAircraftCard(map.current, x, { demo, t, lang, note: note(x) }); });
     if (!m.hasLayer(layer.group)) layer.group.addTo(m);
     layers.current.__tf = layer.group;
