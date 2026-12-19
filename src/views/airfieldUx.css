@@ -10,6 +10,11 @@
 }
 :is(#runways,#focus-runways) .att-chip:hover { border-color: currentColor; }
 :is(#runways,#focus-runways) .rwcard { border-radius: 12px; background: var(--panel); }
+/* Separate adjacent airports without brightening the dividers inside a card. */
+#runways .rwcard { border-width: 2px; }
+#runways .rwcard:not(.sel, .changed) {
+  border-color: color-mix(in srgb, var(--midnight) 82%, var(--panel));
+}
 :is(#runways,#focus-runways) .rwcard.sel:not(.changed) { box-shadow: inset 3px 0 var(--accent); }
 :is(#runways,#focus-runways) .rwcard[data-severity=critical] .rwc-code b { color: var(--crit); }
 :is(#runways,#focus-runways) .rwc-code b { font-family: var(--font); font-weight: 600; }
