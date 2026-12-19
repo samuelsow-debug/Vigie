@@ -204,19 +204,20 @@ export interface DrawOpts {
 }
 
 const PLANE = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 1.6c.7 0 1.2.9 1.2 2v5.2l8.3 4.6v2.1l-8.3-2.5v4.7l2.3 1.7v1.7L12 20.2l-3.5 1v-1.7l2.3-1.7V13l-8.3 2.5v-2.1l8.3-4.6V3.6c0-1.1.5-2 1.2-2z"/></svg>';
+type PickAircraft = (x: TrafficAc, tooltip: string) => void;
 export function createTrafficLayer(map?: L.Map): {
   group: L.LayerGroup;
-  update: (list: TrafficAc[], o: DrawOpts, t: T, lang: 'en' | 'fr', onPick?: (x: TrafficAc) => void) => void;
+  update: (list: TrafficAc[], o: DrawOpts, t: T, lang: 'en' | 'fr', onPick?: PickAircraft) => void;
   clear: () => void;
 } {
   const g = L.layerGroup();
   // Keep the renderer in the group so removing traffic also removes its canvas.
   const renderer = L.canvas({ padding: 0.2 });
   g.addLayer(renderer);
-  type AircraftMarker = { marker: L.Marker; ac: TrafficAc; pick?: (x: TrafficAc) => void; html: string; className: string; tooltip: string; z: number };
+  type AircraftMarker = { marker: L.Marker; ac: TrafficAc; pick?: PickAircraft; html: string; className: string; tooltip: string; z: number };
   const markers = new Map<string, AircraftMarker>();
   const paths = new Map<string, L.Polyline>();
-  const update = (list: TrafficAc[], o: DrawOpts, t: T, lang: 'en' | 'fr', onPick?: (x: TrafficAc) => void) => {
+  const update = (list: TrafficAc[], o: DrawOpts, t: T, lang: 'en' | 'fr', onPick?: PickAircraft) => {
     const shown = filterTraffic(list, o), present = new Set<string>(), presentPaths = new Set<string>();
     for (const x of shown) {
       if (present.has(x.h)) continue;
@@ -239,7 +240,7 @@ export function createTrafficLayer(map?: L.Map): {
         entry = { marker, ac: x, pick: onPick, html, className, tooltip, z };
         const record = entry;
         marker.on('click', () => {
-          if (record.pick) record.pick(record.ac);
+          if (record.pick) { marker.closeTooltip(); record.pick(record.ac, record.tooltip); }
           else marker.openTooltip();
         });
         markers.set(x.h, entry);

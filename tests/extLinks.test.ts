@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FLTPLAN_URL, fr24Url, skyVectorUrl, skyVectorZoom, wrapLon } from '../src/extLinks';
+import { adsbExchangeUrl, FLTPLAN_URL, fr24Url, skyVectorUrl, skyVectorZoom, wrapLon } from '../src/extLinks';
 
 describe('outside viewers', () => {
   it('SkyVector: World Hi = chart 304, World Lo = 302, centre and zoom from the map', () => {
@@ -21,6 +21,13 @@ describe('outside viewers', () => {
     expect(wrapLon(-200)).toBe(160);
     expect(wrapLon(190)).toBe(-170);
     expect(skyVectorUrl(50, 300, 5, 'hi')).toContain('ll=50,-60&');
+  });
+  it('opens the current map area or a single validated ICAO address on ADS-B Exchange', () => {
+    expect(adsbExchangeUrl(45.47001, 286.26, 9)).toBe('https://globe.adsbexchange.com/?lat=45.47&lon=-73.74&zoom=9');
+    expect(adsbExchangeUrl(45, -73, 8, '00ABcd')).toBe('https://globe.adsbexchange.com/?icao=00abcd');
+    for (const id of ['~abc123', 'abc123&mil', '']) {
+      expect(adsbExchangeUrl(45, -73, 22, id)).toBe('https://globe.adsbexchange.com/?lat=45&lon=-73&zoom=20');
+    }
   });
   it('FltPlan opens the site (no position link is published)', () => {
     expect(FLTPLAN_URL).toBe('https://www.fltplan.com/');

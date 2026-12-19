@@ -17,6 +17,7 @@ vi.mock('leaflet', () => {
         setLatLng(next: number[]) { this.latlng = next; return this; },
         setIcon(icon: unknown) { this.options.icon = icon; return this; },
         setZIndexOffset(z: number) { this.options.zIndexOffset = z; return this; },
+        closeTooltip: vi.fn(),
         bindTooltip(value: string) { this.tooltip = value; return this; },
         setTooltipContent(value: string) { this.tooltip = value; return this; },
         on(name: string, callback: () => void) { this.events[name] = callback; return this; },
@@ -272,7 +273,8 @@ describe('traffic viewport and stable Leaflet layer', () => {
     expect(marker.tooltip).toContain('tf.staleTip');
     marker.events.click();
     expect(firstPick).not.toHaveBeenCalled();
-    expect(nextPick).toHaveBeenCalledWith(next);
+    expect(marker.closeTooltip).toHaveBeenCalledOnce();
+    expect(nextPick).toHaveBeenCalledWith(next, marker.tooltip);
   });
 
   it('reuses one owned canvas and trail paths, and clears their lifecycle with the layer', () => {

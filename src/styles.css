@@ -1527,6 +1527,7 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 /* aircraft card (click an aircraft) with the Flightradar24 lookup */
 .leaflet-marker-icon.ac { cursor: pointer; }
 .fr24-pop .leaflet-popup-content { margin: 10px 12px; font-size: 12.5px; line-height: 1.45; }
+.leaflet-container a.aircraft-link { margin-top: 8px; min-height: 40px; color: var(--ink); text-decoration: none; white-space: normal; }
 .fr24-card .fr24-out { margin-top: 6px; }
 .fr24-card .btn { white-space: normal; text-align: left; }
 .fr24-card p { margin: 4px 0 0; }

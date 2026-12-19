@@ -3,6 +3,7 @@
 // Nothing is asked until the button is pressed; an answer is kept for this page (no second charge), and the server
 // keeps it 10 minutes too. Demonstration mode never calls Flightradar24.
 import L from 'leaflet';
+import { aircraftLink } from './aircraftLink';
 import { FR24_CREDITS_EMPTY, FR24_CREDITS_FULL, altLabel, esc, fr24Query, zuluHhmm, type Fr24Result, type T, type TrafficAc } from '../../shared/traffic';
 
 const seen = new Map<string, Fr24Result>();
@@ -36,6 +37,7 @@ export function openAircraftCard(map: L.Map, x: TrafficAc, o: { demo: boolean; t
   const head = [x.t, x.r].filter(Boolean).join(' · ');
   el.innerHTML = `<b>${esc(id)}</b>${head ? ` <span class="muted">${esc(head)}</span>` : ''}<br><span class="muted">${esc(altLabel(x.a, o.lang))}${x.gs != null ? ` · ${Math.round(x.gs)} kt` : ''} · ${esc(t('tf.fr24.at'))}</span>`;
   if (o.note) { const n = document.createElement('p'); n.className = 'fr24-role'; n.textContent = o.note; el.appendChild(n); }
+  if (!o.demo) el.appendChild(aircraftLink(x, map.getZoom(), t));
   const out = document.createElement('div'); out.className = 'fr24-out';
   el.appendChild(out);
   const k = keyOf(x);

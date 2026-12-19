@@ -26,7 +26,7 @@ import { demoTracks } from '../fixtures';
 import type { Track, TrackSet } from '../../shared/tracks';
 import { aviationBase } from './MapBase';
 import { boundaryLabel, edgeLabelLayer, type Labelled } from './firLabels';
-import { AIRSIT_URL, FLTPLAN_URL, fr24Url, skyVectorUrl } from '../extLinks';
+import { AIRSIT_URL, FLTPLAN_URL, adsbExchangeUrl, fr24Url, skyVectorUrl } from '../extLinks';
 import { ProcPanel, type ProcFeed } from './ProcPanel';
 import { AirSitWebsite } from './AirSitWebsite';
 import { AirSitBadge, AirSitPanel, useAirSit, useAirSitMarkers } from './AirSit';
@@ -708,7 +708,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   const air = useAirSit(!background && Boolean(lp.on.airsit), demo, selected);
   const community = useTraffic(map, mapReady, !background && Boolean(lp.on.traffic), demo, lp.traffic?.every ?? 30);
   const displayed = useMemo(() => partitionTraffic(community.ac, air.shown), [community.ac, air.shown]);
-  useAirSitMarkers(map, mapReady, Boolean(lp.on.airsit), displayed.air, selected, t, lang);
+  useAirSitMarkers(map, mapReady, Boolean(lp.on.airsit), displayed.air, selected, t, lang, demo);
   const tf = { ...community, ac: displayed.adsb };
   const tfAlt = lp.traffic?.alt ?? 'all', tfGround = lp.traffic?.ground ?? false;
   // arrivals / departures (1.46): one airport or all monitored; confirmed sources only (FAA arrival list free,
@@ -1123,6 +1123,8 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
             <button className="btn btn-sm map-tool" data-ext-btn aria-expanded={extOpen} onClick={() => setExtOpen(!extOpen)}>{t('map.ext')} ▾</button>
             {extOpen && (
               <nav className="map-ext-menu" aria-label={t('map.ext')} onClick={() => setExtOpen(false)}>
+                <a href="https://globe.adsbexchange.com/" target="_blank" rel="noopener noreferrer" data-ext="adsbx"
+                  title={t('map.ext.adsbxArea')} onClick={e => openExt(e, adsbExchangeUrl)}>{t('map.ext.adsbx')} <span aria-hidden="true">↗</span></a>
                 <a href={AIRSIT_URL} target="_blank" rel="noopener noreferrer" data-ext="airsit" title={t('map.ext.airsit')} aria-label={t('map.ext.airsit')}>NC-AirSit <span aria-hidden="true">↗</span></a>
                 <a href="https://skyvector.com/" target="_blank" rel="noopener noreferrer" data-ext="sv-hi" title={t('map.ext.svHi')} onClick={e => openExt(e, (a, b, z) => skyVectorUrl(a, b, z, 'hi'))}>SkyVector Hi</a>
                 <a href="https://skyvector.com/" target="_blank" rel="noopener noreferrer" data-ext="sv-lo" title={t('map.ext.svLo')} onClick={e => openExt(e, (a, b, z) => skyVectorUrl(a, b, z, 'lo'))}>SkyVector Lo</a>

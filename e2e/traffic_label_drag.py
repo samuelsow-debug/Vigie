@@ -161,4 +161,29 @@ with sync_playwright() as p:
     assert math.dist(origin, centre(markers[0])) > 50, 'Map did not pan on an empty area'
     assert not errors, errors
     print('PASS Map panning still works and no page errors occurred')
+    # Check the generated URLs without sending test identifiers to an external service.
+    page.context.route('https://globe.adsbexchange.com/**', lambda r: r.fulfill(content_type='text/html', body='Map'))
+
+    def open_exchange(link):
+        with page.expect_popup() as popup:
+            link.tap()
+        tab = popup.value
+        tab.wait_for_load_state()
+        assert tab.evaluate("window.opener === null && document.referrer === ''")
+        url = urlparse(tab.url)
+        assert url.scheme == 'https' and url.netloc == 'globe.adsbexchange.com'
+        tab.close()
+        return parse_qs(url.query)
+
+    page.locator('[data-ext-btn]').tap()
+    area = open_exchange(page.locator('[data-ext=adsbx]'))
+    assert abs(float(area['lat'][0]) - VIEW['lat']) < .01 and float(area['lon'][0]) < VIEW['lon'] - .1, area
+    assert area['zoom'] == [str(VIEW['zoom'])], area
+    for marker, track in zip(markers, tracks):
+        marker.locator('i').tap()
+        assert open_exchange(page.locator('.leaflet-popup a.aircraft-link')) == {'icao': [track['h']]}
+        page.locator('.leaflet-popup-close-button').tap()
+        expect(page.locator('.leaflet-popup')).to_have_count(0)
+    assert not errors, errors
+    print('PASS ADS-B Exchange opens the panned area and both aircraft in separate tabs')
     browser.close()

@@ -30,3 +30,10 @@ export const FLTPLAN_URL = 'https://www.fltplan.com/';
 
 /** Open the workspace directly. NC-SPACES handles sign-in and the map position stays in Vigie. */
 export const AIRSIT_URL = 'https://spaces.navcanada.ca/workspace/airsit';
+
+/** ADS-B Exchange Map Help: icao selects and follows one aircraft, lat/lon/zoom centre a view. */
+export function adsbExchangeUrl(lat: number, lon: number, zoom: number, hex?: string): string {
+  const base = 'https://globe.adsbexchange.com/';
+  if (hex && /^[a-f0-9]{6}$/i.test(hex)) return base + '?icao=' + hex.toLowerCase();
+  return base + `?lat=${r(lat, 4)}&lon=${r(wrapLon(lon), 4)}&zoom=${Math.max(1, Math.min(20, Math.round(zoom)))}`;
+}
