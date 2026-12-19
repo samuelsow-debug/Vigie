@@ -125,6 +125,7 @@ export default function AdsbTrial() {
   }
 
   if (locked) return <AuthGate />;
+  const testLabel = text('Test ADS-B Exchange','Tester ADS-B Exchange');
   const messages: Record<string,string> = {
     checking: text('Checking setup…','Vérification…'),
     protection: text('Set VIGIE_PASSCODE for this preview and redeploy.','Configurez VIGIE_PASSCODE pour cet aperçu et redéployez.'),
@@ -132,13 +133,19 @@ export default function AdsbTrial() {
     network: text('Unable to check settings. Reload to retry.','Vérification impossible. Rechargez la page.'),
   };
   return <main className="adsbx-trial">
-    <header><strong>VIGIE · CYUL</strong><span>Montréal · 50 NM · {text('Personal test','Essai personnel')}</span><a href="/">Vigie ↗</a></header>
-    {!ready ? <p role="status">{messages[status] ?? text('Available only in the adsbx-trial preview.','Disponible uniquement dans l’aperçu adsbx-trial.')}</p> : <>
+    <header><strong>VIGIE · ADS-B Exchange</strong><span>Montréal (CYUL) · 50 NM · {text('Personal test','Essai personnel')}</span><a href="/?view=dashboard">{text('Vigie dashboard','Tableau de bord Vigie')}</a></header>
+    {!ready ? <>
+      <section>
+        <button className="btn mail-pri" disabled>{testLabel}</button>
+        {status !== 'checking' && <button className="btn" onClick={() => location.reload()}>{text('Check again','Vérifier à nouveau')}</button>}
+      </section>
+      <p role="status">{messages[status] ?? text('Available only in the adsbx-trial preview.','Disponible uniquement dans l’aperçu adsbx-trial.')}</p>
+    </> : <>
       <section>
         <button className="btn" aria-pressed={!selected} onClick={() => setExchange(false)}>adsb.lol</button>
         {active && <button className="btn" aria-pressed={!!selected} onClick={() => setExchange(true)}>ADS-B Exchange</button>}
         <button className="btn mail-pri" disabled={busy || !!wait || used >= cap || remaining === 0} onClick={test}>
-          {busy ? '…' : text('Test ADS-B Exchange','Tester ADS-B Exchange')} · {wait ? wait+' s' : text('1 request','1 requête')}
+          {busy ? '…' : testLabel} · {wait ? wait+' s' : text('1 request','1 requête')}
         </button>
         <label>{text('This tab','Cet onglet')} · {used} / <select value={cap} onChange={e => setCap(Number(e.target.value))}>
           {[1,5,10,20].map(n => <option key={n}>{n}</option>)}</select></label>

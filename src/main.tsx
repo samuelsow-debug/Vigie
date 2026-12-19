@@ -13,5 +13,7 @@ import './workspace.css';
 import './finder.css';
 
 const Trial = lazy(() => import('./views/AdsbTrial'));
-const trial = new URLSearchParams(location.search).get('preview') === 'adsbx';
+const params = new URLSearchParams(location.search);
+const trial = params.get('preview') === 'adsbx' ||
+  (import.meta.env.ADSBX_TRIAL && params.get('view') !== 'dashboard');
 createRoot(document.getElementById('root')!).render(<StrictMode>{trial ? <Suspense><Trial /></Suspense> : <App />}</StrictMode>);
