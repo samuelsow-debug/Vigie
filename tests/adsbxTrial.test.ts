@@ -41,3 +41,19 @@ it('only sends the trial key to RapidAPI and blocks repeat requests',async () =>
   expect((await request()).status).toBe(429);
   expect(upstream).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  ['Invalid API key', 'invalidKey'],
+  ['You are not subscribed to this API.', 'subscription'],
+  ['Forbidden', 'provider'],
+])('distinguishes upstream 403 responses without exposing provider details (%s)', async (message, error) => {
+  vi.resetModules();
+  const { adsbxTrial } = await import('../server/adsbxTrial');
+  upstream.mockResolvedValueOnce(Response.json({message: message + ' test-secret'}, {status:403}));
+  const cookie = 'vigie_session=' + await sessionToken('test-only');
+  const result = await adsbxTrial(new Request(url, {method:'POST', headers:{
+    cookie, 'x-vigie-trial':'CYUL', 'sec-fetch-site':'same-origin',
+  }}));
+  expect(result.status).toBe(502);
+  expect(await result.json()).toEqual({error, status:403});
+});

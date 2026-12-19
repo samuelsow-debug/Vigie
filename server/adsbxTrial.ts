@@ -19,13 +19,20 @@ export const adsbxTrial = wrap(async req => {
   try {
     const response = await fetch(`https://${host}/v2/lat/45.47/lon/-73.74/dist/50/`, {
       headers: { 'x-rapidapi-host': host, 'x-rapidapi-key': key, accept: 'application/json' },
-      redirect: 'error', signal: AbortSignal.timeout(9000),
+      redirect: 'error', signal: AbortSignal.timeout(22000),
     });
     if (response.status === 429) {
       retryAt = Math.max(retryAt, rateLimitUntil(response));
       return json({ error: 'limit', retryAt }, { status: 429 });
     }
-    if (!response.ok) return json({ error: 'provider', status: response.status }, { status: 502 });
+    if (!response.ok) {
+      // Return only known categories. Provider messages may include credentials.
+      const body = await response.json().catch(() => null);
+      const message = typeof body?.message === 'string' ? body.message : '';
+      const error = /invalid api key/i.test(message) ? 'invalidKey' :
+        /not subscribed/i.test(message) ? 'subscription' : 'provider';
+      return json({ error, status: response.status }, { status: 502 });
+    }
     const body = await response.json();
     if (!Array.isArray(body?.ac ?? body?.aircraft) || body.error ||
         (body.msg && !/^(no error|ok)$/i.test(body.msg))) throw new Error();
@@ -36,7 +43,9 @@ export const adsbxTrial = wrap(async req => {
     const remaining = response.headers.get('x-ratelimit-requests-remaining');
     return json({ ...normalizeAdsb(body), at, retryAt,
       remaining: remaining && /^\d+$/.test(remaining) ? Number(remaining) : null });
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.name === 'TimeoutError')
+      return json({ error: 'timeout' }, { status: 504 });
     return json({ error: 'provider' }, { status: 502 });
   }
 });

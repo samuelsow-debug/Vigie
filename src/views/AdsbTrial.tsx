@@ -109,24 +109,34 @@ export default function AdsbTrial() {
       sessionStorage.setItem(usageKey, String(used + 1));
       setUsed(used + 1);
       setRetry(Date.now()+15000);
-      const res = await fetch(endpoint, { method:'POST', headers:{'x-vigie-trial':'CYUL'}, signal:AbortSignal.timeout(12000) });
+      const res = await fetch(endpoint, { method:'POST', headers:{'x-vigie-trial':'CYUL'}, signal:AbortSignal.timeout(27000) });
       if (res.status === 401) { useLive.getState().setUi({authRequired:true}); return; }
-      const data = await res.json();
-      if (data.retryAt) setRetry(data.retryAt);
+      const data = res.ok ? await res.json() : await res.json().catch(() => ({}));
+      if (data?.retryAt) setRetry(data.retryAt);
       if (!res.ok) {
-        setError(data.error === 'limit' ? text('Request limit reached','Limite atteinte') :
-          data.error === 'timestamp' ? text('Outdated report','Rapport périmé') : 'RapidAPI · HTTP ' + (data.status ?? res.status));
+        const fallback = data?.error === 'provider' && data.status ? 'RapidAPI · HTTP ' + data.status :
+          'Vigie · HTTP ' + res.status;
+        setError(messages[data?.error] ?? fallback);
         setExchange(false);
         return;
       }
       setRemaining(data.remaining); setSnapshot(data); setExchange(true); setNow(Date.now());
-    } catch { setExchange(false); setError(text('Request failed','Échec de la requête')); }
+    } catch (err) {
+      setExchange(false);
+      setError(err instanceof Error && err.name === 'TimeoutError' ? messages.timeout : text('Request failed','Échec de la requête'));
+    }
     finally { setBusy(false); }
   }
 
   if (locked) return <AuthGate />;
   const testLabel = text('Test ADS-B Exchange','Tester ADS-B Exchange');
   const messages: Record<string,string> = {
+    limit: text('Request limit reached','Limite atteinte'),
+    timestamp: text('Outdated report','Rapport périmé'),
+    timeout: text('Request timed out','Délai de réponse dépassé'),
+    request: text('Vigie blocked the request. Open the preview directly in Safari.','Vigie a bloqué la requête. Ouvrez l’aperçu directement dans Safari.'),
+    invalidKey: text('RapidAPI rejected the preview API key.','RapidAPI a refusé la clé API de l’aperçu.'),
+    subscription: text('RapidAPI found no subscription for the preview key.','RapidAPI ne trouve aucun abonnement pour la clé de l’aperçu.'),
     checking: text('Checking setup…','Vérification…'),
     protection: text('Set VIGIE_PASSCODE for this preview and redeploy.','Configurez VIGIE_PASSCODE pour cet aperçu et redéployez.'),
     key: text('Set VIGIE_ADSBX_RAPIDAPI_KEY for this preview and redeploy.','Configurez VIGIE_ADSBX_RAPIDAPI_KEY pour cet aperçu et redéployez.'),
