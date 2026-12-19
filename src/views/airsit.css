@@ -18,14 +18,13 @@
   .as-quick .as-filter { font-size: 0; line-height: 1; padding-inline: 10px; gap: 0; }
   .as-quick .as-filter span { font-size: 18px; }
   .as-quick .as-badge { padding-inline: 7px; }
-  .ac-airsit .ac-l { font-size: 10px; }
 }
-.ac-airsit.as-left .ac-l { left: auto; right: 23px; margin: 0; border: 0; border-right: 2px solid var(--ac-fill); }
+.ac-airsit.as-left .ac-l { left: auto; right: 24px; border: 0; border-right: 2px solid var(--ac-fill); }
 .as-badge i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 .as-badge.as-ok i { background: var(--accent); }
 .as-badge.as-sample { color: #482c00; background: #ffe6ad; border-color: #d7a73f; }
 .as-badge.as-sample:hover { color: #482c00; background: #ffda8b; }
 .as-badge.as-sample i { background: #965b00; }
-.ac-airsit .ac-l { padding: 3px 5px; border-radius: 3px; border-left: 2px solid var(--ac-fill); margin-left: 3px; top: 0; background: #05121eeb; color: #fff; }
+.ac-airsit .ac-l { padding: 3px 5px; border-radius: 3px; border-left: 2px solid var(--ac-fill); background: #05121eeb; color: #fff; }
 .ac-airsit .as-dot { position:absolute; inset:4px; border-radius:50%; background:var(--ac-fill); border: 1px solid #fff; }
 .dark-map .ac-dep .as-dot { border-color: #05192f; }

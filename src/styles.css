@@ -877,7 +877,14 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 .ac-em i { position: relative; }
 @keyframes ac-pulse { from { opacity: .9; transform: scale(.7); } to { opacity: 0; transform: scale(1.6); } }
 @media (prefers-reduced-motion: reduce) { .ac-em i::after { animation: none; opacity: .8; } }
-.ac-l { position: absolute; left: 20px; top: 2px; white-space: nowrap; font: 600 11px/1.1 var(--mono); color: #fff; text-shadow: 0 0 2px #000, 0 0 3px #000, 0 0 4px #000; pointer-events: none; }
+.ac-l {
+  position: absolute; left: 24px; top: 50%; transform: translateY(-50%);
+  white-space: nowrap; font: 600 13px/16px var(--mono); color: #fff;
+  text-shadow: 0 0 2px #000, 0 0 3px #000, 0 0 4px #000; pointer-events: none;
+}
+/* Keep tablet labels readable even when a trackpad is attached. */
+@media (any-pointer: coarse) and (min-width: 701px) { .ac-l { font-size: 14px; } }
+@media (max-width: 700px) { .ac-l { font-size: 12px; } }
 .mapbox.z-lo .ac-l { display: none; }
 .ac-tip { font-size: 12.5px; line-height: 1.45; }
 .ac-tip .ac-em-t { color: #dc2626; font-weight: 700; }
