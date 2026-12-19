@@ -93,6 +93,14 @@ with sync_playwright() as p:
     assert math.dist(position(markers[0])[1], moved[0][1]) < 2
     print('PASS Cancelling a drag restores its previous position')
 
+    point = centre(first)
+    page.touchscreen.tap(*point)
+    touch(session, 'touchStart', point)
+    touch(session, 'touchCancel')
+    page.touchscreen.tap(*point)
+    assert math.dist(position(markers[0])[1], moved[0][1]) < 2, 'Tap across a cancelled gesture reset the label'
+    print('PASS A cancelled gesture breaks the double-tap sequence')
+
     for track in tracks:
         track.update(a=6000, trk=track['trk'] + 10, lat=track['lat'] + .05, lon=track['lon'] + .04)
     page.clock.fast_forward(15_500)
@@ -110,11 +118,23 @@ with sync_playwright() as p:
         touch(session, 'touchMove', (x - d, y), (x + d, y))
     touch(session, 'touchEnd')
     page.locator('.mapbox:not(.z-mid)').wait_for(timeout=4000)
+    view = page.locator('.mapbox').bounding_box()
     for marker, (_, saved) in zip(markers, moved):
-        assert math.dist(position(marker)[1], saved) < 6
+        icon, offset, _ = position(marker)
+        label = marker.locator('.ac-l')
+        box = label.bounding_box()
+        # Leave the layout's three-pixel margin when zoom pushes a label against the edge.
+        half = math.ceil(box['width']) / 2
+        left = view['x'] + 3 + half
+        right = view['x'] + view['width'] - 3 - half
+        expected_x = min(right, max(left, icon[0] + saved[0]))
+        assert label.get_attribute('data-manual') is not None
+        assert math.dist(offset, (expected_x - icon[0], saved[1])) < 2, (icon, offset, saved)
     page.locator('.leaflet-control-zoom-out').click()
     page.locator('.mapbox.z-mid').wait_for(timeout=4000)
-    print('PASS Pinch zoom still works with manually positioned labels')
+    for marker, (_, saved) in zip(markers, moved):
+        assert math.dist(position(marker)[1], saved) < 2, 'Zooming back lost the original offset'
+    print('PASS Pinch zoom keeps labels on screen and restores their offsets on zoom out')
 
     a, b = centre(first)
     c, d = centre(markers[1].locator('.ac-l'))

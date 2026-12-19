@@ -13,7 +13,7 @@ export function watchLabelDrag(host: HTMLElement, redraw: () => void) {
   let frame = 0, suppressUntil = 0;
   const labelOf = (e: Event) => e.target instanceof Element && e.target.closest<HTMLElement>('.ac-l[data-side]');
 
-  function cancel() {
+  function finish() {
     if (!drag) return;
     const { pointer } = drag;
     drag = undefined;
@@ -23,9 +23,14 @@ export function watchLabelDrag(host: HTMLElement, redraw: () => void) {
     redraw();
   }
 
+  function cancel() {
+    tap = undefined;
+    finish();
+  }
+
   function down(e: PointerEvent) {
     suppressUntil = 0;
-    if (drag || !e.isPrimary) { cancel(); tap = undefined; return; }
+    if (drag || !e.isPrimary) { cancel(); return; }
     const label = labelOf(e);
     if (!label || e.button !== 0) { tap = undefined; return; }
     e.preventDefault();
@@ -56,7 +61,7 @@ export function watchLabelDrag(host: HTMLElement, redraw: () => void) {
       pins.delete(marker);
       tap = undefined;
     } else tap = { marker, time: e.timeStamp };
-    cancel();
+    finish();
   }
 
   // Leaflet also listens to native touch/mouse events. Leave two-finger zoom
