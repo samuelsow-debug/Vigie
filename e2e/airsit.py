@@ -40,8 +40,8 @@ def trial(b,w,h,lang):
     check(f'{w} departure filter',page.locator('.ac-airsit.ac-dep').count()==3)
     check(f'{w} blue departure markers and filter arrow',
           page.locator('.ac-airsit.ac-dep :is(svg, .as-dot)').evaluate_all("""els => els.length === 3 && els.every(el =>
-            getComputedStyle(el)[el.matches('svg') ? 'fill' : 'backgroundColor'] === 'rgb(24, 124, 255)')""")
-          and page.locator('.as-quick .as-dep span').evaluate('el => getComputedStyle(el).color') == 'rgb(24, 124, 255)')
+            getComputedStyle(el)[el.matches('svg') ? 'fill' : 'backgroundColor'] === 'rgb(72, 191, 255)')""")
+          and page.locator('.as-quick .as-dep span').evaluate('el => getComputedStyle(el).color') == 'rgb(72, 191, 255)')
     page.locator('.ac-airsit i').first.click()
     tip=page.locator('.ac-tip').first.inner_text()
     check(f'{w} tap shows correct source and observation time', 'DEMO' in tip and 'CYUL' in tip and 'kt' in tip

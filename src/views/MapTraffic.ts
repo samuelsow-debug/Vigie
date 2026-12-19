@@ -184,7 +184,9 @@ export function useTraffic(map: React.MutableRefObject<L.Map | null>, mapReady: 
 // ---------------------------------------------------------------- drawing
 
 /** Amber arrivals (↓), blue departures (↑) and grey others. Emergency markers keep priority. */
-export const ROLE_COL = { arr: '#f59e0b', dep: '#187cff', oth: '#94a3b8', plain: '#60a5fa' } as const;
+export const ROLE_COL = { arr: '#f59e0b', dep: '#48bfff', oth: '#94a3b8', plain: '#60a5fa' } as const;
+// Choose by the surface behind the symbol, which can differ from the app theme.
+export const departureBlue = (dark: boolean) => dark ? ROLE_COL.dep : '#0064d9';
 const FADE = [0.25, 0.5, 0.9] as const;
 
 export interface DrawOpts {
@@ -196,6 +198,7 @@ export interface DrawOpts {
   role?: ((x: TrafficAc) => Role | null) | null;
   /** a line for the tooltip: "Arriving CYYZ from KORD (FAA arrival list)" */
   roleNote?: (x: TrafficAc) => string | null;
+  departureColor?: string;
   /** history trails: the positions seen since the map opened, over the last windowMs */
   trail?: { store: TrailStore; windowMs: number; now: number } | null;
 }
@@ -248,7 +251,8 @@ export function createTrafficLayer(): {
         Object.assign(entry, { ac: x, pick: onPick, html, className, tooltip, z });
       }
       if (o.trail && o.trail.windowMs > 0) {
-        const col = o.role ? ROLE_COL[role ?? 'oth'] : ROLE_COL.plain;
+        const col = role === 'dep' ? o.departureColor ?? ROLE_COL.dep
+          : o.role ? ROLE_COL[role ?? 'oth'] : ROLE_COL.plain;
         let n = 0;
         for (const piece of trailPieces(o.trail.store.get(x.h), o.trail.windowMs, o.trail.now, x)) {
           for (const f of fadeThirds(piece, o.trail.windowMs, o.trail.now)) {

@@ -31,7 +31,7 @@ import { ProcPanel, type ProcFeed } from './ProcPanel';
 import { AirSitWebsite } from './AirSitWebsite';
 import { AirSitBadge, AirSitPanel, useAirSit, useAirSitMarkers } from './AirSit';
 import { partitionTraffic } from '../../shared/airsit';
-import { createTrafficLayer, ROLE_COL, useTraffic } from './MapTraffic';
+import { createTrafficLayer, departureBlue, useTraffic } from './MapTraffic';
 import { openAircraftCard } from './Fr24Card';
 import { ALL_MONITORED, useRoles } from './TrafficFlow';
 import { TRACE_MAX, TrailStore, demoPast, roleAirport, roleOf, showFilter, traceCandidates, type TraceResult, type TrafficAc } from '../../shared/traffic';
@@ -372,13 +372,14 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   // Demo uses the bundled map. For live operations offer a manual fallback on failed street tiles.
   const [tileError, setTileError] = useState(false);
   const localBase = base === 'aviation' || (base === 'auto' && demo);
+  const darkMap = localBase || base === 'dark' || (base === 'auto' && dark);
+  const departureColor = departureBlue(darkMap);
   useEffect(() => {
     const m = map.current, el = box.current;
     if (!m || !el) return;
     const aviation = localBase;
-    const invert = !aviation && (base === 'dark' || (base === 'auto' && dark));
-    el.classList.toggle('dark-tiles', invert);
-    el.classList.toggle('dark-map', invert || aviation);
+    el.classList.toggle('dark-tiles', !aviation && darkMap);
+    el.classList.toggle('dark-map', darkMap);
     el.classList.toggle('map-aviation', aviation);
     setTileError(false);
     if (aviation) {
@@ -402,7 +403,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
       if (!m.hasLayer(tiles)) tiles.addTo(m);
       return () => { tiles.off('tileerror', failed).off('load', recovered); };
     }
-  }, [base, dark, mapReady, localBase]);
+  }, [base, darkMap, mapReady, localBase]);
   // open the current view in an outside viewer (read at click time, so the link follows the map)
   const openExt = (e: React.MouseEvent<HTMLAnchorElement>, make: (lat: number, lon: number, z: number) => string) => {
     const m = map.current;
@@ -785,11 +786,11 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
       return roles.arr.source === 'faa' ? t('tf.flow.roleArrFaa', { ap, o: o ?? '?' }) : t('tf.flow.roleArr', { ap });
     };
     const layer = trafficLayer.current ?? (trafficLayer.current = createTrafficLayer());
-    layer.update(tfList, { alt: tfAlt, ground: tfGround, stale: tf.stale, role: roleFn, roleNote: note, trail: tfTrail ? { store: trails.current, windowMs: tfTrail * 60_000, now: tf.fetchedAt ?? Date.now() } : null }, t, lang,
+    layer.update(tfList, { alt: tfAlt, ground: tfGround, stale: tf.stale, role: roleFn, roleNote: note, departureColor, trail: tfTrail ? { store: trails.current, windowMs: tfTrail * 60_000, now: tf.fetchedAt ?? Date.now() } : null }, t, lang,
       x => { if (map.current) openAircraftCard(map.current, x, { demo, t, lang, note: note(x) }); });
     if (!m.hasLayer(layer.group)) layer.group.addTo(m);
     layers.current.__tf = layer.group;
-  }, [tfList, tf.stale, lp.on.traffic, tfAlt, tfGround, lang, demo, roles.arr.source, roleSets, tfAp, coloured, tfTrail, trailTick, mapReady]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tfList, tf.stale, lp.on.traffic, tfAlt, tfGround, lang, demo, roles.arr.source, roleSets, tfAp, coloured, tfTrail, trailTick, mapReady, departureColor]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const m = map.current;
     if (!m || !lp.on.traffic) return;
@@ -1100,7 +1101,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
       </select>
       {before && <button className="btn btn-sm" data-undo-preset onClick={() => preset('undo')}><Icon.back />{t('side.undo')}</button>}
       <button className={`btn${panelOpen ? '' : ' btn-quiet'}`} data-layers-btn onClick={() => { if (wide) setWide(false); setPanelOpen(wide || !panelOpen); }} aria-expanded={panelOpen}>{t('map.layers')}{totalOn > 0 && <span className="lp-badge">{totalOn}</span>}</button></>}>
-      <div className={`mapwrap${panelOpen ? ' lp-open' : ''}`} style={{ '--traffic-dep': ROLE_COL.dep } as React.CSSProperties}
+      <div className={`mapwrap${panelOpen ? ' lp-open' : ''}`} style={{ '--traffic-dep': departureColor, '--traffic-dep-ui': departureBlue(dark) } as React.CSSProperties}
         onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDragging(true); } }}
         onDragLeave={e => { if (e.currentTarget === e.target || !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setDragging(false); }} onDrop={onDrop}>
         <div ref={box} className="mapbox" role="application" aria-label={t('nav.map')} />

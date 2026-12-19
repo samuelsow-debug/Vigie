@@ -4,13 +4,13 @@
 .as-panel .linkish { text-align: left; }
 .as-row, .as-key { display: flex; gap: 8px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
 .as-key span::before { content: ''; display: inline-block; width: 8px; height: 8px; background: #f59e0b; border-radius: 50%; margin-right: 4px; }
-.as-key span + span::before { background: var(--traffic-dep); }
+.as-key span + span::before { background: var(--traffic-dep); border: 1px solid var(--ink-2); box-sizing: border-box; }
 .as-quick { display: flex; flex-wrap: wrap; gap: 4px; max-width: 100%; }
 .as-badge { font-variant-numeric: tabular-nums; }
 .as-quick .as-filter { padding: 4px 8px; gap: 4px; }
 .as-quick .as-filter span { font-size: 16px; line-height: 1; font-weight: 700; }
 .as-quick .as-arr span { color: #e48b0b; }
-.as-quick .as-dep span { color: var(--traffic-dep); }
+.as-quick .as-dep span { color: var(--traffic-dep-ui); }
 .as-quick .as-filter[aria-pressed=true] { color: var(--accent); border-color: var(--accent); background: var(--panel-2); }
 .as-panel a svg { width: 14px; height: 14px; vertical-align: middle; }
 @media (max-width: 700px) {
@@ -28,3 +28,4 @@
 .as-badge.as-sample i { background: #965b00; }
 .ac-airsit .ac-l { padding: 3px 5px; border-radius: 3px; border-left: 2px solid var(--ac-fill); margin-left: 3px; top: 0; background: #05121eeb; color: #fff; }
 .ac-airsit .as-dot { position:absolute; inset:4px; border-radius:50%; background:var(--ac-fill); border: 1px solid #fff; }
+.dark-map .ac-dep .as-dot { border-color: #05192f; }

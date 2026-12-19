@@ -1867,6 +1867,10 @@ code.hl { font-size: 13.5px; line-height: 1.8; word-break: break-word; }
 /* 1.46 traffic: arrivals / departures coloured, others grey, history trails */
 .ac-arr { --ac-fill: #f59e0b; }
 .ac-dep { --ac-fill: var(--traffic-dep); }
+/* Enlarge around the track centre without moving the marker or its label. */
+.ac-dep svg { transform: scale(1.2); stroke-width: 2.2; stroke-linejoin: round; }
+.dark-map .ac-dep svg { stroke: #05192f; }
+.ac-k.ac-dep, .tf-role.dep i { border-color: var(--ink-2); }
 .ac-oth { --ac-fill: #94a3b8; }
 .ac-oth svg { opacity: .8; }
 .ac-oth .ac-l { opacity: .75; }

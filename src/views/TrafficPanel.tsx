@@ -77,7 +77,7 @@ export function TrafficPanel({ st, prefs, set, t, now, flow: fl, pre }: { st: Tr
       </p>}
       {fl?.coloured ? (
         <p className="muted tf-key" data-role-key>
-          <span><i className="ac-k" style={{ background: ROLE_COL.arr }} />{t('tf.k.arr')} ↓</span><span><i className="ac-k" style={{ background: ROLE_COL.dep }} />{t('tf.k.dep')} ↑</span>
+          <span><i className="ac-k" style={{ background: ROLE_COL.arr }} />{t('tf.k.arr')} ↓</span><span><i className="ac-k ac-dep" />{t('tf.k.dep')} ↑</span>
           <span><i className="ac-k" style={{ background: ROLE_COL.oth }} />{t('tf.k.oth')}</span><span><i className="ac-k ac-em" />{t('tf.k.em')}</span>
         </p>
       ) : (

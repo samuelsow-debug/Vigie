@@ -109,7 +109,7 @@ with sync_playwright() as p:
           page.locator('.ac.ac-arr i[data-role="arr"]').count() == 3 and page.locator('.ac.ac-dep i[data-role="dep"]').count() == 2 and page.locator('.ac.ac-oth').count() == 4 and page.locator('.ac.ac-em.ac-oth').count() == 0,
           (page.locator('.ac.ac-arr').count(), page.locator('.ac.ac-dep').count(), page.locator('.ac.ac-oth').count()))
     fills = page.evaluate("""['DEMO101','DEMO104','DEMO203','DEMO106'].map(c => getComputedStyle(document.querySelector(`i[data-ac="${c}"] path`)).fill)""")
-    check('Fill colours as drawn: amber #f59e0b, blue #187cff, grey #94a3b8; the emergency stays red', fills == ['rgb(245, 158, 11)', 'rgb(24, 124, 255)', 'rgb(148, 163, 184)', 'rgb(220, 38, 38)'], fills)
+    check('Fill colours as drawn: amber #f59e0b, blue #48bfff, grey #94a3b8; the emergency stays red', fills == ['rgb(245, 158, 11)', 'rgb(72, 191, 255)', 'rgb(148, 163, 184)', 'rgb(220, 38, 38)'], fills)
     key = page.locator('[data-role-key]').inner_text() if page.locator('[data-role-key]').count() else ''
     check('Legend switches to Arrival ↓ / Departure ↑ / Other / emergency squawk', all(w in key for w in ['Arrival ↓', 'Departure ↑', 'Other / unknown', 'emergency squawk']), key)
     dep_key = page.locator('[data-role-key] span').filter(has_text='Departure ↑').locator('i')
@@ -262,7 +262,7 @@ with sync_playwright() as p:
     ctx.close()
 
     # ---------------------------------------------------------------- 1.46: history trails, built from the refreshes since the map opened
-    TRAIL_JS = """() => { const want = {arr: [245,158,11], dep: [24,124,255]}; const n = {arr: 0, dep: 0, canvases: 0};
+    TRAIL_JS = """() => { const want = {arr: [245,158,11], dep: [72,191,255]}; const n = {arr: 0, dep: 0, canvases: 0};
       for (const c of document.querySelectorAll('.leaflet-overlay-pane canvas')) { n.canvases++;
         const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
         for (let i = 0; i < d.length; i += 4) { if (d[i+3] < 20) continue;
@@ -275,6 +275,16 @@ with sync_playwright() as p:
     check('Demo: trail 5 min by default, said to be invented', 'Last 5 min' in note and 'invented past' in note, note)
     check('Demo: trails already there when the map opens (amber arrivals, blue departures), nothing asked', t0['arr'] > 40 and t0['dep'] > 40 and trh == [], (t0, trh))
     page.screenshot(path='/tmp/traffic-trails-open.png')
+    # Change maps without reloading aircraft. The legend, plane and existing trail must switch together.
+    for base, rgb, rim in [('Light', [0,100,217], 'rgb(255, 255, 255)'), ('Aviation', [72,191,255], 'rgb(5, 25, 47)')]:
+        page.locator('.base-seg').get_by_role('radio', name=base, exact=True).click()
+        page.wait_for_function("dark => document.querySelector('.mapbox').classList.contains('dark-map') === dark", arg=base == 'Aviation')
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))")
+        style = page.locator('.ac-dep svg').first.evaluate("el => [getComputedStyle(el).fill, getComputedStyle(el).stroke]")
+        key_color = page.locator('[data-role-key] .ac-dep').evaluate('el => getComputedStyle(el).backgroundColor')
+        trail = page.evaluate(TRAIL_JS.replace('[72,191,255]', json.dumps(rgb)))
+        check(f'{base} map: contrasting blue departure, edge, legend and trail',
+              style == [f'rgb{tuple(rgb)}', rim] and key_color == style[0] and trail['dep'] > 40, (style, key_color, trail))
     for _ in range(3):
         page.clock.fast_forward(31_000); page.wait_for_timeout(700)
     t1 = page.evaluate(TRAIL_JS)
