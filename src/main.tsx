@@ -1,4 +1,4 @@
-import { StrictMode } from 'react';
+import { StrictMode, lazy, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource/ibm-plex-sans/400.css';
 import '@fontsource/ibm-plex-sans/500.css';
@@ -12,4 +12,6 @@ import App from './App';
 import './workspace.css';
 import './finder.css';
 
-createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
+const Trial = lazy(() => import('./views/AdsbTrial'));
+const trial = new URLSearchParams(location.search).get('preview') === 'adsbx';
+createRoot(document.getElementById('root')!).render(<StrictMode>{trial ? <Suspense><Trial /></Suspense> : <App />}</StrictMode>);

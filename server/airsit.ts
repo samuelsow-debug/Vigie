@@ -1,9 +1,12 @@
 import { AIRSIT_MAX, currentAirSit, parseAirSit, type AirSitResult } from '../shared/airsit';
 import { cached, env, json, wrap } from './http';
 import { handleTracks as standardTracks } from './handlers';
+import { adsbxTrial } from './adsbxTrial';
 
 const guardedAirSit = wrap(async () => json(await airSit()));
 export function handleTracks(req: Request) {
+  if (new URL(req.url).searchParams.get('what') === 'adsbx-trial') return adsbxTrial(req);
+  if (req.method !== 'GET') return json({ error: 'Method not allowed' }, { status: 405 });
   return new URL(req.url).searchParams.get('what') === 'airsit' ? guardedAirSit(req) : standardTracks(req);
 }
 

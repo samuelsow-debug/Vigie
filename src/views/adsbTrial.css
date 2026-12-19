@@ -1,0 +1,8 @@
+.adsbx-trial { display:flex; flex-direction:column; height:100dvh; background:var(--panel); color:var(--ink); overflow:auto; }
+.adsbx-trial header, .adsbx-trial section { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:12px 16px; }
+.adsbx-trial header { border-bottom:1px solid var(--line); }
+.adsbx-trial header a { margin-left:auto; color:var(--accent); }
+.adsbx-trial p { margin:0 16px 10px; font-size:14px; }
+.adsbx-trial [aria-pressed=true] { color:var(--accent); border-color:currentColor; }
+.adsbx-trial select { padding:8px; }
+.adsbx-trial .mapwrap { flex:1; min-height:300px; }
