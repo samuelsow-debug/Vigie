@@ -6,6 +6,7 @@ import type { T } from '../../shared/traffic';
 import { getAirport } from '../airports';
 import { AIRSIT_URL } from '../extLinks';
 import { Icon, Seg } from '../ui';
+import type { TrafficTags } from './useTrafficTags';
 import { createTrafficLayer } from './MapTraffic';
 import './airsit.css';
 
@@ -105,7 +106,7 @@ export function useAirSit(on: boolean, demo: boolean, airport: string) {
 
 type Layer = ReturnType<typeof useAirSit>;
 export function useAirSitMarkers(map: RefObject<L.Map | null>, ready:boolean, on:boolean, list:AirSitTrack[],
-  airport:string, t:T, lang:'en'|'fr', demo:boolean) {
+  airport:string, t:T, lang:'en'|'fr', demo:boolean, tags:TrafficTags) {
   const layer = useRef<ReturnType<typeof createTrafficLayer> | null>(null);
   useEffect(() => {
     const m = map.current;
@@ -118,7 +119,7 @@ export function useAirSitMarkers(map: RefObject<L.Map | null>, ready:boolean, on
   useEffect(() => {
     const index = new Map(list.map(x => [x.h, x]));
     layer.current?.update(list, {
-      airSit: {centerLng: map.current?.getCenter().lng ?? 0}, alt:'all', ground:true,
+      tags, airSit: {centerLng: map.current?.getCenter().lng ?? 0}, alt:'all', ground:true,
       role: x => airSitRole(index.get(x.h)!, airport),
       roleNote: x => {
         const row = index.get(x.h)!, role = airSitRole(row,airport);
@@ -133,7 +134,7 @@ export function useAirSitMarkers(map: RefObject<L.Map | null>, ready:boolean, on
       card.append(document.createElement('br'), aircraftLink(x, map.current.getZoom(), t));
       L.popup({ maxWidth: 280 }).setLatLng([x.lat, x.lon]).setContent(card).openOn(map.current);
     });
-  }, [list, airport, ready, on, lang, demo]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [list, airport, ready, on, lang, demo, tags]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 export function AirSitBadge({layer, count, t, open}:{layer: Layer; count:number; t:T; open:()=>void}) {

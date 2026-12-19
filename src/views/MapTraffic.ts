@@ -2,6 +2,7 @@
 // Polls only while the layer is on and the page is visible; a map move asks again only when the view leaves the area
 // already fetched. Positions are community ADS-B / MLAT, not ATC surveillance.
 import L from 'leaflet';
+import type { TrafficTags } from './useTrafficTags';
 import { useEffect, useRef, useState } from 'react';
 import { distBrg } from '../../shared/procedures';
 import { altBand, altHundreds, demoTraffic, emergencyOf, esc, fadeThirds, filterTraffic, trafficTooltip, trailPieces, type Role, type T, type TrafficAc, type TrafficResult, type TrailStore } from '../../shared/traffic';
@@ -190,6 +191,7 @@ export const departureBlue = (dark: boolean) => dark ? ROLE_COL.dep : '#0064d9';
 const FADE = [0.25, 0.5, 0.9] as const;
 
 export interface DrawOpts {
+  tags?: TrafficTags;
   airSit?: { centerLng: number };
   alt: 'all' | 'high' | 'low'; ground: boolean;
   /** Retained positions are visibly different from a fresh source snapshot. */
@@ -227,7 +229,8 @@ export function createTrafficLayer(map?: L.Map): {
       const label = `${x.c ?? x.h.toUpperCase()} ${altHundreds(x.a)}${arrow}`.trim();
       const roleCls = o.role && !em ? ` ac-${role ?? 'oth'}` : '';
       const className = `ac${o.airSit ? ' ac-airsit' + (x.lon < o.airSit.centerLng ? ' as-left' : '') : ''} ac-${band}${roleCls}${em ? ' ac-em' : ''}${x.src === 'mlat' ? ' ac-mlat' : ''}${o.stale ? ' ac-stale' : ''}`;
-      const html = `<i data-ac="${esc(x.c ?? x.h)}"${role ? ` data-role="${role}"` : ''} style="transform:rotate(${Math.round(x.trk ?? 0)}deg)">${o.airSit && x.trk == null ? '<b class="as-dot"></b>' : PLANE}</i><span class="ac-l">${esc(label)}</span>`;
+      const tag = o.tags && !o.tags.visible(x.h) ? '' : `<span class="ac-l">${esc(label)}</span>`;
+      const html = `<i data-ac="${esc(x.c ?? x.h)}"${role ? ` data-role="${role}"` : ''} style="transform:rotate(${Math.round(x.trk ?? 0)}deg)">${o.airSit && x.trk == null ? '<b class="as-dot"></b>' : PLANE}</i>${tag}`;
       const note = o.roleNote?.(x);
       const tooltip = trafficTooltip(x, t, lang) + (note ? `<br><b class="ac-role-t ac-role-${role}">${esc(note)}</b>` : '')
         + (o.stale ? `<br><b class="ac-stale-t">${esc(t('tf.staleTip'))}</b>` : '');
@@ -237,7 +240,7 @@ export function createTrafficLayer(map?: L.Map): {
       if (!entry) {
         const marker = L.marker([x.lat, x.lon], { icon: icon(), keyboard: false, zIndexOffset: z })
           .bindTooltip(tooltip, { direction: 'top', offset: [0, -10], className: 'ac-tip' }).addTo(g);
-        entry = { marker, ac: x, pick: onPick, html, className, tooltip, z };
+        entry = { marker, ac: x, pick: o.tags?.pick ?? onPick, html, className, tooltip, z };
         const record = entry;
         marker.on('click', () => {
           if (record.pick) { marker.closeTooltip(); record.pick(record.ac, record.tooltip); }
@@ -249,7 +252,7 @@ export function createTrafficLayer(map?: L.Map): {
         if (entry.html !== html || entry.className !== className) entry.marker.setIcon(icon());
         if (entry.tooltip !== tooltip) entry.marker.setTooltipContent(tooltip);
         if (entry.z !== z) entry.marker.setZIndexOffset(z);
-        Object.assign(entry, { ac: x, pick: onPick, html, className, tooltip, z });
+        Object.assign(entry, { ac: x, pick: o.tags?.pick ?? onPick, html, className, tooltip, z });
       }
       if (o.trail && o.trail.windowMs > 0) {
         const col = role === 'dep' ? o.departureColor ?? ROLE_COL.dep

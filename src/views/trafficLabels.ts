@@ -142,10 +142,9 @@ function layout(map: L.Map, previous: WeakMap<HTMLElement, Offset>, drag: Return
   }
   for (const marker of markers) {
     const label = marker.querySelector<HTMLElement>('.ac-l');
-    if (!label) continue;
     const icon = marker.getBoundingClientRect();
     if (icon.right < view.left || icon.left > view.right || icon.bottom < view.top || icon.top > view.bottom) {
-      hidden.push(label);
+      if (label) hidden.push(label);
       continue;
     }
     const classes = marker.classList;
@@ -155,6 +154,7 @@ function layout(map: L.Map, previous: WeakMap<HTMLElement, Offset>, drag: Return
     const x = icon.left + icon.width / 2, y = icon.top + icon.height / 2;
     // A leader may graze a symbol's edge but must not run through its centre.
     reserved.add({ left: x, right: x, top: y, bottom: y }, 7);
+    if (!label) continue; // Aircraft without tags still reserve space for their symbols.
     const size = label.getBoundingClientRect();
     targets.push({ marker, label, x, y,
       w: Math.ceil(size.width), h: Math.ceil(size.height), priority, left: classes.contains('as-left'),

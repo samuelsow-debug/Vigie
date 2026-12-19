@@ -33,6 +33,7 @@ import { AirSitBadge, AirSitPanel, useAirSit, useAirSitMarkers } from './AirSit'
 import { partitionTraffic } from '../../shared/airsit';
 import { useAdsbExchange } from './useAdsbExchange';
 import { createTrafficLayer, departureBlue, useTraffic } from './MapTraffic';
+import { useTrafficTags } from './useTrafficTags';
 import { watchTrafficLabels } from './trafficLabels';
 import { openAircraftCard } from './Fr24Card';
 import { ALL_MONITORED, useRoles } from './TrafficFlow';
@@ -714,7 +715,8 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   useEffect(() => {
     if (map.current?.getContainer().querySelector('.fr24-pop')) map.current.closePopup();
   }, [snapshot]);
-  useAirSitMarkers(map, mapReady, Boolean(lp.on.airsit), displayed.air, selected, t, lang, demo);
+  const { tags, controls: tagControls } = useTrafficTags(!!(lp.on.traffic || lp.on.airsit) && !background, zoom, lang);
+  useAirSitMarkers(map, mapReady, Boolean(lp.on.airsit), displayed.air, selected, t, lang, demo, tags);
   const tf = { ...feed, ac: displayed.adsb };
   const tfAlt = lp.traffic?.alt ?? 'all', tfGround = lp.traffic?.ground ?? false;
   // arrivals / departures (1.46): one airport or all monitored; confirmed sources only (FAA arrival list free,
@@ -794,11 +796,11 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
       return roles.arr.source === 'faa' ? t('tf.flow.roleArrFaa', { ap, o: o ?? '?' }) : t('tf.flow.roleArr', { ap });
     };
     const layer = trafficLayer.current ?? (trafficLayer.current = createTrafficLayer(m));
-    layer.update(tfList, { alt: tfAlt, ground: tfGround, stale: tf.stale, role: roleFn, roleNote: note, departureColor, trail: tfTrail ? { store: trails.current, windowMs: tfTrail * 60_000, now: tf.fetchedAt ?? Date.now() } : null }, t, lang,
+    layer.update(tfList, { tags, alt: tfAlt, ground: tfGround, stale: tf.stale, role: roleFn, roleNote: note, departureColor, trail: tfTrail ? { store: trails.current, windowMs: tfTrail * 60_000, now: tf.fetchedAt ?? Date.now() } : null }, t, lang,
       x => { if (map.current) openAircraftCard(map.current, x, { demo, t, lang, note: note(x) }); });
     if (!m.hasLayer(layer.group)) layer.group.addTo(m);
     layers.current.__tf = layer.group;
-  }, [tfList, tf.stale, lp.on.traffic, tfAlt, tfGround, lang, demo, roles.arr.source, roleSets, tfAp, coloured, tfTrail, trailTick, mapReady, departureColor]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tags, tfList, tf.stale, lp.on.traffic, tfAlt, tfGround, lang, demo, roles.arr.source, roleSets, tfAp, coloured, tfTrail, trailTick, mapReady, departureColor]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const m = map.current;
     if (!m || !lp.on.traffic) return;
@@ -1151,6 +1153,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
           {!localBase && tileError && <button className="btn map-tool base-warning" onClick={() => setLayerPrefs({ base: 'aviation' })}>
             {lang === 'fr' ? 'Fond incomplet · Utiliser Aviation' : 'Incomplete map · Use Aviation'}
           </button>}
+          {tagControls}
           {exchangeControls}
           {lp.on.airsit && <AirSitBadge layer={air} count={displayed.air.length} t={t} open={() => {
             resetFilter();
