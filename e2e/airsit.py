@@ -34,12 +34,15 @@ def trial(b,w,h,lang):
     expect(page.locator('.ac-airsit')).to_have_count(6)
     if w == 820:
         labels = page.locator('.ac-airsit .ac-l')
-        check('Tablet labels are 14 px and clear of the aircraft on either side',
+        check('Tablet labels are 14 px, clear of the aircraft and connected when displaced',
               labels.evaluate_all("""els => els.length === 6 && els.every(el => {
                 const label = el.getBoundingClientRect(), marker = el.parentElement.getBoundingClientRect();
-                const gap = Math.max(label.left - marker.right, marker.left - label.right);
-                return getComputedStyle(el).fontSize === '14px' && gap >= 4 &&
-                  Math.abs(label.top + label.height / 2 - marker.top - marker.height / 2) < 1;
+                const gap = Math.max(label.left - marker.right, marker.left - label.right,
+                                     label.top - marker.bottom, marker.top - label.bottom);
+                const adjacent = gap < 5 && Math.abs(label.top + label.height/2 - marker.top - marker.height/2) < 1;
+                const style = getComputedStyle(el);
+                return style.visibility === 'visible' && style.fontSize === '14px' && gap >= 4 &&
+                  (adjacent || parseFloat(getComputedStyle(el, '::before').width) > 0);
               })"""))
     check(f'{w} demo starts isolated and flagged', page.locator('.demo-banner').is_visible() and
           page.locator('[data-airsit-state="sample"]').is_visible() and

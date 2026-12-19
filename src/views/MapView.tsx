@@ -32,6 +32,7 @@ import { AirSitWebsite } from './AirSitWebsite';
 import { AirSitBadge, AirSitPanel, useAirSit, useAirSitMarkers } from './AirSit';
 import { partitionTraffic } from '../../shared/airsit';
 import { createTrafficLayer, departureBlue, useTraffic } from './MapTraffic';
+import { watchTrafficLabels } from './trafficLabels';
 import { openAircraftCard } from './Fr24Card';
 import { ALL_MONITORED, useRoles } from './TrafficFlow';
 import { TRACE_MAX, TrailStore, demoPast, roleAirport, roleOf, showFilter, traceCandidates, type TraceResult, type TrafficAc } from '../../shared/traffic';
@@ -341,7 +342,8 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
     setMapReady(true);
     const ro = new ResizeObserver(() => m.invalidateSize());
     ro.observe(box.current);
-    return () => { ro.disconnect(); m.remove(); map.current = null; baseTiles.current = null; aviLayer.current = null; setMapReady(false); };
+    const stopLabels = watchTrafficLabels(m);
+    return () => { stopLabels(); ro.disconnect(); m.remove(); map.current = null; baseTiles.current = null; aviLayer.current = null; setMapReady(false); };
   }, []);
 
   // time dimensions from GeoMet (via API to avoid CORS on XML)
@@ -785,7 +787,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
       const ap = roleAirport(x, roleSets.arr) ?? tfAp, o = x.c ? roleSets.arr?.origin.get(x.c.toUpperCase()) : undefined;
       return roles.arr.source === 'faa' ? t('tf.flow.roleArrFaa', { ap, o: o ?? '?' }) : t('tf.flow.roleArr', { ap });
     };
-    const layer = trafficLayer.current ?? (trafficLayer.current = createTrafficLayer());
+    const layer = trafficLayer.current ?? (trafficLayer.current = createTrafficLayer(m));
     layer.update(tfList, { alt: tfAlt, ground: tfGround, stale: tf.stale, role: roleFn, roleNote: note, departureColor, trail: tfTrail ? { store: trails.current, windowMs: tfTrail * 60_000, now: tf.fetchedAt ?? Date.now() } : null }, t, lang,
       x => { if (map.current) openAircraftCard(map.current, x, { demo, t, lang, note: note(x) }); });
     if (!m.hasLayer(layer.group)) layer.group.addTo(m);

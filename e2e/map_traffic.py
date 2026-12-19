@@ -101,8 +101,10 @@ with sync_playwright() as p:
     check('Panel says demo, counts shown/received, names the source and its limits',
           'Demo aircraft (invented' in page.locator('.tf-panel').inner_text() and '10 aircraft shown (12 received)' in page.locator('.tf-panel').inner_text() and 'Not ATC surveillance' in page.locator('.tf-panel').inner_text())
     check('Map credits adsb.lol (ODbL)', 'adsb.lol' in page.locator('.leaflet-control-attribution').inner_text() and 'ODbL' in page.locator('.leaflet-control-attribution').inner_text())
-    lbl = page.locator('.ac:has(i[data-ac="DEMO203"]) .ac-l').inner_text()
-    check('Label: callsign and altitude in hundreds (FL330 → 330)', lbl == 'DEMO203 330', lbl)
+    # This CYUL aircraft is outside the Toronto map. Its label is formatted but not displayed.
+    lbl = page.locator('.ac:has(i[data-ac="DEMO203"]) .ac-l')
+    check('Off-screen label retains callsign and altitude in hundreds (FL330 → 330)',
+          lbl.is_hidden() and lbl.text_content() == 'DEMO203 330', lbl.text_content())
     lbl = page.locator('.ac:has(i[data-ac="DEMO104"]) .ac-l').inner_text()
     check('A departure of the chosen airport (CYYZ, invented) gets ↑ in its label; an arrival ↓', lbl == 'DEMO104 350 ↑' and page.locator('.ac:has(i[data-ac="DEMO101"]) .ac-l').inner_text().endswith('↓'), lbl)
     check('Colours: arrivals amber, departures blue, others grey (classes and data-role)',

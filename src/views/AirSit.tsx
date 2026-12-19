@@ -109,7 +109,7 @@ export function useAirSitMarkers(map: RefObject<L.Map | null>, ready:boolean, on
   useEffect(() => {
     const m = map.current;
     if (!m || !ready || !on) return;
-    const view = createTrafficLayer();
+    const view = createTrafficLayer(m);
     view.group.addTo(m);
     layer.current = view;
     return () => { view.group.remove(); view.clear(); layer.current = null; };

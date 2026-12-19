@@ -19,7 +19,7 @@
   .as-quick .as-filter span { font-size: 18px; }
   .as-quick .as-badge { padding-inline: 7px; }
 }
-.ac-airsit.as-left .ac-l { left: auto; right: 24px; border: 0; border-right: 2px solid var(--ac-fill); }
+.ac-airsit .ac-l[data-side="left"] { border: 0; border-right: 2px solid var(--ac-fill); }
 .as-badge i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 .as-badge.as-ok i { background: var(--accent); }
 .as-badge.as-sample { color: #482c00; background: #ffe6ad; border-color: #d7a73f; }

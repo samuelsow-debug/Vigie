@@ -204,7 +204,7 @@ export interface DrawOpts {
 }
 
 const PLANE = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 1.6c.7 0 1.2.9 1.2 2v5.2l8.3 4.6v2.1l-8.3-2.5v4.7l2.3 1.7v1.7L12 20.2l-3.5 1v-1.7l2.3-1.7V13l-8.3 2.5v-2.1l8.3-4.6V3.6c0-1.1.5-2 1.2-2z"/></svg>';
-export function createTrafficLayer(): {
+export function createTrafficLayer(map?: L.Map): {
   group: L.LayerGroup;
   update: (list: TrafficAc[], o: DrawOpts, t: T, lang: 'en' | 'fr', onPick?: (x: TrafficAc) => void) => void;
   clear: () => void;
@@ -268,9 +268,11 @@ export function createTrafficLayer(): {
     }
     for (const [h, entry] of markers) if (!present.has(h)) { g.removeLayer(entry.marker); entry.marker.off(); markers.delete(h); }
     for (const [key, path] of paths) if (!presentPaths.has(key)) { g.removeLayer(path); paths.delete(key); }
+    map?.fire('trafficupdate');
   };
   return { group: g, update, clear: () => {
     for (const entry of markers.values()) entry.marker.off();
     markers.clear(); paths.clear(); g.clearLayers();
+    map?.fire('trafficupdate');
   } };
 }
