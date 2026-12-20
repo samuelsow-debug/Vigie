@@ -30,7 +30,8 @@ export async function captureOnce() {
   if(!rows.length) throw Error('No valid observations');
   await saveCapture({source:'server',at,rows});
 }
-export const POST=handleSchedule(async()=>{
+export const POST=handleSchedule(async metadata=>{
+  if (!['vigie-watch', 'vigie-afternoon'].includes(metadata.name)) throw Error('Unknown snapshot schedule');
   try { await captureOnce(); }
   catch { throw Error('Scheduled snapshot failed'); }
 });

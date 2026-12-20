@@ -5,7 +5,7 @@ import { HOUR } from '../overview';
 // target date also covers both clock-change Sundays (all calls are after 07:00).
 const zone = 'America/Toronto';
 const day = 24 * HOUR;
-const clocks = ['0745', '1045', '1500', '1745'] as const;
+const clocks = ['0745', '1045', '1500', '1745', '1945'] as const;
 export type Morning = 'east' | 'national';
 
 export function planningDay(now: number) {
@@ -14,7 +14,8 @@ export function planningDay(now: number) {
   const times = (offset: number) => {
     const base = calendar + offset * day;
     const origin = base - tzOffsetMin(base + 12 * HOUR, zone) * 60000;
-    return clocks.map(et => ({ et, at: origin + Number(et.slice(0, 2)) * HOUR + Number(et.slice(2)) * 60000 }));
+    return clocks.map(et => ({ et, at: origin + Number(et.slice(0, 2)) * HOUR + Number(et.slice(2)) * 60000,
+      planningDay: et === '1945' ? 'tomorrow' as const : 'today' as const }));
   };
   const today = times(0);
   const history = [...times(-1), ...today].filter(c => c.at <= now).slice(-clocks.length);

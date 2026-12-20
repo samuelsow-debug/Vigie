@@ -28,6 +28,7 @@
     "@tmcw/togeojson": "^7.1.4",
     "@vercel/blob": "3.0.0",
     "@vercel/functions": "^4.0.4",
+    "@vercel/queue": "^0.12.1",
     "@vercel/schedules": "0.1.0",
     "fast-xml-parser": "^5.12.1",
     "idb-keyval": "^6.3.0",

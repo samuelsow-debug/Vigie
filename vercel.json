@@ -13,8 +13,19 @@
         }
       ]
     },
+    "api/briefing-worker.js": {
+      "maxDuration": 90,
+      "includeFiles": "node_modules/{@sparticuz/chromium/bin,playwright-core}/**/*",
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "vigie-weather-briefings",
+          "maxDeliveries": 5
+        }
+      ]
+    },
     "api/wx.js": {
-      "maxDuration": 30,
+      "maxDuration": 90,
       "includeFiles": "node_modules/{@sparticuz/chromium/bin,playwright-core}/**/*"
     },
     "api/atis.js": {

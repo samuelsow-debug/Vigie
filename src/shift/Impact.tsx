@@ -239,7 +239,7 @@ export function Impact() {
           <p>{l('No snapshot available. Capture the four hubs now or leave VIGIE open for the next call.',
             'Aucune capture disponible. Capturez les quatre aéroports maintenant ou laissez VIGIE ouvert pour le prochain appel.')}</p>}
         <small>{volatile?l('Storage unavailable. This tab only.','Stockage indisponible. Cet onglet uniquement.') :
-          l('Local snapshots · 0745, 1045, 1500 and 1745 ET while open.','Captures locales · 0745, 1045, 1500 et 1745 ET si VIGIE est ouvert.')}</small>
+          l('Local snapshots · 0745, 1045, 1500, 1745 and 1945 ET while open.','Captures locales · 0745, 1045, 1500, 1745 et 1945 ET si VIGIE est ouvert.')}</small>
         <div className="sd-actions"><button onClick={()=>open('post')}>{l('Review saved data','Voir les captures et le bilan')}<Icon.chevron/></button></div>
       </section>
     </div>

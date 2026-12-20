@@ -28,7 +28,7 @@ import { hubData, type Study } from './impact';
 import { useImpactHistory } from './impactHistory';
 import { useArchive } from './useArchive';
 
-export const tabs = ['now', 'impact', 'log', 'scenario', 'brief', 'fir', 'alerts', 'post'] as const;
+export const tabs = ['now', 'impact', 'planning', 'log', 'scenario', 'brief', 'fir', 'alerts', 'post'] as const;
 export type Tab = (typeof tabs)[number];
 function read(storage: string): Book {
   try {
@@ -85,6 +85,7 @@ function useDesk(views: AirportView[]) {
   const [tab, open] = useState<Tab>(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('view') === 'shift' && params.get('tab') === 'impact') return 'impact';
+    if (params.get('view') === 'shift' && params.get('tab') === 'planning') return 'planning';
     return params.get('view') === 'shift' && ['east','national','webinar'].includes(params.get('brief') ?? '') ? 'brief' : 'now';
   }),
     [draft, edit] = useState<Note>(blank);
@@ -275,7 +276,7 @@ function useDesk(views: AirportView[]) {
     openNextCall: () => {
       const { today } = planningDay(now);
       selectCall(now < today[0].at ? 'east' : now < today[1].at ? 'national' : 'general');
-      open('brief');
+      open('planning');
     },
     now,
     sites,

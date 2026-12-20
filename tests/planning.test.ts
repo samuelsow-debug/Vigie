@@ -25,8 +25,11 @@ function fixture(id: string, taf = '05005KT P6SM BKN060'): Site {
 
 describe('Planning teleconferences', () => {
   it('uses Toronto clock changes for both morning calls and the next day', () => {
-    expect(planningDay(now).today.map(c => z(c.at))).toEqual(['1245Z','1545Z','2000Z','2245Z']);
-    expect(planningDay(Date.parse('2026-07-20T10:00Z')).today.map(c => z(c.at))).toEqual(['1145Z','1445Z','1900Z','2145Z']);
+    expect(planningDay(now).today.map(c => z(c.at))).toEqual(['1245Z','1545Z','2000Z','2245Z','0045Z']);
+    expect(planningDay(Date.parse('2026-07-20T10:00Z')).today.map(c => z(c.at))).toEqual(['1145Z','1445Z','1900Z','2145Z','2345Z']);
+    expect(planningDay(now).today.at(-1)?.planningDay).toBe('tomorrow');
+    expect(planningDay(Date.parse('2026-12-18T23:00Z')).nextCall).toMatchObject({ et: '1945', at: Date.parse('2026-12-19T00:45Z'), planningDay: 'tomorrow' });
+    expect(planningDay(Date.parse('2026-12-19T00:45Z')).nextCall).toMatchObject({ et: '0745', at: Date.parse('2026-12-19T12:45Z'), planningDay: 'today' });
     expect(z(callWindow(Date.parse('2027-03-14T02:00Z')).next)).toBe('1145Z');
     expect(z(callWindow(Date.parse('2026-11-01T02:00Z')).next)).toBe('1245Z');
     expect(callWindow(call)).toEqual({ last: call, next: call + 3 * 3600000 });

@@ -43,8 +43,9 @@ function site(ms: number, data: DemandAirport = source()): Site {
 describe('Shift desk', () => {
   it('uses actual conference windows across UTC midnight', () => {
     expect(z(callWindow(start).last)).toBe('2245Z');
-    expect(callWindow(start).next).toBe(start + 12.75 * HOUR);
-    expect(callWindow(start + 22.75 * HOUR).next).toBe(start + 36.75 * HOUR);
+    expect(callWindow(start).next).toBe(start + .75 * HOUR);
+    expect(callWindow(start + 22.75 * HOUR).next).toBe(start + 24.75 * HOUR);
+    expect(callWindow(start + 24.75 * HOUR).next).toBe(start + 36.75 * HOUR);
   });
   it('merges simultaneous edits deterministically without reopening closed actions', () => {
     const closed = { ...note, updated: start + 1, done: true };

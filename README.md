@@ -9,6 +9,34 @@ Vigie is a calm, fast workspace for a National Operations Centre. It answers fou
 
 Name: *vigie* is the lookout, the tower cab in Canadian French aviation usage. The same word works in both languages.
 
+## NOM Shift — Planning briefings
+
+Open **NOM Shift → Planning briefings** for a combined CYUL, CYYZ, CYYC and CYVR briefing in English or French. It brings together official METAR/TAF, runway and taxiway NOTAM closures, arrival ATIS, published AAR and arrival demand, reviewed tower/terminal staffing, and dated YYZ CPT plans. **Generate now** prepares the selected day immediately; **New schedule** supports a date, every day, or selected weekdays.
+
+Weather uses each airport's **05:00–06:00 local startup**, then daytime through **18:00 local**, with similar phenomena grouped across hubs. Available startup observations retain their original times. Future startup periods are labelled as forecasts; missing past observations are not reconstructed from a newer TAF. Missing/stale sources, partial TAF coverage, and conditional TEMPO/PROB periods remain explicit. Operational analysis covers the remaining period of the selected day. Current arrival ATIS supplies configuration context; wind alone does not predict a runway change.
+
+### Review staffing and CPT before sharing
+
+Under **Reviewed operational inputs → Review inputs**, enter effective periods for each airport's tower and terminal, or read a staffing screenshot into a draft. Check the airport, unit, start/end time and time zone, available/required totals, status, source, and any explicitly reported AAR limit. A blank count means unknown; zero means a reported zero. For **YYZ CPT**, review the UTC date, HHMM periods through 2400, AAR and DEP separately, and runway configurations. **Load this tab's YYZ CPT for review** explicitly copies the existing local plan into a draft.
+
+Check the confirmation box and select **Save for briefings** to share the reviewed values with future preparations. Images are not stored. Screenshot reading uses the selected AI provider only when requested; scheduled preparation itself makes no model call. Each run uses the saved input revision at its start, including on retry. Uncovered periods and reviews more than 24 hours old are flagged. Concurrent edits require a refresh rather than overwriting another device's review.
+
+Published AAR, reviewed CPT rates and explicit unit limits retain separate labels. The planning ceiling uses the lowest applicable explicit rate, withholds conflicting CPT/configuration combinations, and remains distinct from a declared AAR. Staffing counts, weather and closures do not invent numerical capacity. Today's ATIS/AAR are context for tomorrow; next-day planning needs dated coverage. Demand comparisons use covered 15-minute periods and leave gaps unknown.
+
+### Schedule ahead of the call
+
+The five **Ottawa call times** presets set preparation **20 minutes before** the call, using `America/Toronto` and its seasonal clock changes:
+
+| Ottawa call | Scheduled preparation | Briefing day |
+|---|---|---|
+| 07:45 | 07:25 | Day of preparation |
+| 10:45 | 10:25 | Day of preparation |
+| 15:00 | 14:40 | Day of preparation |
+| 17:45 | 17:25 | Day of preparation |
+| 19:45 | 19:25 | Following day |
+
+The **Scheduled preparation time** remains editable; Eastern/Ottawa and UTC are supported. Native preparation may start up to **15 minutes after** that time, plus retrieval/processing time, so a preset is not an exact completion guarantee. Active server schedules continue while Vigie is closed and post results here. Edit, pause/resume or delete a schedule; deletion retains completed history. The most recent **30 runs** show preparation, completion, failure or missed status, with source/review times and **Copy briefing**. A preparation over an hour late, or crossing the Ottawa operating day, is marked missed. Check errors and use **Generate now** when a fresh report is needed. Availability depends on the [production setup](#planning-briefing-production-setup) below.
+
 ## AI settings and spending
 
 Open **Settings → AI provider** to select OpenAI or Claude for this browser. Both providers support weather, capacity, planning questions, CPT and FSM images and webinar drafts. An unavailable provider leaves the request unsent. Switching providers, refreshing feeds and capturing history do not make model calls. Upmeet recording and local transcription are independent. Review data-sharing permissions before submitting operational material.
@@ -197,22 +225,31 @@ Keep the code in a private GitHub repository connected to the Vercel project **v
 | `ARINC_DATIS_URL` | The full ARINC Web D-ATIS URL with `{icao}` in place of the station (e.g. `…/get_datis?station={icao}&sessionId=…&products=DATIS&arrdep=ARR`). Takes precedence over `ARINC_SESSION_ID`. |
 | `ARINC_SESSION_ID` | Alternatively, just your ARINC Web D-ATIS `sessionId`. Enables the ARINC source (`…/get_datis?station={icao}&sessionId=…&products=DATIS&arrdep=ARR`). When the session expires, the app says so; update the value and redeploy. |
 | `VIGIE_GDP_TIERS` | GDP scope tiers per airport (ATFM Policy Manual), as JSON: `{"CYUL": [["Tier 1", "<facilities>"], …], …}`. 3-letter codes are departure centres, 4-letter codes origin airports, `ALL` every Canadian ACC and continental US ARTCC. Kept out of the repository because the manual is NAV CANADA internal; served only behind the passcode, never cached. |
-| `VIGIE_DATA_KEY` | 32-byte key (base64) that opens `data/procedures.sealed.json`, the CYUL STAR and approach readings from the CAP. Without it the procedures layer says it is not configured. To update the data after a chart cycle: `VIGIE_DATA_KEY=… node scripts/data-crypt.mjs seal procedures.json data/procedures.sealed.json`, keeping the plain file out of the repository. |
+| `VIGIE_DATA_KEY` | 32-byte key (base64) that opens `data/procedures.sealed.json`, the CYUL STAR and approach readings from the CAP, and protects shared planning-briefing storage. Without it the procedures layer says it is not configured and briefing writes are unavailable. To update the data after a chart cycle: `VIGIE_DATA_KEY=… node scripts/data-crypt.mjs seal procedures.json data/procedures.sealed.json`, keeping the plain file out of the repository. |
 | `VIGIE_ADSB_KEY` | The adsb.lol API key for the *Live traffic* layer (sent by the server as `x-api-key`, never to the browser). Without it the server asks adsb.lol anonymously (lower daily quota) and the panel says no key is set. Keep it **Sensitive**, Production only. |
 | `VIGIE_FR24_KEY` | Flightradar24 API token for the aircraft card's lookup (sent by the server as `Authorization: Bearer …` with `Accept-Version: v1`, never to the browser). Credit-metered: 8 credits per aircraft looked up, 1 when FR24 has no live flight. Without it the card says Flightradar24 is not set up. Keep it **Sensitive**, Production only. |
 | `OPENAI_API_KEY` | Production secret for the default OpenAI provider. Uses the Responses API with `gpt-6.3-astra` and `store: false`. |
 | `ANTHROPIC_API_KEY` | Production secret for the optional Claude provider. Production uses `claude-fable-5-2` for weather and capacity through `ANTHROPIC_WXDISC_MODEL` and `ANTHROPIC_ASSESS_MODEL`. Without those overrides discussions use `claude-opus-5-5`. Screenshots and webinar extraction default to `claude-sonnet-5-5`. All models must be priced in `server/ai.ts`. |
-| `BLOB_STORE_ID` | Private Vercel Blob connection for shared AI usage limits and operational history. Set automatically when connecting the store to production. |
-| `VIGIE_PASSCODE` | **Strongly recommended when ARINC is enabled.** It locks the API behind a passcode (HttpOnly session cookie, 30 days) and disables shared CDN caching, so a shared link does not expose licensed ATIS data. |
+| `BLOB_STORE_ID` | Private Vercel Blob connection for shared AI usage limits, operational history, and planning schedules/reviewed inputs. Set automatically when connecting the store to production. |
+| `BLOB_READ_WRITE_TOKEN` | Alternative server-only credential for the connected private Blob store when a store binding is not used. Never expose it to the client. |
+| `VIGIE_PASSCODE` | **Required for planning briefings; strongly recommended when ARINC is enabled.** It locks the API behind a passcode (HttpOnly session cookie, 30 days) and disables shared CDN caching, so a shared link does not expose licensed ATIS data. |
 | `VIGIE_SESSION_SALT` | Optional. Change it to sign everyone out. |
 | `AEROVIEW_ATIS_URL`, `AEROVIEW_HEADERS` | Optional AeroView adapter: a URL template containing `{icao}`, plus JSON headers (e.g. an authorised token). Only use this with an interface NAV CANADA has authorised you to access. |
 | `ATIS_CUSTOM_URL`, `ATIS_CUSTOM_HEADERS` | Any other authorised ATIS feed (text or JSON); bulletins are extracted and parsed the same way. |
+
+### Planning-briefing production setup
+
+Shared briefing writes require the protected production deployment at `vigieaero.ca` or `www.vigieaero.ca`, a connected **private Vercel Blob** store, and the existing `VIGIE_DATA_KEY`. Schedule registration also requires **Vercel Schedules and Queues** enabled with working project/runtime access. In `vercel.json`, keep `schedule/v1beta` on `api/capture.js` and `queue/v2beta` on the dedicated `api/briefing-worker.js`; the Queue topic is `vigie-weather-briefings`. Each private function has a single trigger type. Queue delivery stops after five attempts; briefing generation itself is limited to three attempts. Preview, demo and local modes do not register background jobs.
+
+The encrypted, compressed store is `vigie/operational-briefings/state-v2.bin`. Conditional writes protect concurrent updates. Existing weather-only history is migrated on its first write; new operational values never enter the legacy plaintext file. Missing storage, key or scheduling access produces an unavailable/error state, with no browser-only replacement. At most 12 schedules and 30 runs are retained; oversized inputs/reports fail visibly.
+
+The authenticated browser API remains at `/api/wx?what=briefings`, with screenshot reading at `/api/ocr?what=staffing`. The separate [Queue worker has no public URL](https://vercel.com/docs/queues/concepts#consumer-function-security): attaching its trigger to `api/wx.js` would make the browser API private too. The build emits **13 API functions**. Run `npm run build:api` and commit generated bundles with server changes. Deploying the code does **not** verify live storage or queue delivery: check the production availability message, confirm an authorised saved input persists after refresh, and verify a scheduled result in history with the app closed before relying on unattended preparation. Keep any production test inputs clearly identified and remove them afterward.
 
 ### Costs
 - The data sources used without credentials (CFPS, NOAA AWC, ECCC, FAA, NOAA WPC) are free.
 - **Vercel Hobby** is free but limited to personal, non-commercial use. A work tool is arguably commercial use, so check with your organisation. **Vercel Pro** is about US$20 per user per month. The same code also runs on any Node host.
 - **ARINC Web D-ATIS** is your existing subscription. Automated polling from a cloud server may fall under ARINC's terms of use: please confirm. You can set the refresh interval to 5 or 10 minutes in Settings.
-- Nothing else is paid. There is no Browserbase, no browser extension and no VM.
+- Scheduled briefings use the hosting project's function, Blob, Schedules and Queue resources. Screenshot reading follows the shared AI budget above. There is no Browserbase, browser extension or additional VM.
 
 ---
 
