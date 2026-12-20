@@ -111,7 +111,7 @@ function useDesk(views: AirportView[]) {
         return {
           ...row,
           issues,
-          critical: issues.some((a) => a.level === 'crit'),
+          critical: row.critical && issues.some((a) => a.level === 'crit'),
           tmi: tmiContext(feed, v.icao, now, feeds.demand.data?.airports?.[v.icao]?.data?.control ?? null, demo),
         };
       }),

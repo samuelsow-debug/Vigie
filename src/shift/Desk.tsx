@@ -1,3 +1,4 @@
+import { informationOnly } from '../airportPriority';
 import { AirportFocusButton } from '../components/AirportFocusButton';
 import { useState, useEffect, useRef } from 'react';
 import { useT } from '../i18n';
@@ -44,7 +45,7 @@ function Now() {
       const load = r.excess ? 'AADC ' + r.d.current!.total + ' / ' + r.d.current!.cap : '';
       const pressure = [load, ...programs(r, l), ...issues, ...activeClosures(r, now, l)].filter(Boolean);
       const next = events.find((c) => c.row.v.icao === id);
-      const priority =
+      const priority = informationOnly(id) ? (pressure.length || next ? 1 : 0) :
         r.critical || currentPrograms(r).some((n) => n.phase === 'active')
           ? 4
           : r.excess

@@ -1,4 +1,5 @@
 // Side menu: sections, the monitoring scope (tick to monitor, drag / touch-and-hold to reorder), tools.
+import { priorityAttention } from '../airportPriority';
 import { useEffect, useState } from 'react';
 import { closestCenter, DndContext, KeyboardSensor, MouseSensor, TouchSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
@@ -19,7 +20,8 @@ function ScopeItem({ icao, v, selected, editing, canRemove, onRemove }: { icao: 
   const patch = usePersist(s => s.patchPrefs);
   const ap = v?.ap ?? getAirport(icao);
   const cat = v?.metar?.cat.cat ?? '';
-  const level = v?.attention.some(a => a.level === 'crit') ? 'crit' : v?.attention.some(a => a.level === 'warn') ? 'warn' : null;
+  const priority = v ? priorityAttention(v) : [];
+  const level = priority.some(a => a.level === 'crit') ? 'crit' : priority.some(a => a.level === 'warn') ? 'warn' : null;
   const select = () => {
     if (usePersist.getState().prefs.view === 'overview') {
       patch({ selected: icao });

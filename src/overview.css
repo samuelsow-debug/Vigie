@@ -223,3 +223,7 @@
   .ov-grid.all .ov-track { grid-column: 3; grid-row: 3; margin-top: 2px; }
   .ov-grid.all .ov-note { grid-column: 1 / -1; margin-top: 4px; }
 }
+
+.ov-notices { padding-bottom: 0; }
+.ov-notices summary { padding-block: 13px; font-size: 14px; line-height: 1.5; color: var(--ink-2); cursor: pointer; }
+.ov-notices summary::marker { color: var(--info); }

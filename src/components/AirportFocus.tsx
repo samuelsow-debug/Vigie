@@ -1,4 +1,5 @@
 // Full-viewport single-airport workspace. The usual page, scope and drafts stay in place.
+import { informationOnly } from '../airportPriority';
 import { useId, useState, type ReactNode } from 'react';
 import { DemandChart, statusSeries } from './DemandChart';
 import { isActiveAt } from '../../shared/notam';
@@ -115,7 +116,7 @@ function Snapshot({ v, go }: { v: AirportView; go: Go }) {
   const source = (label: string, at?: string | null) => <span className={old.includes(label) ? 'src-warn' : ''}>{label === 'METAR' && v.metar?.type === 'SPECI' ? 'SPECI' : label} {time(at)}</span>;
   return <div className="solo-summary" data-airport-summary>
     {(old.length > 0 || missing.length > 0 || !d.covered) && <div className="solo-note" role="status"><Gaps row={row}/></div>}
-    {issues && <div className={'solo-note' + (row.critical ? ' critical' : '')}><b>{t('ov.now')}</b> · {issues}</div>}
+    {issues && <div className={'solo-note' + (row.critical ? ' critical' : '')}><b>{t(informationOnly(v.icao) ? 'ov.info' : 'ov.now')}</b> · {issues}</div>}
     <div className="solo-grid">
       <Section label={t('ov.ops')} tab="ops" go={go} source={v.atis ? <span className={old.includes('ATIS') ? 'src-warn' : ''}>ATIS {v.atis.letter} {time(v.atis.broadcastTime)}</span> : t('rw.noAtis')}>
         <Config row={row}/>

@@ -114,7 +114,7 @@ with sync_playwright() as p:
 
     # ---- Attention strip and compact layout
     strip = page.locator('.att-strip').inner_text()
-    check('Needs-attention strip lists flagged airports (CYYT LIFR / CAT II/III / RVR below 1,200 ft, CYQM stale)', 'CYYT' in strip and 'CAT II/III' in strip and 'RVR below 1,200 ft' in strip and 'CYQM' in strip, strip.replace('\n', ' ')[:160])
+    check('Runway priority excludes CYYT and keeps CYQM', 'CYYT' not in strip and 'CYQM' in strip and not page.locator('#rw-CYYT[data-severity=critical]').count(), strip[:160])
     page.locator('#runways .seg button:has-text("Compact")').click(); time.sleep(.3)
     check('Compact layout: one line per airport, crosswind in the row', page.locator('.rwcard.compact').count() == page.locator('.rwcard').count() and page.locator('.rwc-cxw').count() == page.locator('.rwcard').count())
     page.locator('#rw-CYYC .rwc-cxw').click(); time.sleep(.3)

@@ -1,3 +1,4 @@
+import { informationOnly } from '../airportPriority';
 import { AirportFocusButton } from '../components/AirportFocusButton';
 import { useMemo, useState, type ReactNode } from 'react';
 import { isActiveAt } from '../../shared/notam';
@@ -251,7 +252,7 @@ function Detail({ row, now, airports, index }: { row: Summary; now: number; airp
       <TmiPanel icao={v.icao} />
       <div className="ov-note"><Gaps row={row} /></div>
       <Config row={row} />
-      {issues && <div className={row.critical ? 'ov-critical' : 'ov-note'}>{issues}</div>}
+      {issues && <div className={row.critical ? 'ov-critical' : informationOnly(v.icao) ? 'muted' : 'ov-note'}>{issues}</div>}
       {v.rsc.length > 0 && <div className="ov-rsc"><b>RSC</b>{v.rsc.map((r, i) =>
         <button key={i} onClick={() => showNotam(r.sourceId)}><b>{r.rwy}</b> {r.codes || r.desc}</button>)}</div>}
       {v.metar && <p className="ov-raw">{v.metar.raw}</p>}
@@ -299,7 +300,9 @@ export function Overview({ views }: { views: AirportView[] }) {
   ), [views, feeds, prefs, now, all]);
   const hubs = HUBS.flatMap(id => rows.filter(r => r.v.icao === id));
   const visible = all || !hubs.length ? rows : hubs;
-  const issues = rows.filter(r => r.issues.length || r.excess).sort((a, b) => +b.critical - +a.critical);
+  const active = rows.filter(r => r.issues.length || r.excess);
+  const notices = active.filter(r => informationOnly(r.v.icao));
+  const issues = active.filter(r => !informationOnly(r.v.icao)).sort((a, b) => +b.critical - +a.critical);
   const critical = issues.filter(r => r.critical);
   const jump = () => {
     const el = document.querySelector<HTMLElement>('[data-overview-now]');
@@ -383,6 +386,12 @@ export function Overview({ views }: { views: AirportView[] }) {
           </List>
         </section>
       </div>
+      {!!notices.length && <details className="ov-pane ov-notices" data-overview-info>
+        <summary>{t('ov.info')} · {notices.map(r => r.v.icao).join(' · ')}</summary>
+        {notices.map(r => <button className="ov-item" key={r.v.icao} onClick={() => inspect(r.v.icao)}>
+          <b>{r.v.icao}</b><span>{issueText(r, t)}{r.old.length > 0 && <small> · {t('ov.stale')} {r.old.join(', ')}</small>}</span><Icon.chevron />
+        </button>)}
+      </details>}
       <div className="muted small">{t(all ? 'ov.scopeHint' : 'ov.hubScope')}</div>
     </>}
   </div>;

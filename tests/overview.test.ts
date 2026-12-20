@@ -87,3 +87,15 @@ describe('national overview', () => {
     expect(upcoming([r], now, 3).map(c => c.kind)).toEqual(['end']);
   });
 });
+
+describe('airport notification priority', () => {
+  it.each(['CYYT', 'CYHZ', 'CYOW', 'CYWG', 'CYEG', 'cyow'])('keeps %s issues without raising a critical flag', icao => {
+    const attention: AirportView['attention'] = [{ code: 'LIFR', level: 'crit' }, { code: 'CLSD', level: 'warn' }];
+    const summary = row({ icao, attention });
+    expect(summary.critical).toBe(false);
+    expect(summary.issues).toEqual(attention);
+  });
+  it.each(['CYUL', 'CYYZ', 'CYVR', 'CYYC', 'CYQM', 'CYLW'])('retains %s priority', icao => {
+    expect(row({ icao, attention: [{ code: 'LIFR', level: 'crit' }] }).critical).toBe(true);
+  });
+});

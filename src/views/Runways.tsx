@@ -1,5 +1,6 @@
 // Runways in use: one card per monitored airport, driven by the selected arrival ATIS.
 // Large runway numbers first; crosswind and the evidence (bulletin, selection, diagnostics) one tap away.
+import { priorityAttention } from '../airportPriority';
 import { AirportFocusButton } from '../components/AirportFocusButton';
 import './airfieldUx.css';
 import { FieldPanel } from '../components/FieldPanel';
@@ -279,7 +280,7 @@ function RunwayCard({ v, selected, compact, onNotams }: { v: AirportView; select
   const dot = !v.atis ? 'none' : v.atisStale ? 'stale' : '';
   const obs = v.metar ? `METAR ${f.time(v.metar.time, v.tz)}` : undefined;
   return (
-    <article id={`${focused ? 'focus-' : ''}rw-${v.icao}`} data-severity={v.attention.some(a => a.level === 'crit') ? 'critical' : undefined} className={`rwcard${selected ? ' sel' : ''}${cfg ? ' changed' : ''}${compact ? ' compact' : ''}`} aria-label={`${v.icao} ${v.ap?.name ?? ''}`}>
+    <article id={`${focused ? 'focus-' : ''}rw-${v.icao}`} data-severity={priorityAttention(v).some(a => a.level === 'crit') ? 'critical' : undefined} className={`rwcard${selected ? ' sel' : ''}${cfg ? ' changed' : ''}${compact ? ' compact' : ''}`} aria-label={`${v.icao} ${v.ap?.name ?? ''}`}>
       <div className="rwc-top">
         <button type="button" className="rwc-id" aria-pressed={selected} disabled={focused} onClick={() => setPref('selected', v.icao)}>
           <span className="rwc-code"><i className={`dot ${dot}`} aria-hidden /><b>{v.icao}</b><CatBadge cat={v.metar?.cat.cat} partial={v.metar?.cat.partial} small /></span>
@@ -363,8 +364,9 @@ function AttentionStrip({ views }: { views: AirportView[] }) {
   const { wx, atis, notam } = useLive(s => s.feeds);
   const [open, setOpen] = useState<string[]>([]);
   if (!views.length) return null;
-  const items = views.flatMap(v => v.attention.filter(a => a.level !== 'info').map(a => ({ v, a })));
+  const items = views.flatMap(v => priorityAttention(v).filter(a => a.level !== 'info').map(a => ({ v, a })));
   if (!items.length) {
+    if (views.some(v => v.attention.some(a => a.level !== 'info'))) return null;
     // A previous good observation or an empty feed cannot rule out a new hazard.
     if ([wx, atis, notam].some(f => !f.data || f.error || f.loading)) return null;
     if (views.some(v => !v.metar?.cat.cat || v.metar.cat.partial || !v.atis ||
@@ -418,8 +420,8 @@ function RunwaysList({ views }: { views: AirportView[] }) {
   const [priority, setPriority] = useState(false);
   const fr = usePersist(s => s.prefs.lang === 'fr');
   // Keep every monitored airport visible. Equal severity preserves the user's chosen order.
-  const rank = (v: AirportView) => v.attention.some(a => a.level === 'crit') ? 0 :
-    v.attention.some(a => a.level === 'warn') ? 1 : 2;
+  const rank = (v: AirportView) => priorityAttention(v).some(a => a.level === 'crit') ? 0 :
+    priorityAttention(v).some(a => a.level === 'warn') ? 1 : 2;
   const ordered = priority ? [...views].sort((a, b) => rank(a) - rank(b)) : views;
   useLayoutEffect(() => {
     const { ui, setUi } = useLive.getState();

@@ -1,3 +1,4 @@
+import { informationOnly } from './airportPriority';
 import { ownRateAt, periods, rateAt, type AarPlan, type DemandAirport } from '../shared/aadc';
 import type { Notam, TafGroup } from '../shared/types';
 import { isBayClosure } from '../shared/notam';
@@ -53,7 +54,7 @@ export function summarize(v: AirportView, feeds: Record<FeedKey, Feed<any>>, pla
   const issues = v.attention.filter(a => !['STALE', 'NOATIS', 'NONOTAM', 'NOTAM', 'CFG'].includes(a.code))
     .sort((a, b) => Number(b.level === 'crit') - Number(a.level === 'crit'));
   const excess = !d.stale && !!d.current?.over;
-  const critical = issues.some(a => a.level === 'crit');
+  const critical = !informationOnly(id) && issues.some(a => a.level === 'crit');
   return { v, d, issues, critical, excess, old, missing, pending, includeDemand };
 }
 export type Summary = ReturnType<typeof summarize>;
