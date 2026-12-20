@@ -38,7 +38,7 @@ describe('operational briefing collection', () => {
     upstream.notam.mockRejectedValue(Error('Unavailable'));
     const b = await generateOperationalBriefing('fr', NOW, 'tomorrow');
     expect(b.airports).toHaveLength(4);
-    expect(b.text).toContain('AAR publié: indisponible');
+    expect(b.text).toContain('AAR prévu: Non confirmé pour cette période');
     expect(b.warnings.filter(w => w.includes('NOTAM manquants'))).toHaveLength(4);
     expect(b.operationalSources).toEqual([]);
   });
@@ -56,8 +56,11 @@ describe('operational briefing collection', () => {
     inputs.staffing.push({ id: 'tower1', icao: 'CYYZ', unit: 'tower', from: '2026-12-24T10:00:00Z', to: '2026-12-24T23:00:00Z',
       available: 3, required: 4, status: 'limited', aarLimit: 30, notes: 'Reported limit', source: 'Reviewed staffing screenshot', reviewedAt: NOW });
     const b = await generateOperationalBriefing('en', NOW, 'tomorrow', inputs);
-    expect(b.text).toContain('A1234/26');
-    expect(b.text).toContain('TWR ≤30');
+    expect(b.text).not.toContain('A1234/26');
+    expect(b.text).toContain('≤30/h');
+    expect(b.text).toContain('TWR limit');
+    expect(b.backgroundText).toContain('A1234/26');
+    expect(b.operationalSources?.find(s => s.icao === 'CYYZ' && s.kind === 'NOTAM')?.raw).toContain('A1234/26');
     expect(b.operationalSources?.find(s => s.icao === 'CYYZ' && s.kind === 'STAFFING')?.provider).toBe('Reviewed staffing screenshot');
     expect(JSON.stringify(b)).not.toContain('DO-NOT-PERSIST');
     expect(Buffer.byteLength(JSON.stringify(b))).toBeLessThan(100_000);

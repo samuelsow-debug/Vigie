@@ -237,26 +237,31 @@ export function WeatherBriefingReader({ briefing, language }: { briefing: Weathe
       <button className="btn btn-sm" type="button" onClick={async () => setCopy(await copyBriefing(briefing.text) ? 'ok' : 'failed')}><Icon.copy />{copy === 'ok' ? l('Copied', 'Copié') : l('Copy briefing', 'Copier le briefing')}</button></header>
     {copy === 'failed' && <p className="wb-warning" role="status">{l('Copy was unavailable. Select and copy the briefing text below.', 'Copie indisponible. Sélectionnez et copiez le texte ci-dessous.')}</p>}
     <div className="wb-text" tabIndex={0}>{briefing.text}</div>
-    {!!briefing.warnings.length && <details className="wb-source-details"><summary>{l('Data gaps and uncertainty', 'Données manquantes et incertitudes')} <span className="tag tag-warn">{briefing.warnings.length}</span></summary>
-      <ul>{briefing.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></details>}
-    <details className="wb-source-details"><summary>{l('Official reports and source times', 'Messages officiels et heures des sources')} <span className="muted">{briefing.sources.length}</span></summary>
-      <div className="wb-sources">{briefing.sources.map((source, index) => <section key={source.icao + source.kind + index}>
-        <div className="wb-source-title"><strong>{source.icao} · {source.kind}</strong>{source.stale && <span className="tag tag-warn">{l('Stale', 'Périmé')}</span>}
-          {safeLink(source.url) && <a href={safeLink(source.url)} target="_blank" rel="noopener noreferrer">{source.provider} <Icon.ext /></a>}</div>
-        <p>{source.time ? (source.kind === 'TAF' ? l('Issued ', 'Émis le ') : l('Observed ', 'Observé le ')) + briefingDateTime(source.time, 'UTC', language) : l('Source time unavailable', 'Heure de la source indisponible')}
-          {source.fetchedAt && <><br />{l('Retrieved ', 'Récupéré le ')}{briefingDateTime(source.fetchedAt, 'UTC', language)}</>}</p>
-        {source.validFrom && source.validTo && <p>{l('Valid ', 'Valide du ')}{briefingDateTime(source.validFrom, 'UTC', language)} → {briefingDateTime(source.validTo, 'UTC', language)}</p>}
-        <pre>{source.raw || l('Report unavailable', 'Message indisponible')}</pre>
-      </section>)}</div>
+    <details className="wb-background wb-source-details" key={briefing.generatedAt}>
+      <summary>{l('Background analysis and sources', 'Analyse détaillée et sources')}</summary>
+      {briefing.backgroundText && <details className="wb-source-details"><summary>{l('Detailed analysis', 'Analyse complète')}</summary>
+        <div className="wb-text" tabIndex={0}>{briefing.backgroundText}</div></details>}
+      {!!briefing.warnings.length && <details className="wb-source-details"><summary>{l('Data gaps and uncertainty', 'Données manquantes et incertitudes')} <span className="tag tag-warn">{briefing.warnings.length}</span></summary>
+        <ul>{briefing.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></details>}
+      <details className="wb-source-details"><summary>{l('Official reports and source times', 'Messages officiels et heures des sources')} <span className="muted">{briefing.sources.length}</span></summary>
+        <div className="wb-sources">{briefing.sources.map((source, index) => <section key={source.icao + source.kind + index}>
+          <div className="wb-source-title"><strong>{source.icao} · {source.kind}</strong>{source.stale && <span className="tag tag-warn">{l('Stale', 'Périmé')}</span>}
+            {safeLink(source.url) && <a href={safeLink(source.url)} target="_blank" rel="noopener noreferrer">{source.provider} <Icon.ext /></a>}</div>
+          <p>{source.time ? (source.kind === 'TAF' ? l('Issued ', 'Émis le ') : l('Observed ', 'Observé le ')) + briefingDateTime(source.time, 'UTC', language) : l('Source time unavailable', 'Heure de la source indisponible')}
+            {source.fetchedAt && <><br />{l('Retrieved ', 'Récupéré le ')}{briefingDateTime(source.fetchedAt, 'UTC', language)}</>}</p>
+          {source.validFrom && source.validTo && <p>{l('Valid ', 'Valide du ')}{briefingDateTime(source.validFrom, 'UTC', language)} → {briefingDateTime(source.validTo, 'UTC', language)}</p>}
+          <pre>{source.raw || l('Report unavailable', 'Message indisponible')}</pre>
+        </section>)}</div>
+      </details>
+      {!!briefing.operationalSources?.length && <details className="wb-source-details"><summary>{l('Operational sources and review times', 'Sources opérationnelles et heures de vérification')} <span className="muted">{briefing.operationalSources.length}</span></summary>
+        <div className="wb-sources">{briefing.operationalSources.map((source, index) => <section key={source.icao + source.kind + index}>
+          <div className="wb-source-title"><strong>{source.icao} · {source.kind}</strong>{source.stale && <span className="tag tag-warn">{l('Stale', 'Périmé')}</span>}
+            {source.url && safeLink(source.url) ? <a href={safeLink(source.url)} target="_blank" rel="noopener noreferrer">{source.provider} <Icon.ext /></a> : <span className="muted">{source.provider}</span>}</div>
+          <p>{source.time ? (source.kind === 'STAFFING' || source.kind === 'CPT' ? l('Reviewed ', 'Vérifié le ') : l('Source time ', 'Heure de la source ')) + briefingDateTime(source.time, 'UTC', language) : l('Source time unavailable', 'Heure de la source indisponible')}</p>
+          <pre>{source.raw || l('Source details unavailable', 'Détails de la source indisponibles')}</pre>
+        </section>)}</div>
+      </details>}
     </details>
-    {!!briefing.operationalSources?.length && <details className="wb-source-details"><summary>{l('Operational sources and review times', 'Sources opérationnelles et heures de vérification')} <span className="muted">{briefing.operationalSources.length}</span></summary>
-      <div className="wb-sources">{briefing.operationalSources.map((source, index) => <section key={source.icao + source.kind + index}>
-        <div className="wb-source-title"><strong>{source.icao} · {source.kind}</strong>{source.stale && <span className="tag tag-warn">{l('Stale', 'Périmé')}</span>}
-          {source.url && safeLink(source.url) ? <a href={safeLink(source.url)} target="_blank" rel="noopener noreferrer">{source.provider} <Icon.ext /></a> : <span className="muted">{source.provider}</span>}</div>
-        <p>{source.time ? (source.kind === 'STAFFING' || source.kind === 'CPT' ? l('Reviewed ', 'Vérifié le ') : l('Source time ', 'Heure de la source ')) + briefingDateTime(source.time, 'UTC', language) : l('Source time unavailable', 'Heure de la source indisponible')}</p>
-        <pre>{source.raw || l('Source details unavailable', 'Détails de la source indisponibles')}</pre>
-      </section>)}</div>
-    </details>}
   </article>;
 }
 
@@ -361,8 +366,8 @@ export function PlanningBriefings() {
     <Panel id="planning-briefing-schedules" className="wb-schedules" title={l('Planning briefings', 'Briefings de planification')}
       sub="CYUL · CYYZ · CYYC · CYVR"
       actions={<button type="button" className="btn btn-sm" disabled={loading || !!pending || demo || locked} onClick={() => void load(true)}><Icon.refresh />{l('Refresh', 'Actualiser')}</button>}>
-      <p className="wb-intro">{l('Weather, runway and taxiway closures, tower and terminal staffing, and YYZ CPT in one briefing. Weather starts from each airport’s 05:00–06:00 local baseline, with daytime impacts and missing data clearly identified.',
-        'Météo, fermetures de pistes et voies de circulation, effectifs des tours et terminaux, et CPT de YYZ réunis dans un briefing. La météo part de 05 h à 06 h locales à chaque aéroport, avec les effets en journée et les données manquantes indiqués.')}</p>
+      <p className="wb-intro">{l('Expected weather, AAR and demand versus capacity for the four hubs. Runway restrictions, staffing and YYZ CPT inform the analysis; supporting details stay in the background.',
+        'Météo prévue, AAR attendu et comparaison demande/capacité pour les quatre grands aéroports. Les restrictions de pistes, les effectifs et le CPT de YYZ alimentent l’analyse; les détails restent en arrière-plan.')}</p>
       {state?.available && !demo && !locked && <p className="wb-hint">{l('Scheduled briefings are posted here in NOM Shift, even when Vigie is closed. Staffing and CPT use the reviewed inputs saved below.', 'Les briefings programmés sont publiés ici dans NOM Shift, même lorsque Vigie est fermé. Les effectifs et le CPT utilisent les données vérifiées ci-dessous.')}</p>}
       {demo ? <div className="wb-banner" role="status"><p>{l('Scheduled briefings use live official weather. Leave demo mode to manage them.', 'Les briefings programmés utilisent la météo officielle en direct. Quittez le mode démo pour les gérer.')}</p>
         <button type="button" className="btn btn-sm" onClick={() => usePersist.getState().setPref('demo', false)}>{l('Use live data', 'Utiliser les données en direct')}</button></div>

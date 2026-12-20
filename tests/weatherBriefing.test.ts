@@ -5,7 +5,7 @@ import { parseMetar } from '../shared/metar';
 import { parseTaf } from '../shared/taf';
 import { __setRuntimePdstForTest } from '../shared/tz';
 import {
-  BRIEFING_HUBS, briefingWindow, buildWeatherBriefing, conditionsText,
+  BRIEFING_HUBS, briefingWindow, buildWeatherBriefing, conciseAirportWeather, conditionsText,
   type BriefingHub, type BriefingObservation, type BriefingStationWx,
   type WeatherBriefingInput,
 } from '../shared/weatherBriefing';
@@ -249,5 +249,69 @@ describe('call-ready output', () => {
     expect(b.text).not.toMatch(/Startup|Prevailing|Favourable daytime|Latest METAR unavailable/);
     expect(b.generatedAt).toBe('2026-12-23T12:45:00.000Z');
     expect(b.sources.find(s => s.kind === 'TAF')?.time).toBe('2026-12-23T08:40:00.000Z');
+  });
+});
+
+describe('concise NOM weather line', () => {
+  it('keeps startup SPECI deterioration and recovery while omitting raw weather detail', () => {
+    const history = { CYUL: [obs(metar('CYUL', '1000')),
+      obs('SPECI CYUL 231030Z 04005KT 1/2SM FZFG VV002 M02/M02 A3000'), obs(metar('CYUL', '1100'))] };
+    const a = airport(input('CYUL', station('CYUL'), { history }));
+    const text = conciseAirportWeather(a, NOW, 'en');
+    expect(text).toContain('05–06 observed VFR → 05:30 LIFR, FZFG → 06:00 VFR');
+    expect(text).toContain('Day: VFR');
+    expect(text).not.toMatch(/A3000|15SM|CIG|040°T/);
+    expect(text.split(/\s+/).length).toBeLessThan(65);
+  });
+
+  it('preserves conditional hazards and change timing instead of making them prevailing', () => {
+    const taf = 'TAF CYUL 231140Z 2312/2418 08010KT P6SM BKN050 TEMPO 2313/2316 2SM -SN BKN008 PROB30 2317/2319 1/2SM FZFG VV002 BECMG 2319/2321 27020G30KT';
+    const a = airport(input('CYUL', station('CYUL', metar('CYUL', '1200'), taf)));
+    const text = conciseAirportWeather(a, NOW, 'en');
+    expect(text).toContain('05–06 baseline unavailable');
+    expect(text).toContain('Day: VFR; TEMPO 08:00–11:00 IFR, -SN');
+    expect(text).toContain('PROB30 12:00–14:00 LIFR, FZFG');
+    expect(text).toContain('BECMG 14:00–16:00 VFR, 270°T 20G30kt');
+  });
+
+  it('keeps Vancouver mixed startup and ignores deterioration beyond daytime', () => {
+    __setRuntimePdstForTest(false);
+    const taf = 'TAF CYVR 231140Z 2312/2418 08010KT P6SM BKN050 FM240300 13008KT 1SM -SN VV006';
+    const a = airport(input('CYVR', station('CYVR', metar('CYVR', '1200'), taf)), 'CYVR');
+    const text = conciseAirportWeather(a, NOW, 'en');
+    expect(text).toContain('05–06 observed VFR; remainder forecast VFR');
+    expect(text).not.toMatch(/-SN|IFR/);
+  });
+
+  it('exposes partial category, stale forecast and early coverage end without inventing VFR', () => {
+    const a = airport(input('CYUL', station('CYUL', metar('CYUL', '1200'), 'TAF CYUL 230540Z 2306/2320 VRB03KT P6SM OVC///')));
+    const text = conciseAirportWeather(a, NOW, 'en');
+    expect(text).toContain('category unknown');
+    expect(text).not.toContain('Day: VFR');
+    expect(text).toContain('Forecast ends 15:00');
+    expect(text).toContain('TAF stale');
+  });
+
+  it('does not repeat cosmetic cloud changes or conditions that resolved before the briefing', () => {
+    const taf = 'TAF CYUL 230840Z 2309/2412 27010KT 1SM -SN BKN008 FM231100 27010KT P6SM SCT040 FM231400 27010KT P6SM SCT050 FM231800 27010KT P6SM SCT060';
+    const a = airport(input('CYUL', station('CYUL', metar('CYUL', '1200'), taf)));
+    const text = conciseAirportWeather(a, NOW, 'en');
+    expect(text).toContain('Day: VFR.');
+    expect(text).not.toMatch(/-SN|IFR|SCT|from/);
+  });
+
+  it('reports absent data in French without falling back to favourable weather', () => {
+    const a = airport({ now: NOW, language: 'fr', stations: {} });
+    const text = conciseAirportWeather(a, NOW, 'fr');
+    expect(text).toContain('05–06 situation indisponible');
+    expect(text).toContain('Prévisions de jour indisponibles');
+    expect(text).not.toMatch(/VFR|Daytime|baseline|Current/);
+  });
+
+  it('keeps a fresh deteriorated observation visible when the TAF expects better conditions', () => {
+    const a = airport(input('CYUL', station('CYUL', metar('CYUL', '1200', '1SM -SN OVC008'))));
+    const text = conciseAirportWeather(a, NOW, 'en');
+    expect(text).toContain('Latest 07:00: IFR, -SN');
+    expect(text).toContain('Day: VFR');
   });
 });

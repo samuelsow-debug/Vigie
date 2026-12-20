@@ -1,5 +1,6 @@
 import { categorize, ceilingOf } from './flightcat';
 import { parseMetar } from './metar';
+import { parseTaf } from './taf';
 import { dayKey, shortTime, tzAbbrev, tzOffsetMin } from './tz';
 import type { Conditions, Metar, SourceStatus, Taf } from './types';
 
@@ -45,6 +46,8 @@ export interface WeatherBriefing {
   forecastDate: string;
   language: BriefingLanguage;
   text: string;
+  /** Detailed reasoning/evidence, shown only on request in the NOM reader. */
+  backgroundText?: string;
   warnings: string[];
   sources: BriefingSource[];
   airports: AirportWeatherBrief[];
@@ -172,6 +175,93 @@ export function briefingWeatherPeriods(taf: Taf, from: number, to: number): Peri
   return combined.sort((a, b) => a.from - b.from || (a.kind === 'prevailing' ? -1 : 1));
 }
 const periods = briefingWeatherPeriods;
+
+/** Category/phenomena are enough for the call summary. Keep only operationally
+ * material wind, and never turn incomplete ceiling/visibility into clean VFR. */
+function conciseConditions(cond: Conditions, lang: BriefingLanguage): string {
+  const category = categorize(cond);
+  const result = [category.partial && category.cat === 'VFR' || !category.cat
+    ? textFor(lang, 'category unknown', 'catégorie inconnue')
+    : category.cat + (category.partial ? textFor(lang, ' (partial)', ' (partielle)') : '')];
+  if (cond.wx.length) result.push(cond.wx.join('/'));
+  const wind = cond.wind;
+  if (wind && !wind.missing && (wind.speed >= 20 || (wind.gust ?? 0) >= 25)) {
+    result.push(`${wind.variable ? 'VRB' : wind.dir == null ? '???' : String(wind.dir).padStart(3, '0') + '°T'} ${wind.speed}${wind.gust != null ? 'G' + wind.gust : ''}kt`);
+  }
+  return result.join(', ');
+}
+
+function concisePeriods(list: Period[], from: number, timezone: string, lang: BriefingLanguage): string {
+  const clock = (at: number) => shortTime(at, 'local', timezone);
+  // Collapse cosmetic changes (e.g. SCT040 to SCT050) without suppressing a
+  // category, weather or material wind change. Conditional periods stay separate.
+  const merged: Array<Period & { description: string }> = [];
+  for (const p of list) {
+    const description = conciseConditions(p.cond, lang);
+    const previous = p.kind === 'prevailing' || p.kind === 'transition'
+      ? merged.findLast(x => x.kind === 'prevailing' && x.to === p.from) : undefined;
+    if (previous && previous.description === description) previous.to = p.to;
+    else merged.push({ ...p, description });
+  }
+  return merged.sort((a, b) => a.from - b.from || (a.kind === 'prevailing' ? -1 : 1)).map(p => {
+    if (p.kind === 'tempo') return `TEMPO ${clock(p.from)}–${clock(p.to)} ${p.description}`;
+    if (p.kind === 'prob') return `PROB${p.prob ?? '?'}${p.probTempo ? ' TEMPO' : ''} ${clock(p.from)}–${clock(p.to)} ${p.description}`;
+    if (p.kind === 'transition') return `BECMG ${clock(p.from)}–${clock(p.changeEnd!)} ${p.description}`;
+    return `${p.from > from ? `${textFor(lang, 'from', 'dès')} ${clock(p.from)} ` : ''}${p.description}`;
+  }).join('; ');
+}
+
+/** Short spoken/copyable weather line, derived from retained evidence rather
+ * than trimming the detailed narrative. Times are airport local. A complex TAF
+ * may exceed the usual 40–65 words so conditional hazards are not discarded. */
+export function conciseAirportWeather(weather: AirportWeatherBrief, now: number, lang: BriefingLanguage): string {
+  const t = (en: string, fr: string) => textFor(lang, en, fr);
+  const from = Date.parse(weather.startup.from), to = Date.parse(weather.startup.to), end = from + 13 * HOUR;
+  const source = weather.sources.find(s => s.kind === 'TAF');
+  const parsed = source ? parseTaf(source.raw, new Date(now)) : null;
+  const taf = parsed && parsed.station === weather.icao && Date.parse(parsed.issued) <= now &&
+    Date.parse(parsed.validTo) > now && Date.parse(parsed.validTo) > Date.parse(parsed.validFrom) ? parsed : null;
+  const observed = weather.sources.filter(s => s.kind === 'METAR').flatMap(s => {
+    const m = parseMetar(s.raw, new Date(now));
+    return m && m.station === weather.icao && Date.parse(m.time) >= from && Date.parse(m.time) <= Math.min(now, to) ? [m] : [];
+  }).sort((a, b) => a.time.localeCompare(b.time));
+  const snapshots = observed.map(m => ({ time: Date.parse(m.time), description: conciseConditions(m, lang) }))
+    .filter((m, i, all) => !i || m.description !== all[i - 1].description);
+  const startupForecast = taf && now < to ? periods(taf, Math.max(from, now), to) : [];
+  const startup: string[] = [];
+  if (snapshots.length) {
+    const partial = observed[0] && Date.parse(observed[0].time) > from + 20 * MINUTE ||
+      now >= to && Date.parse(observed.at(-1)!.time) < to - 20 * MINUTE;
+    startup.push(`${t('observed', 'observé')}${partial ? t(' (partial)', ' (partiel)') : ''} ${snapshots.map((m, i) => `${i ? shortTime(m.time, 'local', weather.timezone) + ' ' : ''}${m.description}`).join(' → ')}`);
+  }
+  if (startupForecast.length) startup.push(`${snapshots.length ? t('remainder forecast', 'suite prévue') : t('forecast', 'prévu')} ${concisePeriods(startupForecast, Math.max(from, now), weather.timezone, lang)}`);
+  const lines = [`05–06 ${startup.length ? startup.join('; ') : t('baseline unavailable', 'situation indisponible')}.`];
+  const latest = weather.sources.find(s => s.kind === 'METAR');
+  const latestMetar = latest && !latest.stale ? parseMetar(latest.raw, new Date(now)) : null;
+  if (latestMetar && latestMetar.station === weather.icao && now >= to && now < end &&
+      Date.parse(latestMetar.time) <= now && now - Date.parse(latestMetar.time) <= 90 * MINUTE) {
+    const latestDescription = conciseConditions(latestMetar, lang);
+    const forecastNow = taf ? periods(taf, now, now + MINUTE) : [];
+    if (!forecastNow.some(p => conciseConditions(p.cond, lang) === latestDescription))
+      lines.push(`${t('Latest', 'Dernier')} ${shortTime(latestMetar.time, 'local', weather.timezone)}: ${latestDescription}.`);
+  }
+  const dayFrom = Math.max(to, now);
+  if (dayFrom >= end) lines.push(t('Daytime window ended.', 'Période de jour terminée.'));
+  else {
+    const daytime = taf ? periods(taf, dayFrom, end) : [];
+    lines.push(daytime.length ? `${t('Day', 'Journée')}: ${concisePeriods(daytime, dayFrom, weather.timezone, lang)}.`
+      : t('Daytime forecast unavailable.', 'Prévisions de jour indisponibles.'));
+    if (daytime.length && taf) {
+      if (Date.parse(taf.validFrom) > dayFrom) lines.push(t('Earlier forecast coverage missing.', 'Prévisions antérieures manquantes.'));
+      if (Date.parse(taf.validTo) < end) lines.push(`${t('Forecast ends', 'Prévisions jusqu’à')} ${shortTime(taf.validTo, 'local', weather.timezone)}.`);
+      if (source?.stale) lines.push(t('TAF stale.', 'TAF ancien.'));
+      if (taf.errors.length) lines.push(t('Forecast decoding incomplete.', 'Décodage des prévisions incomplet.'));
+    }
+  }
+  if (!latest) lines.push(t('Current METAR unavailable.', 'METAR actuel indisponible.'));
+  else if (latest.stale && now < end && now >= from) lines.push(t('Current METAR stale.', 'METAR actuel ancien.'));
+  return lines.join(' ');
+}
 
 function periodText(p: Period, timezone: string, lang: BriefingLanguage) {
   const when = span(p.from, p.kind === 'transition' ? p.changeEnd! : p.to, timezone);
