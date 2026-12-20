@@ -16,6 +16,7 @@ import { Scenario } from './Scenario';
 import { Impact } from './Impact';
 import { NationalWatch } from './NationalWatch';
 import { NomWatch } from './NomWatch';
+import { PlanningBriefings } from '../views/ScheduledWeatherBriefings';
 
 function Now() {
   const { l, now, b, sites, open, choose, focusImpact, log } = useShift(),
@@ -230,6 +231,7 @@ export default function Shift() {
   const labels = {
     now: l('Priorities', 'Priorités'),
     impact: l('Weather & capacity', 'Météo et capacité'),
+    planning: l('Planning briefings', 'Briefings de planification'),
     log: l('NOM log', 'Journal NOM'),
     scenario: l('What if', 'Scénarios'),
     brief: l('Briefing', 'Briefing'),
@@ -252,7 +254,7 @@ export default function Shift() {
     <div className="sd">
       <header className="sd-row sd-header">
         <h1>{l('Shift desk', 'Quart NOC')}</h1>
-        <WorkTools views={sites.map((s) => s.v)} />
+        {tab !== 'planning' && <WorkTools views={sites.map((s) => s.v)} />}
         {tab === 'now' && (
           <button className="btn btn-sm sd-webinar" onClick={() => {
             selectCall('webinar');
@@ -264,6 +266,7 @@ export default function Shift() {
         <button className="btn sd-next" onClick={openNextCall}>
           <Icon.calendar/>{l('Next call', 'Prochain appel')}
           <span>{nextCall.et} ET / {z(nextCall.at)}</span>
+          {nextCall.planningDay === 'tomorrow' && <small>{l('Next-day planning', 'Planification du lendemain')}</small>}
           <Icon.chevron/>
         </button>
       </header>
@@ -291,6 +294,7 @@ export default function Shift() {
       )}
       {tab === 'now' && <><NationalWatch/><NomWatch/><Now /></>}
       {tab === 'impact' && <Impact />}
+      <div hidden={tab !== 'planning'}>{(tab === 'planning' || visited.has('planning')) && <PlanningBriefings />}</div>
       {tab === 'log' && <Journal />}
       {tab === 'fir' && <Journal fir />}
       <div hidden={tab !== 'scenario'}>{(tab === 'scenario' || visited.has('scenario')) && <Scenario key={hub} />}</div>

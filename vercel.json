@@ -10,11 +10,15 @@
       "experimentalTriggers": [
         {
           "type": "schedule/v1beta"
+        },
+        {
+          "type": "queue/v2beta",
+          "topic": "vigie-weather-briefings"
         }
       ]
     },
     "api/wx.js": {
-      "maxDuration": 30,
+      "maxDuration": 90,
       "includeFiles": "node_modules/{@sparticuz/chromium/bin,playwright-core}/**/*"
     },
     "api/atis.js": {

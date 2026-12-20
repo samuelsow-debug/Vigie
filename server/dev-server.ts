@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROUTES } from './handlers';
 import { handleTracks } from './airsit';
+import { GET as weatherGet, POST as weatherPost } from './entries/wx';
 
 const PORT = Number(process.env.PORT ?? 8787);
 const DIST = path.resolve(process.env.VIGIE_DIST ?? 'dist');
@@ -14,7 +15,8 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
   const m = /^\/api\/([a-z-]+)$/.exec(url.pathname);
   if (m) {
-    const handler = m[1] === 'tracks' ? handleTracks : ROUTES[m[1]];
+    const handler = m[1] === 'tracks' ? handleTracks : m[1] === 'wx'
+      ? (req.method === 'POST' ? weatherPost : weatherGet) : ROUTES[m[1]];
     if (!handler) { res.writeHead(404).end('not found'); return; }
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);

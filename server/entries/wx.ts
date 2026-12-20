@@ -1,2 +1,8 @@
 import { handleWx } from '../airfieldWeather';
-export const GET = (req: Request) => handleWx(req);
+import { handleBriefingSchedules } from '../briefingSchedule';
+import { errorJson } from '../http';
+
+export const GET = (req: Request) => new URL(req.url).searchParams.get('what') === 'briefings'
+  ? handleBriefingSchedules(req) : handleWx(req);
+export const POST = (req: Request) => new URL(req.url).searchParams.get('what') === 'briefings'
+  ? handleBriefingSchedules(req) : Promise.resolve(errorJson('Unsupported method', 405));

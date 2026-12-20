@@ -780,6 +780,9 @@ export function WeatherView({ views: airports, focusIcao, initialGroup }: {
     </section>
   );
   if (focusIcao) return detail ?? <p className="empty">{t('noData')}</p>;
+  const sectionSwitch = ready && shiftVisible ? <div className="weather-page-switch" style={{ marginBottom: 14 }}><button className="btn btn-sm"
+    onClick={() => { open('planning'); setPref('view', 'shift'); }}><Icon.calendar />
+    {fr ? 'Briefings de planification · NOM Shift' : 'Planning briefings · NOM Shift'}<Icon.chevron /></button></div> : null;
   const filters = <>
     {ready && shiftVisible && v && HUBS.includes(v.icao) && <button className="btn btn-sm" style={{marginBottom:10}}
       onClick={() => { focusImpact(v.icao); open('impact'); setPref('view','shift'); }}>
@@ -795,15 +798,15 @@ export function WeatherView({ views: airports, focusIcao, initialGroup }: {
   const layoutSeg = <Seg label={t('wx.layout')} small value={layout} onChange={x => setPref('wxLayout', x)} options={[{ v: 'cards', label: t('wx.cards') }, { v: 'stack', label: t('wx.stack') }]} />;
   if (layout === 'stack') {
     return (
-      <Panel id="wxstack" className="wxstack-panel" title={t('wx.title')} actions={layoutSeg}>
+      <>{sectionSwitch}<Panel id="wxstack" className="wxstack-panel" title={t('wx.title')} actions={layoutSeg}>
         {filters}
         {v && <Confidence id={v.icao} history={archive.weather}/>}
         <WxStack views={visible} all={views} />
-      </Panel>
+      </Panel></>
     );
   }
   return (
-    <div className={`wx-layout${mobileDetail && v ? ' has-detail' : ''}`}>
+    <>{sectionSwitch}<div className={`wx-layout${mobileDetail && v ? ' has-detail' : ''}`}>
       <Panel id="wxlist" className="wxlist-panel" title={t('wx.title')} actions={layoutSeg}>
         {filters}
         <div className="wx-list">
@@ -812,6 +815,6 @@ export function WeatherView({ views: airports, focusIcao, initialGroup }: {
         </div>
       </Panel>
       {detail}
-    </div>
+    </div></>
   );
 }

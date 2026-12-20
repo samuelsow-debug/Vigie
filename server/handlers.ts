@@ -24,6 +24,7 @@ import { aiCheck, aiSettings, aiTarget, checkedComplete, checkedStream } from '.
 import { gatherWx, wxDiscPrompt, type WxDiscBody } from './wxdisc';
 import { answerInquiry } from './inquiry';
 import { readCpt } from './cptOcr';
+import { readStaffing } from './staffingOcr';
 import { webinarEmail } from './webinar';
 import { parseInquiry } from '../shared/inquiry';
 import { periodError } from '../shared/wxdisc';
@@ -297,6 +298,7 @@ export const handleOcr = wrap(async (req, url) => {
   if (what === 'ai-status' || what === 'ai-limits') return aiSettings(req,what==='ai-limits');
   if (what === 'ai-check') return aiCheck(req);
   if (what === 'cpt') return readCpt(req);
+  if (what === 'staffing') return readStaffing(req);
   if (what === 'webinar') return webinarEmail(req);
   if (what === 'briefing') return briefingQuestion(req);
   if (what === 'assess') return assess(req);
