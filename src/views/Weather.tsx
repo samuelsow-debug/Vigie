@@ -142,7 +142,7 @@ function WxCard({ v, on, onSelect }: { v: WxAirport; on: boolean; onSelect: () =
           <span className="wxc-grid">
             <span className="wxc-cell">
               <span className="k">{t('wx.wind')}</span>
-              <span className="v"><CurrentWind v={v}>{w && !w.missing ? (w.calm || w.speed === 0 ? t('xw.calm') : <><span className="nw">{w.variable || w.dir == null ? 'VRB' : windShort(w, v.ap, magnetic, lang).split(' ')[0]}</span> <span className="nw">{w.speed}{w.gust ? <em>G{w.gust}</em> : null}<small>kt</small></span></>) : '—'}</CurrentWind></span>
+              <span className="v"><CurrentWind v={v}>{w && !w.missing ? (w.calm || w.speed === 0 ? t('xw.calm') : <><span className="wxc-wind-part">{w.variable || w.dir == null ? 'VRB' : windShort(w, v.ap, magnetic, lang).split(' ')[0]}</span> <span className="wxc-wind-part">{w.speed}{w.gust ? <em>G{w.gust}</em> : null}<small>kt</small></span></>) : '—'}</CurrentWind></span>
             </span>
             <span className={`wxc-cell${drv('vis')}`}>
               <span className="k">{t('wx.visShort')}</span>

@@ -57,6 +57,8 @@ function currentIssue(site: Site, hub: Hub, l: L) {
     const labels: Partial<Record<Attention['code'], string>> = {
       IFR:'IFR', LIFR:'LIFR', CAT23:'CAT II/III', RVR1:'RVR', RVR2:'RVR',
       CLSD:l('RWY CLSD','Piste fermée'), ILS:'ILS', TS:'TS/CB', FZ:l('FZ PRECIP / PL','Précip. verglaçantes / PL'),
+      GUST:l('Strong gusts','Fortes rafales'),
+      POSS_XW:l('Possible crosswind · runways unknown','Vent traversier possible · pistes inconnues'),
       XW:l('Crosswind','Vent traversier'), TW:l('Tailwind','Vent arrière'),
     };
     const label = labels[code];

@@ -107,7 +107,8 @@ export function explicitClosedRunways(text: string): string[] {
   return [...named];
 }
 
-export const withoutTaxiProhibition = (text: string) => text.replace(/\bNOT\s+AVBL\s+FOR\s+TAXI\b/g, ' ');
+// A closed portion leaves the remaining declared length to be checked separately.
+const partialRunway = /\bRWY\s+\d{2}[LRC]?(?:\/\d{2}[LRC]?)?\s+(?:(?:FIRST|LAST)\s+\d+\s*(?:FT|M)\s+(?:CLSD|CLOSED)|(?:CLSD|CLOSED)\s+(?:BTN|BETWEEN|FIRST|LAST)\b)/;
 
 export function classify(qcode: string | null, text: string): { category: NotamCategory; subjects: string[] } {
   const subjects = extractSubjects(text);
@@ -116,6 +117,7 @@ export function classify(qcode: string | null, text: string): { category: NotamC
   const T = text.toUpperCase();
   let category: NotamCategory = 'OTHER';
   if (/^RSC\b|\bRSC\s+\d{2}[LRC]?\s+\d\/\d\/\d/.test(T)) category = 'RSC';
+  else if (partialRunway.test(T)) category = 'RWY_PARTIAL';
   else if (RWY_SUBJECTS.has(subj) || (subj === 'XX' && /\bRWY\b/.test(T) && !/\bTWY\b/.test(T))) {
     // LC closes the *named facility*. Only MR identifies the runway itself.
     // In particular, CNOP §5.2.7 uses MULC for a holding bay.
@@ -129,8 +131,8 @@ export function classify(qcode: string | null, text: string): { category: NotamC
   else if (subj.startsWith('P')) category = 'PROC';
   else if (subj === 'OB' || subj === 'OL') category = 'OBST';
   else if (subj === 'OE') category = 'AIRSPACE';
-  else if (subj.startsWith('F')) category = /\bRWY\s+\d{2}[LRC]?(?:\/\d{2}[LRC]?)?\s+CLSD\b/.test(T) && !/\bCLSD TO\b/.test(T) ? 'RWY_CLOSURE' : 'AD';
-  else if (/\bRWY\s+\d{2}[LRC]?(?:\/\d{2}[LRC]?)?\s+CLSD\b/.test(T)) category = 'RWY_CLOSURE';
+  else if (subj.startsWith('F')) category = isFullRunwayClosure(T, false) ? 'RWY_CLOSURE' : 'AD';
+  else if (isFullRunwayClosure(T, false)) category = 'RWY_CLOSURE';
   else if (/\bTWY\b.*\bCLSD\b/.test(T)) category = 'TWY';
   else if (/\bCRANE|OBST/.test(T)) category = 'OBST';
   if (category === 'RWY_CLOSURE') {
@@ -151,8 +153,8 @@ export function isBayClosure(n: Notam): boolean {
 
 function isFullRunwayClosure(T: string, runwayClosed: boolean): boolean {
   if (!runwayClosed && !explicitClosedRunways(T).length) return false;
-  if (/\b(?:CLSD|CLOSED)\s+(TO|FOR)\b/.test(T)) return false;
-  if (/\bAVBL\s+FOR\b/.test(withoutTaxiProhibition(T))) return false;
+  // A reason for closure or limited exception does not reopen the runway.
+  if (/\b(?:CLSD|CLOSED)\s+(?:TO\b(?!\s+ALL\b)|FOR\s+(?:LDG|TKOF|LANDINGS?|TAKE[ -]?OFFS?|ACFT|AIRCRAFT|WINGSPAN|TAXI?|IFR|VFR|ARR|DEP|HELICOPTERS?|HELI)\b)/.test(T)) return false;
   return true;
 }
 
@@ -301,6 +303,14 @@ export interface NotamSetResult {
  * Apply NOTAMC / NOTAMR semantics and drop notices whose validity has ended.
  * Notices without an end (PERM or missing C) are kept. Cancellation notices themselves are not shown.
  */
+// Re-evaluate cached notices between source refreshes, including on a lost connection.
+// Preserve the original C) timestamp and never infer a permanent closure.
+export function atEstimatedEnd(n: Notam, now: number): Notam {
+  if (!n.endEst || !n.end || Date.parse(n.end) > now || n.intervals.some(i => i.estEnd && !i.end)) return n;
+  const start = n.intervals.find(i => i.end === n.end)?.start ?? n.end;
+  return { ...n, intervals: [{ start, end: null, estEnd: true }] };
+}
+
 export function resolveNotamSet(list: Notam[], now: Date = new Date()): NotamSetResult {
   const byId = new Map<string, Notam>();
   for (const n of list) {
@@ -318,7 +328,13 @@ export function resolveNotamSet(list: Notam[], now: Date = new Date()): NotamSet
   const active: Notam[] = [];
   for (const n of byId.values()) {
     if (n.kind === 'C') continue;
-    if (n.end && Date.parse(n.end) <= now.getTime()) { expired.push(n.id); continue; }
+    if (n.end && Date.parse(n.end) <= now.getTime()) {
+      // The source still lists this notice after its estimate. Keep C) for
+      // traceability, but never turn a missed estimate into a reopening.
+      if (n.endEst) active.push(atEstimatedEnd(n, now.getTime()));
+      else expired.push(n.id);
+      continue;
+    }
     // drop past intervals but keep the notice if any interval remains
     const iv = n.intervals.filter(i => i.end == null || Date.parse(i.end) > now.getTime());
     if (!iv.length) { expired.push(n.id); continue; }

@@ -1099,7 +1099,7 @@ function explicitClosedRunways(text) {
   }
   return [...named];
 }
-var withoutTaxiProhibition = (text) => text.replace(/\bNOT\s+AVBL\s+FOR\s+TAXI\b/g, " ");
+var partialRunway = /\bRWY\s+\d{2}[LRC]?(?:\/\d{2}[LRC]?)?\s+(?:(?:FIRST|LAST)\s+\d+\s*(?:FT|M)\s+(?:CLSD|CLOSED)|(?:CLSD|CLOSED)\s+(?:BTN|BETWEEN|FIRST|LAST)\b)/;
 function classify2(qcode, text) {
   const subjects = extractSubjects(text);
   const subj = qcode?.slice(0, 2) ?? "";
@@ -1107,6 +1107,7 @@ function classify2(qcode, text) {
   const T = text.toUpperCase();
   let category = "OTHER";
   if (/^RSC\b|\bRSC\s+\d{2}[LRC]?\s+\d\/\d\/\d/.test(T)) category = "RSC";
+  else if (partialRunway.test(T)) category = "RWY_PARTIAL";
   else if (RWY_SUBJECTS.has(subj) || subj === "XX" && /\bRWY\b/.test(T) && !/\bTWY\b/.test(T)) {
     category = subj !== "MU" && isFullRunwayClosure(T, subj === "MR" && cond === "LC") ? "RWY_CLOSURE" : "RWY";
   } else if (TWY_SUBJECTS.has(subj)) category = "TWY";
@@ -1118,8 +1119,8 @@ function classify2(qcode, text) {
   else if (subj.startsWith("P")) category = "PROC";
   else if (subj === "OB" || subj === "OL") category = "OBST";
   else if (subj === "OE") category = "AIRSPACE";
-  else if (subj.startsWith("F")) category = /\bRWY\s+\d{2}[LRC]?(?:\/\d{2}[LRC]?)?\s+CLSD\b/.test(T) && !/\bCLSD TO\b/.test(T) ? "RWY_CLOSURE" : "AD";
-  else if (/\bRWY\s+\d{2}[LRC]?(?:\/\d{2}[LRC]?)?\s+CLSD\b/.test(T)) category = "RWY_CLOSURE";
+  else if (subj.startsWith("F")) category = isFullRunwayClosure(T, false) ? "RWY_CLOSURE" : "AD";
+  else if (isFullRunwayClosure(T, false)) category = "RWY_CLOSURE";
   else if (/\bTWY\b.*\bCLSD\b/.test(T)) category = "TWY";
   else if (/\bCRANE|OBST/.test(T)) category = "OBST";
   if (category === "RWY_CLOSURE") {
@@ -1134,8 +1135,7 @@ function classify2(qcode, text) {
 }
 function isFullRunwayClosure(T, runwayClosed) {
   if (!runwayClosed && !explicitClosedRunways(T).length) return false;
-  if (/\b(?:CLSD|CLOSED)\s+(TO|FOR)\b/.test(T)) return false;
-  if (/\bAVBL\s+FOR\b/.test(withoutTaxiProhibition(T))) return false;
+  if (/\b(?:CLSD|CLOSED)\s+(?:TO\b(?!\s+ALL\b)|FOR\s+(?:LDG|TKOF|LANDINGS?|TAKE[ -]?OFFS?|ACFT|AIRCRAFT|WINGSPAN|TAXI?|IFR|VFR|ARR|DEP|HELICOPTERS?|HELI)\b)/.test(T)) return false;
   return true;
 }
 function extractSubjects(text) {
@@ -1265,6 +1265,11 @@ function expandSchedule(schedule, startIso, endIso) {
   }
   return { intervals: merged, parsed: true };
 }
+function atEstimatedEnd(n, now) {
+  if (!n.endEst || !n.end || Date.parse(n.end) > now || n.intervals.some((i) => i.estEnd && !i.end)) return n;
+  const start = n.intervals.find((i) => i.end === n.end)?.start ?? n.end;
+  return { ...n, intervals: [{ start, end: null, estEnd: true }] };
+}
 function resolveNotamSet(list, now = /* @__PURE__ */ new Date()) {
   const byId = /* @__PURE__ */ new Map();
   for (const n of list) {
@@ -1288,7 +1293,8 @@ function resolveNotamSet(list, now = /* @__PURE__ */ new Date()) {
   for (const n of byId.values()) {
     if (n.kind === "C") continue;
     if (n.end && Date.parse(n.end) <= now.getTime()) {
-      expired.push(n.id);
+      if (n.endEst) active3.push(atEstimatedEnd(n, now.getTime()));
+      else expired.push(n.id);
       continue;
     }
     const iv = n.intervals.filter((i) => i.end == null || Date.parse(i.end) > now.getTime());
@@ -10402,7 +10408,7 @@ function weatherWindows(weather, from, to, now) {
 }
 function relevantNotam(n, icao, from, to) {
   if (!n.locations.includes(icao)) return false;
-  if (!["RWY_CLOSURE", "RWY", "TWY", "RSC", "NAV", "LIGHTING", "PROC"].includes(n.category) && !(n.category === "AD" && /\b(?:AD|AIRPORT|AERODROME)\b.*\b(?:CLSD|CLOSED|RESTRICTED|NOT AVBL)\b/i.test(n.text))) return false;
+  if (!["RWY_CLOSURE", "RWY_PARTIAL", "RWY", "TWY", "RSC", "NAV", "LIGHTING", "PROC"].includes(n.category) && !(n.category === "AD" && /\b(?:AD|AIRPORT|AERODROME)\b.*\b(?:CLSD|CLOSED|RESTRICTED|NOT AVBL)\b/i.test(n.text))) return false;
   if (n.category === "TWY" && !/\b(?:CLSD|CLOSED|RESTRICT|NOT AVBL|WINGSPAN|WIDTH|NARROW|WORK|WIP)\b/i.test(n.text)) return false;
   if (["NAV", "LIGHTING"].includes(n.category) && !/\b(?:ILS|LOC|GP|DME|GLIDE|APCH|APPROACH|RNAV|RNP|CAT|ALS|PAPI|RVR|RWY)\b/i.test(n.text)) return false;
   return n.intervals.some((i) => overlaps(from, to, Date.parse(i.start), i.end ? Date.parse(i.end) : Infinity));
@@ -10510,7 +10516,7 @@ function assessAirportOperations(icao, input) {
       }
       const intervals = n.intervals.filter((i) => overlaps(from, to, Date.parse(i.start), i.end ? Date.parse(i.end) : Infinity));
       const when = intervals.slice(0, 2).map((i) => range(Math.max(from, Date.parse(i.start)), Math.min(to, i.end ? Date.parse(i.end) : to), icao)).join("; ");
-      lines.push(`NOTAM ${n.id} ${when}${!n.scheduleParsed ? t(" (schedule uncertain)", " (horaire incertain)") : ""}: ${excerpt(lang === "fr" && n.textFr ? n.textFr : n.text, 240)}${n.endEst ? " [EST]" : ""}`);
+      lines.push(`NOTAM ${n.id} ${when}${!n.scheduleParsed ? t(" (schedule uncertain)", " (horaire incertain)") : ""}: ${excerpt(lang === "fr" && n.textFr ? n.textFr : n.text, 240)}${n.intervals.some((i) => i.estEnd && !i.end) ? t(" [estimated end passed, verify]", " [fin estim\xE9e d\xE9pass\xE9e, \xE0 confirmer]") : n.endEst ? " [EST]" : ""}`);
     }
     if (notams.length > 8) lines.push(t(`${notams.length - 8} additional relevant NOTAMs; consult the linked official list.`, `${notams.length - 8} autres NOTAM pertinents; consulter la liste officielle li\xE9e.`));
   } else if (notamFresh && from < to) lines.push(t("No decoded runway/taxiway or approach restriction overlaps the remaining daytime window.", "Aucune restriction piste/voie de circulation/approche d\xE9cod\xE9e ne recoupe la p\xE9riode de jour restante."));
@@ -10521,7 +10527,7 @@ function assessAirportOperations(icao, input) {
     time: station.notamFetchedAt,
     url: `https://plan.navcanada.ca/weather/api/alpha/?site=${icao}&alpha=notam`,
     stale: !notamFresh,
-    raw: notams.length ? notams.map((n) => `${n.id} | ${n.intervals.map((i) => `${i.start} / ${i.end ?? "PERM"}`).join("; ")}
+    raw: notams.length ? notams.map((n) => `${n.id} | ${n.intervals.map((i) => `${i.start} / ${i.end ?? (i.estEnd ? "EST \u2014 verify" : "PERM")}`).join("; ")}
 ${n.raw}`).join("\n\n") : t("No matching decoded restrictions in the analysis window.", "Aucune restriction d\xE9cod\xE9e correspondante dans la p\xE9riode analys\xE9e.")
   });
   const staffing = reviewed.staffing.filter((s) => s.icao === icao && overlaps(from, to, Date.parse(s.from), Date.parse(s.to)));
@@ -10715,7 +10721,8 @@ function conciseCapacity(a, input) {
   };
   const primaryRisk = ["convection", "winter", "low", "wind", "rain"].find((r) => a.weatherRisks.includes(r));
   if (primaryRisk) issues.push(riskLabels[primaryRisk]);
-  if (a.notams.some((n) => n.category === "RWY_CLOSURE")) issues.push(t("runway restrictions", "restrictions RWY"));
+  if (a.notams.some((n) => n.intervals.some((i) => i.estEnd && !i.end))) issues.push(t("a restriction past its estimated end that needs confirmation", "restriction \xE0 confirmer apr\xE8s sa fin estim\xE9e"));
+  if (a.notams.some((n) => n.category === "RWY_CLOSURE" || n.category === "RWY_PARTIAL")) issues.push(t("runway restrictions", "restrictions RWY"));
   else if (a.notams.some((n) => n.category === "TWY")) issues.push(t("taxiway restrictions", "restrictions TWY"));
   else if (a.notams.length) issues.push(t("ground or approach restrictions", "restrictions sol/approche"));
   if (a.staffing.some((s) => s.aarLimit == null && (s.status === "limited" || s.status === "unavailable" || s.available != null && s.required != null && s.available < s.required)))

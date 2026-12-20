@@ -21,7 +21,7 @@ export type AIProvider = 'openai' | 'claude';
 export type NotamWindow = TimelineRange;
 export type AtisSourceKey = 'arinc' | 'aeroview' | 'custom' | 'manual';
 
-export const NOTAM_CATS: NotamCategory[] = ['RWY_CLOSURE', 'RWY', 'TWY', 'APRON', 'NAV', 'LIGHTING', 'AD', 'PROC', 'AIRSPACE', 'OBST', 'RSC', 'OTHER'];
+export const NOTAM_CATS: NotamCategory[] = ['RWY_CLOSURE', 'RWY_PARTIAL', 'RWY', 'TWY', 'APRON', 'NAV', 'LIGHTING', 'AD', 'PROC', 'AIRSPACE', 'OBST', 'RSC', 'OTHER'];
 const defaultFilters = Object.fromEntries(NOTAM_CATS.map(c => [c, !['OBST', 'RSC', 'OTHER'].includes(c)])) as Record<NotamCategory, boolean>;
 
 export interface GdpEvalForm {

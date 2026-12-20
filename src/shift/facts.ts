@@ -19,7 +19,9 @@ export function activeClosures(r: Site, now: number, l: L, withId = false) {
   if (!fresh(r, 'NOTAM')) return [];
   return closureNotices(r.v).filter(n => isActiveAt(n, now)).map(n => {
     const subject = l(closureSubject(n), closureSubject(n, 'fr'));
-    const state = n.schedule && !n.scheduleParsed
+    const state = n.intervals.some(i => i.estEnd && !i.end)
+      ? l('CLSD · estimated end passed, verify', 'Fermée · fin estimée dépassée, à confirmer')
+      : n.schedule && !n.scheduleParsed
       ? l('Check schedule', 'Horaire à vérifier')
       : 'CLSD';
     return [subject, state, (withId || !subject) && n.id].filter(Boolean).join(' ');

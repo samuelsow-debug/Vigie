@@ -127,6 +127,7 @@ export interface Taf {
 
 export type NotamCategory =
   | 'RWY_CLOSURE'
+  | 'RWY_PARTIAL'
   | 'RWY'
   | 'TWY'
   | 'APRON'

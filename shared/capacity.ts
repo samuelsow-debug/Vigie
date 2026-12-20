@@ -260,7 +260,8 @@ export interface RateUse {
 
 /** Rate of one row for a weather category, with the winter-storm cap when it applies. */
 export function rateFor(ap: AtfmAirport, row: AtfmRow, variant: RowUse, cat: CatKey | null, winter: boolean): RateUse | null {
-  const col: CatKey = cat ?? 'imc';
+  if (cat == null) return null;
+  const col = cat;
   let cell = parseCell(row.cells[col]);
   let used = col, fallback = false;
   if (col === 'visual' && (cell.na || cell.blank)) { cell = parseCell(row.cells.vmc); used = 'vmc'; fallback = true; }
@@ -389,7 +390,7 @@ export interface HourCheck {
   over: number;
 }
 
-export type Status = 'ok' | 'peaks' | 'spike' | 'sustained';
+export type Status = 'blocked' | 'unknown' | 'ok' | 'peaks' | 'spike' | 'sustained';
 export interface GdpEstimate { individual?: string[]; incomplete?: boolean; start: number; end: number; rates: number[]; scope: string; scopeName: string; controlled: number; avgDelay: number | null; maxDelay: number; airborneExempt: number; spill: number; lastSlot: number | null }
 
 export interface Assessment {
@@ -486,7 +487,7 @@ export function runCheck(inp: CheckInput): CheckResult | null {
       if (cs.some(c => c.tailOver)) blocked.push('tail');
       if (cs.some(c => c.closed)) blocked.push('closed');
       const rate = rateFor(ap, row, variant, wx.cat, winter);
-      if (!rate) blocked.push('cat');
+      if (!rate && wx.cat != null) blocked.push('cat');
       return { cs, blocked, rate };
     };
     // runway configuration: the one in use while the wind, the runways and the weather allow it; otherwise the same
@@ -537,14 +538,18 @@ export function runCheck(inp: CheckInput): CheckResult | null {
         else chosen = intoWind(c0.row);
         if (!chosen) why = 'none';
       }
+    } else {
+      // Recover when the first hour had neither a usable ATIS nor a candidate.
+      chosen = intoWind();
+      if (chosen) why = 'wind0';
     }
     // the hour in progress keeps the configuration in use even when it is blocked: the next hour moves it
     const blockedNow: Block[] = i === 0 && chosen ? chosen.u.blocked : [];
     if (chosen) cur = { row: chosen.row, variant: chosen.variant };
-    const rate = chosen?.u.rate ?? null;
+    const rate = blockedNow.length ? null : chosen?.u.rate ?? null;
     const d = dem.get(start);
     const fsm = fsmAt(start);
-    let plan: number | null = fsm, planWhy: HourCheck['planWhy'] = fsm != null ? 'fsm' : 'none';
+    let plan = rate ? fsm : null, planWhy: HourCheck['planWhy'] = plan != null ? 'fsm' : 'none';
     if (rate && fsm != null && !rate.open && fsm > rate.hi) { plan = rate.hi; planWhy = 'capped'; }
     else if (rate && fsm == null) { plan = rate.lo; planWhy = 'manual'; }
     hours.push({
@@ -603,7 +608,10 @@ function assess(inp: CheckInput, hours: HourCheck[], flights: Array<Omit<ModelFl
     const h = hours.find(x => x.start <= ms && ms < x.start + H);
     return h ? h.plan : hours[hours.length - 1]?.plan ?? null;
   };
-  const inWindow = flights.filter(f => f.eta < horizon);
+  // A gap would make the queue jump to the next known rate and invent delays.
+  const blocked = hours.some(h => h.plan == null && (h.wx.cat != null || h.blockedBy.length > 0));
+  const incomplete = hours.some(h => h.plan == null);
+  const inWindow = incomplete ? [] : flights.filter(f => f.eta < horizon);
   const from = Math.max(inp.now, start0);
   const noTmi = holdingModel(inWindow, rateAt, from, horizon);
   const airborneOnly = holdingModel(inWindow.filter(f => f.airborne), rateAt, from, horizon);
@@ -621,21 +629,21 @@ function assess(inp: CheckInput, hours: HourCheck[], flights: Array<Omit<ModelFl
   // the period that matters most: the largest excess (the earliest on a tie)
   const main = periods.reduce<ExcessPeriod | null>((b, p) => (!b || p.excess > b.excess ? p : b), null);
   const longestMin = main ? main.hours.length * 60 : 0;
-  const status: Status = !main ? (noTmi.maxDelay >= R.holdMin ? 'peaks' : 'ok') : longestMin > R.sustainedMin ? 'sustained' : 'spike';
+  const status: Status = blocked ? 'blocked' : incomplete ? 'unknown' : !main ? (noTmi.maxDelay >= R.holdMin ? 'peaks' : 'ok') : longestMin > R.sustainedMin ? 'sustained' : 'spike';
   // continuous (Vigie's reading of Appendix J): more than the sustained time in a row with a real excess each hour;
   // a run of small excesses is marginal
   const continuous = status === 'sustained' && main!.significant * 60 > R.sustainedMin;
   const degree: Assessment['degree'] = !main ? 'no' : continuous ? 'continuously' : 'marginally';
   const span = main ? { from: main.from, to: main.to } : null;
-  const recovers = !main || (main.cleared && (main.clearsAt == null || main.clearsAt <= main.to + H));
+  const recovers = !incomplete && (!main || (main.cleared && (main.clearsAt == null || main.clearsAt <= main.to + H)));
   const constraintMin = main ? Math.round(((main.clearsAt != null ? Math.max(main.clearsAt, main.to) : main.to + H) - main.from) / 60_000) : null;
   const maxD = main ? main.maxDelay : noTmi.maxDelay;
-  const holdingFits = maxD <= R.holdMax && (main ? main.cleared : true);
-  const apreqFits = maxD <= R.apreqMaxDelayMin && (constraintMin ?? 0) <= R.apreqMaxConstraintMin && (main ? main.cleared : true);
+  const holdingFits = !incomplete && maxD <= R.holdMax && (main ? main.cleared : true);
+  const apreqFits = !incomplete && maxD <= R.apreqMaxDelayMin && (constraintMin ?? 0) <= R.apreqMaxConstraintMin && (main ? main.cleared : true);
   // GDP estimate at the planning AAR for the main period (FSM ration by ETA; airborne flights exempt)
   let gdp: GdpEstimate | null = null;
   const gdpByTier: GdpEstimate[] = [];
-  if (main && inp.demand && !holdingFits && !(inp.scopeError && ['CYUL', 'CYYZ'].includes(inp.icao))) {
+  if (!incomplete && main && inp.demand && !holdingFits && !(inp.scopeError && ['CYUL', 'CYYZ'].includes(inp.icao))) {
     // the program runs until the queue clears (Appendix J: not only while demand exceeds); when it does not clear
     // within the hours shown, to the end of the AADC data, at the last planning AAR
     const b = inp.demand.buckets;

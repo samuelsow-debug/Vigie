@@ -51,7 +51,7 @@ export function summarize(v: AirportView, feeds: Record<FeedKey, Feed<any>>, pla
   ].filter((x): x is string => !!x);
   const pending = [feeds.wx, feeds.atis, feeds.notam, ...(includeDemand ? [feeds.demand] : [])].some(f => !f.data && !f.error);
   // Acknowledgements stay in the bell. Group source issues separately from operational alerts.
-  const issues = v.attention.filter(a => !['STALE', 'NOATIS', 'NONOTAM', 'NOTAM', 'CFG'].includes(a.code))
+  const issues = v.attention.filter(a => a.level !== 'info' && !['STALE', 'NOATIS', 'NONOTAM', 'NOTAM', 'CFG'].includes(a.code))
     .sort((a, b) => Number(b.level === 'crit') - Number(a.level === 'crit'));
   const excess = !d.stale && !!d.current?.over;
   const critical = !informationOnly(id) && issues.some(a => a.level === 'crit');

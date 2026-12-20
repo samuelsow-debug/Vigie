@@ -124,7 +124,7 @@ function weatherWindows(weather: AirportWeatherBrief, from: number, to: number, 
 
 function relevantNotam(n: Notam, icao: BriefingHub, from: number, to: number) {
   if (!n.locations.includes(icao)) return false;
-  if (!['RWY_CLOSURE', 'RWY', 'TWY', 'RSC', 'NAV', 'LIGHTING', 'PROC'].includes(n.category) &&
+  if (!['RWY_CLOSURE', 'RWY_PARTIAL', 'RWY', 'TWY', 'RSC', 'NAV', 'LIGHTING', 'PROC'].includes(n.category) &&
       !(n.category === 'AD' && /\b(?:AD|AIRPORT|AERODROME)\b.*\b(?:CLSD|CLOSED|RESTRICTED|NOT AVBL)\b/i.test(n.text))) return false;
   // A renamed taxiway or an unrelated UHF frequency is not an AAR restriction.
   if (n.category === 'TWY' && !/\b(?:CLSD|CLOSED|RESTRICT|NOT AVBL|WINGSPAN|WIDTH|NARROW|WORK|WIP)\b/i.test(n.text)) return false;
@@ -228,13 +228,13 @@ export function assessAirportOperations(icao: BriefingHub, input: OperationalBri
       }
       const intervals = n.intervals.filter(i => overlaps(from, to, Date.parse(i.start), i.end ? Date.parse(i.end) : Infinity));
       const when = intervals.slice(0, 2).map(i => range(Math.max(from, Date.parse(i.start)), Math.min(to, i.end ? Date.parse(i.end) : to), icao)).join('; ');
-      lines.push(`NOTAM ${n.id} ${when}${!n.scheduleParsed ? t(' (schedule uncertain)', ' (horaire incertain)') : ''}: ${excerpt(lang === 'fr' && n.textFr ? n.textFr : n.text, 240)}${n.endEst ? ' [EST]' : ''}`);
+      lines.push(`NOTAM ${n.id} ${when}${!n.scheduleParsed ? t(' (schedule uncertain)', ' (horaire incertain)') : ''}: ${excerpt(lang === 'fr' && n.textFr ? n.textFr : n.text, 240)}${n.intervals.some(i => i.estEnd && !i.end) ? t(' [estimated end passed, verify]', ' [fin estimée dépassée, à confirmer]') : n.endEst ? ' [EST]' : ''}`);
     }
     if (notams.length > 8) lines.push(t(`${notams.length - 8} additional relevant NOTAMs; consult the linked official list.`, `${notams.length - 8} autres NOTAM pertinents; consulter la liste officielle liée.`));
   } else if (notamFresh && from < to) lines.push(t('No decoded runway/taxiway or approach restriction overlaps the remaining daytime window.', 'Aucune restriction piste/voie de circulation/approche décodée ne recoupe la période de jour restante.'));
   if (station?.notamAvailable) sources.push({ icao, kind: 'NOTAM', provider: 'NAV CANADA CFPS', time: station.notamFetchedAt,
     url: `https://plan.navcanada.ca/weather/api/alpha/?site=${icao}&alpha=notam`, stale: !notamFresh,
-    raw: notams.length ? notams.map(n => `${n.id} | ${n.intervals.map(i => `${i.start} / ${i.end ?? 'PERM'}`).join('; ')}\n${n.raw}`).join('\n\n') : t('No matching decoded restrictions in the analysis window.', 'Aucune restriction décodée correspondante dans la période analysée.') });
+    raw: notams.length ? notams.map(n => `${n.id} | ${n.intervals.map(i => `${i.start} / ${i.end ?? (i.estEnd ? 'EST — verify' : 'PERM')}`).join('; ')}\n${n.raw}`).join('\n\n') : t('No matching decoded restrictions in the analysis window.', 'Aucune restriction décodée correspondante dans la période analysée.') });
 
   const staffing = reviewed.staffing.filter(s => s.icao === icao && overlaps(from, to, Date.parse(s.from), Date.parse(s.to)));
   const staffingCoverage = (unit: 'tower' | 'terminal', at: number, end: number) => staffing.find(s => s.unit === unit && Date.parse(s.from) <= at && Date.parse(s.to) >= end);
@@ -400,7 +400,8 @@ function conciseCapacity(a: OperationalAssessment, input: OperationalBriefingInp
   };
   const primaryRisk = (['convection', 'winter', 'low', 'wind', 'rain'] as const).find(r => a.weatherRisks.includes(r));
   if (primaryRisk) issues.push(riskLabels[primaryRisk]);
-  if (a.notams.some(n => n.category === 'RWY_CLOSURE')) issues.push(t('runway restrictions', 'restrictions RWY'));
+  if (a.notams.some(n => n.intervals.some(i => i.estEnd && !i.end))) issues.push(t('a restriction past its estimated end that needs confirmation', 'restriction à confirmer après sa fin estimée'));
+  if (a.notams.some(n => n.category === 'RWY_CLOSURE' || n.category === 'RWY_PARTIAL')) issues.push(t('runway restrictions', 'restrictions RWY'));
   else if (a.notams.some(n => n.category === 'TWY')) issues.push(t('taxiway restrictions', 'restrictions TWY'));
   else if (a.notams.length) issues.push(t('ground or approach restrictions', 'restrictions sol/approche'));
   if (a.staffing.some(s => s.aarLimit == null && (s.status === 'limited' || s.status === 'unavailable' || s.available != null && s.required != null && s.available < s.required)))

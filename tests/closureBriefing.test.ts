@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { classify, extractSubjects, parseNotam } from '../shared/notam';
+import { parseMetar } from '../shared/metar';
+import { classify, extractSubjects, parseNotam, isActiveAt, resolveNotamSet } from '../shared/notam';
 import { closedItems } from '../shared/aerodrome';
 import { buildAirportView } from '../src/derive';
 import { defaultPrefs } from '../src/store';
@@ -54,7 +55,7 @@ describe('Runway, taxi and bay notices in Vigie', () => {
       .toEqual({ category: 'RWY_CLOSURE', subjects: ['RWY 04/22'] });
     expect(classify('MRLC', 'RWY 06L/24R AND\nRWY 06R/24L CLSD. RWY 10/28 AVBL.').subjects)
       .toEqual(['RWY 06L/24R', 'RWY 06R/24L']);
-    expect(classify('MRLT', 'RWY 04/22 CLSD. AVBL FOR MEDEVAC ONLY.').category).toBe('RWY');
+    expect(classify('MRLT', 'RWY 04/22 CLSD. AVBL FOR MEDEVAC ONLY.').category).toBe('RWY_CLOSURE');
     expect(classify('MWLC', 'SHOULDER RWY 04/22 WEST SIDE CLSD').category).toBe('RWY');
     expect(closedItems('RWY 04/22 CLSD. NOT AVBL FOR TAXI ACROSS AT RWY 15/33 INT.', 'RWY_CLOSURE'))
       .toEqual([{ kind: 'rwy', ref: '04/22', restricted: false }]);
@@ -108,5 +109,53 @@ describe('Runway, taxi and bay notices in Vigie', () => {
     expect(gaps(r, en)).not.toContain('TMI');
     r.tmi.conflict = true;
     expect(gaps(r, en)).toContain('TMI');
+  });
+});
+
+describe('airport status under incomplete information', () => {
+  it('keeps an overdue estimate open only while supplied and respects cancellation and replacement', () => {
+    const now = new Date('2026-12-18T11:05Z');
+    const fixed = notice('MRLC', 'RWY 06L/24R CLSD');
+    const est = parseNotam(fixed.raw.replace('2612181100', '2612181100EST'), { source: 'fixture', queriedFor: 'CYUL' })!;
+    const [active] = resolveNotamSet([est], now).active;
+    expect(site(+now, [est]).v.closuresNow[0]?.intervals[0]).toMatchObject({ end: null, estEnd: true });
+    expect(active.end).toBe(fixed.end);
+    expect(active.intervals[0]).toMatchObject({ end: null, estEnd: true });
+    expect(isActiveAt(active, +now)).toBe(true);
+    expect(resolveNotamSet([fixed], now).active).toEqual([]);
+    expect(resolveNotamSet([], now).active).toEqual([]);
+    for (const kind of ['C','R'] as const) {
+      const update = { ...fixed, id: 'X0002/26', kind, ref: est.id };
+      expect(resolveNotamSet([est, update], now).active).toEqual([]);
+    }
+  });
+  it.each(['CLSD FOR MAINT', 'CLOSED FOR SNOW REMOVAL', 'CLSD. AVBL FOR TAX', 'CLSD. AVBL FOR PN ONLY'])('recognizes a closure for regular traffic (%s)', suffix => {
+    const n = notice('MRLC', 'RWY 06L/24R ' + suffix);
+    expect(n.category).toBe('RWY_CLOSURE');
+    expect(closedItems(n.text, n.category)).toEqual([{ kind:'rwy', ref:'06L/24R', restricted:false }]);
+    expect(site(during, [n]).v.closuresNow).toHaveLength(1);
+  });
+  it('separates restrictions and partial closures from full closures', () => {
+    for (const suffix of ['CLSD FOR LDG', 'CLSD TO ACFT WINGSPAN ABOVE 50M', 'CLSD FOR TKOF'])
+      expect(classify('MRLC', 'RWY 05/23 ' + suffix).category).toBe('RWY');
+    const n = notice('MRLC', 'RWY 05/23 FIRST 1000FT CLSD');
+    expect(n.category).toBe('RWY_PARTIAL');
+    expect(site(during, [n]).v.closuresNow).toEqual([]);
+    expect(closedItems(n.text, n.category)).toEqual([]);
+  });
+  const withoutAtis = (wind: string, now = during) => buildAirportView('CYYC', {
+    now, alerts: [], atis: null, notam: null, staleMetarMin: 75, staleAtisMin: 60,
+    limits: limitsFor('CYYC', defaultPrefs.windLimits, defaultPrefs.windLimitsAp, null),
+    wx: { CYYC: { metar: parseMetar('METAR CYYC 180630Z ' + wind + ' P6SM FEW050 M02/M08 A3000', new Date(during)),
+      metarSource: 'fixture', taf: null, tafSource: null, recent: [], alternates: [], errors: [] } },
+  });
+  it('flags gusts and potential wind components without claiming a confirmed runway violation', () => {
+    const v = withoutAtis('31022G35KT');
+    expect(v.windStatus).toBe('unknown');
+    expect(v.attention.map(a => a.code)).toEqual(expect.arrayContaining(['NOATIS','GUST','POSS_XW','POSS_TW']));
+    expect(v.attention.some(a => a.level === 'crit' || a.code === 'TW' || a.code === 'XW')).toBe(false);
+    expect(withoutAtis('VRB10G30KT').attention.some(a => a.code === 'GUST')).toBe(true);
+    expect(withoutAtis('VRB10G29KT').attention.some(a => a.code === 'GUST')).toBe(false);
+    expect(withoutAtis('31022G35KT', during + 7200000).attention.some(a => a.code === 'GUST')).toBe(false);
   });
 });

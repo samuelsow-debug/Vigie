@@ -7,7 +7,6 @@ import { aiFailure, aiHeaders, aiName, useAIProvider } from '../ai';
 import { readBriefing } from '../aiReply';
 import type { DemandAirport } from '../../shared/aadc';
 import { rowLabel, rowShort, runCheck, type AtfmData, type CatKey, type CheckResult, type HourCheck } from '../../shared/capacity';
-import type { NotamFeed } from '../api';
 import { findEnd, getAirport } from '../airports';
 import { condFor, type AirportView } from '../derive';
 import { useT } from '../i18n';
@@ -59,11 +58,10 @@ export function CapacityCheck({ icao, d, v, now, tz, comparison, prefs, patch, f
   const lookup = useProgramLookup(icao, tiers?.update);
   const scopeError = !!(tiers?.updateError || tiers?.error) && ['CYUL', 'CYYZ'].includes(icao);
   const provider = useAIProvider();
-  const notam = useLive(s => s.feeds.notam.data) as NotamFeed | null;
   const data = atfm?.data ?? null;
   const ap = data?.airports[icao] ?? null;
   const rowId = prefs.capRow[icao] ?? null;
-  const closures = useMemo(() => (notam?.notams ?? []).filter(n => n.locations.includes(icao) && n.relation === 'AD' && n.category === 'RWY_CLOSURE'), [notam, icao]);
+  const closures = v?.closures ?? [];
   const hourStart = Math.floor(now / H) * H;
   const res: CheckResult | null = useMemo(() => {
     if (!d || !data || !ap || !v || !tiers) return null;
@@ -90,7 +88,7 @@ export function CapacityCheck({ icao, d, v, now, tz, comparison, prefs, patch, f
   const program = scenarios[0];
   const update = activeUpdate(tiers?.update, icao, program?.start ?? hourStart);
   const exemptions = useProgramExemptions(icao, update, program?.start ?? hourStart, program?.end ?? hourStart + H);
-  const catLabel = (c: CatKey | null) => (c ? t(`cc.cat.${c}`) : '—');
+  const catLabel = (c: CatKey | null) => (c ? t(`cc.cat.${c}`) : t('cc.unknownWx'));
   const payload = useMemo(() => (res && v ? checkPayload(icao, res, v, closures.map(n => n.text), publishedTiers(tiers?.tiers[icao] ?? [], icao, update), catLabel, update, scopeError, tmi) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [res, v, closures, tiers, icao, prefs.lang, update, scopeError, tmi]);
@@ -133,7 +131,7 @@ export function CapacityCheck({ icao, d, v, now, tz, comparison, prefs, patch, f
       {(program || scopeError || (update && !distanceTrial(update) && !tiers.tiers[icao]?.length)) && <ScopeNotice icao={icao} update={update} data={exemptions}
         capacity={!!program} applied={[...new Set(scenarios.flatMap(g => g.individual ?? []))]} error={scopeError} incomplete={!tiers.tiers[icao]?.length && !distanceTrial(update)} />}
       {update && icao === 'CYYZ' && <ScopeComparison rows={scenarios} update={update} />}
-      {tmi.health === 'loading' ? <p className="small muted">{t('tm.loading')}</p> : <Briefing period={hhmm(hourStart) + '–' + hhmm(horizon - 60000) + (f.mode === 'utc' ? '' : ' ' + f.zone(new Date(hourStart).toISOString(), tz))} key={icao} icao={icao} lang={prefs.lang} payload={payload} cacheKey={`${icao}|${prefs.lang}|${hourStart}|${rowId ?? 'auto'}|${prefs.capHours}|${prefs.capWinter}|${prefs.demo}|${scopeError ? 'unavailable' : update?.id ?? ''}`} demo={prefs.demo} hhmm={hhmm} />}
+      {res.hours.some(h => h.plan == null) ? null : tmi.health === 'loading' ? <p className="small muted">{t('tm.loading')}</p> : <Briefing period={hhmm(hourStart) + '–' + hhmm(horizon - 60000) + (f.mode === 'utc' ? '' : ' ' + f.zone(new Date(hourStart).toISOString(), tz))} key={icao} icao={icao} lang={prefs.lang} payload={payload} cacheKey={`${icao}|${prefs.lang}|${hourStart}|${rowId ?? 'auto'}|${prefs.capHours}|${prefs.capWinter}|${prefs.demo}|${scopeError ? 'unavailable' : update?.id ?? ''}`} demo={prefs.demo} hhmm={hhmm} />}
       <HourTable tmi={tmi} res={res} hhmm={hhmm} catLabel={catLabel} />
       <Disclosure summary={t('cc.about')}>
         <div className="small cc-about">
@@ -157,6 +155,14 @@ export function CapacityCheck({ icao, d, v, now, tz, comparison, prefs, patch, f
 /** Vigie's local interpretation stays available without an AI provider. */
 function headline(res: CheckResult, t: T, hhmm: (ms: number) => string, catLabel: (c: CatKey | null) => string, affected: boolean): string {
   const a = res.assessment;
+  const gaps = res.hours.filter(h => h.plan == null);
+  if (gaps.length) {
+    const blocked = gaps.filter(h => h.wx.cat != null || h.blockedBy.length > 0);
+    const missing = gaps.filter(h => h.wx.cat == null);
+    const times = (rows: HourCheck[]) => rows.map(h => hhmm(h.start)).join(', ');
+    return [blocked.length && t('cc.h.blocked', { x: times(blocked) }),
+      missing.length && t('cc.h.unknown', { x: times(missing) }), t('cc.h.noModel')].filter(Boolean).join(' ');
+  }
   if (!a) return t('cc.h.noDemand');
   const parts: string[] = [];
   if (a.status === 'ok') parts.push(t('cc.h.ok', { n: res.hours.length }));
@@ -221,7 +227,7 @@ function HourRow({ h, res, hhmm, catLabel, tmi }: { tmi: TmiContext; h: HourChec
       <td className="small">
         {h.config
           ? <span className={h.changedFrom ? 'cc-changed' : ''}>{h.changedFrom ? '↻ ' : ''}{rowShort(h.config.row)}{h.config.row.dep !== h.config.row.arr && <span className="muted"> · {t('cc.dep', { x: h.config.row.dep })}</span>}</span>
-          : <span className="src-warn">{t('cc.noConfig')}</span>}
+          : <span className="src-warn">{t(h.wx.cat == null && !h.blockedBy.length ? 'cc.unknownWx' : 'cc.noConfig')}</span>}
         {h.changedFrom && <div className="small muted">{t('cc.changedFrom', { x: rowShort(h.changedFrom), why: t(`cc.why.${h.why}`) })}</div>}
         {h.blockedBy.length > 0 && !h.changedFrom && <div className="src-warn">{h.blockedBy.map(b => t(`cc.blk.${b}`)).join(', ')}</div>}
       </td>
@@ -358,7 +364,7 @@ export function checkPayload(icao: string, res: CheckResult, v: AirportView, clo
       demand: { total: h.demand, airborneOrLanded: h.firm, notDeparted: h.ground, quarters: h.quarters }, overPlan: h.plan != null ? h.over : null,
       noTmiDelay: a?.noTmi.byHour.find(x => x.start === h.start) ?? null,
     })),
-    noTmi: a ? { maxDelay: a.noTmi.maxDelay, avgDelayOfDelayed: a.noTmi.avgDelay, delayedFlights: a.noTmi.delayed, queue: a.noTmi.queueFrom ? `${z(a.noTmi.queueFrom)}–${z(a.noTmi.queueTo)}` : null, unserved: a.noTmi.unserved, airborneOnlyMaxDelay: a.airborneOnly.maxDelay } : null,
+    noTmi: a && a.status !== 'blocked' && a.status !== 'unknown' ? { maxDelay: a.noTmi.maxDelay, avgDelayOfDelayed: a.noTmi.avgDelay, delayedFlights: a.noTmi.delayed, queue: a.noTmi.queueFrom ? `${z(a.noTmi.queueFrom)}–${z(a.noTmi.queueTo)}` : null, unserved: a.noTmi.unserved, airborneOnlyMaxDelay: a.airborneOnly.maxDelay } : null,
     canadianAdvisories: tmi && tmi.health !== 'demo' ? briefingTmi(tmi) : undefined,
     scopeReview: scopeError ? { unavailable: true } : !update ? undefined : icao === 'CYYZ'
       ? { targetAverageMinutes: update.target, firstInRange: a?.gdp?.scopeName ?? null, scenarioOnly: true }

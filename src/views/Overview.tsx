@@ -127,6 +127,7 @@ export function issueText({ issues, excess, d, v }: Summary, t: T) {
       const [rwy, ...distance] = a.detail.split(' ');
       return 'RVR ' + rwy + ' · ' + distance.join(' ');
     }
+    if (a.code === 'CLSD' && v.closuresNow.some(n => n.intervals.some(i => i.estEnd && !i.end))) return t('att.CLSD') + ' ' + (a.detail ?? '') + ' · ' + t('nt.overdue');
     if (a.code === 'CLSD' && v.closuresNow.some(n => n.schedule && !n.scheduleParsed)) return 'NOTAM · ' + t('ov.verify');
     if (a.code === 'CLSD' && a.detail) return t('att.CLSD') + ' ' + a.detail.replace(/RWY /g, '');
     return [t(`att.${a.code}`), a.detail].filter(Boolean).join(' ');

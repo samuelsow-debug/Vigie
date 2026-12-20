@@ -266,9 +266,10 @@ describe('capacity check', () => {
     expect(r.hours[1]).toMatchObject({ why: 'wind', blockedBy: ['xw'] });
     expect(r.hours[1].config?.row.id).toBe('S18');
     expect(r.hours[1].rwys.find(c => c.rwy === '18')).toMatchObject({ cross: 0, over: false });
-    // 45° on every runway: no configuration left, the FSM AAR stays the planning figure and the change is reported
+    // 45° on every runway: no configuration left, the FSM AAR remains visible only as a reference
     const r2 = runCheck(input({ taf: taf('09010KT P6SM FEW050 FM301200 13536KT P6SM FEW050') }))!;
-    expect(r2.hours[1]).toMatchObject({ why: 'none', config: null, plan: 40 });
+    expect(r2.hours[1]).toMatchObject({ why: 'none', config: null, plan: null, fsm: 40 });
+    expect(r2.assessment!.status).toBe('blocked');
     expect(r2.assessment!.configChanges[0]).toMatchObject({ at: T('1200'), to: null });
   });
   it('moves off a closed runway and off a configuration that has no rate in the weather', () => {
@@ -299,5 +300,25 @@ describe('capacity check', () => {
   it('counts firm demand and 15-minute quarters', () => {
     const r = runCheck(input({ demand: demand([2, 3, 4, 5, 6, 6, 6, 6, 1, 1, 1, 1, 1, 1, 1, 1], '1130') }))!;
     expect(r.hours[0]).toMatchObject({ demand: 14, firm: 5, ground: 9, quarters: [2, 3, 4, 5] });
+  });
+});
+
+describe('unavailable planning capacity', () => {
+  it('keeps the published rate separate when all runways are closed, including the ATIS hour', () => {
+    const r = runCheck(input({ closed: () => true, demand: demand(Array(16).fill(10)) }))!;
+    expect(r.hours.every(h => h.fsm === 40 && h.plan === null && h.planWhy === 'none')).toBe(true);
+    expect(r.assessment).toMatchObject({ status: 'blocked', holdingFits: false, gdp: null, gdpByTier: [], noTmi: { flights: [] } });
+  });
+  it('does not infer an IMC cap or a GDP when the forecast is missing', () => {
+    const r = runCheck(input({ taf: null, demand: demand(Array(16).fill(10)) }))!;
+    expect(r.hours[0].plan).toBe(40);
+    expect(r.hours.slice(1).every(h => h.wx.cat == null && h.config == null && h.plan == null)).toBe(true);
+    expect(r.assessment).toMatchObject({ status: 'unknown', capped: [], overHours: [], gdp: null, noTmi: { flights: [] } });
+  });
+  it('resumes hourly planning when usable runways return', () => {
+    const r = runCheck(input({ arr: [], dep: [], closed: (_, from) => from < T('1200') }))!;
+    expect(r.hours[0].plan).toBeNull();
+    expect(r.hours[1].plan).toBeGreaterThan(0);
+    expect(r.assessment!.status).toBe('blocked');
   });
 });

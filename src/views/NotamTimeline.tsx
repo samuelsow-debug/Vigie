@@ -6,7 +6,7 @@
 import './airfieldUx.css';
 import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createStore, useStore, type StoreApi } from 'zustand';
-import { isActiveAt } from '../../shared/notam';
+import { atEstimatedEnd, isActiveAt } from '../../shared/notam';
 import {
   canvasBounds, clampSpan, clampStart, clock, fromLocalInput, inRange, liveIntervals, presetStart, RANGES, relClock, relDays,
   SPAN_H, spanHours, tickStep, toLocalInput, type TimelineRange,
@@ -27,7 +27,7 @@ const MINUTE = 60_000;
 const ROW_C = 30; // compact row
 const ROW_N = 58; // one-NOTAM row (id + tags, two lines of text)
 const GROUP_H = 54;
-const CAT_ORDER: NotamCategory[] = ['RWY_CLOSURE', 'RWY', 'TWY', 'APRON', 'NAV', 'LIGHTING', 'AD', 'PROC', 'RSC', 'OBST', 'AIRSPACE', 'OTHER'];
+const CAT_ORDER: NotamCategory[] = ['RWY_CLOSURE', 'RWY_PARTIAL', 'RWY', 'TWY', 'APRON', 'NAV', 'LIGHTING', 'AD', 'PROC', 'RSC', 'OBST', 'AIRSPACE', 'OTHER'];
 const catIdx = (c: NotamCategory) => CAT_ORDER.indexOf(c);
 type RowsMode = 'notam' | 'compact';
 
@@ -110,7 +110,7 @@ function buildGroups(notams: Notam[], airports: string[], c0: number, c1: number
       for (const cat of CAT_ORDER) {
         const ofCat = own.filter(n => n.category === cat);
         if (!ofCat.length) continue;
-        if (cat === 'RWY_CLOSURE' || cat === 'RWY') {
+        if (cat === 'RWY_CLOSURE' || cat === 'RWY_PARTIAL' || cat === 'RWY') {
           const bySubj = new Map<string, Notam[]>();
           for (const n of ofCat) { const k = n.subjects.find(s => s.startsWith('RWY')) ?? shortSubject(n); bySubj.set(k, [...(bySubj.get(k) ?? []), n]); }
           for (const [k, list] of bySubj) out.push(...pack(list.flatMap(n => mkBands(n, tz)), cat, `${ap}:${cat}:${k}`, k));
@@ -426,7 +426,7 @@ function NotamRow({ r, W, vx, mode, lang, now, onOpen }: { r: NRow; W: number; v
   const t = useT();
   const n = r.n;
   const text = notamText(n, lang);
-  const rwy = n.category === 'RWY_CLOSURE' || n.category === 'RWY';
+  const rwy = n.category === 'RWY_CLOSURE' || n.category === 'RWY_PARTIAL' || n.category === 'RWY';
   return (
     <div className={`tl-row tl-nrow cat-${r.cat}`} style={{ height: ROW_N }} data-id={n.id}>
       <div className="tl-label tl-nlabel" {...pressable(() => onOpen(n.id))} title={`${n.id} — ${t('nt.lg.tap')}`}>
@@ -447,7 +447,7 @@ function NotamRow({ r, W, vx, mode, lang, now, onOpen }: { r: NRow; W: number; v
           const w = Math.max(4, b.x1 - b.x0);
           const s = Date.parse(b.iv.start), e = b.iv.end ? Date.parse(b.iv.end) : null;
           const sLbl = relClock(s, now, mode, b.tz, lang);
-          const eLbl = e == null ? 'PERM' : `${relClock(e, now, mode, b.tz, lang)}${n.endEst ? ' EST' : ''}`;
+          const eLbl = e == null ? (b.iv.estEnd ? t('nt.overdue') : 'PERM') : `${relClock(e, now, mode, b.tz, lang)}${n.endEst ? ' EST' : ''}`;
           // a bar that began before the visible range starts its text at the range's left edge (sticky keeps it there while panning on)
           const off = b.x0 < vx ? Math.max(0, Math.min(vx - b.x0, w - 60)) : 0;
           return (
@@ -475,14 +475,14 @@ function CompactRow({ r, W, mode, onOpen }: { r: CRow; W: number; mode: TimeMode
           const narrow = w < 96;
           const refDay = dayKey(Date.parse(b.iv.start), mode, b.tz);
           const sLbl = b.clipL ? `${t('nt.since')} ${shortTimeDay(b.iv.start, mode, b.tz, null)}` : shortTime(b.iv.start, mode, b.tz);
-          const eLbl = b.iv.end == null ? 'PERM' : shortTimeDay(b.iv.end, mode, b.tz, refDay);
+          const eLbl = b.iv.end == null ? (b.iv.estEnd ? t('nt.overdue') : 'PERM') : shortTimeDay(b.iv.end, mode, b.tz, refDay);
           return (
             <button key={b.n.id + i} className={`band cat-${b.n.category}${b.n.scheduleParsed ? '' : ' unparsed'}${b.n.endEst ? ' est' : ''}${b.clipR ? ' clipr' : ''}${narrow ? ' narrow' : ''}`}
               style={{ left: b.x0, width: w }} onClick={() => onOpen(b.n.id)}
-              title={`${b.n.id} · ${shortSubject(b.n)}\n${sLbl} → ${eLbl}${b.n.endEst ? ' EST' : ''}\n${b.n.text.slice(0, 160)}`}>
+              title={`${b.n.id} · ${shortSubject(b.n)}\n${sLbl} → ${eLbl}${b.n.endEst && b.iv.end ? ' EST' : ''}\n${b.n.text.slice(0, 160)}`}>
               <span className="bl s">{sLbl}</span>
-              {!narrow && w > 200 && <span className="bl m">{b.n.relation === 'AREA' ? `${b.n.locations.join(' ')} ${shortSubject(b.n)}` : b.n.category === 'RWY_CLOSURE' || b.n.category === 'RWY' ? b.n.text.replace(/^RWY\s+\S+\s*/, '').slice(0, 30) : shortSubject(b.n)}</span>}
-              <span className="bl e">{eLbl}{b.n.endEst ? ' EST' : ''}</span>
+              {!narrow && w > 200 && <span className="bl m">{b.n.relation === 'AREA' ? `${b.n.locations.join(' ')} ${shortSubject(b.n)}` : b.n.category === 'RWY_CLOSURE' || b.n.category === 'RWY_PARTIAL' || b.n.category === 'RWY' ? b.n.text.replace(/^RWY\s+\S+\s*/, '').slice(0, 30) : shortSubject(b.n)}</span>}
+              <span className="bl e">{eLbl}{b.n.endEst && b.iv.end ? ' EST' : ''}</span>
             </button>
           );
         })}
@@ -502,7 +502,9 @@ export function NotamDrawer({ id, onClose, focusIcao }: { id: string; onClose: (
   const t = useT();
   const f = useFmt();
   const feed = useLive(s => s.feeds.notam.data) as NotamFeed | null;
-  const n = feed?.notams.find(x => x.id === id && (!focusIcao || x.queriedFor === focusIcao));
+  const notice = feed?.notams.find(x => x.id === id && (!focusIcao || x.queriedFor === focusIcao));
+  const now = useNow(30_000);
+  const n = notice && atEstimatedEnd(notice, now);
   const [fr, setFr] = useState(usePersist.getState().prefs.lang === 'fr');
   if (!n) return <Drawer title={id} onClose={onClose}><p className="muted">{t('noData')}</p></Drawer>;
   const tz = airportTz(n.queriedFor);
@@ -519,7 +521,7 @@ export function NotamDrawer({ id, onClose, focusIcao }: { id: string; onClose: (
         {n.kind === 'R' && n.ref && <Kv k="NOTAMR">{t('nt.replaces', { id: n.ref })}</Kv>}
         <Kv k={t('source')}><SourceTag s={n.source} /> {fetched ? `${t('retrieved')} ${f.timeDay(fetched, tz, null)}` : ''} {n.issued ? `· ${t('nt.issued')} ${f.timeDay(n.issued, tz, null)}` : ''}</Kv>
       </div>
-      {n.category === 'RWY_CLOSURE' && n.end && <p className="note">{t('nt.ends')}: {t('nt.notConfirmed')}.</p>}
+      {n.intervals.some(i => i.estEnd && !i.end) ? <p className="note warn">{t('nt.overdue')}</p> : n.category === 'RWY_CLOSURE' && n.end && <p className="note">{t('nt.ends')}: {t('nt.notConfirmed')}.</p>}
       <div className="raw-h">
         <h4>{t('nt.original')}</h4>
         {n.textFr && <Seg label={t('set.lang')} small value={fr ? 'fr' : 'en'} onChange={v => setFr(v === 'fr')} options={[{ v: 'en', label: t('nt.english') }, { v: 'fr', label: t('nt.french') }]} />}
@@ -627,12 +629,13 @@ export function NotamPanel({ views, focusIcao }: { views: AirportView[]; focusIc
   }, [focusIcao, save]);
   const diagramId = focusIcao ? 'focus-notam-diagram-view' : 'notam-diagram-view';
   const feedState = useLive(s => s.feeds.notam);
-  const feed = feedState.data as NotamFeed | null;
+  const sourceFeed = feedState.data as NotamFeed | null;
   const setUi = useLive(s => s.setUi);
   const [bucket, setBucket] = useState(() => Math.floor(Date.now() / MINUTE));
   useEffect(() => { const id = setInterval(() => setBucket(Math.floor(Date.now() / MINUTE)), 30_000); return () => clearInterval(id); }, []);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const now = useMemo(() => Date.now(), [bucket, feed]);
+  const now = useMemo(() => Date.now(), [bucket, sourceFeed]);
+  const feed = useMemo(() => sourceFeed && ({ ...sourceFeed, notams: sourceFeed.notams.map(n => atEstimatedEnd(n, now)) }), [sourceFeed, now]);
   const mode = prefs.timeMode;
   const axisTz = mode === 'utc' ? 'UTC' : prefs.homeTz;
   const todayKey = dayKey(now, mode, axisTz);
@@ -764,7 +767,7 @@ export function NotamPanel({ views, focusIcao }: { views: AirportView[]; focusIc
     const enabled = scoped.filter(n => prefs.notamFilters[n.category] && prefs.notamRelations[n.relation]);
     const terms = needle.split(/\s+/).filter(Boolean);
     const filtered = enabled.filter(n =>
-      (!surface || ['RWY_CLOSURE', 'RWY', 'TWY'].includes(n.category)) &&
+      (!surface || ['RWY_CLOSURE', 'RWY_PARTIAL', 'RWY', 'TWY'].includes(n.category)) &&
       (!activeOnly || isActiveAt(n, now)) && matchesNotice(n, terms));
     const scopedIn = scoped.filter(n => inRange(n, settled, vEnd, now));
     const inView = filtered.filter(n => inRange(n, settled, vEnd, now));
@@ -792,7 +795,7 @@ export function NotamPanel({ views, focusIcao }: { views: AirportView[]; focusIc
         if (e && e > at && e < vEnd) ev.push({ at: e, n, kind: 'end' });
       }
     }
-    return ev.filter(e => ['RWY_CLOSURE', 'RWY', 'TWY', 'NAV'].includes(e.n.category)).sort((a, b) => a.at - b.at).slice(0, 40);
+    return ev.filter(e => ['RWY_CLOSURE', 'RWY_PARTIAL', 'RWY', 'TWY', 'NAV'].includes(e.n.category)).sort((a, b) => a.at - b.at).slice(0, 40);
   }, [filtered, vEnd]);
 
   const openNotam = useMemo(() => (id: string) => useLive.getState().setUi({ drawer: { kind: 'notam', id } }), []);

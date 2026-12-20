@@ -440,7 +440,7 @@ html:has(dialog.overlay[open], .shell.menu-open, .panel.is-max) { overflow: hidd
 .fchip.rel.on { border-color: var(--accent); }
 .fsep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
 .hidden-note { font-size: 13px; color: var(--warn); margin-left: 6px; }
-.cat-RWY_CLOSURE { --band: #c73636; } .cat-RWY { --band: #c2410c; } .cat-TWY { --band: #9a5b13; } .cat-APRON { --band: #7d6650; }
+.cat-RWY_CLOSURE { --band: #c73636; } .cat-RWY_PARTIAL, .cat-RWY { --band: #c2410c; } .cat-TWY { --band: #9a5b13; } .cat-APRON { --band: #7d6650; }
 .cat-NAV { --band: #3567b8; } .cat-LIGHTING { --band: #0e7490; } .cat-AD { --band: #0f766e; } .cat-PROC { --band: #2f7d50; }
 .cat-AIRSPACE { --band: #d1a92e; --band-ink: #1b1708; } .cat-OBST { --band: #687280; } .cat-RSC { --band: #7a4bc9; } .cat-OTHER { --band: #5f6b7a; }
 .tl-jump { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 0 0 12px; }
@@ -675,7 +675,7 @@ html:has(dialog.overlay[open], .shell.menu-open, .panel.is-max) { overflow: hidd
 .wxc-cell { display: grid; gap: 2px; min-width: 0; align-content: start; padding: 7px 9px; border-radius: 9px; background: var(--bg); border: 1px solid var(--grid); }
 .wxc-cell .k { font-size: 10.5px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
 .wxc-cell .v { font: 600 15.5px/1.2 var(--mono); }
-.wxc-cell .v .nw { white-space: nowrap; display: inline-block; }
+.wxc-cell .v .wxc-wind-part { white-space: nowrap; display: inline-block; }
 .wxc-cell .v small { font: 500 11px var(--font); color: var(--muted); margin-left: 3px; }
 .wxc-cell .v em { font-style: normal; color: var(--warn); }
 .wxc-cell .v .none { font-family: var(--font); font-weight: 500; color: var(--muted); }

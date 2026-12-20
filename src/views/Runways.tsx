@@ -142,6 +142,7 @@ function SideInfo({ v }: { v: AirportView }) {
         return (
           <button className="linkish rwc-closure crit" onClick={() => open(n.id)}>
             <b>{t('rw.rwyX', { x: n.subjects.find(s => s.startsWith('RWY'))?.slice(4) ?? '' })} {t('rw.closedNow')}</b>
+            {iv?.estEnd && !iv.end && <span className="src-warn"> · {t('nt.overdue')}</span>}
             {iv?.end && <span className="muted"> · {t('rw.schedEnd', { t: f.timeDay(iv.end, v.tz, nowIso) })}{n.endEst ? ' EST' : ''}</span>}
             {v.closuresNow.length > 1 && <span className="muted"> +{v.closuresNow.length - 1}</span>}
           </button>
