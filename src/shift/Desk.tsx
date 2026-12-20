@@ -9,17 +9,16 @@ import { tabs, useShift } from './Provider';
 import { currentPrograms, when, z, outstanding } from './model';
 import { planningDay } from './schedule';
 import { WorkTools } from '../components/WorkTools';
-import { activeClosures, outlook, eventText, Brief, gaps, situation, programs, follow } from './Brief';
+import { activeClosures, outlook, eventText, Brief, gaps, situation, programs } from './Brief';
 import { Journal } from './Journal';
 import { Alerts, Post } from './Review';
-import { Scenario } from './Scenario';
 import { Impact } from './Impact';
 import { NationalWatch } from './NationalWatch';
 import { NomWatch } from './NomWatch';
 import { PlanningBriefings } from '../views/ScheduledWeatherBriefings';
 
 function Now() {
-  const { l, now, b, sites, open, choose, focusImpact, log } = useShift(),
+  const { l, now, sites, open, focusImpact } = useShift(),
     t = useT();
   const [hours, span] = useState(3);
   const ahead = useRef<HTMLElement>(null);
@@ -36,7 +35,6 @@ function Now() {
         ...(view === 'demand' ? { demandSel: id, demandMode: 'demand' } : {}),
       });
   };
-  const actions = b.notes.filter((n) => !n.done).sort((a, b) => (a.due || Infinity) - (b.due || Infinity));
   const events = outlook(sites, now, hours);
   const scores = sites
     .map((r) => {
@@ -100,9 +98,6 @@ function Now() {
             ahead.current?.focus({ preventScroll: true });
             ahead.current?.scrollIntoView({ block: 'start' });
           }}>{l('Ahead', 'À venir')} · {upcoming.length} ↓</button>
-          <button className="btn btn-sm" onClick={() => open('log')}>
-            {l('Open actions', 'Suivis ouverts')} · {actions.length} <Icon.chevron/>
-          </button>
         </div>
         {pending.length > 0 && (
           <p>
@@ -111,7 +106,6 @@ function Now() {
         )}
         {scores.map(({ id, priority, r, pressure, next }) => {
           const missing = gaps(r, l);
-          const due = actions.find((a) => a.due && a.site.includes(id));
           return (
             <article key={id} className="sd-item sd-airport" aria-labelledby={'sd-' + id}>
               <div className="sd-row sd-status">
@@ -122,11 +116,6 @@ function Now() {
                 {missing && (
                   <small>
                     {l('Check', 'À vérifier')} · {missing}
-                  </small>
-                )}
-                {due && (
-                  <small>
-                    {l('Follow-up', 'Suivi')} {when(due.due)}
                   </small>
                 )}
               </div>
@@ -143,22 +132,6 @@ function Now() {
                 <button onClick={() => go(id, 'notams')}>NOTAM</button>
                 <button onClick={() => go(id, 'wx')}>WX</button>
                 {HUBS.includes(id) && <button onClick={() => { focusImpact(id); open('impact'); }}>{t('find.impact')}</button>}
-                {HUBS.includes(id) && (
-                  <button
-                    onClick={() => {
-                      choose(id);
-                      open('scenario');
-                    }}
-                  >
-                    {l('Simulate', 'Simuler')}
-                  </button>
-                )}
-                <button
-                  className="sd-follow"
-                  onClick={() => log(id, pressure.join(' · ').slice(0, 550), next ? Date.parse(next.at) : undefined)}
-                >
-                  + {l('Follow-up', 'Suivi')}
-                </button>
               </div>
             </article>
           );
@@ -199,29 +172,13 @@ function Now() {
             </button>
           ))}
         </section>
-        <section className="sd-box">
-          <div className="sd-row">
-            <h2>
-              {l('Open actions', 'Suivis ouverts')} · {actions.length}
-            </h2>
-            <button className="btn btn-sm" onClick={() => open('log')}>
-              {l('NOM log', 'Journal NOM')} <Icon.chevron/>
-            </button>
-          </div>
-          {!actions.length && <p>{l('Select + Follow-up at an airport to add an action.', 'Choisissez + Suivi sous un aéroport pour ajouter une action.')}</p>}
-          {actions.slice(0, 5).map((n) => (
-            <p key={n.id} className={n.due && n.due <= now ? 'sd-attn' : ''}>
-              {follow(n, l)}
-            </p>
-          ))}
-        </section>
       </div>
     </div>
   );
 }
 
 export default function Shift() {
-  const { l, tab, open, openNextCall, selectCall, b, now, ready, volatile, hub, sites } = useShift();
+  const { l, tab, open, openNextCall, selectCall, b, now, ready, volatile, sites } = useShift();
   const [visited, visit] = useState<Set<string>>(new Set());
   useEffect(() => {
     // Follow-up and simulation can start several screens down the airport list.
@@ -232,8 +189,6 @@ export default function Shift() {
     now: l('Priorities', 'Priorités'),
     impact: l('Weather & capacity', 'Météo et capacité'),
     planning: l('Planning briefings', 'Briefings de planification'),
-    log: l('NOM log', 'Journal NOM'),
-    scenario: l('What if', 'Scénarios'),
     brief: l('Briefing', 'Briefing'),
     fir: 'FIR',
     alerts: l('Alerts', 'Alertes'),
@@ -295,9 +250,7 @@ export default function Shift() {
       {tab === 'now' && <><NationalWatch/><NomWatch/><Now /></>}
       {tab === 'impact' && <Impact />}
       <div hidden={tab !== 'planning'}>{(tab === 'planning' || visited.has('planning')) && <PlanningBriefings />}</div>
-      {tab === 'log' && <Journal />}
-      {tab === 'fir' && <Journal fir />}
-      <div hidden={tab !== 'scenario'}>{(tab === 'scenario' || visited.has('scenario')) && <Scenario key={hub} />}</div>
+      {tab === 'fir' && <Journal />}
       <div hidden={tab !== 'brief'}>{(tab === 'brief' || visited.has('brief')) && <Brief />}</div>
       {tab === 'alerts' && <Alerts />}
       {tab === 'post' && <Post />}

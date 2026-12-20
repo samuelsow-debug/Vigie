@@ -896,6 +896,53 @@ function parseCloud(tok) {
   if (/^(SKC|CLR|NSC|NCD)$/.test(tok)) return { cover: tok, baseFt: null };
   return null;
 }
+var WX_DICT = {
+  DZ: ["drizzle", "bruine"],
+  RA: ["rain", "pluie"],
+  SN: ["snow", "neige"],
+  SG: ["snow grains", "neige en grains"],
+  IC: ["ice crystals", "cristaux de glace"],
+  PL: ["ice pellets", "granules de glace"],
+  GR: ["hail", "gr\xEAle"],
+  GS: ["small hail", "gr\xE9sil"],
+  UP: ["unknown precipitation", "pr\xE9cipitations inconnues"],
+  BR: ["mist", "brume"],
+  FG: ["fog", "brouillard"],
+  FU: ["smoke", "fum\xE9e"],
+  VA: ["volcanic ash", "cendres volcaniques"],
+  DU: ["dust", "poussi\xE8re"],
+  SA: ["sand", "sable"],
+  HZ: ["haze", "brume s\xE8che"],
+  PY: ["spray", "embruns"],
+  PO: ["dust whirls", "tourbillons de poussi\xE8re"],
+  SQ: ["squalls", "grains"],
+  FC: ["funnel cloud", "entonnoir"],
+  SS: ["sandstorm", "temp\xEAte de sable"],
+  DS: ["duststorm", "temp\xEAte de poussi\xE8re"]
+};
+function describeWx(tok, lang = "en") {
+  const m = WX_RE.exec(tok);
+  if (!m) return tok;
+  const fr = lang === "fr";
+  const L = fr ? 1 : 0;
+  const ph = (m[3]?.match(/.{2}/g) ?? []).map((p) => WX_DICT[p]?.[L] ?? p);
+  const phen = ph.join(fr ? " et " : " and ");
+  const d = m[2];
+  let core;
+  if (d === "SH") core = phen ? fr ? `averses de ${phen}` : `${phen} showers` : fr ? "averses" : "showers";
+  else if (d === "FZ") core = fr ? `${phen} vergla\xE7ante` : `freezing ${phen}`;
+  else if (d === "BL") core = m[3] === "SN" ? fr ? "poudrerie \xE9lev\xE9e" : "blowing snow" : fr ? `${phen} soulev\xE9(e)` : `blowing ${phen}`;
+  else if (d === "DR") core = m[3] === "SN" ? fr ? "poudrerie basse" : "drifting snow" : fr ? `${phen} chass\xE9(e)` : `drifting ${phen}`;
+  else if (d === "TS") core = phen ? fr ? `orage avec ${phen}` : `thunderstorm with ${phen}` : fr ? "orage" : "thunderstorm";
+  else if (d === "MI") core = fr ? `${phen} mince` : `shallow ${phen}`;
+  else if (d === "BC") core = fr ? `bancs de ${phen}` : `${phen} patches`;
+  else if (d === "PR") core = fr ? `${phen} partiel` : `partial ${phen}`;
+  else core = phen;
+  if (m[1] === "-") core = fr ? `${core} faible` : `light ${core}`;
+  if (m[1] === "+") core = fr ? `${core} forte` : `heavy ${core}`;
+  if (m[1] === "VC") core = fr ? `${core} au voisinage` : `${core} in the vicinity`;
+  return core;
+}
 
 // shared/metar.ts
 var normaliseRaw = (raw) => raw.replace(/\u2212/g, "-").replace(/\s+/g, " ").replace(/\s*=\s*$/, "").trim();
@@ -1728,6 +1775,22 @@ function briefingWeatherPeriods(taf, from, to) {
 var periods = briefingWeatherPeriods;
 function conciseConditions(cond, lang) {
   const category = categorize(cond);
+  if (lang === "en") {
+    const names2 = {
+      VFR: "visual flying conditions",
+      MVFR: "marginal visual conditions",
+      IFR: "instrument conditions",
+      LIFR: "very low ceilings or visibility"
+    };
+    const parts = [!category.cat || category.partial && category.cat === "VFR" ? "unknown flying conditions" : names2[category.cat] + (category.partial ? " (partial report)" : "")];
+    if (cond.wx.length) parts[0] += " with " + new Intl.ListFormat("en").format(cond.wx.map((code) => describeWx(code)));
+    const w = cond.wind;
+    if (w && !w.missing && (w.speed >= 20 || (w.gust ?? 0) >= 25)) {
+      const direction = w.variable ? "variable winds" : w.dir == null ? "winds of unknown direction" : `winds from ${w.dir}\xB0 true`;
+      parts.push(`${direction} at ${w.speed} knots${w.gust != null ? ", gusting to " + w.gust + " knots" : ""}`);
+    }
+    return parts.join(", ");
+  }
   const result = [category.partial && category.cat === "VFR" || !category.cat ? textFor(lang, "category unknown", "cat\xE9gorie inconnue") : category.cat + (category.partial ? textFor(lang, " (partial)", " (partielle)") : "")];
   if (cond.wx.length) result.push(cond.wx.join("/"));
   const wind = cond.wind;
@@ -1746,11 +1809,21 @@ function concisePeriods(list, from, timezone, lang) {
     else merged.push({ ...p, description });
   }
   return merged.sort((a, b) => a.from - b.from || (a.kind === "prevailing" ? -1 : 1)).map((p) => {
+    if (lang === "en") {
+      const range2 = `between ${clock2(p.from)} and ${clock2(p.to)}`;
+      if (p.kind === "tempo") return `Expect temporary changes to ${p.description} ${range2}`;
+      if (p.kind === "prob") {
+        const chance = p.prob == null ? "a chance" : `a ${p.prob}% chance`;
+        return `There is ${chance} of ${p.probTempo ? "a temporary change to " : ""}${p.description} ${range2}`;
+      }
+      if (p.kind === "transition") return `Expect a change to ${p.description} between ${clock2(p.from)} and ${clock2(p.changeEnd)}`;
+      return `Expect ${p.description}${p.from > from ? " from " + clock2(p.from) : ""}`;
+    }
     if (p.kind === "tempo") return `TEMPO ${clock2(p.from)}\u2013${clock2(p.to)} ${p.description}`;
     if (p.kind === "prob") return `PROB${p.prob ?? "?"}${p.probTempo ? " TEMPO" : ""} ${clock2(p.from)}\u2013${clock2(p.to)} ${p.description}`;
     if (p.kind === "transition") return `BECMG ${clock2(p.from)}\u2013${clock2(p.changeEnd)} ${p.description}`;
     return `${p.from > from ? `${textFor(lang, "from", "d\xE8s")} ${clock2(p.from)} ` : ""}${p.description}`;
-  }).join("; ");
+  }).join(lang === "en" ? ". " : "; ");
 }
 function conciseAirportWeather(weather, now, lang) {
   const t = (en, fr) => textFor(lang, en, fr);
@@ -1767,32 +1840,38 @@ function conciseAirportWeather(weather, now, lang) {
   const startup = [];
   if (snapshots.length) {
     const partial = observed[0] && Date.parse(observed[0].time) > from + 20 * MINUTE || now >= to && Date.parse(observed.at(-1).time) < to - 20 * MINUTE;
-    startup.push(`${t("observed", "observ\xE9")}${partial ? t(" (partial)", " (partiel)") : ""} ${snapshots.map((m, i) => `${i ? shortTime(m.time, "local", weather.timezone) + " " : ""}${m.description}`).join(" \u2192 ")}`);
+    if (lang === "en") {
+      const reports = snapshots.map((m) => `${m.description} at ${shortTime(m.time, "local", weather.timezone)}`);
+      startup.push(`${partial ? "Partial reports" : "Reports"} showed ${reports.join(", then ")}`);
+    } else startup.push(`observ\xE9${partial ? " (partiel)" : ""} ${snapshots.map((m, i) => `${i ? shortTime(m.time, "local", weather.timezone) + " " : ""}${m.description}`).join(" \u2192 ")}`);
   }
-  if (startupForecast.length) startup.push(`${snapshots.length ? t("remainder forecast", "suite pr\xE9vue") : t("forecast", "pr\xE9vu")} ${concisePeriods(startupForecast, Math.max(from, now), weather.timezone, lang)}`);
-  const lines = [`05\u201306 ${startup.length ? startup.join("; ") : t("baseline unavailable", "situation indisponible")}.`];
+  if (startupForecast.length) {
+    const forecast = concisePeriods(startupForecast, Math.max(from, now), weather.timezone, lang);
+    startup.push(lang === "en" ? `05:00\u201306:00 forecast \u2014 ${forecast}` : `${snapshots.length ? "suite pr\xE9vue" : "pr\xE9vu"} ${forecast}`);
+  }
+  const lines = [lang === "en" ? startup.length ? startup.join(". ") + "." : "No weather information for 05:00\u201306:00." : `05\u201306 ${startup.length ? startup.join("; ") : "situation indisponible"}.`];
   const latest = weather.sources.find((s) => s.kind === "METAR");
   const latestMetar = latest && !latest.stale ? parseMetar(latest.raw, new Date(now)) : null;
   if (latestMetar && latestMetar.station === weather.icao && now >= to && now < end && Date.parse(latestMetar.time) <= now && now - Date.parse(latestMetar.time) <= 90 * MINUTE) {
     const latestDescription = conciseConditions(latestMetar, lang);
     const forecastNow = taf ? periods(taf, now, now + MINUTE) : [];
     if (!forecastNow.some((p) => conciseConditions(p.cond, lang) === latestDescription))
-      lines.push(`${t("Latest", "Dernier")} ${shortTime(latestMetar.time, "local", weather.timezone)}: ${latestDescription}.`);
+      lines.push(lang === "en" ? `At ${shortTime(latestMetar.time, "local", weather.timezone)}, the airport reported ${latestDescription}.` : `Dernier ${shortTime(latestMetar.time, "local", weather.timezone)}: ${latestDescription}.`);
   }
   const dayFrom = Math.max(to, now);
   if (dayFrom >= end) lines.push(t("Daytime window ended.", "P\xE9riode de jour termin\xE9e."));
   else {
     const daytime = taf ? periods(taf, dayFrom, end) : [];
-    lines.push(daytime.length ? `${t("Day", "Journ\xE9e")}: ${concisePeriods(daytime, dayFrom, weather.timezone, lang)}.` : t("Daytime forecast unavailable.", "Pr\xE9visions de jour indisponibles."));
+    lines.push(daytime.length ? `${lang === "en" ? "Daytime forecast \u2014 " : "Journ\xE9e: "}${concisePeriods(daytime, dayFrom, weather.timezone, lang)}.` : t("Daytime forecast unavailable.", "Pr\xE9visions de jour indisponibles."));
     if (daytime.length && taf) {
-      if (Date.parse(taf.validFrom) > dayFrom) lines.push(t("Earlier forecast coverage missing.", "Pr\xE9visions ant\xE9rieures manquantes."));
-      if (Date.parse(taf.validTo) < end) lines.push(`${t("Forecast ends", "Pr\xE9visions jusqu\u2019\xE0")} ${shortTime(taf.validTo, "local", weather.timezone)}.`);
-      if (source2?.stale) lines.push(t("TAF stale.", "TAF ancien."));
-      if (taf.errors.length) lines.push(t("Forecast decoding incomplete.", "D\xE9codage des pr\xE9visions incomplet."));
+      if (Date.parse(taf.validFrom) > dayFrom) lines.push(t("The forecast does not cover the start of this period.", "Pr\xE9visions ant\xE9rieures manquantes."));
+      if (Date.parse(taf.validTo) < end) lines.push(`${t("The forecast ends at", "Pr\xE9visions jusqu\u2019\xE0")} ${shortTime(taf.validTo, "local", weather.timezone)}.`);
+      if (source2?.stale) lines.push(t("The forecast is out of date.", "TAF ancien."));
+      if (taf.errors.length) lines.push(t("Some forecast details could not be read.", "D\xE9codage des pr\xE9visions incomplet."));
     }
   }
-  if (!latest) lines.push(t("Current METAR unavailable.", "METAR actuel indisponible."));
-  else if (latest.stale && now < end && now >= from) lines.push(t("Current METAR stale.", "METAR actuel ancien."));
+  if (!latest) lines.push(t("No current weather report is available.", "METAR actuel indisponible."));
+  else if (latest.stale && now < end && now >= from) lines.push(t("The latest weather report is out of date.", "METAR actuel ancien."));
   return lines.join(" ");
 }
 function periodText(p, timezone, lang) {
@@ -2312,8 +2391,9 @@ ${n.raw}`).join("\n\n") : t("No matching decoded restrictions in the analysis wi
 function conciseCapacity(a, input) {
   const t = (en, fr) => tr(input.weather.language, en, fr);
   if (a.from >= a.to) return t("Daytime window ended.", "P\xE9riode de jour termin\xE9e.");
+  const english = input.weather.language === "en";
   const localRange = (from, to) => `${clock(from, a.icao)}\u2013${clock(to, a.icao)}`;
-  const basis = (p) => p.planningCeiling == null ? "" : p.terminalLimit === p.planningCeiling ? t("TERM limit", "limite TERM") : p.towerLimit === p.planningCeiling ? t("TWR limit", "limite TWR") : p.cptAar === p.planningCeiling ? "CPT" : t("published", "publi\xE9");
+  const basis = (p) => p.planningCeiling == null ? "" : p.terminalLimit === p.planningCeiling ? t("terminal staffing limit", "limite TERM") : p.towerLimit === p.planningCeiling ? t("tower staffing limit", "limite TWR") : p.cptAar === p.planningCeiling ? t("capacity plan", "CPT") : t("published rate", "publi\xE9");
   const bands = [];
   for (const p of a.capacity) {
     const previous = bands.at(-1), source2 = basis(p);
@@ -2322,36 +2402,57 @@ function conciseCapacity(a, input) {
   }
   const known = bands.filter((b) => b.rate != null);
   let rates2;
-  if (!known.length) rates2 = t("Unconfirmed for this window", "Non confirm\xE9 pour cette p\xE9riode");
+  if (!known.length) rates2 = t("No arrival rate is confirmed for this period", "Non confirm\xE9 pour cette p\xE9riode");
+  else if (english && bands.length <= 3) rates2 = bands.map((b) => {
+    const when = `from ${clock(b.from, a.icao)} to ${clock(b.to, a.icao)}`;
+    if (b.rate == null) return `The rate is unconfirmed ${when}`;
+    const limit = b.rate === 0 ? "The arrival limit is zero" : `Up to ${number(b.rate)} ${b.rate === 1 ? "arrival" : "arrivals"} per hour`;
+    return `${limit} ${when} (${b.basis})`;
+  }).join(". ");
   else if (bands.length <= 3) rates2 = bands.map((b) => b.rate == null ? `${t("unconfirmed", "non confirm\xE9")} ${localRange(b.from, b.to)}` : `\u2264${number(b.rate)}/h ${localRange(b.from, b.to)} (${b.basis})`).join("; ");
   else {
     const low = Math.min(...known.map((b) => b.rate)), high = Math.max(...known.map((b) => b.rate));
     const lowest = known.find((b) => b.rate === low);
-    rates2 = `${t("known limits", "limites connues")} ${number(low)}${low === high ? "" : "\u2013" + number(high)}/h (${[...new Set(known.map((b) => b.basis))].join("/")}); ${t("lowest", "minimum")} \u2264${number(low)}/h ${localRange(lowest.from, lowest.to)}`;
-    if (known.length !== bands.length) rates2 += t("; other periods unconfirmed", "; autres p\xE9riodes non confirm\xE9es");
+    if (english) {
+      const limits2 = low === high ? number(low) : `${number(low)} to ${number(high)}`;
+      const sources = [...new Set(known.map((b) => b.basis))].join(", ");
+      rates2 = `Hourly limits are ${limits2} arrivals (${sources}). The lowest limit is ${number(low)} per hour from ${clock(lowest.from, a.icao)} to ${clock(lowest.to, a.icao)}`;
+      if (known.length !== bands.length) rates2 += ". Some periods have no confirmed rate";
+    } else {
+      rates2 = `limites connues ${number(low)}${low === high ? "" : "\u2013" + number(high)}/h (${[...new Set(known.map((b) => b.basis))].join("/")}); minimum \u2264${number(low)}/h ${localRange(lowest.from, lowest.to)}`;
+      if (known.length !== bands.length) rates2 += "; autres p\xE9riodes non confirm\xE9es";
+    }
   }
   const issues = [];
-  if (a.capacity.some((p) => p.cptConflict)) issues.push(t("CPT/configuration conflict", "conflit CPT/configuration"));
+  if (a.capacity.some((p) => p.cptConflict)) issues.push(t("a mismatch between the capacity plan and the runway configuration", "conflit CPT/configuration"));
   const riskLabels = {
-    convection: "TS",
-    winter: t("snow/ice", "neige/glace"),
-    low: t("low CIG/VIS", "CIG/VIS bas"),
+    convection: t("thunderstorms", "TS"),
+    winter: t("snow or ice", "neige/glace"),
+    low: t("low ceilings or poor visibility", "CIG/VIS bas"),
     wind: t("strong winds", "vents forts"),
     rain: t("wet surfaces", "surfaces mouill\xE9es")
   };
   const primaryRisk = ["convection", "winter", "low", "wind", "rain"].find((r) => a.weatherRisks.includes(r));
   if (primaryRisk) issues.push(riskLabels[primaryRisk]);
-  if (a.notams.some((n) => n.category === "RWY_CLOSURE")) issues.push(t("RWY restrictions", "restrictions RWY"));
-  else if (a.notams.some((n) => n.category === "TWY")) issues.push(t("TWY restrictions", "restrictions TWY"));
-  else if (a.notams.length) issues.push(t("surface/approach restrictions", "restrictions sol/approche"));
+  if (a.notams.some((n) => n.category === "RWY_CLOSURE")) issues.push(t("runway restrictions", "restrictions RWY"));
+  else if (a.notams.some((n) => n.category === "TWY")) issues.push(t("taxiway restrictions", "restrictions TWY"));
+  else if (a.notams.length) issues.push(t("ground or approach restrictions", "restrictions sol/approche"));
   if (a.staffing.some((s) => s.aarLimit == null && (s.status === "limited" || s.status === "unavailable" || s.available != null && s.required != null && s.available < s.required)))
     issues.push(t("staffing constraints", "contraintes d\u2019effectifs"));
   const unconfirmed = [];
   if (!coversPeriod(a.staffing, "tower", a.from, a.to) || !coversPeriod(a.staffing, "terminal", a.from, a.to) || a.staffing.some((s) => s.status === "unknown" || input.now - s.reviewedAt > 24 * HOUR2)) unconfirmed.push(t("staffing", "effectifs"));
   const notamSource = a.sources.find((s) => s.kind === "NOTAM");
   if (!notamSource || notamSource.stale) unconfirmed.push(t("restrictions", "restrictions"));
-  if (a.atisStale && a.from <= input.now && input.now < a.to) unconfirmed.push(t("configuration", "configuration"));
-  if (a.icao === "CYYZ" && !a.sources.some((s) => s.kind === "CPT")) unconfirmed.push("CPT");
+  if (a.atisStale && a.from <= input.now && input.now < a.to) unconfirmed.push(t("runway configuration", "configuration"));
+  if (a.icao === "CYYZ" && !a.sources.some((s) => s.kind === "CPT")) unconfirmed.push(t("Toronto\u2019s capacity plan", "CPT"));
+  if (english) {
+    const notes = [rates2 + "."];
+    if (issues.length) notes.push(`Factors that may affect the rate include ${new Intl.ListFormat("en").format(issues)}.`);
+    if (unconfirmed.length) notes.push(`We still need to confirm ${new Intl.ListFormat("en").format(unconfirmed)}.`);
+    if (a.capacity.some((p) => p.needsAssessment) && !issues.length && !unconfirmed.length)
+      notes.push("The local team still needs to confirm the rate.");
+    return notes.join(" ");
+  }
   if (unconfirmed.length) issues.push(`${unconfirmed.join("/")} ${t("unconfirmed", "non confirm\xE9s")}`);
   const provisional = a.capacity.some((p) => p.needsAssessment);
   return `${rates2}.${issues.length ? ` ${t("Provisional", "Provisoire")}: ${issues.join(", ")}.` : provisional ? t(" Unit confirmation pending.", " Confirmation des unit\xE9s requise.") : ""}`;
@@ -2360,13 +2461,17 @@ function conciseDemand(a, language) {
   const t = (en, fr) => tr(language, en, fr), c = a.demandComparison;
   if (a.from >= a.to) return t("Daytime window ended.", "P\xE9riode de jour termin\xE9e.");
   if (!c.expected) return t("No complete 15-minute period remains.", "Aucun quart d\u2019heure complet restant.");
-  if (!c.compared) return t("Comparison unavailable: demand or feasible capacity missing.", "Comparaison indisponible : demande ou capacit\xE9 r\xE9alisable manquante.");
-  const coverage = c.compared < c.expected ? t(` Coverage ${c.compared}/${c.expected} quarters.`, ` Couverture ${c.compared}/${c.expected} quarts d\u2019heure.`) : "";
-  if (c.peak) return t(
-    `Above plan in ${c.above}/${c.compared} quarters, from ${clock(c.firstAbove, a.icao)}; largest gap ${clock(c.peak.at, a.icao)}\u2013${clock(c.peak.at + Q, a.icao)}: ${c.peak.demand} arrivals vs \u2264${number(c.peak.capacity)} capacity.`,
-    `Au-dessus du plan dans ${c.above}/${c.compared} quarts d\u2019heure, d\xE8s ${clock(c.firstAbove, a.icao)}; \xE9cart maximal ${clock(c.peak.at, a.icao)}\u2013${clock(c.peak.at + Q, a.icao)} : ${c.peak.demand} arriv\xE9es pour \u2264${number(c.peak.capacity)} de capacit\xE9.`
-  ) + coverage;
-  return t(`No excess against the known planning limit in ${c.compared} assessed quarters.`, `Aucun d\xE9passement de la limite de planification connue dans ${c.compared} quarts d\u2019heure \xE9valu\xE9s.`) + coverage;
+  if (language === "en") {
+    if (!c.compared) return "There is not enough information to compare demand with capacity.";
+    const coverage2 = c.compared < c.expected ? ` Data cover only ${c.compared} of ${c.expected} periods.` : "";
+    if (!c.peak) return `Demand is within the planned limit for ${c.compared === 1 ? "the one 15-minute period" : "all " + c.compared + " 15-minute periods"} we could assess.${coverage2}`;
+    const start = clock(c.peak.at, a.icao), end = clock(c.peak.at + Q, a.icao);
+    return `Demand exceeds the planned limit in ${c.above} of ${c.compared} 15-minute periods, starting at ${clock(c.firstAbove, a.icao)}. The biggest gap is from ${start} to ${end}, with ${c.peak.demand} ${c.peak.demand === 1 ? "arrival" : "arrivals"} expected against a planned limit of ${number(c.peak.capacity)}.${coverage2}`;
+  }
+  if (!c.compared) return "Comparaison indisponible : demande ou capacit\xE9 r\xE9alisable manquante.";
+  const coverage = c.compared < c.expected ? ` Couverture ${c.compared}/${c.expected} quarts d\u2019heure.` : "";
+  if (c.peak) return `Au-dessus du plan dans ${c.above}/${c.compared} quarts d\u2019heure, d\xE8s ${clock(c.firstAbove, a.icao)}; \xE9cart maximal ${clock(c.peak.at, a.icao)}\u2013${clock(c.peak.at + Q, a.icao)} : ${c.peak.demand} arriv\xE9es pour \u2264${number(c.peak.capacity)} de capacit\xE9.` + coverage;
+  return `Aucun d\xE9passement de la limite de planification connue dans ${c.compared} quarts d\u2019heure \xE9valu\xE9s.` + coverage;
 }
 function buildOperationalBriefing(input) {
   if (!finiteTime(input.now) || !finiteTime(input.reference)) throw Error("Invalid briefing time");
@@ -2424,15 +2529,15 @@ function buildOperationalBriefing(input) {
   ));
   const sourceNote = t("\n[Source excerpt; open the official source or reviewed inputs for the complete record.]", "\n[Extrait; consulter la source officielle ou les donn\xE9es valid\xE9es pour le texte complet.]");
   const operationalSources = operations.flatMap((a) => a.sources).map((s) => ({ ...s, raw: s.raw.length > 1800 ? s.raw.slice(0, 1800) + sourceNote : s.raw }));
-  const summary = [lines[0], `${t("Prepared", "Pr\xE9par\xE9")} ${iso2(input.now).slice(11, 16)}Z \xB7 ${t("Airport-local times; outlook to 18:00.", "Heures locales des a\xE9roports; perspectives jusqu\u2019\xE0 18:00.")}`];
+  const summary = [lines[0], `${t("Prepared", "Pr\xE9par\xE9")} ${iso2(input.now).slice(11, 16)}Z \xB7 ${t("Times below are local to each airport. The outlook runs until 18:00.", "Heures locales des a\xE9roports; perspectives jusqu\u2019\xE0 18:00.")}`];
   for (const a of operations) {
     const weather = input.weather.airports.find((w) => w.icao === a.icao);
     summary.push(
       "",
       a.icao,
-      `\u2022 ${t("WX", "M\xE9t\xE9o")}: ${conciseAirportWeather(weather, input.now, lang)}`,
-      `\u2022 ${t("Expected AAR", "AAR pr\xE9vu")}: ${conciseCapacity(a, input)}`,
-      `\u2022 ${t("Demand/capacity", "Demande/capacit\xE9")}: ${conciseDemand(a, lang)}`
+      `\u2022 ${t("Weather \u2014", "M\xE9t\xE9o:")} ${conciseAirportWeather(weather, input.now, lang)}`,
+      `\u2022 ${t("Arrival rate \u2014", "AAR pr\xE9vu:")} ${conciseCapacity(a, input)}`,
+      `\u2022 ${t("Demand \u2014", "Demande/capacit\xE9:")} ${conciseDemand(a, lang)}`
     );
   }
   return { ...input.weather, title, generatedAt: iso2(input.now), text: summary.join("\n"), backgroundText: lines.join("\n"), warnings, operationalSources };

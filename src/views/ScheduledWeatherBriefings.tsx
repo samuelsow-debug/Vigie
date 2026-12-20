@@ -366,7 +366,7 @@ export function PlanningBriefings() {
     <Panel id="planning-briefing-schedules" className="wb-schedules" title={l('Planning briefings', 'Briefings de planification')}
       sub="CYUL · CYYZ · CYYC · CYVR"
       actions={<button type="button" className="btn btn-sm" disabled={loading || !!pending || demo || locked} onClick={() => void load(true)}><Icon.refresh />{l('Refresh', 'Actualiser')}</button>}>
-      <p className="wb-intro">{l('Expected weather, AAR and demand versus capacity for the four hubs. Runway restrictions, staffing and YYZ CPT inform the analysis; supporting details stay in the background.',
+      <p className="wb-intro">{l('See the weather forecast, planned hourly arrival limits and expected arrivals at each of the four hubs. The briefing takes runway restrictions, staffing and Toronto’s capacity plan into account.',
         'Météo prévue, AAR attendu et comparaison demande/capacité pour les quatre grands aéroports. Les restrictions de pistes, les effectifs et le CPT de YYZ alimentent l’analyse; les détails restent en arrière-plan.')}</p>
       {state?.available && !demo && !locked && <p className="wb-hint">{l('Scheduled briefings are posted here in NOM Shift, even when Vigie is closed. Staffing and CPT use the reviewed inputs saved below.', 'Les briefings programmés sont publiés ici dans NOM Shift, même lorsque Vigie est fermé. Les effectifs et le CPT utilisent les données vérifiées ci-dessous.')}</p>}
       {demo ? <div className="wb-banner" role="status"><p>{l('Scheduled briefings use live official weather. Leave demo mode to manage them.', 'Les briefings programmés utilisent la météo officielle en direct. Quittez le mode démo pour les gérer.')}</p>

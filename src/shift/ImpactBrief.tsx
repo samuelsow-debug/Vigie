@@ -16,7 +16,6 @@ type Inputs = {
   questions: { unit: string; text: string }[];
 };
 
-const logLimit = 600;
 const pinPrefix = 'impact|';
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const stamp = (ms: number) => day(ms) + ' ' + z(ms);
@@ -75,7 +74,7 @@ export function ImpactPins({ scope }: { scope: 'east' | 'national' | 'general' }
 }
 
 export function ImpactBrief(props: Inputs) {
-  const { l, now, demo, log } = useShift();
+  const { l, now, demo } = useShift();
   const { callDrafts, setCallDrafts, remove } = usePins();
   const lang = usePersist(s => s.prefs.lang);
   const recipient = aiName(useAIProvider());
@@ -84,9 +83,7 @@ export function ImpactBrief(props: Inputs) {
   const title = useId();
   const fallback = useRef<HTMLTextAreaElement>(null);
   const [copied, setCopied] = useState('');
-  const [entry, setEntry] = useState<{ scope: string; dataKey: string; text: string }>();
   const scope = ['impact', id, from, until, lang].join('|');
-  const draft = entry?.scope === scope ? entry : undefined;
   const hasContent = !!(note.lines.length || note.prompts.length);
   const copy = async () => {
     try {
@@ -110,10 +107,6 @@ export function ImpactBrief(props: Inputs) {
       return next;
     });
   };
-  const review = () => setEntry({
-    scope, dataKey: note.dataKey,
-    text: note.text.replace(/\s*\n\s*/g, ' · ').replaceAll('· • ', '· '),
-  });
   const context = [l('Conditional weather and capacity scenario for ', 'Scénario conditionnel de météo et de capacité pour ') + id, note.text].join('\n');
 
   return <section className="im-brief sd-box" aria-labelledby={title}>
@@ -140,27 +133,11 @@ export function ImpactBrief(props: Inputs) {
       {!!note.prompts.length && <button className="btn" type="button" onClick={togglePin} aria-pressed={pinned}>
         {pinned ? l('Unpin questions', 'Désépingler les questions') : current ?
           l('Update pinned questions', 'Actualiser les questions épinglées') : l('Pin to briefing', 'Épingler au briefing')}</button>}
-      <button className="btn" type="button" disabled={!hasContent} onClick={() => draft ? setEntry(undefined) : review()}
-        aria-expanded={!!draft}>{l('NOM log draft', 'Brouillon du journal NOM')}</button>
       <small role="status">{copied === note.text && l('Copied. ', 'Copié. ')}
         {pinned && l('Pinned in this tab.', 'Épinglées dans cet onglet.')}</small>
     </div>
     {copied === 'manual' && <label>{l('Copy the selected text manually.', 'Copier manuellement le texte sélectionné.')}
       <textarea readOnly rows={5} ref={fallback} value={note.text}/></label>}
-    {draft && <div className="im-brief-edit">
-      <label>{l('Review before opening the NOM log', 'Vérifier avant d’ouvrir le journal NOM')}
-        <textarea rows={4} value={draft.text} onChange={e => setEntry({ ...draft, text: e.target.value })}/>
-      </label>
-      <div className="sd-row">
-        <small role="status" className={draft.text.length > logLimit ? 'sd-attn' : ''}>
-          {draft.text.length} / {logLimit} {draft.text.length > logLimit && l(' · Shorten the draft.', ' · Raccourcir le brouillon.')}
-        </small>
-        <button className="btn btn-sm" type="button" onClick={() => log(id, draft.text.trim())}
-          disabled={!draft.text.trim() || draft.text.length > logLimit}>{l('Open in NOM log', 'Ouvrir dans le journal NOM')}</button>
-        <button className="btn btn-sm" type="button" onClick={() => setEntry(undefined)}>{l('Cancel', 'Annuler')}</button>
-      </div>
-      {draft.dataKey !== note.dataKey && <p className="sd-attn">{l('The scenario has changed. Review the draft.', 'Le scénario a changé. Vérifier le brouillon.')}</p>}
-    </div>}
     {hasContent && context.length <= 24000 && <div>
       <AnalysisQuestions kind="briefing" icao={id} period={note.period} scope={scope} dataKey={note.dataKey}
         demo={demo} prepare={async () => ({ scope: 'national', lang, context })}/>

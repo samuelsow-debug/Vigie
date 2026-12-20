@@ -6,7 +6,7 @@ import { ArchiveReview } from './ArchiveReview';
 import { codes, enabled, outstanding, when, type Rules, type Signal, isoInput } from './model';
 
 export function Alerts() {
-  const { l, b, set, labels, log, demo } = useShift();
+  const { l, b, set, labels, demo } = useShift();
   const [history, show] = useState(false),
     [error, fail] = useState(false);
   const signals = history ? b.signals : outstanding(b);
@@ -44,9 +44,6 @@ export function Alerts() {
             <div className="sd-row">
               <button className="btn btn-sm" onClick={() => ack(s)}>
                 {s.ack ? l('Reopen', 'Rouvrir') : l('Acknowledge', 'Acquitter')}
-              </button>
-              <button className="btn btn-sm" onClick={() => log(s.site, labels[s.code] + ' · ' + s.detail)}>
-                {l('Follow up', 'Créer un suivi')}
               </button>
               {!enabled(b, s) && <small>{l('Disabled', 'Désactivé')}</small>}
             </div>

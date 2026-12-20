@@ -57,8 +57,8 @@ describe('operational briefing collection', () => {
       available: 3, required: 4, status: 'limited', aarLimit: 30, notes: 'Reported limit', source: 'Reviewed staffing screenshot', reviewedAt: NOW });
     const b = await generateOperationalBriefing('en', NOW, 'tomorrow', inputs);
     expect(b.text).not.toContain('A1234/26');
-    expect(b.text).toContain('≤30/h');
-    expect(b.text).toContain('TWR limit');
+    expect(b.text).toContain('Up to 30 arrivals per hour');
+    expect(b.text).toContain('tower staffing limit');
     expect(b.backgroundText).toContain('A1234/26');
     expect(b.operationalSources?.find(s => s.icao === 'CYYZ' && s.kind === 'NOTAM')?.raw).toContain('A1234/26');
     expect(b.operationalSources?.find(s => s.icao === 'CYYZ' && s.kind === 'STAFFING')?.provider).toBe('Reviewed staffing screenshot');

@@ -297,7 +297,8 @@ describe('operational coverage and report meaning', () => {
       const weather = buildWeatherBriefing({ now: NOW, language, stations: { CYYZ: { metar: null, metarSource: null, taf, tafSource: 'awc' } } });
       const result = buildOperationalBriefing(fixture({ weather, inputs: emptyReviewedOperationalInputs(), stations: {} }));
       expect(result.airports.map(a => a.icao)).toEqual([...BRIEFING_HUBS]);
-      expect(result.text).toContain('PROB30 TEMPO');
+      expect(result.text).toContain(language === 'en' ? '30% chance of a temporary change to' : 'PROB30 TEMPO');
+      if (language === 'en') expect(result.text).not.toMatch(/\b(?:TEMPO|PROB30|FZFG|BECMG|IFR|VFR)\b/);
       expect(result.backgroundText).toContain('30%');
       expect(result.backgroundText).toContain(language === 'en' ? 'no automatic percentage reduction' : 'aucune réduction automatique en pourcentage');
       expect(result.warnings.some(w => w.includes(language === 'en' ? 'AADC rates/demand unavailable' : 'Taux/demande AADC'))).toBe(true);
@@ -315,14 +316,14 @@ describe('concise posted operational briefings', () => {
       stations: { CYYZ: station({ notams }) } }));
     expect(result.text.match(/^• /gm)).toHaveLength(12);
     for (const icao of BRIEFING_HUBS) {
-      expect(hub(result.text, icao).split('\n').map(line => line.split(':')[0])).toEqual([
-        '• WX', '• Expected AAR', '• Demand/capacity',
+      expect(hub(result.text, icao).split('\n').map(line => line.split(' — ')[0])).toEqual([
+        '• Weather', '• Arrival rate', '• Demand',
       ]);
     }
     expect(result.text).not.toMatch(/A200\d\/26|NOTAM A|available\/required|Capacity interpretation|Sources:/);
-    expect(hub(result.text)).toContain('TWY restrictions');
-    expect(hub(result.text)).toContain('≤30/h');
-    expect(hub(result.text)).toContain('TWR limit');
+    expect(hub(result.text)).toContain('taxiway restrictions');
+    expect(hub(result.text)).toContain('Up to 30 arrivals per hour');
+    expect(hub(result.text)).toContain('tower staffing limit');
     expect(result.backgroundText).toContain('A2000/26');
     expect(result.backgroundText).toContain('available/required');
     expect(result.operationalSources?.find(s => s.kind === 'NOTAM')?.raw).toContain('A2005/26');
@@ -332,9 +333,9 @@ describe('concise posted operational briefings', () => {
     const result = buildOperationalBriefing(fixture({ inputs: inputs([
       staff({ aarLimit: 32 }), staff({ id: 'terminal', unit: 'terminal', aarLimit: 0 }),
     ], [cpt({ dep: '10' })]) }));
-    expect(hub(result.text)).toContain('≤0/h');
-    expect(hub(result.text)).toContain('TERM limit');
-    expect(hub(result.text)).not.toContain('≤10/h');
+    expect(hub(result.text)).toContain('The arrival limit is zero');
+    expect(hub(result.text)).toContain('terminal staffing limit');
+    expect(hub(result.text)).not.toContain('10 arrivals per hour');
     expect(result.backgroundText).toContain('Published AAR: 48/h');
     expect(result.backgroundText).toContain('CPT 40');
     expect(result.backgroundText).toContain('TERM ≤0');
@@ -344,18 +345,18 @@ describe('concise posted operational briefings', () => {
     const result = buildOperationalBriefing(fixture({ inputs: inputs(undefined, [cpt()]),
       stations: { CYYZ: station({ notams: [notice('RWY 06L/24R CLSD.')] }) } }));
     const text = hub(result.text);
-    expect(text).toContain('unconfirmed 08:00–10:00');
-    expect(text).toContain('CPT/configuration conflict');
-    expect(text).toContain('≤40/h 10:00–18:00 (CPT)');
-    expect(text).not.toContain('≤40/h 08:00–10:00');
+    expect(text).toContain('unconfirmed from 08:00 to 10:00');
+    expect(text).toContain('a mismatch between the capacity plan and the runway configuration');
+    expect(text).toContain('Up to 40 arrivals per hour from 10:00 to 18:00 (capacity plan)');
+    expect(text).not.toContain('Up to 40 arrivals per hour from 08:00 to 10:00');
   });
 
   it('does not present today’s current rate as tomorrow’s expected AAR', () => {
     const reference = operationalReference(NOW, 'tomorrow');
     const weather = buildWeatherBriefing({ now: NOW, scheduledFor: reference, language: 'en', stations: {} });
     const result = buildOperationalBriefing(fixture({ reference, planningDay: 'tomorrow', weather, inputs: inputs(undefined, [cpt()]) }));
-    expect(hub(result.text)).toContain('Expected AAR: Unconfirmed for this window');
-    expect(hub(result.text)).toContain('Comparison unavailable');
+    expect(hub(result.text)).toContain('Arrival rate — No arrival rate is confirmed for this period');
+    expect(hub(result.text)).toContain('not enough information to compare demand with capacity');
     expect(hub(result.text)).not.toContain('48/h');
     expect(result.backgroundText).toContain('Published AAR: 48/h');
   });
@@ -364,18 +365,18 @@ describe('concise posted operational briefings', () => {
     const d = demand();
     d.data.buckets = [{ start: iso(at('13:00')), total: 8 }];
     const partial = buildOperationalBriefing(fixture({ stations: { CYYZ: station({ demand: d }) } }));
-    expect(hub(partial.text)).toContain('No excess against the known planning limit in 1 assessed');
-    expect(hub(partial.text)).toContain('Coverage 1/41');
+    expect(hub(partial.text)).toContain('Demand is within the planned limit for the one 15-minute period');
+    expect(hub(partial.text)).toContain('Data cover only 1 of 41 periods');
     d.data.buckets = [];
     const missing = buildOperationalBriefing(fixture({ stations: { CYYZ: station({ demand: d }) } }));
-    expect(hub(missing.text)).toContain('Comparison unavailable');
-    expect(hub(missing.text)).not.toContain('No excess');
+    expect(hub(missing.text)).toContain('not enough information to compare demand with capacity');
+    expect(hub(missing.text)).not.toContain('Demand is within');
     expect(hub(missing.text)).not.toMatch(/balanced|within capacity/i);
   });
 
   it('distinguishes a final incomplete quarter from an ended daytime horizon', () => {
     const result = buildOperationalBriefing(fixture({ now: at('22:55') })); // 17:55 local at CYYZ.
-    const demandLine = hub(result.text).split('\n').find(line => line.startsWith('• Demand/capacity:'))!;
+    const demandLine = hub(result.text).split('\n').find(line => line.startsWith('• Demand —'))!;
     expect(demandLine).toMatch(/no complete 15-minute period/i);
     expect(demandLine).not.toContain('ended');
   });
@@ -384,9 +385,9 @@ describe('concise posted operational briefings', () => {
     const d = demand();
     d.data.buckets = [{ start: iso(at('13:00')), total: 15 }, { start: iso(at('13:15')), total: 20 }];
     const result = buildOperationalBriefing(fixture({ stations: { CYYZ: station({ demand: d }) } }));
-    expect(hub(result.text)).toContain('Above plan in 2/2');
-    expect(hub(result.text)).toContain('from 08:00');
-    expect(hub(result.text)).toContain('08:15–08:30: 20 arrivals vs ≤12 capacity');
+    expect(hub(result.text)).toContain('Demand exceeds the planned limit in 2 of 2');
+    expect(hub(result.text)).toContain('starting at 08:00');
+    expect(hub(result.text)).toContain('08:15 to 08:30, with 20 arrivals expected against a planned limit of 12');
     expect(hub(result.text)).not.toMatch(/\bGDP\b|\bAPREQ\b|\bEDCT\b|\d+[- ]minute delay/);
   });
 

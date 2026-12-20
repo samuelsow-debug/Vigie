@@ -18,6 +18,7 @@ import {
   when,
   z,
   outstanding,
+  isFirNote,
   isNote,
 } from './model';
 import { planningDay, type Morning } from './schedule';
@@ -28,7 +29,7 @@ import { hubData, type Study } from './impact';
 import { useImpactHistory } from './impactHistory';
 import { useArchive } from './useArchive';
 
-export const tabs = ['now', 'impact', 'planning', 'log', 'scenario', 'brief', 'fir', 'alerts', 'post'] as const;
+export const tabs = ['now', 'impact', 'planning', 'brief', 'fir', 'alerts', 'post'] as const;
 export type Tab = (typeof tabs)[number];
 function read(storage: string): Book {
   try {
@@ -89,7 +90,7 @@ function useDesk(views: AirportView[]) {
     return params.get('view') === 'shift' && ['east','national','webinar'].includes(params.get('brief') ?? '') ? 'brief' : 'now';
   }),
     [draft, edit] = useState<Note>(blank);
-  const [hub, choose] = useState(HUBS.includes(prefs.selected) ? prefs.selected : HUBS[0]);
+  const [hub] = useState(HUBS.includes(prefs.selected) ? prefs.selected : HUBS[0]);
   const [impactHub, setImpactHub] = useState(hub);
   const [watchStart, setWatchStart] = useState<{id:string; at:number}|null>(null);
   const focusImpact = (id:string) => { setWatchStart(null); setImpactHub(id); };
@@ -225,7 +226,7 @@ function useDesk(views: AirportView[]) {
       try {
         const remote = await exchange(
           pair,
-          b.notes.filter((n) => !n.done || n.updated > Date.now() - 24 * HOUR),
+          b.notes.filter(isFirNote).filter((n) => !n.done || n.updated > Date.now() - 24 * HOUR),
           AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
         );
         if (controller.signal.aborted) return;
@@ -258,15 +259,6 @@ function useDesk(views: AirportView[]) {
     const row = { ...note, id: note.id || crypto.randomUUID(), created: note.created || ms, updated: ms };
     set((p) => ({ ...p, notes: mergeNotes(p.notes, [row]) }));
   };
-  const log = (site: string, text = '', due = now + 30 * 60000) => {
-    if (
-      JSON.stringify(draft) !== JSON.stringify(blank()) &&
-      !window.confirm(l('Replace the unfinished entry?', 'Remplacer le brouillon en cours ?'))
-    )
-      return;
-    edit({ ...blank(), site, text: text.slice(0, 600), due });
-    open('log');
-  };
   return {
     l,
     callDrafts, setCallDrafts, callScope, selectCall,
@@ -288,12 +280,10 @@ function useDesk(views: AirportView[]) {
     open,
     draft,
     edit,
-    log,
     write,
     labels,
     volatile,
     hub,
-    choose,
     pair,
     connect,
     sync,
@@ -314,7 +304,7 @@ export function ShiftPulse() {
   const hidden = usePersist(s => s.prefs.hiddenSections.includes('shift'));
   const alerts = outstanding(b);
   if (!ready || view === 'shift' || ((hidden || view !== 'overview') && !alerts.length)) return null;
-  const next = b.notes.filter((n) => !n.done && n.due).sort((a, b) => a.due - b.due)[0];
+  const next = b.notes.filter((n) => isFirNote(n) && !n.done && n.due).sort((a, b) => a.due - b.due)[0];
   const go = (tab: Tab) => {
     open(tab);
     usePersist.getState().patchPrefs({ view: 'shift' });
@@ -328,7 +318,7 @@ export function ShiftPulse() {
         </button>
       </div>}
       {next && next.due < now + 6 * HOUR && (
-        <button onClick={() => go('log')}>
+        <button onClick={() => go('fir')}>
           {l('Follow-up', 'Suivi')} {next.site || next.fir} · {when(next.due)}
         </button>
       )}

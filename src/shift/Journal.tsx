@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useShift } from './Provider';
-import { blank, kinds, isoInput, when, z, type Note } from './model';
+import { isFirNote, blank, kinds, isoInput, when, z, type Note } from './model';
 import { secret } from './pair';
 
 function PairControls() {
@@ -21,8 +21,8 @@ function PairControls() {
       </summary>
       <p>
         {l(
-          'Open the log on both devices. Create a private code here and enter it on the second device. Keep both pages open.',
-          'Ouvre le journal sur les deux appareils. Crée un code privé ici et saisis-le sur le second appareil. Garde les deux pages ouvertes.',
+          'Open FIR constraints on both devices. Create a private code here and enter it on the second device. Keep both pages open.',
+          'Ouvre les contraintes FIR sur les deux appareils. Crée un code privé ici et saisis-le sur le second appareil. Garde les deux pages ouvertes.',
         )}
       </p>
       <p>
@@ -76,7 +76,7 @@ function PairControls() {
     </details>
   );
 }
-export function Journal({ fir = false }: { fir?: boolean }) {
+export function Journal() {
   const { l, now, b, draft: n, edit, write, open, sites, demo } = useShift();
   const [filter, search] = useState(''),
     [all, toggle] = useState(false),
@@ -94,7 +94,7 @@ export function Journal({ fir = false }: { fir?: boolean }) {
     .filter(
       (r) =>
         (all || !r.done) &&
-        (!fir || r.fir || !['decision', 'action'].includes(r.kind)) &&
+        isFirNote(r) &&
         [r.site, r.fir, r.owner, r.text, r.partners, labels[r.kind]]
           .join(' ')
           .toLowerCase()
@@ -113,7 +113,7 @@ export function Journal({ fir = false }: { fir?: boolean }) {
       <input
         type="text"
         maxLength={key === 'site' || key === 'fir' ? 80 : 600}
-        required={key === 'text' || (key === 'fir' && fir)}
+        required={key === 'text' || key === 'fir'}
         placeholder={placeholder}
         value={n[key]}
         list={key === 'site' ? 'sd-airports' : key === 'fir' ? 'sd-firs' : undefined}
@@ -134,39 +134,34 @@ export function Journal({ fir = false }: { fir?: boolean }) {
     <div className="sd-stack">
       <section className="sd-box">
         <div className="sd-row">
-          <h2>{fir ? l('FIR constraints', 'Contraintes FIR') : l('NOM log', 'Journal NOM')}</h2>
+          <h2>{l('FIR constraints', 'Contraintes FIR')}</h2>
           {!visible && (
             <button
               className="btn sd-primary"
               onClick={() =>
                 begin({
                   ...blank(),
-                  kind: fir ? 'sector' : 'decision',
+                  kind: 'sector',
                   due: Math.ceil((now + 1800000) / 60000) * 60000,
                 })
               }
             >
-              + {fir ? l('Constraint', 'Contrainte') : l('New entry', 'Nouvelle entrée')}
+              + {l('Constraint', 'Contrainte')}
             </button>
           )}
         </div>
         <p>
-          {fir
-            ? l(
-                'Manual reports only. Record the affected sector, airports and coordination. No staffing feed.',
-                'Signalements manuels. Indique le secteur, les aéroports touchés et la coordination. Aucun flux d’effectifs.',
-              )
-            : l(
-                'Stored in this browser. Open entries go into the handover.',
-                'Enregistré dans ce navigateur. Les entrées ouvertes figurent dans la relève.',
-              )}
+          {l(
+            'Manual reports only. Record the affected sector, airports and coordination. No staffing feed.',
+            'Signalements manuels. Indique le secteur, les aéroports touchés et la coordination. Aucun flux d’effectifs.',
+          )}
         </p>
         {visible && (
           <form
             className="sd-fields"
             onSubmit={(e) => {
               e.preventDefault();
-              if (!n.text.trim() || conflict || (fir && !n.fir.trim())) return;
+              if (!n.text.trim() || conflict || !n.fir.trim()) return;
               write({ ...n, text: n.text.trim() });
               show(false);
               edit(blank());
@@ -269,16 +264,14 @@ export function Journal({ fir = false }: { fir?: boolean }) {
               <button className="btn btn-sm" disabled={n.id === r.id} onClick={() => write({ ...r, done: !r.done })}>
                 {r.done ? l('Reopen', 'Rouvrir') : l('Close', 'Terminer')}
               </button>
-              {fir && (
                 <button className="btn btn-sm" onClick={() => open('brief')}>
                   {l('Handover', 'Relève')} →
                 </button>
-              )}
             </div>
           </article>
         ))}
       </section>
-      {!fir && !demo && <PairControls />}
+      {!demo && <PairControls />}
     </div>
   );
 }

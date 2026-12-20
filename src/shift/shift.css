@@ -201,7 +201,6 @@
   border-radius: 7px;
   font-size: 13.5px;
 }
-.sd-actions .sd-follow { margin-left: auto; }
 .sd-actions button:hover {
   background: var(--accent-soft);
 }

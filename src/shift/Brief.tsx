@@ -3,7 +3,7 @@ import { summary } from '../components/WorkTools';
 import { useT } from '../i18n';
 import { HUBS, usePersist } from '../store';
 import { useShift } from './Provider';
-import { when, z, type L, type Note } from './model';
+import { isFirNote, when, z, type L, type Note } from './model';
 import { planningDay } from './schedule';
 import { activeClosures, eventText, gaps, outlook, programs, situation } from './facts';
 import { CallBrief } from './CallBrief';
@@ -101,7 +101,7 @@ function GeneralBrief() {
     scope
       .slice(format === 'oral' ? -4 : 0)
       .forEach((e) => lines.push('• ' + z(e.at) + ' ' + e.icao + ' · ' + summary(e, t)));
-    const notes = b.notes
+    const notes = b.notes.filter(isFirNote)
       .filter((n) => !n.done || (format === 'handover' && n.updated >= since))
       .sort((a, b) => Number(a.done) - Number(b.done) || (a.due || Infinity) - (b.due || Infinity));
     if (notes.length)

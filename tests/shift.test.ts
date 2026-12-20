@@ -54,7 +54,13 @@ describe('Shift desk', () => {
     const clash = { ...note, text: 'Edit' };
     expect(mergeNotes([note], [clash])).toEqual(mergeNotes([clash], [note]));
   });
-  it('tracks due actions across refreshes and removes closed reminders', () => {
+  it('keeps historical log entries without sending reminders for them', () => {
+    const b = sample({ ...book(), notes: [note] }, [], start + 6000, {});
+    expect(b.notes).toEqual([note]);
+    expect(b.signals).toEqual([]);
+  });
+  it('tracks due FIR actions across refreshes and removes closed reminders', () => {
+    const note = { ...blank(), fir: 'CZUL', text: 'Sector', id: 'fir', created: start, updated: start, due: start + 5000 };
     const b = sample({ ...book(), notes: [note] }, [], start + 6000, {});
     expect(b.signals.length).toBe(1);
     b.signals[0].ack = true;

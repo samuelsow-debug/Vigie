@@ -39,6 +39,10 @@ export const blank = (): Note => ({
   next: '',
   due: 0,
 });
+export function isFirNote(n: Note) {
+  return !!n.fir || !['decision', 'action'].includes(n.kind);
+}
+
 export function isNote(n: Note) {
   return (
     n &&
@@ -123,14 +127,14 @@ export function sample(b: Book, sites: Site[], now: number, data: Record<string,
     hour = Math.floor(now / HOUR) * HOUR;
   const signals = b.signals.filter(
     (s) =>
-      s.at >= now - 24 * HOUR && (s.code !== 'review' || b.notes.some((n) => !n.done && s.id === n.id + ':' + n.due)),
+      s.at >= now - 24 * HOUR && (s.code !== 'review' || b.notes.some((n) => isFirNote(n) && !n.done && s.id === n.id + ':' + n.due)),
   );
   const add = (site: string, code: Code, id: string, detail: string) => {
     if (!rules.off.includes(code) && !signals.some((s) => s.id === id))
       signals.unshift({ site, code, id, detail, at: now });
   };
   for (const n of b.notes)
-    if (!n.done && n.due && n.due <= now) add(n.site || n.fir || 'NOC', 'review', n.id + ':' + n.due, n.text);
+    if (isFirNote(n) && !n.done && n.due && n.due <= now) add(n.site || n.fir || 'NOC', 'review', n.id + ':' + n.due, n.text);
   const bins = b.bins.filter((x) => x.hour >= hour - 168 * HOUR);
   for (const r of sites) {
     const { v, d, tmi } = r,
