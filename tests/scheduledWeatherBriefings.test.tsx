@@ -13,6 +13,7 @@ const now = Date.parse('2026-12-20T13:00:00Z');
 const briefing: WeatherBriefing = {
   version: 1, title: 'NOC weather briefing', generatedAt: '2026-12-20T13:00:00Z', forecastDate: '2026-12-20', language: 'en',
   text: 'CYUL · Startup: MVFR. TEMPO 4SM -SN.\nCYVR · Forecast baseline; observation not yet due.',
+  backgroundText: 'Detailed constraints: NOTAM C1234/26 runway restriction, TWR review pending.',
   warnings: ['CYVR startup observation not yet due.'], airports: [],
   sources: [{ icao: 'CYUL', kind: 'METAR', provider: 'NOAA AWC', time: '2026-12-20T12:00:00Z', fetchedAt: '2026-12-20T13:00:00Z',
     raw: 'METAR CYUL 201200Z 09007KT 15SM BKN032 M04/M07 A2993', url: 'https://aviationweather.gov/api/data/metar?ids=CYUL', stale: true }],
@@ -134,9 +135,20 @@ describe('scheduled briefing presentation', () => {
     expect(isBriefingScheduleState({ ...state, runs: [{ ...state.runs[0], briefing: { ...briefing, text: null } }] })).toBe(false);
   });
 
-  it('keeps source times, raw reports, uncertainty and stale labels available with the briefing', () => {
+  it('keeps only the briefing and copy action visible, with detailed analysis and evidence collapsed together', () => {
     const html = render(<WeatherBriefingReader briefing={briefing} language="en" />);
-    expect(html).toContain('CYVR · Forecast baseline');
+    const backgroundAt = html.indexOf('<details class="wb-background wb-source-details">');
+    expect(backgroundAt).toBeGreaterThan(0);
+    const posted = html.slice(0, backgroundAt), background = html.slice(backgroundAt);
+    expect(posted).toContain('CYVR · Forecast baseline');
+    expect(posted).toContain('Copy briefing');
+    expect(posted).not.toContain('NOTAM C1234/26');
+    expect(posted).not.toContain('METAR CYUL 201200Z');
+    expect(posted).not.toContain('Plan A · AAR 32 · DEP 36');
+    expect(background).toContain('Background analysis and sources');
+    expect(background).toContain('Detailed analysis');
+    expect(background).toContain('NOTAM C1234/26');
+    expect(background).not.toMatch(/<details[^>]*\bopen(?:[ =>])/);
     expect(html).toContain('Official reports and source times');
     expect(html).toContain('Data gaps and uncertainty');
     expect(html).toContain('Operational sources and review times');
@@ -147,7 +159,9 @@ describe('scheduled briefing presentation', () => {
     expect(html).toContain('Retrieved');
     expect(html).toContain('https://aviationweather.gov/');
     expect(html).toContain('rel="noopener noreferrer"');
-    expect(render(<WeatherBriefingReader briefing={briefing} language="fr" />)).toContain('Messages officiels et heures des sources');
+    const fr = render(<WeatherBriefingReader briefing={briefing} language="fr" />);
+    expect(fr).toContain('Messages officiels et heures des sources');
+    expect(fr).toContain('Analyse détaillée et sources');
   });
 
   it('renders report text as text and never makes an unsafe source URL clickable', () => {

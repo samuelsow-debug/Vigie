@@ -6,7 +6,7 @@ import { explicitClosedRunways, extractRsc, resolveNotamSet } from './notam';
 import { parseTaf } from './taf';
 import { addDays, dayKey, shortTime, startOfDay } from './tz';
 import type { AtisBulletin, Conditions, Notam } from './types';
-import { BRIEFING_HUBS, BRIEFING_ZONES, briefingWeatherPeriods, briefingWindow,
+import { BRIEFING_HUBS, BRIEFING_ZONES, briefingWeatherPeriods, briefingWindow, conciseAirportWeather,
   type AirportWeatherBrief, type BriefingHub, type BriefingLanguage,
   type OperationalBriefingSource, type WeatherBriefing } from './weatherBriefing';
 
@@ -349,8 +349,75 @@ export function assessAirportOperations(icao: BriefingHub, input: OperationalBri
     weatherRisks: weatherRiskSet, lines, warnings, sources };
 }
 
-/** Comprehensive call briefing, with grouped phenomena and the four hubs in
- * east-to-west order. All numbers retain their published/planned provenance. */
+/** Keep the posted AAR useful without presenting an unquantified constraint as
+ * a numerical reduction. Only explicit, dated rates establish a planning limit. */
+function conciseCapacity(a: OperationalAssessment, input: OperationalBriefingInput): string {
+  const t = (en: string, fr: string) => tr(input.weather.language, en, fr);
+  if (a.from >= a.to) return t('Daytime window ended.', 'Période de jour terminée.');
+  const localRange = (from: number, to: number) => `${clock(from, a.icao)}–${clock(to, a.icao)}`;
+  const basis = (p: CapacityPeriod) => p.planningCeiling == null ? ''
+    : p.terminalLimit === p.planningCeiling ? t('TERM limit', 'limite TERM')
+    : p.towerLimit === p.planningCeiling ? t('TWR limit', 'limite TWR')
+    : p.cptAar === p.planningCeiling ? 'CPT' : t('published', 'publié');
+  const bands: Array<{ from: number; to: number; rate: number | null; basis: string }> = [];
+  for (const p of a.capacity) {
+    const previous = bands.at(-1), source = basis(p);
+    if (previous && previous.to === p.from && previous.rate === p.planningCeiling && previous.basis === source) previous.to = p.to;
+    else bands.push({ from: p.from, to: p.to, rate: p.planningCeiling, basis: source });
+  }
+  const known = bands.filter((b): b is typeof b & { rate: number } => b.rate != null);
+  let rates: string;
+  if (!known.length) rates = t('Unconfirmed for this window', 'Non confirmé pour cette période');
+  else if (bands.length <= 3) rates = bands.map(b => b.rate == null
+    ? `${t('unconfirmed', 'non confirmé')} ${localRange(b.from, b.to)}`
+    : `≤${number(b.rate)}/h ${localRange(b.from, b.to)} (${b.basis})`).join('; ');
+  else {
+    const low = Math.min(...known.map(b => b.rate)), high = Math.max(...known.map(b => b.rate));
+    const lowest = known.find(b => b.rate === low)!;
+    rates = `${t('known limits', 'limites connues')} ${number(low)}${low === high ? '' : '–' + number(high)}/h (${[...new Set(known.map(b => b.basis))].join('/')}); ${t('lowest', 'minimum')} ≤${number(low)}/h ${localRange(lowest.from, lowest.to)}`;
+    if (known.length !== bands.length) rates += t('; other periods unconfirmed', '; autres périodes non confirmées');
+  }
+
+  const issues: string[] = [];
+  if (a.capacity.some(p => p.cptConflict)) issues.push(t('CPT/configuration conflict', 'conflit CPT/configuration'));
+  const riskLabels: Record<OperationalWeatherRisk, string> = {
+    convection: 'TS', winter: t('snow/ice', 'neige/glace'), low: t('low CIG/VIS', 'CIG/VIS bas'),
+    wind: t('strong winds', 'vents forts'), rain: t('wet surfaces', 'surfaces mouillées'),
+  };
+  const primaryRisk = (['convection', 'winter', 'low', 'wind', 'rain'] as const).find(r => a.weatherRisks.includes(r));
+  if (primaryRisk) issues.push(riskLabels[primaryRisk]);
+  if (a.notams.some(n => n.category === 'RWY_CLOSURE')) issues.push(t('RWY restrictions', 'restrictions RWY'));
+  else if (a.notams.some(n => n.category === 'TWY')) issues.push(t('TWY restrictions', 'restrictions TWY'));
+  else if (a.notams.length) issues.push(t('surface/approach restrictions', 'restrictions sol/approche'));
+  if (a.staffing.some(s => s.aarLimit == null && (s.status === 'limited' || s.status === 'unavailable' || s.available != null && s.required != null && s.available < s.required)))
+    issues.push(t('staffing constraints', 'contraintes d’effectifs'));
+  const unconfirmed: string[] = [];
+  if (!coversPeriod(a.staffing, 'tower', a.from, a.to) || !coversPeriod(a.staffing, 'terminal', a.from, a.to) ||
+      a.staffing.some(s => s.status === 'unknown' || input.now - s.reviewedAt > 24 * HOUR)) unconfirmed.push(t('staffing', 'effectifs'));
+  const notamSource = a.sources.find(s => s.kind === 'NOTAM');
+  if (!notamSource || notamSource.stale) unconfirmed.push(t('restrictions', 'restrictions'));
+  if (a.atisStale && a.from <= input.now && input.now < a.to) unconfirmed.push(t('configuration', 'configuration'));
+  if (a.icao === 'CYYZ' && !a.sources.some(s => s.kind === 'CPT')) unconfirmed.push('CPT');
+  if (unconfirmed.length) issues.push(`${unconfirmed.join('/')} ${t('unconfirmed', 'non confirmés')}`);
+  const provisional = a.capacity.some(p => p.needsAssessment);
+  return `${rates}.${issues.length ? ` ${t('Provisional', 'Provisoire')}: ${issues.join(', ')}.`
+    : provisional ? t(' Unit confirmation pending.', ' Confirmation des unités requise.') : ''}`;
+}
+
+function conciseDemand(a: OperationalAssessment, language: BriefingLanguage): string {
+  const t = (en: string, fr: string) => tr(language, en, fr), c = a.demandComparison;
+  if (a.from >= a.to) return t('Daytime window ended.', 'Période de jour terminée.');
+  if (!c.expected) return t('No complete 15-minute period remains.', 'Aucun quart d’heure complet restant.');
+  if (!c.compared) return t('Comparison unavailable: demand or feasible capacity missing.', 'Comparaison indisponible : demande ou capacité réalisable manquante.');
+  const coverage = c.compared < c.expected ? t(` Coverage ${c.compared}/${c.expected} quarters.`, ` Couverture ${c.compared}/${c.expected} quarts d’heure.`) : '';
+  if (c.peak) return t(
+    `Above plan in ${c.above}/${c.compared} quarters, from ${clock(c.firstAbove!, a.icao)}; largest gap ${clock(c.peak.at, a.icao)}–${clock(c.peak.at + Q, a.icao)}: ${c.peak.demand} arrivals vs ≤${number(c.peak.capacity)} capacity.`,
+    `Au-dessus du plan dans ${c.above}/${c.compared} quarts d’heure, dès ${clock(c.firstAbove!, a.icao)}; écart maximal ${clock(c.peak.at, a.icao)}–${clock(c.peak.at + Q, a.icao)} : ${c.peak.demand} arrivées pour ≤${number(c.peak.capacity)} de capacité.`) + coverage;
+  return t(`No excess against the known planning limit in ${c.compared} assessed quarters.`, `Aucun dépassement de la limite de planification connue dans ${c.compared} quarts d’heure évalués.`) + coverage;
+}
+
+/** Three decision-focused bullets per hub. Detailed analysis and evidence stay
+ * in the collapsed background, with published/planned rate provenance intact. */
 export function buildOperationalBriefing(input: OperationalBriefingInput): WeatherBriefing {
   if (!finiteTime(input.now) || !finiteTime(input.reference)) throw Error('Invalid briefing time');
   const lang = input.weather.language, t = (en: string, fr: string) => tr(lang, en, fr);
@@ -389,5 +456,13 @@ export function buildOperationalBriefing(input: OperationalBriefingInput): Weath
   // enough for the protected 30-report response, without persisting flight rows.
   const sourceNote = t('\n[Source excerpt; open the official source or reviewed inputs for the complete record.]', '\n[Extrait; consulter la source officielle ou les données validées pour le texte complet.]');
   const operationalSources = operations.flatMap(a => a.sources).map(s => ({ ...s, raw: s.raw.length > 1800 ? s.raw.slice(0, 1800) + sourceNote : s.raw }));
-  return { ...input.weather, title, generatedAt: iso(input.now), text: lines.join('\n'), warnings, operationalSources };
+  const summary = [lines[0], `${t('Prepared', 'Préparé')} ${iso(input.now).slice(11, 16)}Z · ${t('Airport-local times; outlook to 18:00.', 'Heures locales des aéroports; perspectives jusqu’à 18:00.')}`];
+  for (const a of operations) {
+    const weather = input.weather.airports.find(w => w.icao === a.icao)!;
+    summary.push('', a.icao,
+      `• ${t('WX', 'Météo')}: ${conciseAirportWeather(weather, input.now, lang)}`,
+      `• ${t('Expected AAR', 'AAR prévu')}: ${conciseCapacity(a, input)}`,
+      `• ${t('Demand/capacity', 'Demande/capacité')}: ${conciseDemand(a, lang)}`);
+  }
+  return { ...input.weather, title, generatedAt: iso(input.now), text: summary.join('\n'), backgroundText: lines.join('\n'), warnings, operationalSources };
 }
