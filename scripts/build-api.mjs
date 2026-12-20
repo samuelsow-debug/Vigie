@@ -3,7 +3,7 @@
 import { build } from 'esbuild';
 import fs from 'node:fs';
 
-const routes = { wx: 'handleWx', notam: 'handleNotam', atis: 'handleAtis', outlook: 'handleOutlook', demand: 'handleDemand', airspace: 'handleAirspace', tracks: 'handleTracks', tiers: 'handleTiers', ocr: 'handleOcr', capture: 'schedule', health: 'handleHealth', auth: 'handleAuthRoute' };
+const routes = { wx: 'handleWx', notam: 'handleNotam', atis: 'handleAtis', outlook: 'handleOutlook', demand: 'handleDemand', airspace: 'handleAirspace', tracks: 'handleTracks', tiers: 'handleTiers', ocr: 'handleOcr', capture: 'schedule', 'briefing-worker': 'queue', health: 'handleHealth', auth: 'handleAuthRoute' };
 fs.mkdirSync('api', { recursive: true });
 fs.rmSync('api/wms-times.js', { force: true });
 for (const [route, fn] of Object.entries(routes)) {
@@ -11,8 +11,8 @@ for (const [route, fn] of Object.entries(routes)) {
   const entry = `server/entries/${route}.ts`;
   const module = route === 'wx' ? 'airfieldWeather' : route === 'atis' ? 'aeroAtis' : route === 'tracks' ? 'airsit' : 'handlers';
   // Weather also hosts the authenticated briefing scheduler. Its explicit GET /
-  // POST dispatch must survive a rebuild, like the private capture and health entries.
-  if (route !== 'capture' && route !== 'health' && route !== 'wx') fs.writeFileSync(entry, `import { ${fn} } from '../${module}';\nexport const GET = (req: Request) => ${fn}(req);\n${route === 'auth' || route === 'ocr' || route === 'tracks' ? `export const POST = (req: Request) => ${fn}(req);\n` : ''}`);
+  // POST dispatch must survive a rebuild, like the private capture/worker and health entries.
+  if (route !== 'capture' && route !== 'briefing-worker' && route !== 'health' && route !== 'wx') fs.writeFileSync(entry, `import { ${fn} } from '../${module}';\nexport const GET = (req: Request) => ${fn}(req);\n${route === 'auth' || route === 'ocr' || route === 'tracks' ? `export const POST = (req: Request) => ${fn}(req);\n` : ''}`);
   await build({
     external: ['@vercel/blob', '@vercel/schedules', '@vercel/queue', '@vercel/functions', '@sparticuz/chromium', 'playwright-core'],
     entryPoints: [entry], outfile: `api/${route}.js`, bundle: true, platform: 'node', format: 'esm', target: 'node20',

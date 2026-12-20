@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BlobNotFoundError, BlobPreconditionFailedError, get, head, put } from '@vercel/blob';
 import { Schedules, SchedulesApiError, type Schedule, type ScheduleQueueMessage } from '@vercel/schedules';
-import { handleBriefingSchedules, runScheduledBriefing, BRIEFING_NAMESPACE, BRIEFING_TOPIC, type BriefingPayload } from '../server/briefingSchedule';
+import { runScheduledBriefing, BRIEFING_NAMESPACE, BRIEFING_TOPIC, type BriefingPayload } from '../server/briefingSchedule';
+import { GET, POST } from '../server/entries/wx';
 import { BRIEFING_STORE_PATH, LEGACY_BRIEFING_STORE_PATH, readBriefingStore, transactBriefings } from '../server/briefingStore';
 import { generateOperationalBriefing } from '../server/operationalBriefing';
 import { emptyReviewedOperationalInputs, type ReviewedOperationalInputs } from '../shared/briefingInputs';
@@ -39,7 +40,7 @@ async function request(body?: unknown, headers: Record<string, string> = {}) {
   });
 }
 async function api(body?: unknown, headers: Record<string, string> = {}) {
-  const response = await handleBriefingSchedules(await request(body, headers));
+  const response = await (body === undefined ? GET : POST)(await request(body, headers));
   return { status: response.status, data: await response.json() };
 }
 async function save() {
@@ -106,6 +107,7 @@ describe('protected durable briefing schedules', () => {
     expect((await api({ action: 'save', schedule: input }, { origin: 'https://other.example' })).status).toBe(403);
     expect((await api({ action: 'save', schedule: input }, { 'content-type': 'text/plain' })).status).toBe(403);
     expect((await api({ action: 'save', schedule: input }, { 'x-vigie-briefing': '' })).status).toBe(403);
+    expect((await api({ action: 'save', schedule: input }, { cookie: '', 'ce-type': 'com.vercel.queue.v2beta' })).status).toBe(401);
     expect(Schedules.create).not.toHaveBeenCalled(); expect(put).not.toHaveBeenCalled();
   });
   it('fails closed without private storage or on a preview deployment', async () => {
