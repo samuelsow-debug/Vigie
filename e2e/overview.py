@@ -24,6 +24,19 @@ def visit(browser, width, height, touch=False, **prefs):
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.environ.get('CHROME_BIN', '/usr/bin/google-chrome'), args=['--no-sandbox'])
+    page = visit(browser, 1067, 1422, touch=True)
+    page.evaluate('document.fonts.ready')
+    for width, height, columns in [(1067,1422,2), (1024,1366,2), (1422,1067,4)]:
+        page.set_viewport_size(dict(width=width, height=height))
+        page.wait_for_function('n => getComputedStyle(document.querySelector(".ov-grid")).gridTemplateColumns.split(" ").length === n', arg=columns)
+        assert page.evaluate('''() => {
+          const bottom = document.querySelector('.ov').getBoundingClientRect().bottom;
+          return bottom >= innerHeight - 25 && document.documentElement.scrollWidth <= innerWidth &&
+            [...document.querySelectorAll('.ov-grid .ov-runways b')].every(el =>
+              el.offsetHeight < 2 * parseFloat(getComputedStyle(el).lineHeight));
+        }'''), (width,height)
+    page.close()
+    print('PASS Full-height iPad hub layout and runway labels after rotation')
     page = visit(browser, 1440, 900)
     expect(page.locator('.ov h1')).to_have_text('National overview')
     expect(page.locator('[data-hub=CYUL]')).to_contain_text('06L')

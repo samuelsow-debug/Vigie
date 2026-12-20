@@ -266,3 +266,32 @@
 .ov-step>span { margin-inline:auto; color:var(--muted); font-size:13px; }
 .ov-step>span b { color:var(--ink); }
 @media(max-width:380px) { .ov-step .btn { padding-inline:6px; } .ov-step>span b { display:none; } }
+
+/* Let hub cards take the space left by the navigation, watch and alerts.
+   Keep natural heights when alerts expand or the viewport gets shorter. */
+@media screen and (min-width: 760px) {
+  .view-overview .main:has(.ov-grid:not(.all)) {
+    flex: 1 0 auto;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: max(18px, env(safe-area-inset-bottom));
+  }
+  .ov:has(.ov-grid:not(.all)) {
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto;
+  }
+  .ov-grid:not(.all) { flex: 1 0 auto; }
+}
+@media screen and (min-width: 760px) and (max-width: 1240px) and (min-height: 1250px) and (orientation: portrait) {
+  .ov-grid:not(.all) { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .ov-grid:not(.all) .ov-airport { display:flex; flex-direction:column; padding:clamp(14px,1.45dvh,22px); }
+  .ov-grid:not(.all) .ov-code b { font-size:clamp(23px,2.6vw,30px); }
+  .ov-grid:not(.all) .ov-config { padding-block:8px; }
+  .ov-grid:not(.all) .ov-mark { position:static; width:clamp(70px,7dvh,104px); }
+  .ov-grid:not(.all) .ov-runways { display:grid; flex:1; min-width:0; padding-right:0; gap:7px 16px; }
+  .ov-grid:not(.all) .ov-runways b { font-size:clamp(17px,1.85vw,21px); }
+  .ov-grid:not(.all) .ov-runways > span, .ov-grid:not(.all) .ov-demand { font-size:14px; }
+  .ov-grid:not(.all) .ov-demand b { display:block; margin:0; font-size:24px; }
+  .ov-grid:not(.all) .ov-spark { width:32%; max-width:150px; height:42px; gap:4px; }
+}
