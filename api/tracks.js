@@ -100,7 +100,7 @@ function currentAirSit(snapshot, now) {
 }
 
 // server/http.ts
-var VERSION = "4.0.0";
+var VERSION = "4.1.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {

@@ -127,11 +127,14 @@ export const SourceTag = ({ s }: { s: string | null | undefined }) => {
 
 // ---------------------------------------------------------------- full-screen panel
 /** A panel with its own independent full-screen control (Fullscreen API, CSS fallback on iPhone). */
-export function Panel({ id, title, sub, actions, children, className = '' }: { id: string; title: ReactNode; sub?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
+/** `fold`: on a phone the panel's controls wait behind an "Options" button, except those marked `keep`. `foldOn`: one of
+ *  them is not at its usual setting, which the button then shows. */
+export function Panel({ id, title, sub, actions, children, className = '', fold, foldOn }: { fold?: boolean; foldOn?: boolean; id: string; title: ReactNode; sub?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
   const t = useT();
   const ref = useRef<HTMLElement>(null);
   const [fs, setFs] = useState(false);
   const [fallback, setFallback] = useState(false);
+  const [open, setOpen] = useState(false);
   useEffect(() => {
     const onChange = () => {
       const el = (document.fullscreenElement ?? (document as unknown as { webkitFullscreenElement?: Element }).webkitFullscreenElement) ?? null;
@@ -161,7 +164,7 @@ export function Panel({ id, title, sub, actions, children, className = '' }: { i
   }, [fallback]);
   const active = fs || fallback;
   return (
-    <section ref={ref} className={`panel ${className}${active ? ' is-full' : ''}${fallback ? ' is-max' : ''}`} id={id} aria-label={typeof title === 'string' ? title : undefined}>
+    <section ref={ref} className={`panel ${className}${fold ? ` folds${open ? ' fold-open' : ''}` : ''}${active ? ' is-full' : ''}${fallback ? ' is-max' : ''}`} id={id} aria-label={typeof title === 'string' ? title : undefined}>
       {active && <PanelNotice />}
       <header className="panel-h">
         <div>
@@ -169,6 +172,8 @@ export function Panel({ id, title, sub, actions, children, className = '' }: { i
           {sub && <div className="panel-sub">{sub}</div>}
         </div>
         <div className="panel-actions">
+          {fold && <button type="button" className={`btn btn-sm panel-options${foldOn ? ' changed' : ''}`} aria-expanded={open} data-panel-options onClick={() => setOpen(!open)}
+            title={foldOn ? t('panel.optionsOn') : undefined}>{t('panel.options')}{foldOn && <i aria-hidden />}<Icon.chevron /></button>}
           {actions}
           <button className="icon-btn panel-fullscreen" onClick={toggle} aria-pressed={active} title={active ? t('fullscreen.exit') : t('fullscreen')} aria-label={active ? t('fullscreen.exit') : t('fullscreen')}>
             {active ? <Icon.collapse /> : <Icon.expand />}

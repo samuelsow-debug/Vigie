@@ -55,6 +55,15 @@ Open **Settings → AI provider** to select OpenAI or Claude for this browser. B
 
 Under **Map → NC-AirSit**, [compare the NC-AirSit image with the map](docs/airsit.md). On a compatible PC, choose the NC-AirSit tab in the browser. Vigie looks for matching runway geometry on two video frames and checks for movement of the source. On iPad the map button opens the integrated viewer. Check the CYUL or saved guide, or use a local screenshot of the integrated viewer to locate the runways. **Basemap only** and **Show overlay** preserve the alignment. Source identity, timing and position remain unverified. This is a visual test only. The separate track overlay trial uses simulated aircraft.
 
+## 4.1 — independent audit fixes and a simpler phone layout
+
+- **Weather.** The conditions before a `BECMG` count until it ends. `SKC`, `NSC` and `CLR` remove the earlier ceiling. Cancelled TAFs, wind shear groups and `CCA`-type corrections are read. No category is shown when neither visibility nor ceiling is measured.
+- **Capacity and GDP.** Rates entered in *Demand* are used and labelled. A flight past its departure time is moved, not counted as landing now. A runway is out for an hour only when closed for 15 minutes or more of it; shorter closures are shown. The GDP model no longer invents a rate and warns of arrivals already waiting.
+- **Alerts.** Aerodrome closed, snow, low visibility procedures and unknown sky conditions. A closed runway is critical when the ATIS has it in use.
+- **Access.** Sessions end after 30 days on the server. Production without `VIGIE_PASSCODE` serves no licensed data and makes no Flightradar24 call. `VIGIE_FR24_DAILY_CREDITS` caps the daily credits (3,000 by default).
+- **Phone.** The header is one row; time, language and theme are in the menu. In *Runways*, *NOTAM timeline* and *Demand*, secondary controls are behind **Options**, which shows a dot when one is not at its usual setting.
+- **Offline.** The app opens without a network (`public/sw.js`). No operational data is kept by it.
+
 ## 2.0.0 — National overview and shift handover
 
 New users start on the National overview. Returning users keep their saved workspace. Select the Vigie logo or press **0** to return to the overview. **Changes** shows differences observed by this browser in the last 24 hours, up to 800 entries. Gaps can occur while the app is closed or a feed is unavailable.

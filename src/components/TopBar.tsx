@@ -49,7 +49,7 @@ export function Clock() {
   useEffect(() => { const id = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(id); }, []);
   return (
     <span className="clock" role="timer" aria-label="UTC">
-      <i className={`st-${feed.state}`} role="img" aria-label={feed.title} title={feed.title} data-feed-dot={feed.state} />{pad(now.getUTCHours())}:{pad(now.getUTCMinutes())}:{pad(now.getUTCSeconds())}Z
+      <i className={`st-${feed.state}`} role="img" aria-label={feed.title} title={feed.title} data-feed-dot={feed.state} />{pad(now.getUTCHours())}:{pad(now.getUTCMinutes())}<span className="sec">:{pad(now.getUTCSeconds())}</span>Z
     </span>
   );
 }
@@ -73,6 +73,39 @@ function RefreshStatus() {
   );
 }
 
+export const PHONE = '(max-width: 700px)';
+
+function useTheme() {
+  const theme = usePersist(s => s.prefs.theme);
+  const patch = usePersist(s => s.patchPrefs);
+  const systemDark = useMedia('(prefers-color-scheme: dark)');
+  const dark = theme === 'dark' || (theme === 'auto' && systemDark);
+  return { dark, toggleTheme: () => patch({ theme: dark ? 'light' : 'dark' }) };
+}
+
+function DisplaySwitches() {
+  const t = useT();
+  const timeMode = usePersist(s => s.prefs.timeMode);
+  const lang = usePersist(s => s.prefs.lang);
+  const patch = usePersist(s => s.patchPrefs);
+  return <>
+    <Seg label={t('set.time')} small value={timeMode} onChange={v => patch({ timeMode: v })} options={[{ v: 'utc', label: t('time.utc') }, { v: 'local', label: t('time.local'), title: t('time.localHint') }]} />
+    <Seg label={t('set.lang')} small value={lang} onChange={v => { patch({ lang: v }); document.documentElement.lang = v; }} options={[{ v: 'en', label: 'EN' }, { v: 'fr', label: 'FR' }]} />
+  </>;
+}
+
+/** On a phone the header keeps one row: these settings sit in the menu instead. */
+export function MenuDisplay() {
+  const t = useT();
+  const phone = useMedia(PHONE);
+  const { dark, toggleTheme } = useTheme();
+  if (!phone) return null;
+  return <div className="side-display" data-side-display>
+    <DisplaySwitches />
+    <button className="icon-btn" onClick={toggleTheme} title={dark ? t('set.theme.light') : t('set.theme.dark')} aria-label={t('set.theme')} aria-pressed={dark}>{dark ? <Icon.sun /> : <Icon.moon />}</button>
+  </div>;
+}
+
 export function TopBar() {
   const t = useT();
   const prefs = usePersist(s => s.prefs);
@@ -82,13 +115,33 @@ export function TopBar() {
   const menuOpen = useLive(s => s.ui.menuOpen);
   const overview = prefs.view === 'overview';
   const compact = useMedia('(max-width: 1100px)') || overview;
-  const systemDark = useMedia('(prefers-color-scheme: dark)');
-  const dark = prefs.theme === 'dark' || (prefs.theme === 'auto' && systemDark);
+  const phone = useMedia(PHONE);
+  const { dark, toggleTheme } = useTheme();
   const ap = getAirport(prefs.selected);
   const toggleMenu = () => {
     if (compact) setUi({ menuOpen: !menuOpen });
     else patch({ sidebar: !prefs.sidebar });
   };
+  if (phone) return (
+    <header className="topbar tb-phone">
+      <button className="icon-btn ghost" onClick={toggleMenu} aria-label={t('side.menu')} title={t('side.menu')} aria-controls="sidebar" aria-expanded={menuOpen}><Icon.menu /></button>
+      <button className="home-link" aria-label={t('nav.overview')} title={t('nav.overview')}
+        onClick={() => overview ? window.scrollTo(0, 0) : patch({ view: 'overview' })}><BrandMark /></button>
+      <div className="tb-id">
+        <b>{overview ? 'Vigie' : t(`nav.${prefs.view}`)}</b>
+        <div className="tb-sub">
+          <Clock />
+          {prefs.demo && <span className="demo-flag" title={t('demo.banner')}>{t('src.fixture')}</span>}
+          {prefs.timeMode === 'local' && <span className="local-flag" data-local-flag title={t('time.localHint')} aria-label={t('time.localFlag')}>LOCAL</span>}
+        </div>
+      </div>
+      <QuickFind />
+      <RefreshStatus />
+      <button className={`icon-btn bell${alerts ? ' has' : ''}`} onClick={() => setUi({ modal: 'alerts' })} title={t('alerts')} aria-label={`${t('alerts')}: ${alerts}`}>
+        <NavIcon.bell />{alerts > 0 && <span className="count">{alerts}</span>}
+      </button>
+    </header>
+  );
   return (
     <header className="topbar">
       <button className="icon-btn ghost" onClick={toggleMenu} aria-label={t('side.menu')} title={t('side.menu')} aria-controls="sidebar" aria-expanded={compact ? menuOpen : prefs.sidebar}><Icon.menu /></button>
@@ -106,9 +159,8 @@ export function TopBar() {
         <RefreshStatus />
         <Clock />
         {prefs.timeMode === 'local' && <span className="local-flag" data-local-flag title={t('time.localHint')}>{t('time.localFlag')}</span>}
-        <Seg label={t('set.time')} small value={prefs.timeMode} onChange={v => patch({ timeMode: v })} options={[{ v: 'utc', label: t('time.utc') }, { v: 'local', label: t('time.local'), title: t('time.localHint') }]} />
-        <Seg label={t('set.lang')} small value={prefs.lang} onChange={v => { patch({ lang: v }); document.documentElement.lang = v; }} options={[{ v: 'en', label: 'EN' }, { v: 'fr', label: 'FR' }]} />
-        <button className="icon-btn hide-sm" onClick={() => patch({ theme: dark ? 'light' : 'dark' })} title={dark ? t('set.theme.light') : t('set.theme.dark')} aria-label={t('set.theme')} aria-pressed={dark}>{dark ? <Icon.sun /> : <Icon.moon />}</button>
+        <DisplaySwitches />
+        <button className="icon-btn hide-sm" onClick={toggleTheme} title={dark ? t('set.theme.light') : t('set.theme.dark')} aria-label={t('set.theme')} aria-pressed={dark}>{dark ? <Icon.sun /> : <Icon.moon />}</button>
         <button className={`icon-btn bell${alerts ? ' has' : ''}`} onClick={() => setUi({ modal: 'alerts' })} title={t('alerts')} aria-label={`${t('alerts')}: ${alerts}`}>
           <NavIcon.bell />{alerts > 0 && <span className="count">{alerts}</span>}
         </button>

@@ -30,7 +30,7 @@ with sync_playwright() as pw:
         page.set_viewport_size(dict(width=width, height=height))
         page.wait_for_function('n => getComputedStyle(document.querySelector(".ov-grid")).gridTemplateColumns.split(" ").length === n', arg=columns)
         assert page.evaluate('''() => {
-          const bottom = document.querySelector('.ov').getBoundingClientRect().bottom;
+          const bottom = document.querySelector('.app-foot').getBoundingClientRect().bottom;
           return bottom >= innerHeight - 25 && document.documentElement.scrollWidth <= innerWidth &&
             [...document.querySelectorAll('.ov-grid .ov-runways b')].every(el =>
               el.offsetHeight < 2 * parseFloat(getComputedStyle(el).lineHeight));

@@ -11,6 +11,7 @@ import { useLive, usePersist, type View } from '../store';
 import { sectionKeys } from '../sections';
 import { SectionEditor, SectionSettingsIcon } from './SectionEditor';
 import { BrandMark, Icon, NavIcon } from '../ui';
+import { MenuDisplay } from './TopBar';
 
 function ScopeItem({ icao, v, selected, editing, canRemove, onRemove }: { icao: string; v: AirportView | undefined; selected: boolean; editing: boolean; canRemove: boolean; onRemove: () => void }) {
   const t = useT();
@@ -108,7 +109,7 @@ export function Sidebar({ views }: { views: AirportView[] }) {
         title={t('nav.overview') + ' (0)'} aria-current={prefs.view === 'overview' ? 'page' : undefined}>
         <BrandMark />
         <span>
-          <span className="brand-name">Vigie <small>4.0</small></span>
+          <span className="brand-name">Vigie <small>4.1</small></span>
           <span className="brand-sub">{t('nav.overview')}</span>
         </span>
       </button>
@@ -166,6 +167,7 @@ export function Sidebar({ views }: { views: AirportView[] }) {
         </p>
         <p className="scope-hint touch-only" data-touch-hint>{t('tip.touch')}</p>
       </div>
+      <MenuDisplay />
       <div className="side-foot">
         <button className="side-link" onClick={() => setUi({ modal: 'settings', menuOpen: false })} title={t('settings')}><NavIcon.gear /><span>{t('settings')}</span></button>
         <button className="side-link" onClick={() => setUi({ modal: 'about', menuOpen: false })} title={t('side.sources')}><NavIcon.info /><span>{t('side.sourcesShort')}</span></button>

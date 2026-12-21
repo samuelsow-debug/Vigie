@@ -15,6 +15,7 @@ import { guard, handleAuth, sessionToken } from '../server/http';
 import { handleTiers, handleTracks } from '../server/handlers';
 import { _resetFr24Budget, reserveFr24, settleFr24 } from '../server/fr24Budget';
 import { buildAirportView } from '../src/derive';
+import { nearSpan } from '../src/shift/impact';
 
 const REF = new Date('2026-12-20T15:00:00Z');
 const at = (s: string) => Date.parse(`2026-12-${s.slice(0, 2)}T${s.slice(2, 4)}:${s.slice(4)}:00Z`);
@@ -226,5 +227,14 @@ describe('access', () => {
     expect(await reserveFr24(300)).toBe(true); expect(await reserveFr24(300)).toBe(false);
     await settleFr24(300, 6); expect(await reserveFr24(300)).toBe(true); expect(await reserveFr24(8)).toBe(false);
     _resetFr24Budget();
+  });
+});
+
+describe('watch periods', () => {
+  it('writes a period near now without dates, +1 for tomorrow', () => {
+    const now = at('202100');
+    expect(nearSpan(at('202300'), at('202330'), now)).toBe('2300Z–2330Z');
+    expect(nearSpan(at('202300'), at('211300'), now)).toBe('2300Z–1300Z +1');
+    expect(nearSpan(at('192300'), at('210100'), now)).toBe('2300Z −1–0100Z +1');
   });
 });

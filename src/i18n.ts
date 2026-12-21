@@ -1148,6 +1148,8 @@ export const DICT: Record<string, Entry> = {
 
   // ---- night-ops redesign
   'side.menu': ['Menu', 'Menu'],
+  'panel.options': ['Options', 'Options'],
+  'panel.optionsOn': ['An option is not at its usual setting', 'Une option n’est pas à son réglage habituel'],
   'side.sections': ['Sections', 'Sections'],
   'side.customize': ['Edit sections', 'Modifier les sections'],
   'side.instructions': ['Drag the handles or use the arrows to reorder. Check the sections you want in the menu.', 'Glissez les poignées ou utilisez les flèches pour changer l’ordre. Cochez les sections à afficher dans le menu.'],
@@ -1719,7 +1721,7 @@ export const DICT: Record<string, Entry> = {
   'cc.h.change': ['Runway change expected at {t}: {a} → {b} ({why}).', 'Changement de pistes prévu à {t} : {a} → {b} ({why}).'],
   'cc.h.noConfig': ['From {t} the wind ({w}) is beyond the crosswind criteria on every configuration in the manual’s table: expect a reduced rate.', 'À partir de {t}, le vent ({w}) dépasse les critères de vent traversier sur toutes les configurations du tableau du manuel : prévoir un taux réduit.'],
   'cc.h.capped': ['AAR {a} is above the manual’s {r} for {c} from {t}: planned at the manual’s top.', 'L’AAR {a} dépasse le {r} du manuel en {c} à partir de {t} : planifié au haut du manuel.'],
-  'cc.h.below': ['FSM AAR {a} is under the manual’s {r} at {t}: room to raise it, unless a constraint the data does not show applies.', 'L’AAR FSM {a} est sous le {r} du manuel à {t} : il pourrait être relevé, sauf contrainte absente des données.'],
+  'cc.h.below': ['AAR {a} is under the manual’s {r} at {t}: room to raise it, unless a constraint the data does not show applies.', 'L’AAR {a} est sous le {r} du manuel à {t} : il pourrait être relevé, sauf contrainte absente des données.'],
   'cc.why.manual': ['chosen by you', 'choisie par vous'], 'cc.why.atis': ['ATIS', 'ATIS'], 'cc.why.wind0': ['into the wind', 'face au vent'], 'cc.why.kept': ['kept', 'maintenue'],
   'cc.why.wind': ['wind', 'vent'], 'cc.why.closed': ['runway closure', 'fermeture de piste'], 'cc.why.cat': ['not available in this weather', 'non disponible par cette météo'], 'cc.why.none': ['no usable configuration', 'aucune configuration utilisable'],
   'cc.wx': ['Weather', 'Météo'], 'cc.wind': ['Wind · crosswind', 'Vent · traversier'], 'cc.rwys': ['Runways (expected)', 'Pistes (prévues)'],

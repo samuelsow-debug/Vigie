@@ -306,7 +306,7 @@ function RunwayCard({ v, selected, compact, onNotams }: { v: AirportView; select
         {compact && <CompactXw v={v} open={xwOpen} onClick={() => toggle(`xw:${v.icao}`)} />}
         <SideInfo v={v} />
         <div className="rwc-actions">
-          {!focused && <AirportFocusButton icao={v.icao} compact />}
+          {!focused && <AirportFocusButton icao={v.icao} />}
           {cfg && <button className="btn btn-sm btn-ack" onClick={() => ackAll(v.icao)}>{t('ack')}</button>}
           {simple && <button className="btn btn-sm v2-more" data-rw-more={v.icao} aria-expanded={more || admOpen || ilsOpen || detOpen}
             onClick={() => {
@@ -435,7 +435,7 @@ function RunwaysList({ views }: { views: AirportView[] }) {
   const feed = useLive(s => s.feeds.atis);
   const changed = views.filter(v => v.alerts.some(a => a.kind === 'config')).length;
   return (
-    <Panel id="runways" title={t('rw.title')} actions={
+    <Panel id="runways" fold foldOn={priority || density === 'compact'} title={t('rw.title')} actions={
       <>
         {changed > 0 && <span className="tag tag-warn">{t('rw.changedN', { n: changed })}</span>}
         {feed.error && <span className="tag tag-warn">ATIS: {feed.error === SOURCES_DOWN ? t('feed.down') : feed.error}</span>}

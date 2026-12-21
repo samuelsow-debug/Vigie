@@ -12,6 +12,12 @@ export type Point = Slot & WxSlot;
 export type WindowKind = 'main' | 'conditional' | 'demand' | 'unknown';
 export type Pressure = { from:number; until:number; kind:WindowKind; peak:number; at:number };
 export const n = (x:number|null) => x == null ? '—' : String(+x.toFixed(2));
+/** A period near `now`, in the way the rest of Vigie writes it: 2300Z–1300Z +1 (+1 = tomorrow, UTC). */
+export const nearSpan = (a: number, b: number, now: number) => {
+  const day = (x: number) => Math.floor(x / 86400000) - Math.floor(now / 86400000);
+  const at = (x: number) => z(x) + (day(x) ? ` ${day(x) > 0 ? '+' : '−'}${Math.abs(day(x))}` : '');
+  return at(a) + '–' + at(b);
+};
 export const span = (a:number,b:number) =>
   Math.floor(a/86400000) === Math.floor(b/86400000) ? z(a)+'–'+z(b) : when(a)+'–'+when(b);
 const stamp = (s?:string|null) => s && Number.isFinite(Date.parse(s)) ? z(s) : '';

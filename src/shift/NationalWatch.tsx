@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { usePersist } from '../store';
 import { Icon } from '../ui';
-import { horizon, span } from './impact';
+import { horizon, nearSpan, span } from './impact';
 import { Q } from './impactCapacity';
 import { z, type L } from './model';
 import { nationalWatch, type Watch } from './nationalWatch';
@@ -12,7 +12,7 @@ function period(item: Watch, now: number, l: L) {
   if (item.kind==='none') return '';
   if (item.from===now && (item.kind==='current' || item.kind==='tmi'))
     return item.until ? l('Until ','Fin ')+z(item.until) : l('Now','En cours');
-  return item.until ? span(item.from,item.until) : l('From ','Dès ')+z(item.from);
+  return item.until ? nearSpan(item.from,item.until,now) : l('From ','Dès ')+z(item.from);
 }
 
 export function NationalWatch() {
@@ -37,7 +37,7 @@ export function NationalWatch() {
   return <section className="nw" aria-labelledby={id}>
     <div className="nw-title">
       <h2 id={id}>{l('National watch','Veille nationale')} · 6 h</h2>
-      <span>{span(start,start+horizon*Q)}</span>
+      <span title={span(start,start+horizon*Q)}>{nearSpan(start,start+horizon*Q,now)}</span>
       <button type="button" aria-expanded={more} onClick={()=>show(!more)}>
         {l('Criteria & sources','Critères et sources')}<Icon.chevron/>
       </button>

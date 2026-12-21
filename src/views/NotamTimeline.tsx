@@ -845,12 +845,12 @@ export function NotamPanel({ views, focusIcao }: { views: AirportView[]; focusIc
 
   return (
     <TimelineContext.Provider value={timeline}>
-    <Panel id={focusIcao ? 'focus-notams' : 'notams'} className="ntpanel"
+    <Panel id={focusIcao ? 'focus-notams' : 'notams'} className="ntpanel" fold foldOn={rows === 'compact' || prefs.notamDiagram || (!focusIcao && prefs.notamScope === 'selected')}
       title={<>{t('nt.title')} {feed && <InViewCount list={filtered} now={now} />}</>}
       sub={<RangeLabel range={range} preset={preset} pxh={pxh} mode={mode} tz={axisTz} lang={prefs.lang} />}
       actions={
         <>
-          <div className="tl-nav" role="group" aria-label={t('nt.rangeLbl')}>
+          <div className="tl-nav keep" role="group" aria-label={t('nt.rangeLbl')}>
             <button className="btn btn-sm tl-step" onClick={() => stepBy(-1)} title={t('nt.prev')} aria-label={t('nt.prev')}><Icon.back /></button>
             <button className="btn btn-sm" onClick={toToday}>{t('nt.today')}</button>
             <button className="btn btn-sm tl-step" onClick={() => stepBy(1)} title={t('nt.next')} aria-label={t('nt.next')}><Icon.chevron /></button>

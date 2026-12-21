@@ -46,7 +46,7 @@ def trial(b,w,h,lang):
               })"""))
     check(f'{w} demo starts isolated and flagged', page.locator('.demo-banner').is_visible() and
           page.locator('[data-airsit-state="sample"]').is_visible() and
-          all(x.startswith('DEMO') for x in page.locator('.ac-airsit .ac-l').all_inner_texts()))
+          all(x.startswith('DEMO') for x in [x.strip() for x in page.locator('.ac-airsit .ac-l').all_text_contents()]))
     page.locator('.as-dep').click()
     expect(page.locator('.ac-airsit')).to_have_count(3)
     check(f'{w} departure filter',page.locator('.ac-airsit.ac-dep').count()==3)

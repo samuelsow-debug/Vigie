@@ -780,14 +780,14 @@ export function WeatherView({ views: airports, focusIcao, initialGroup }: {
     </section>
   );
   if (focusIcao) return detail ?? <p className="empty">{t('noData')}</p>;
-  const sectionSwitch = ready && shiftVisible ? <div className="weather-page-switch" style={{ marginBottom: 14 }}><button className="btn btn-sm"
+  const sectionSwitch = ready && shiftVisible ? <div className="weather-page-switch"><button className="btn btn-sm"
     onClick={() => { open('planning'); setPref('view', 'shift'); }}><Icon.calendar />
-    {fr ? 'Briefings de planification · NOM Shift' : 'Planning briefings · NOM Shift'}<Icon.chevron /></button></div> : null;
-  const filters = <>
-    {ready && shiftVisible && v && HUBS.includes(v.icao) && <button className="btn btn-sm" style={{marginBottom:10}}
+    {fr ? 'Briefings de planification' : 'Planning briefings'}<Icon.chevron /></button>
+    {ready && shiftVisible && v && HUBS.includes(v.icao) && <button className="btn btn-sm"
       onClick={() => { focusImpact(v.icao); open('impact'); setPref('view','shift'); }}>
       {t('find.impact')} · {v.icao}
-    </button>}
+    </button>}</div> : null;
+  const filters = <>
     {counts.length > 0 && (
     <div className="wx-filter" role="group" aria-label={fr ? 'Filtrer par catégorie de vol observée' : 'Filter by observed flight category'}>
       <button aria-pressed={!filter} onClick={() => choose('')}>{fr ? 'Tous' : 'All'} <b>{views.length}</b></button>

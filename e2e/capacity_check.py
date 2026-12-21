@@ -63,11 +63,11 @@ with sync_playwright() as p:
     check('Configuration now matched from the ATIS', opt0 == 'From the ATIS: 06R/05 → 05', opt0)
     rows = page.locator('[data-cc-hours] tbody tr')
     head = [x.inner_text() for x in page.locator('[data-cc-hours] thead th').all()]
-    check('Table columns: FSM AAR, manual range and planning AAR, demand', rows.count() == 6 and head[4:7] == ['FSM AAR', 'MANUAL', 'PLANNING'] or head[4:7] == ['FSM AAR', 'Manual', 'Planning'], head)
+    check('Table columns: FSM AAR, manual range and planning AAR, demand', rows.count() == 6 and head[4:7] == ['AAR', 'MANUAL', 'PLANNING'] or head[4:7] == ['AAR', 'Manual', 'Planning'], head)
     r0 = [rows.first.locator('td').nth(i).inner_text() for i in range(9)]
     check('Planning AAR = FSM AAR capped at the top of the (mocked) manual range', r0[4].strip() == '48' and r0[5].strip() == '30–34' and r0[6].startswith('34') and 'manual top' in r0[6], r0)
     hl = page.locator('[data-cc-headline]').inner_text()
-    check('One plain headline with the excess and the delay picture', re.search(r'(Sustained|Short) excess \d{4}Z–\d{4}Z: \d+ arrivals over the planning AAR', hl) and 'FSM AAR 48 is above the manual’s 30–34' in hl and 'Ground Stop' not in hl, hl)
+    check('One plain headline with the excess and the delay picture', re.search(r'(Sustained|Short) excess \d{4}Z–\d{4}Z: \d+ arrivals over the planning AAR', hl) and 'AAR 48 is above the manual’s 30–34' in hl and 'Ground Stop' not in hl, hl)
     check('Demonstration data: the briefing is not written on its own', len(sent) == 0 and 'not written automatically' in page.locator('[data-cc-brief]').inner_text())
     page.locator('[data-cc-ask]').click(); page.wait_for_timeout(900)
     body = sent[0] if sent else {}
@@ -94,7 +94,7 @@ with sync_playwright() as p:
     page.screenshot(path='docs/screenshots/demand-capacity-check.png', full_page=False)
     page.locator('.cc .disc summary', has_text='How this check works').click(); page.wait_for_timeout(200)
     ab = page.locator('.cc-about').inner_text()
-    check('How it works: sources, FSM AAR rule, runways follow the wind, delays, AI provider', all(x in ab for x in ['TEST TABLE (invented)', 'Invented rates for the test.', 'starts from the FSM AAR', 'Runways follow the wind', 'slot − ETA', 'When you request a briefing', 'OpenAI']) and 'Claude' not in ab)
+    check('How it works: sources, FSM AAR rule, runways follow the wind, delays, AI provider', all(x in ab for x in ['TEST TABLE (invented)', 'Invented rates for the test.', 'else from the FSM AAR published by the FAA', 'Runways follow the wind', 'slot − ETA', 'When you request a briefing', 'OpenAI']) and 'Claude' not in ab)
     page.get_by_role('radiogroup', name='Winter-storm rates').get_by_role('radio', name='On').click(); page.wait_for_timeout(300)
     check('Winter-storm rates (in How it works) cap the manual range', '16–18*' in rows.first.locator('td').nth(5).inner_text(), rows.first.locator('td').nth(5).inner_text())
     page.get_by_role('radiogroup', name='Winter-storm rates').get_by_role('radio', name='Auto').click(); page.wait_for_timeout(200)
@@ -108,7 +108,7 @@ with sync_playwright() as p:
     ctx.close()
 
     ctx, page, sent = new_page(lang='fr')
-    check('French: tab and columns', page.get_by_role('tab', name='Vérification de capacité').count() == 1 and 'AAR FSM' in page.locator('[data-cc-hours] thead').inner_text())
+    check('French: tab and columns', page.get_by_role('tab', name='Vérification de capacité').count() == 1 and 'MANUEL' in page.locator('[data-cc-hours] thead').inner_text().upper())
     page.locator('[data-cc-ask]').click(); page.wait_for_timeout(600)
     check('French: the briefing is requested in French', sent and sent[0].get('lang') == 'fr')
     ctx.close()

@@ -64,10 +64,10 @@ with sync_playwright() as p:
     check('…in bold, and not repeated in the discussion', int(page.evaluate("() => getComputedStyle(document.querySelector('[data-wd-brief] p')).fontWeight")) >= 700 and 'centimetres' not in txt and 'briefing' not in txt.lower())
     br.locator('[data-wd-brief-copy]').click(); time.sleep(.3)
     cp = page.evaluate('window.__copied')
-    check('Its own Copy button copies the briefing alone, with the airport and the period', cp and cp[-1] == 'CYYZ — 1700Z–0459Z\n\n' + BRIEF, cp[-1:] if cp else cp)
+    check('Its own Copy button copies the briefing alone, with the airport and the period', cp and cp[-1].startswith('CYYZ — 1700Z–0459Z\nAI-GENERATED (') and cp[-1].endswith('\n\n' + BRIEF), cp[-1:] if cp else cp)
     page.locator('[data-wd-copy]').click(); time.sleep(.3)
     cp = page.evaluate('window.__copied')
-    check('…while the other Copy button keeps the whole discussion, briefing first', cp and cp[-1].startswith('CYYZ — 1700Z–0459Z\n\nBriefing\n' + BRIEF + '\nSummary\n'), cp[-1][:120] if cp else cp)
+    check('…while the other Copy button keeps the whole discussion, briefing first', cp and cp[-1].startswith('CYYZ — 1700Z–0459Z\nAI-GENERATED (') and '\n\nBriefing\n' + BRIEF + '\nSummary\n' in cp[-1], cp[-1][:120] if cp else cp)
     bps = s0.get('context', {}).get('bedposts') or []
     check('The request carries the CYYZ bedposts with their positions (for the weather near them)', len(bps) >= len(_names) and {b['point'] for b in bps} == set(_names) and all(isinstance(b['lat'], (int, float)) for b in bps), bps[:2])
     foot = page.locator('[data-wd-foot]').inner_text()

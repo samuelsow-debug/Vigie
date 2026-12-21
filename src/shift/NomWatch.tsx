@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useLive } from '../store';
 import { useShift } from './Provider';
 import { currentPoint } from './impactHistory';
-import { type Hub, span, width } from './impact';
+import { type Hub, nearSpan, span, width } from './impact';
 import { Q } from './impactCapacity';
 import { type L, type Site, when, z } from './model';
 import { nationalWatch, type Watch } from './nationalWatch';
@@ -63,9 +63,9 @@ function useLastVisit(hubs: Hub[], sites:Site[], demo: boolean, now: number, set
   return { previous: currentPoint(prior, now), blocked };
 }
 
-function WatchItem({ item, l, show }: { item: Watch; l: L; show: () => void }) {
+function WatchItem({ item, l, now, show }: { item: Watch; l: L; now: number; show: () => void }) {
   const prompts = coordination(item, l);
-  const windowLabel = item.from && item.until > item.from ? span(item.from, item.until) :
+  const windowLabel = item.from && item.until > item.from ? nearSpan(item.from, item.until, now) :
     item.from ? z(item.from) : '';
   return <div className="nom-item">
     <div>
@@ -115,7 +115,7 @@ export function NomWatch() {
           <small>{items[0].source}</small></> : <p>{noChanges}</p>}
         {partial && settled && <small>{l('Partial comparison','Comparaison partielle')}</small>}
       </div>
-      {cues.length ? <WatchItem item={cues[0]} l={l} show={()=>show(cues[0].id)}/> :
+      {cues.length ? <WatchItem now={now} item={cues[0]} l={l} show={()=>show(cues[0].id)}/> :
         <div className="nom-quiet"><p>{watch.some(w=>w.level==='low') ?
           l('No priority signal in the monitored data.', 'Aucun signal prioritaire dans les données suivies.') :
           l('No monitored hub available.', 'Aucun aéroport principal suivi disponible.')}</p></div>}
@@ -126,7 +126,7 @@ export function NomWatch() {
       {items.length>1 && <ul>{items.slice(1).map((change,index)=><li key={index}>
         <b>{change.id}</b> {change.text} <small>· {change.source}</small>
       </li>)}</ul>}
-      {cues.slice(1).map(w=><WatchItem key={w.id} item={w} l={l} show={()=>show(w.id)}/>)}
+      {cues.slice(1).map(w=><WatchItem now={now} key={w.id} item={w} l={l} show={()=>show(w.id)}/>)}
     </details>}
   </section>;
 }

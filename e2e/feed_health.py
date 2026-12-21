@@ -51,7 +51,7 @@ class Api:
 def new_page(b, prefs, w=1180, h=900):
     ctx = b.new_context(viewport={'width': w, 'height': h})
     page = ctx.new_page()
-    st = {"state": {"prefs": {"lang": "en", "theme": "light", "view": "ops", "timeMode": "utc", "airports": IDS, "rwDensity": "cards", "refreshSec": 0, **prefs}}, "version": 2}
+    st = {"state": {"prefs": {"lang": "en", "theme": "light", "view": "ops", "timeMode": "utc", "airports": IDS, "rwDensity": "cards", "sidebar": True, "refreshSec": 0, **prefs}}, "version": 2}
     page.add_init_script(f"if (!localStorage.getItem('vigie.v1')) localStorage.setItem('vigie.v1', {json.dumps(json.dumps(st))});")
     return ctx, page
 

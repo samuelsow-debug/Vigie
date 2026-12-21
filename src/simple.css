@@ -1,0 +1,53 @@
+/* Simple first, nothing removed: secondary controls sit one tap away on a phone, never above the data. */
+.panel-options { display: none; }
+.panel-options svg { width: 14px; height: 14px; transition: transform .15s; }
+.panel-options[aria-expanded=true] svg { transform: rotate(90deg); }
+.panel-options i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-left: 6px; }
+.panel-actions .fresh { font-size: 13px; }
+.side-display { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--line); }
+.side-display .seg button { min-height: 40px; }
+.weather-page-switch .btn { flex: 0 1 auto; }
+.weather-page-switch { display: flex; gap: 8px; flex-wrap: wrap; }
+.app-foot { padding-top: 0; }
+
+@media (max-width: 700px) {
+  /* one-row header: name over the clock, then search, refresh and alerts */
+  .shell .topbar.tb-phone { flex-wrap: nowrap; gap: 4px; padding-inline: 8px; }
+  .tb-phone > * { flex: none; }
+  .tb-phone .home-link { min-width: 32px; justify-content: center; }
+  .tb-phone .tb-id { flex: 1 1 0; min-width: 0; line-height: 1.2; }
+  .tb-id > b { display: block; font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tb-sub > * { flex: none; }
+  .tb-phone:has(.local-flag) .sec { display: none; }
+  .tb-sub { display: flex; align-items: center; gap: 7px; margin-top: 2px; white-space: nowrap; }
+  .shell .topbar.tb-phone .clock { position: static; transform: none; margin: 0; font-size: 13px; gap: 6px; }
+  .tb-phone .demo-flag { background: #fcd34d; color: #1a1300; font: 700 10px/1.4 var(--font); letter-spacing: .06em; text-transform: uppercase; padding: 0 5px; border-radius: 4px; }
+  .tb-phone .local-flag { font-size: 10px; line-height: 1.3; padding: 0 4px; white-space: nowrap; max-width: none; }
+  .shell .topbar.tb-phone .find-launch { position: static; margin: 0; }
+  .shell .topbar.tb-phone .refresh-meta { display: none; }
+  .shell .topbar.tb-phone .refresh .btn, .tb-phone .icon-btn { width: 40px; height: 40px; }
+  html { scroll-padding-top: calc(66px + max(8px, env(safe-area-inset-top))); }
+
+  .shell .topbar.tb-phone .clock i { box-shadow: none; }
+  .panel-options { display: inline-flex; align-items: center; }
+  .panel.folds .panel-options, .panel.folds .panel-fullscreen { order: -1; }
+  .panel.folds:not(.fold-open) .panel-actions > :not(.panel-options, .panel-fullscreen, .keep, .tag, .fresh) { display: none; }
+  /* title, Options and full screen share the first line; whatever else shows goes under them */
+  .panel.folds .panel-actions { display: contents; }
+  .panel.folds .panel-h { gap: 8px; }
+  .panel.folds .panel-h > div:first-child { order: -2; flex: 1 1 0; min-width: 45%; }
+  .panel.folds .panel-actions > :is(.tl-nav, .fresh, .tag) { flex: 1 1 100%; }
+  .panel.folds .tl-nav > :has(select), .panel.folds .tl-nav > select { flex: 1; min-width: 0; }
+  .weather-page-switch { flex-wrap: nowrap; }
+  .weather-page-switch .btn { flex: 1 1 auto; padding-inline: 8px; font-size: 13px; min-width: 0; }
+  .weather-page-switch svg { display: none; }
+  .rwc-actions .airport-open span { display: none; }
+  .view-map .main { padding-bottom: 8px; }
+  .view-map .app-foot { padding: 0 10px 8px; font-size: 11px; }
+  .view-map .app-foot .touch-only { display: none; }
+}
+@media (max-width: 370px) {
+  .tb-phone .sec { display: none; }
+  .shell .topbar.tb-phone .clock { font-size: 12px; gap: 5px; }
+  .tb-sub { gap: 5px; }
+}

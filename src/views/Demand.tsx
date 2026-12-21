@@ -404,7 +404,7 @@ export function DemandView({ views, focusIcao }: { views: AirportView[]; focusIc
     ? l(`No arrival demand is available for ${focusIcao}.`, `Aucune donnée de demande à l’arrivée pour ${focusIcao}.`)
     : t('dc.none');
   return (
-    <Panel id={panelId} title={t('dc.title')} actions={
+    <Panel id={panelId} fold title={t('dc.title')} actions={
       <>
         {impactLink}
         {!focusIcao && chartIds.length > 0 && <button type="button" className="btn btn-sm dc-compare-trigger" aria-haspopup="dialog" onClick={() => setComparing(true)}>
