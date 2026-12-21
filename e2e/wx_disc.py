@@ -64,7 +64,7 @@ with sync_playwright() as p:
     check('…in bold, and not repeated in the discussion', int(page.evaluate("() => getComputedStyle(document.querySelector('[data-wd-brief] p')).fontWeight")) >= 700 and 'centimetres' not in txt and 'briefing' not in txt.lower())
     br.locator('[data-wd-brief-copy]').click(); time.sleep(.3)
     cp = page.evaluate('window.__copied')
-    check('Its own Copy button copies the briefing alone, with the airport and the period', cp and cp[-1].startswith('CYYZ — 1700Z–0459Z\nAI-GENERATED (') and cp[-1].endswith('\n\n' + BRIEF), cp[-1:] if cp else cp)
+    check('Its own Copy button copies the briefing alone, with the airport and the period', cp and cp[-1].startswith('CYYZ — 1700Z–0459Z\nAI-GENERATED (') and '\n\n' + BRIEF + '\n\nSources: ' in cp[-1], cp[-1:] if cp else cp)
     page.locator('[data-wd-copy]').click(); time.sleep(.3)
     cp = page.evaluate('window.__copied')
     check('…while the other Copy button keeps the whole discussion, briefing first', cp and cp[-1].startswith('CYYZ — 1700Z–0459Z\nAI-GENERATED (') and '\n\nBriefing\n' + BRIEF + '\nSummary\n' in cp[-1], cp[-1][:120] if cp else cp)
