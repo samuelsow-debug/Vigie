@@ -1,5 +1,5 @@
 """Visual + interaction checks in demo mode (fixtures). Usage: python3 e2e/screens.py [base_url] [outdir]"""
-import json, sys, time
+import json, os, sys, time
 from playwright.sync_api import sync_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8787'
@@ -15,7 +15,7 @@ def check(name, cond, detail=''):
     results.append((name, bool(cond), detail)); print(('PASS' if cond else 'FAIL'), name, detail)
 
 with sync_playwright() as p:
-    b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+    b = p.chromium.launch(executable_path=os.getenv('CHROME_BIN', '/usr/bin/google-chrome'), args=['--no-sandbox'])
     errors = []
     for name, vp, prefs in [('desktop-ops', (1440, 900), {}), ('desktop-ops-light', (1440, 900), {'theme': 'light'}),
                             ('desktop-wx', (1440, 900), {'view': 'wx', 'selected': 'CYYC'}), ('desktop-outlook', (1440, 900), {'view': 'outlook'}),
@@ -34,7 +34,7 @@ with sync_playwright() as p:
         time.sleep(1.2)
         page.screenshot(path=f'{OUT}/{name}.png', full_page=False)
         if name == 'desktop-ops':
-            page.locator('#notams').scroll_into_view_if_needed(); time.sleep(.3)
+            page.keyboard.press('9'); page.wait_for_selector('#notams'); time.sleep(.6)
             page.screenshot(path=f'{OUT}/desktop-notams.png')
         if name == 'desktop-wx':
             page.locator('.wxd-panel').screenshot(path=f'{OUT}/desktop-wx-metar.png')
@@ -56,3 +56,4 @@ with sync_playwright() as p:
     check('no page errors', not errors, '; '.join(errors[:6]))
     b.close()
 print(json.dumps({'pass': sum(r[1] for r in results), 'fail': sum(not r[1] for r in results)}))
+sys.exit(0 if all(r[1] for r in results) else 1)

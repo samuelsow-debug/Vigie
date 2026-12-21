@@ -1,5 +1,6 @@
 """Local iPad WebKit check using invented flights. No external requests."""
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from urllib.parse import urlparse, parse_qs
@@ -28,7 +29,10 @@ def respond(route):
     route.fulfill(json=body)
 
 with sync_playwright() as p:
-    browser = p.webkit.launch(executable_path=p.webkit.executable_path)
+    # Safari's engine when it is installed; otherwise Chromium with the same iPad profile
+    webkit = os.path.exists(p.webkit.executable_path)
+    browser = p.webkit.launch() if webkit else p.chromium.launch(executable_path=os.getenv('CHROME_BIN', '/usr/bin/google-chrome'), args=['--no-sandbox'])
+    print('Engine:', 'WebKit' if webkit else 'Chromium (WebKit not installed)')
     for confirmed, profile in [(False,'iPad Pro 11'),(True,'iPad Pro 11 landscape')]:
         calls.clear()
         page = browser.new_page(**p.devices[profile])

@@ -17,6 +17,7 @@ export interface TrafficAc {
   lon: number;
   /** seconds since the position was received */ age: number | null;
   /** the altitude is geometric (GPS): no barometric altitude was received */ ag?: true;
+  /** the aircraft reports itself as a rotorcraft (emitter category A7) */ hl?: true;
   /** position source: adsb_icao, mlat, tisb_…, adsr_…, mode_s, other */ src: string;
 }
 
@@ -298,7 +299,10 @@ export const FR24_AIRPORT_LIMIT = 50;
 
 // ---------------------------------------------------------------- history trails (1.46)
 
-export interface TrailPt { t: number; lat: number; lon: number }
+export interface TrailPt {
+  t: number; lat: number; lon: number;
+  /** altitude received with the position, ft or 'gnd'; absent when unknown (past traces) */ a?: number | 'gnd';
+}
 export const TRAIL_KEEP_MS = 10 * 60_000;
 /** a gap longer than this breaks the trail (the aircraft was out of view or the feed paused) */
 export const TRAIL_GAP_MS = 3 * 60_000;
@@ -317,8 +321,8 @@ export class TrailStore {
       const k = x.h.toLowerCase(), a = this.m.get(k) ?? [];
       const last = a[a.length - 1];
       if (last && t <= last.t) continue; // same report again, or older
-      if (last && last.lat === x.lat && last.lon === x.lon) { last.t = t; continue; } // not moved: keep one point
-      a.push({ t, lat: x.lat, lon: x.lon });
+      if (last && last.lat === x.lat && last.lon === x.lon) { last.t = t; if (x.a != null) last.a = x.a; continue; } // not moved: keep one point
+      a.push({ t, lat: x.lat, lon: x.lon, ...(x.a != null ? { a: x.a } : {}) });
       this.m.set(k, a);
     }
     this.prune(fetchedAt);

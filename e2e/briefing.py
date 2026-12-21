@@ -76,6 +76,8 @@ def run(browser, width, height, fr=False):
     assert sent[2]['scope'] == 'national' and sent[2]['inquiry']['history'] == []
     assert 'Personal edit' not in json.dumps(sent[2])
     click(loc('.sd header button').filter(has_text='1245Z'))
+    expect(loc('[data-planning-briefings]')).to_be_visible()
+    click(loc('.sd-tabs button').filter(has_text='Briefing').last)
     expect(scope.first).to_have_attribute('aria-pressed', 'true')
     expect(ai.locator('article:visible')).to_contain_text('Mock reply 2')
     click(script.first)

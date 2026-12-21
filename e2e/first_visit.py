@@ -58,12 +58,12 @@ with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path=CHROME, args=['--no-sandbox', '--disable-background-networking', '--disable-sync', '--disable-component-update'])
 
     # 1. the language of the device, until the user chooses
-    for locale, lang, first in (('fr-CA', 'fr', 'Pistes et NOTAM'), ('en-CA', 'en', 'Runways & NOTAMs'), ('es-MX', 'en', 'Runways & NOTAMs')):
+    for locale, lang, first in (('fr-CA', 'fr', 'Pistes'), ('en-CA', 'en', 'Runways'), ('es-MX', 'en', 'Runways')):
         context, page, errors = page_for(browser, locale=locale)
         check('First visit opens the national overview', page.locator('.view-overview').count() == 1)
         page.keyboard.press('1')
         page.wait_for_selector('#runways')
-        nav = page.locator('nav.nav button').first.inner_text()
+        nav = page.locator('nav.nav button[aria-current=page]').inner_text()
         check(f'First visit on a device set to {locale}: the page is in {"French" if lang == "fr" else "English"}',
               page.evaluate('document.documentElement.lang') == lang and first in nav and not errors, (nav, errors))
         if locale == 'fr-CA':
@@ -72,7 +72,7 @@ with sync_playwright() as playwright:
             page.reload(wait_until='domcontentloaded')
             page.wait_for_timeout(1200)
             check('…and a language chosen by hand is kept on the next visit, whatever the device says',
-                  page.evaluate('document.documentElement.lang') == 'en' and 'Runways & NOTAMs' in page.locator('nav.nav button').first.inner_text())
+                  page.evaluate('document.documentElement.lang') == 'en' and 'Runways' in page.locator('nav.nav').inner_text())
         context.close()
 
     # 2. before the first answer: loading, not out of date; 7. then a failure of everything: one chip, not eleven
@@ -90,14 +90,14 @@ with sync_playwright() as playwright:
     page.wait_for_timeout(1500)
     group = page.locator('[data-att-group="STALE"]')
     singles = page.locator('.att-chip:not(.group)')
-    check('Everything fails: one chip says STALE for the 11 airports, instead of one chip each',
-          group.count() == 1 and '11 airports' in group.inner_text() and 'STALE' in group.inner_text() and singles.count() == 0 and page.locator('[data-rw-pending]').count() == 0,
+    check('Everything fails: one chip says STALE for the 6 priority airports, instead of one chip each',
+          group.count() == 1 and '6 airports' in group.inner_text() and 'STALE' in group.inner_text() and singles.count() == 0 and page.locator('[data-rw-pending]').count() == 0,
           (group.count(), singles.count(), page.locator('.att-strip').inner_text() if page.locator('.att-strip').count() else ''))
-    check('…its tooltip names the airports', 'CYUL' in (group.get_attribute('title') or '') and 'CYLW' in (group.get_attribute('title') or ''))
+    check('…its tooltip names the airports', 'CYUL' in (group.get_attribute('title') or '') and 'CYVR' in (group.get_attribute('title') or ''))
     group.click()
     page.wait_for_timeout(300)
-    check('…and it opens on demand into the eleven chips, then closes again',
-          group.get_attribute('aria-expanded') == 'true' and singles.count() == 11, singles.count())
+    check('…and it opens on demand into the six chips, then closes again',
+          group.get_attribute('aria-expanded') == 'true' and singles.count() == 6, singles.count())
     group.click()
     page.wait_for_timeout(300)
     check('…closed again: one chip', group.get_attribute('aria-expanded') == 'false' and singles.count() == 0, singles.count())
@@ -124,9 +124,9 @@ with sync_playwright() as playwright:
             page.wait_for_timeout(400)
     menu()
     check('Touch-only screen: the shortcut numbers of the menu are hidden and the hint about touching and holding shows',
-          page.locator('.nav-key').count() == 8 and not page.locator('.nav-key').first.is_visible() and page.locator('[data-touch-hint]').is_visible()
+          page.locator('.nav-key').count() == 10 and not page.locator('.nav-key').first.is_visible() and page.locator('[data-touch-hint]').is_visible()
           and 'Touch and hold' in page.locator('[data-touch-hint]').inner_text())
-    weather = page.locator('nav.nav button').nth(1)
+    weather = page.locator('nav.nav button').nth(3)
     title = weather.get_attribute('title')
     init = hold(page, weather)
     tip = page.locator('.touch-tip')
@@ -137,7 +137,7 @@ with sync_playwright() as playwright:
     weather.dispatch_event('pointerup', init)
     weather.dispatch_event('click', {'bubbles': True, 'cancelable': True})
     page.wait_for_timeout(300)
-    check('…and lifting the finger does not press the button: the section has not changed', page.locator('nav.nav button').first.get_attribute('aria-current') == 'page')
+    check('…and lifting the finger does not press the button: the section has not changed', weather.get_attribute('aria-current') is None)
     weather.tap()
     page.wait_for_timeout(600)
     check('…a plain tap still does: the section changes and the bubble is gone',

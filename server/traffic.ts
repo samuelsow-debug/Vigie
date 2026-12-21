@@ -47,6 +47,7 @@ export function normalizeAdsb(j: unknown): { ac: TrafficAc[]; total: number; tru
       h: h.toLowerCase(), c: str(x.flight), r: str(x.r), t: str(x.t), a: alt, gs: num(x.gs), trk: num(x.track) ?? num(x.true_heading),
       vr: num(x.baro_rate) ?? num(x.geom_rate), sq: str(x.squawk), em: em && em !== 'none' ? em : null,
       lat: Math.round(lat * 1e5) / 1e5, lon: Math.round(lon * 1e5) / 1e5, age, src: str(x.type) ?? 'other', ...(geom != null ? { ag: true as const } : {}),
+      ...(str(x.category) === 'A7' ? { hl: true as const } : {}),
     });
   }
   return { ac: out, total: list.length - vehicles, ...(truncated ? { truncated } : {}) };

@@ -10,13 +10,11 @@ import { useT } from './i18n';
 import { airSitTrial, HUBS, useLive, usePersist, useStorageIssue } from './store';
 import { sectionForKey } from './sections';
 import { installTouchTips } from './touchTips';
-import { AirportFocus } from './components/AirportFocus';
 import { Sidebar } from './components/Sidebar';
 import { FeedBanner, OverviewLinks, TopBar } from './components/TopBar';
-import { AboutModal, AddAirportModal, AlertsModal, AuthGate, SettingsModal } from './components/Modals';
+import { AuthGate } from './components/AuthGate';
 import { Handover, WorkTools, useJournal } from './components/WorkTools';
 import { AirportSheet, Overview } from './views/Overview';
-import { NotamDrawer, NotamPanel } from './views/NotamTimeline';
 import { refreshAll, refreshDemand, refreshOutlook } from './api';
 const RunwaysPanel = lazy(() => import('./views/Runways').then(m => ({ default: m.RunwaysPanel })));
 const WeatherView = lazy(() => import('./views/Weather').then(m => ({ default: m.WeatherView })));
@@ -27,11 +25,36 @@ const MapView = lazy(() => import('./views/MapView').then(m => ({ default: m.Map
 const LiveAtcView = lazy(() => import('./views/LiveAtc').then(m => ({ default: m.LiveAtcView })));
 const FlightAwareView = lazy(() => import('./views/FlightAware').then(m => ({ default: m.FlightAwareView })));
 
+const loadNotams = () => import('./views/NotamTimeline'), loadModals = () => import('./components/Modals'), loadFocus = () => import('./components/AirportFocus');
+const NotamPanel = lazy(() => loadNotams().then(m => ({ default: m.NotamPanel })));
+const NotamDrawer = lazy(() => loadNotams().then(m => ({ default: m.NotamDrawer })));
+const AirportFocus = lazy(() => loadFocus().then(m => ({ default: m.AirportFocus })));
+const SettingsModal = lazy(() => loadModals().then(m => ({ default: m.SettingsModal })));
+const AlertsModal = lazy(() => loadModals().then(m => ({ default: m.AlertsModal })));
+const AddAirportModal = lazy(() => loadModals().then(m => ({ default: m.AddAirportModal })));
+const AboutModal = lazy(() => loadModals().then(m => ({ default: m.AboutModal })));
+
+/** Once the first screen is up, fetch what can open over any section, so that it opens at once and also when the network is down. */
+function usePreload() {
+  useEffect(() => {
+    const id = setTimeout(() => { for (const load of [loadNotams, loadModals, loadFocus]) load().catch(() => {}); }, 2500);
+    return () => clearTimeout(id);
+  }, []);
+}
+
 // A failed import (e.g. after a deployment) must not take the menu and other sections down.
 class ViewBoundary extends Component<{ children: ReactNode; fallback: ReactNode }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
+}
+
+/** Something that opens over the page: its file may still be on its way, and a failure to get it must be said. */
+function Layer({ children }: { children: ReactNode }) {
+  const t = useT();
+  return <ViewBoundary fallback={
+    <div className="feed-banner layer-error" role="alert" data-view-error>{t('view.error')} <button className="btn btn-sm" onClick={() => window.location.reload()}>{t('view.reload')}</button></div>
+  }><Suspense fallback={null}>{children}</Suspense></ViewBoundary>;
 }
 
 function useTheme() {
@@ -55,6 +78,7 @@ function useTheme() {
 
 export default function App() {
   useTheme();
+  usePreload();
   useLiveData();
   const t = useT();
   const view = usePersist(s => s.prefs.view);
@@ -91,7 +115,9 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.defaultPrevented || e.repeat) return;
-      if (document.querySelector('dialog[open]') || useLive.getState().ui.menuOpen) return;
+      // a dialog that was asked for counts from the moment it is asked, also while its file is still loading
+      const open = useLive.getState().ui;
+      if (document.querySelector('dialog[open]') || open.menuOpen || open.modal || open.drawer) return;
       const el = e.target as HTMLElement | null;
       if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
       const target = e.key === '0' ? 'overview' : sectionForKey(e.key);
@@ -170,7 +196,7 @@ export default function App() {
       </div>
       {ui.menuOpen && <div className="scrim" onClick={() => setUi({ menuOpen: false })} aria-hidden />}
       {ui.overviewAirport && !ui.authRequired && <AirportSheet icao={ui.overviewAirport} views={views}/>}
-      {solo && <AirportFocus v={solo} views={views}>{(tab, go, group) =>
+      {solo && <Layer><AirportFocus v={solo} views={views}>{(tab, go, group) =>
         <ViewBoundary key={tab + solo.icao} fallback={<p className="empty" role="alert">{t('view.error')}</p>}>
           <Suspense fallback={<p className="empty" role="status">{t('loading')}</p>}>
             {tab === 'ops' && <RunwaysPanel views={[solo]} onNotams={() => go('notams')} />}
@@ -180,13 +206,13 @@ export default function App() {
             {tab === 'map' && <MapView views={[solo]} focusIcao={solo.icao} />}
           </Suspense>
         </ViewBoundary>}
-      </AirportFocus>}
-      {ui.drawer?.kind === 'notam' && <NotamDrawer id={ui.drawer.id} focusIcao={ui.drawer.icao ?? solo?.icao} onClose={() => setUi({ drawer: null })} />}
+      </AirportFocus></Layer>}
+      {ui.drawer?.kind === 'notam' && <Layer><NotamDrawer id={ui.drawer.id} focusIcao={ui.drawer.icao ?? solo?.icao} onClose={() => setUi({ drawer: null })} /></Layer>}
       {ui.modal === 'handover' && <Handover views={views} />}
-      {ui.modal === 'settings' && <SettingsModal onClose={() => setUi({ modal: null })} />}
-      {ui.modal === 'alerts' && <AlertsModal onClose={() => setUi({ modal: null })} />}
-      {ui.modal === 'add' && <AddAirportModal onClose={() => setUi({ modal: null })} />}
-      {ui.modal === 'about' && <AboutModal onClose={() => setUi({ modal: null })} />}
+      {ui.modal === 'settings' && <Layer><SettingsModal onClose={() => setUi({ modal: null })} /></Layer>}
+      {ui.modal === 'alerts' && <Layer><AlertsModal onClose={() => setUi({ modal: null })} /></Layer>}
+      {ui.modal === 'add' && <Layer><AddAirportModal onClose={() => setUi({ modal: null })} /></Layer>}
+      {ui.modal === 'about' && <Layer><AboutModal onClose={() => setUi({ modal: null })} /></Layer>}
       {ui.authRequired && <AuthGate />}
     </div></ShiftProvider></FieldProvider></TmiProvider>
   );

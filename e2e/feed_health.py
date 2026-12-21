@@ -92,8 +92,10 @@ with sync_playwright() as p:
     check('…the last weather observation is kept too (the crosswind is still worked out)', 'no wind observation' not in c1 and card.locator('.rwc-xw, .rwc-cxw').count() >= 1)
     strip = page.locator('.att-strip').inner_text() if page.locator('.att-strip').count() else ''
     check('…and the attention strip lists the airports whose NOTAMs are not updated', 'CYYZ NOTAM NOT UPDATED' in strip.replace('\n', ' '), strip.replace('\n', ' ')[:200])
+    page.keyboard.press('9'); page.wait_for_selector('#notams')
     ntf = page.locator('[data-nt-failed]')
     check('The NOTAM list says so as well, with the time of the NOTAMs shown', ntf.count() == 1 and re.search(r'CYYZ: fetch failed \(showing the NOTAMs received at \d{4}Z\)', ntf.inner_text()), ntf.inner_text()[:160] if ntf.count() else '')
+    page.keyboard.press('1'); page.wait_for_selector('#rw-CYYZ')
     tb = page.evaluate("() => { const r = [...document.querySelectorAll('.topbar > *, .topbar-r > *')].filter(e => e.getClientRects().length).map(e => e.getBoundingClientRect()); let n = 0; for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) { const a = r[i], b = r[j]; if (a.width >= window.innerWidth * .6 || b.width >= window.innerWidth * .6) continue; const w = Math.min(a.right, b.right) - Math.max(a.left, b.left), h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top); const inside = (a.left <= b.left && a.right >= b.right) || (b.left <= a.left && b.right >= a.right); if (w > 2 && h > 2 && !inside) n++; } return n; }")
     check('No sideways scroll at 1180 px, and nothing overlaps in the top bar', overflow(page) <= 0 and tb == 0, (overflow(page), tb))
     page.screenshot(path=f'{OUT}/feed-failed-1180.png')

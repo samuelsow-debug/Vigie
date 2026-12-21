@@ -369,7 +369,7 @@ describe('history trails built from the live refreshes', () => {
     s.add([ac({ h: 'aaa001', lat: 44, lon: -79, age: 2 })], at(0)); // same report again
     s.add([ac({ h: 'aaa001', lat: 44.1, lon: -79, age: 0 })], at(1));
     s.add([ac({ h: 'aaa001', lat: 44.1, lon: -79, age: 0 })], at(2)); // not moved: one point, time updated
-    expect(s.get('aaa001')).toEqual([{ t: at(0) - 2000, lat: 44, lon: -79 }, { t: at(2), lat: 44.1, lon: -79 }]);
+    expect(s.get('aaa001')).toEqual([{ t: at(0) - 2000, lat: 44, lon: -79, a: 30000 }, { t: at(2), lat: 44.1, lon: -79, a: 30000 }]);
     s.add([ac({ h: 'bbb001', lat: 45, lon: -75 })], at(2) + TRAIL_KEEP_MS + 1);
     expect(s.get('aaa001')).toEqual([]); // older than 10 minutes: gone
     expect(s.size).toBe(1);

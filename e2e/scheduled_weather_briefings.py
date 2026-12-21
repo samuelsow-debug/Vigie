@@ -235,10 +235,13 @@ def run(browser, width, height, fr=False, mode='ready'):
     expect(page.locator('.wb-text')).to_contain_text('NOC PLANNING BRIEFING · TEST DATA')
     assert state['runs'][0]['planningDay'] == 'tomorrow'
     weather_sources = page.locator('.wb-source-details').filter(has_text='Messages officiels et heures des sources' if fr else 'Official reports and source times')
+    click(page.locator('.wb-background > summary'))
+    weather_sources = weather_sources.last  # the outer block holds this one
     click(weather_sources.locator('summary'))
     expect(weather_sources).to_contain_text('METAR CYUL 201200Z')
     expect(weather_sources).to_contain_text('Périmé' if fr else 'Stale')
     ops_sources = page.locator('.wb-source-details').filter(has_text='Sources opérationnelles et heures de vérification' if fr else 'Operational sources and review times')
+    ops_sources = ops_sources.last
     click(ops_sources.locator('summary'))
     expect(ops_sources).to_contain_text('Plan A · AAR 32 · DEP 36')
     click(page.get_by_role('button', name='Copier le briefing' if fr else 'Copy briefing', exact=True))

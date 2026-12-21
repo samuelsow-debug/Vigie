@@ -64,7 +64,8 @@ with sync_playwright() as p:
     cyul.locator('.rwc-xw').click(); time.sleep(.2)
     check('Crosswind bar collapses again', cyul.locator('.rwc-panel').count() == 0)
 
-    # ---- NOTAM band -> original NOTAM
+    # ---- NOTAM band -> original NOTAM (the timeline has its own section)
+    page.keyboard.press('9'); page.wait_for_selector('#notams .band'); time.sleep(.5)
     page.locator('.band.cat-RWY_CLOSURE').first.click(); time.sleep(.3)
     txt = page.locator('.drawer').inner_text()
     check('NOTAM band opens original NOTAM with validity', 'E7504/26' in txt and 'RWY 06R/24L CLSD' in txt and 'Validity' in txt)
@@ -104,13 +105,16 @@ with sync_playwright() as p:
     check('Hidden-by-filter count shown', 'Hidden by filters' in page.locator('.filters').inner_text())
     page.locator('.fchip:has-text("Taxiway")').click()
 
+    page.keyboard.press('1'); page.wait_for_selector('#runways'); time.sleep(.4)
     page.locator('#runways .panel-h button[aria-label="Full screen"]').click(); time.sleep(.4)
     a = page.evaluate("document.fullscreenElement && document.fullscreenElement.id")
     page.evaluate("document.exitFullscreen()"); time.sleep(.4)
+    page.keyboard.press('9'); page.wait_for_selector('#notams'); time.sleep(.4)
     page.locator('#notams .panel-h button[aria-label="Full screen"]').click(); time.sleep(.4)
     bfs = page.evaluate("document.fullscreenElement && document.fullscreenElement.id")
     page.evaluate("document.exitFullscreen()"); time.sleep(.3)
     check('Runways and NOTAM panels have independent full-screen', a == 'runways' and bfs == 'notams', f'{a}, {bfs}')
+    page.keyboard.press('1'); page.wait_for_selector('#rw-CYUL'); time.sleep(.4)
 
     # ---- Attention strip and compact layout
     strip = page.locator('.att-strip').inner_text()
@@ -289,22 +293,22 @@ with sync_playwright() as p:
     page.locator('.d-controls .seg button:has-text("60 min")').click()
     page.locator('.d-controls .seg button:has-text("Next 6 h")').click()
     page.keyboard.press('1'); time.sleep(.5)
-    check('Key 1 returns to Runways & NOTAMs', prefs(page)['view'] == 'ops')
+    check('Key 1 returns to Runways', prefs(page)['view'] == 'ops')
 
     # ---- Language switch completeness
     page.locator('.topbar .seg button:has-text("FR")').click(); time.sleep(.4)
-    for v in ['Pistes et NOTAM', 'Météo des aéroports', 'Perspectives hubs', 'Demande et capacité', 'Carte']:
+    for v in ['Pistes', 'Chronologie NOTAM', 'Météo des aéroports', 'Perspectives hubs', 'Demande et capacité', 'Carte']:
         page.locator(f'.nav button:has-text("{v}")').click(); time.sleep(.7)
         body = page.locator('body').inner_text()
         leftovers = re.findall(r'\b(?:rw|nt|xw|wx|ol|map|set|al|att|src|side)\.[a-zA-Z]+', body)
         eng = [w for w in ['Runways in use', 'Arrivals', 'Departures', 'Crosswind', 'Details', 'Airport weather', 'Layers', 'Temperature', 'Monitoring scope', 'Latest METAR', 'Visibility', 'Ceiling', 'Busiest hour', 'Needs attention', 'Go to', 'Arrival rate'] if w in body]
         check(f'FR view "{v}": no untranslated keys or English UI labels', not leftovers and not eng, (leftovers + eng)[:5])
     page.locator('.topbar .seg button:has-text("EN")').click()
-    page.locator('.nav button:has-text("Runways & NOTAMs")').click(); time.sleep(.5)
+    page.locator('.nav button:has-text("Runways")').click(); time.sleep(.5)
 
     # ---- Contrast in both themes
     pairs = [['body', None], ['.rwc-city', '.rwcard'], ['.panel-sub', '.panel'], ['.rwc-field .eyebrow', '.rwcard'], ['.sc-city', '.sidebar'], ['.scope-hint', '.sidebar'],
-             ['.cat.cat-VFR', None], ['.cat.cat-MVFR', None], ['.cat.cat-IFR', None], ['.cat.cat-LIFR', None], ['.seg button.on', None], ['.fresh-stale', '.rwcard'], ['.rwc-side .tag-warn', '.rwcard'], ['.rwc-xw .ctx', '.rwcard']]
+             ['.cat.cat-VFR:not(.cat-old)', None], ['.cat.cat-old', '.rwcard'], ['.cat.cat-MVFR', None], ['.cat.cat-IFR', None], ['.cat.cat-LIFR', None], ['.seg button.on', None], ['.fresh-stale', '.rwcard'], ['.rwc-side .tag-warn', '.rwcard'], ['.rwc-xw .ctx', '.rwcard']]
     for theme in ['dark', 'light']:
         page.evaluate(f"document.documentElement.dataset.theme = '{theme}'"); time.sleep(.2)
         out = page.evaluate(CONTRAST, pairs)
@@ -354,3 +358,4 @@ with sync_playwright() as p:
     check('No page errors', not errs, errs[:3])
     b.close()
 print(json.dumps({'pass': sum(r[1] for r in res), 'fail': sum(not r[1] for r in res)}))
+sys.exit(0 if all(ok for _, ok in res) else 1)

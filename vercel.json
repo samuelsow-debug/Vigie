@@ -57,7 +57,7 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "frame-ancestors 'self'; object-src 'none'; base-uri 'self'"
+          "value": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https://tile.openstreetmap.org https://geo.weather.gc.ca https://tiles.arcgis.com https://mapservices.weather.noaa.gov; media-src 'self' blob:; connect-src 'self' blob: data: https://api.upmeet.ai https://*.upmeet.ai https://*.amazonaws.com https://huggingface.co https://*.huggingface.co https://*.hf.co; frame-src https:; form-action 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'"
         },
         {
           "key": "X-Frame-Options",

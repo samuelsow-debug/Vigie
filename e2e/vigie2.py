@@ -18,7 +18,8 @@ def check(name, condition):
 
 def workspace(browser, size, feeds=None):
     w, h = size
-    pg = browser.new_page(viewport={'width': w, 'height': h}, locale='en-CA', has_touch=w <= 1024)
+    pg = browser.new_page(viewport={'width': w, 'height': h}, locale='en-CA', has_touch=w <= 1024,
+                          bypass_csp=True)  # its wait conditions are evaluated as text; the policy has its own check (csp.py)
     pg.on('pageerror', lambda e: errors.append(str(e)))
     pg.set_default_timeout(8500)
     st = {'prefs': {'lang': 'en', 'view': 'overview', 'experience': 'essential',
@@ -77,6 +78,7 @@ with sync_playwright() as pw:
         check('NOTAM shortcut uses the selected airport', page.evaluate(STATE + '.prefs.notamScope') == 'selected')
         loc('.nt-ftoggle').click()
         expect(loc('.filters')).to_be_visible()
+        go(page, '1', '#rw-CYUL')
         loc('[data-rw-more=CYUL]').click()
         expect(loc('[data-ils-toggle=CYUL]')).to_be_visible()
         loc('[data-rw-more=CYUL]').click()

@@ -63,6 +63,10 @@ Under **Map → NC-AirSit**, [compare the NC-AirSit image with the map](docs/air
 - **Access.** Sessions end after 30 days on the server. Production without `VIGIE_PASSCODE` serves no licensed data and makes no Flightradar24 call. `VIGIE_FR24_DAILY_CREDITS` caps the daily credits (3,000 by default).
 - **Phone.** The header is one row; time, language and theme are in the menu. In *Runways*, *NOTAM timeline* and *Demand*, secondary controls are behind **Options**, which shows a dot when one is not at its usual setting.
 - **Offline.** The app opens without a network (`public/sw.js`). No operational data is kept by it.
+- **Departures (4.1.1).** An aircraft that came down and is climbing again within 6 minutes (training circuit, missed approach) is no longer shown as a probable departure. Helicopters are accepted from 40 kt, only with a track from the field.
+- **Traffic limit (4.1.1).** On a view wider than the 250 NM the source allows, a dashed line shows where the answer stops. The source does not publish its receiver coverage: Vigie says so and draws none.
+- **Script policy (4.1.1).** `vercel.json` lists the only sites Vigie may load from or send to; no script other than its own runs. The local server sends the same headers and `e2e/csp.py` checks every section. A new outside source must be added to that list.
+- **Loading (4.1.1).** Libraries, texts, the NOTAM timeline, dialogs and the airport summary are separate files, so an update downloads less.
 
 ## 2.0.0 — National overview and shift handover
 

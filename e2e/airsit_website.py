@@ -65,7 +65,7 @@ def check(name, value):
 
 
 def open_map(browser, w=1366, h=860, lang='en', capture=True, query='?view=airsit'):
-    ctx=browser.new_context(viewport={'width':w,'height':h},has_touch=w<1200,locale=lang)
+    ctx=browser.new_context(viewport={'width':w,'height':h},has_touch=w<1200,locale=lang,bypass_csp=True)  # its wait conditions are evaluated as text (see csp.py)
     pg=ctx.new_page()
     pg.set_default_timeout(5500)
     pg.on('pageerror',lambda e: errors.append(str(e)))

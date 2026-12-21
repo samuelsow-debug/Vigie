@@ -11,7 +11,7 @@ expect.set_options(timeout=15000)
 
 
 def open_workspace(browser, *, fallback=False):
-    page = browser.new_page(viewport={'width': 1440, 'height': 900})
+    page = browser.new_page(service_workers='block', viewport={'width': 1440, 'height': 900})
     page.on('pageerror', lambda e: errors.append(str(e)))
     # Synthetic feeds only. The auxiliary chart data is not needed here.
     page.route('**/api/**', lambda route: route.fulfill(json={'configured': False}))
@@ -25,6 +25,7 @@ def open_workspace(browser, *, fallback=False):
 
 
 def check_fullscreen(page, fallback=False):
+    page.keyboard.press('9')
     panel = page.locator('#notams')
     button = panel.locator('.panel-actions button[aria-label="Plein écran"]')
     button.click()
@@ -40,6 +41,8 @@ def check_fullscreen(page, fallback=False):
     expect(panel.locator('.panel-actions button[aria-label="Quitter le plein écran"]')).to_be_visible()
     panel.locator('.panel-actions button[aria-label="Quitter le plein écran"]').click()
     expect(page.locator('#notams.is-full')).to_have_count(0)
+    page.keyboard.press('1')
+    page.wait_for_selector('#rw-CYUL')
     print('PASS NOTAM details above', 'CSS' if fallback else 'native', 'full screen')
 
 
@@ -105,7 +108,7 @@ with sync_playwright() as playwright:
     page.route('**/assets/Mail-*.js', lambda route: route.abort())
     page.locator('.nav').get_by_role('button', name='Emails', exact=True).click()
     expect(page.locator('[data-view-error]')).to_be_visible()
-    page.locator('.nav button').first.click()
+    page.locator('.nav').get_by_role('button', name='Runways', exact=True).click()
     expect(page.locator('#rw-CYUL')).to_be_visible()
     print('PASS failed section isolated from the rest of the workspace')
     page.close()

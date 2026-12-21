@@ -38,7 +38,7 @@ import { useTrafficTags } from './useTrafficTags';
 import { watchTrafficLabels } from './trafficLabels';
 import { openAircraftCard } from './Fr24Card';
 import { ALL_MONITORED, useRoles } from './TrafficFlow';
-import { TRACE_MAX, TrailStore, demoPast, roleAirport, roleOf, showFilter, traceCandidates, type TraceResult, type TrafficAc } from '../../shared/traffic';
+import { esc, TRACE_MAX, TrailStore, demoPast, roleAirport, roleOf, showFilter, traceCandidates, type TraceResult, type TrafficAc } from '../../shared/traffic';
 import { DEFAULT_TRAIL, FlightAwareArrivals, TrafficPanel, type TrailPre } from './TrafficPanel';
 import { drawTracks, parsePasted, trackKey, TracksPanel, useTrackText, visibleSets, type DirFilter, type TracksFeed } from './MapTracks';
 
@@ -740,6 +740,16 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
     for (const x of tf.ac) { const r = roleOf(x, roleSets); if (r) c[r]++; }
     return c;
   }, [tf.ac, roleSets]);
+  // The source gives at most 250 NM around a point: on a wider view, show where the answer stops.
+  const limit = lp.on.traffic && feed.capped && !feed.demo && feed.area && feed.fetchedAt != null ? feed.area : null;
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !mapReady || !limit) return;
+    const ring = L.circle([limit.lat, limit.lon], { radius: limit.r * 1852, className: 'tf-limit', fill: false, weight: 1.5, dashArray: '6 6', interactive: false }).addTo(m);
+    const label = L.marker([Math.min(85, limit.lat + limit.r / 60), limit.lon], { interactive: false, keyboard: false,
+      icon: L.divIcon({ className: 'tf-limit-label', html: esc(t('tf.limit', { n: limit.r })), iconSize: undefined }) }).addTo(m);
+    return () => { ring.remove(); label.remove(); };
+  }, [limit?.lat, limit?.lon, limit?.r, mapReady, lang]); // eslint-disable-line react-hooks/exhaustive-deps
   const trafficLayer = useRef<ReturnType<typeof createTrafficLayer> | null>(null);
   useEffect(() => () => { trafficLayer.current?.clear(); trafficLayer.current = null; }, []);
   const tfTrail = snapshot ? 0 : lp.traffic?.trail ?? DEFAULT_TRAIL;

@@ -83,7 +83,7 @@ def verify(browser, width, height, fr, touch):
     go('.home-link')
     expect(loc('.ov')).to_be_visible()
     go('.sd-next-call')
-    expect(loc('.call-scopes')).to_be_visible()
+    expect(loc('[data-planning-briefings]')).to_be_visible()
     assert not errors, errors
     print('PASS', width, fr, 'alert access, scope, finder, shortcuts, demand, webinar draft and next briefing')
     page.close()

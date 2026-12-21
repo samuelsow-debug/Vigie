@@ -2,7 +2,7 @@
 
 
 // server/http.ts
-var VERSION = "4.1.0";
+var VERSION = "4.1.1";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -8390,7 +8390,8 @@ function normalizeAdsb(j) {
       lon: Math.round(lon * 1e5) / 1e5,
       age,
       src: str(x.type) ?? "other",
-      ...geom != null ? { ag: true } : {}
+      ...geom != null ? { ag: true } : {},
+      ...str(x.category) === "A7" ? { hl: true } : {}
     });
   }
   return { ac: out, total: list.length - vehicles, ...truncated ? { truncated } : {} };

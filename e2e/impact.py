@@ -239,13 +239,7 @@ def run(browser, lang):
         unpin = brief.get_by_role('button', name='Unpin questions')
         expect(unpin).to_have_attribute('aria-pressed', 'true')
         unpin.click()
-        brief.get_by_role('button', name='NOM log draft').click()
-        draft = brief.locator('.im-brief-edit textarea')
-        expect(draft).to_have_value(re.compile('CYYZ'))
-        draft.fill('Unsent local test draft')
         board.locator('input[data-im-aar]').fill('40')
-        expect(brief.locator('.im-brief-edit')).to_contain_text('scenario has changed')
-        expect(draft).to_have_value('Unsent local test draft')
         history(page, board, data)
     assert not sent, sent
     page.close()

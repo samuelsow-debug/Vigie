@@ -75,7 +75,10 @@ def run(browser,w,h,fr):
     layer=page.locator('.as-frame-layer')
     btn=page.frame_locator('.as-plane iframe').locator('button')
     expect(btn).to_be_visible()
-    btn.tap()
+    # a real touch: Playwright gives positions inside a scaled frame as if it were not scaled
+    box,outer=btn.bounding_box(),frame.bounding_box()
+    scale=outer['width']/frame.evaluate('f=>f.clientWidth')
+    page.touchscreen.tap(outer['x']+(box['x']-outer['x']+box['width']/2)*scale,outer['y']+(box['y']-outer['y']+box['height']/2)*scale)
     expect(btn).to_have_text('OK')
     check('Interactive source in a single isolated frame',hits==[None] and "display-capture 'none'" in frame.get_attribute('allow'))
     expect(axes.locator('line')).to_have_count(2)
