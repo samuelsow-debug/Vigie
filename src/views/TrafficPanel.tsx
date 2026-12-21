@@ -59,6 +59,8 @@ export function TrafficPanel({ exchange, st, prefs, set, t, now, flow: fl, pre }
       </p>
       {st.demo && <p className="muted">{t('tf.demo')}</p>}
       {st.capped && <p className="muted">{t('tf.capped')}</p>}
+      {st.truncated && <p className="src-warn" data-traffic-cut>{t('tf.truncated', { n: st.ac.length })}</p>}
+      {st.state !== 'idle' && !st.demo && st.fetchedAt != null && <p className={st.ac.length ? 'muted' : 'src-warn'} data-traffic-coverage>{t(st.ac.length ? 'tf.coverage' : 'tf.empty')}</p>}
       {st.state !== 'idle' && !st.demo && st.configured === false && <p className="muted">{t('tf.noKey')}</p>}
       {fl && <FlowControls fl={fl} flow={flow} set={(p: Partial<TrafficPrefs>) => set({ ...prefs, ...p })} t={t} now={now} />}
       <Seg label={t('tf.alt')} value={alt} onChange={v => set({ ...prefs, alt: v })} options={[{ v: 'all', label: t('tf.alt.all') }, { v: 'high', label: t('tf.alt.high') }, { v: 'low', label: t('tf.alt.low') }]} />

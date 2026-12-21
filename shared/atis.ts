@@ -105,7 +105,7 @@ export function parseAtis(rawIn: string, opts: { station?: string; source: strin
     const postBoth = new RegExp(`\\b${RWYWORD}\\s+${LIST}\\s+(?:FOR|IN USE FOR)\\s+(?:${ARRW}\\s*(?:AND|&|\\/)\\s*${DEPW}|${DEPW}\\s*(?:AND|&|\\/)\\s*${ARRW})\\b`, 'g');
     for (const m of s.matchAll(postBoth)) pushAll(bothRunways, runwaysOf(m[1]));
     s = s.replace(postBoth, ' ');
-    const arrRe = new RegExp(`\\b${ARRW}\\s+(?:ON\\s+|EXPECTED\\s+|IN USE\\s+)?${RWYWORD}\\s+${LIST}`, 'g');
+    const arrRe = new RegExp(`\\b${ARRW}\\s+(?:ON\\s+|EXPECT(?:ED)?\\s+|IN USE\\s+)?${RWYWORD}\\s+${LIST}`, 'g');
     const depRe = new RegExp(`\\b${DEPW}\\s+(?:ON\\s+|IN USE\\s+)?${RWYWORD}\\s+${LIST}`, 'g');
     const postArr = new RegExp(`\\b${RWYWORD}\\s+${LIST}\\s+(?:FOR\\s+|IN USE FOR\\s+)?${ARRW}\\b`, 'g');
     const postDep = new RegExp(`\\b${RWYWORD}\\s+${LIST}\\s+(?:FOR\\s+|IN USE FOR\\s+)?${DEPW}\\b`, 'g');
@@ -156,11 +156,20 @@ export function parseAtis(rawIn: string, opts: { station?: string; source: strin
     cat23 = { reported: positive && !negative, text: frag.trim(), negative };
   }
 
+  // "EXPECT ILS CAT II RWY 06L": the approach given to arrivals is itself a CAT II/III approach
+  if (cm && !cat23.reported && !cat23.negative) {
+    const s = sentences.find(x => catRe.test(x)) ?? '';
+    if (new RegExp(`\\b(?:ILS|APCHS?|APPROACH(?:ES)?|EXPECT)\\b.*\\bCAT(?:EGORY)?\\s*(?:II|III|2|3)[AB]?(?:\\/III|\\/3)?\\b.*\\b${RWYWORD}\\s+${RWY}`).test(s) &&
+        !/\b(?:NOT|NO|U\/S|UNAVBL|UNAVAILABLE|UNSERVICEABLE|OUT OF SERVICE|OTS|CNL|CANCELLED|TERMINATED|SUSPENDED|HOLD(?:ING)?|MARKINGS?|LGT|LIGHTS?)\b/.test(s)) cat23 = { reported: true, text: s.slice(0, 120), negative: false };
+  }
+  const lvp = sentences.some(x => /\b(?:LVPS?|LVOPS?|LVO|LOW VIS(?:IBILITY)? (?:PROC(?:EDURE)?S?|OPS|OPERATIONS?))\b.*\b(?:IN EFFECT|IN PROGRESS|IN USE|IN FORCE|ACTIVE)\b/.test(x) &&
+    !/\b(?:NOT|NO|NO LONGER|TERMINATED|CANCELLED|CNL|SUSPENDED|MAY|IF|WHEN)\b/.test(x));
+
   if (!arrRunways.length && !bothRunways.length && kind !== 'DEP') warnings.push('no arrival runway statement found');
   return {
     station, source: opts.source, kind, letter, broadcastTime,
     retrievedAt: opts.retrievedAt ?? new Date().toISOString(),
-    raw, headerStation, stationMismatch, qualifiers, arrRunways, depRunways, bothRunways, approaches, arrInferred, cat23, rsc, notes, warnings,
+    raw, headerStation, stationMismatch, qualifiers, arrRunways, depRunways, bothRunways, approaches, arrInferred, cat23, ...(lvp ? { lvp } : {}), rsc, notes, warnings,
   };
 }
 

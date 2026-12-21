@@ -103,16 +103,18 @@ function DemandStrip({row}: { row: Summary }) {
 function AirportCard({ row }: { row: Summary }) {
   const { v, d, excess, old, missing, pending } = row;
   const t = useT();
+  const f = useFmt();
+  const rateAt = d.fetchedAt ? f.timeZ(d.fetchedAt, v.tz) : '';
   const bin = d.current;
   const ratio = !bin || bin.cap == null || d.stale ? null : bin.cap ? Math.min(1, bin.total / bin.cap) : Number(bin.total > 0);
   return <button className={'ov-airport' + (row.critical ? ' urgent' : '')} data-hub={v.icao} onClick={() => inspect(v.icao)} aria-haspopup="dialog">
-    <span className="ov-code"><b>{v.icao}</b>{row.critical && <span className="ov-critical" role="img" aria-label={t('ov.critical')} title={issueText(row, t)}>!</span>}<CatBadge cat={v.metar?.cat.cat} partial={v.metar?.cat.partial} />{old.includes('METAR') && <small className="ov-old-wx" title={t('ov.stale')}>METAR</small>}<Icon.chevron /></span>
+    <span className="ov-code"><b>{v.icao}</b>{row.critical && <span className="ov-critical" role="img" aria-label={t('ov.critical')} title={issueText(row, t)}>!</span>}<CatBadge cat={v.metar?.cat.cat} partial={v.metar?.cat.partial} stale={v.metarStale} />{old.includes('METAR') && <small className="ov-old-wx" title={t('ov.stale')}>METAR {f.age(v.metarAge)}</small>}<Icon.chevron /></span>
     <span className="ov-city">{v.ap?.city ?? v.ap?.name} <TmiBadge icao={v.icao} /></span>
     <Config row={row} />
     {row.includeDemand && <><span className={'ov-demand' + (excess ? ' excess' : '')} data-old={d.stale || undefined} title={t('ov.trafficHint')}>
       <span>{t('ov.hour')}<b>{bin?.total ?? '—'}</b></span>
       <DemandStrip row={row}/>
-      <span>{t('ov.rate')}<b>{d.manual && <small>{t('ov.own')} </small>}{d.rate ?? '—'}</b></span>
+      <span title={d.manual ? undefined : t('ov.rateHint', { t: rateAt || '—' })}>{d.manual ? t('ov.rate') : t('ov.rateFaa', { t: rateAt })}<b>{d.manual && <small>{t('ov.own')} </small>}{d.rate ?? '—'}</b></span>
     </span>
     <span className="ov-track" aria-hidden="true">{ratio != null && <i style={{ width: 100 * ratio + '%' }} />}</span></>}
     {(old.length > 0 || missing.length > 0 || pending || !d.covered) && <span className="ov-note">
@@ -246,7 +248,7 @@ function Detail({ row, now, airports, index }: { row: Summary; now: number; airp
         {d.available && <button className="btn" onClick={() => go('demand')}><NavIcon.demand />{t('ov.demand')}</button>}
         {v.ap && <button className="btn" onClick={() => go('map')}><NavIcon.map />{t('ov.map')}</button>}
       </div>
-      <div className="ov-meta"><CatBadge cat={v.metar?.cat.cat} partial={v.metar?.cat.partial} />
+      <div className="ov-meta"><CatBadge cat={v.metar?.cat.cat} partial={v.metar?.cat.partial} stale={v.metarStale} />
         {v.metar && <span>METAR {f.timeZ(v.metar.time, v.tz)}</span>}
         {v.atis && <span>ATIS {v.atis.letter} {v.atis.broadcastTime && f.timeZ(v.atis.broadcastTime, v.tz)}</span>}
       </div>
@@ -360,7 +362,7 @@ export function Overview({ views }: { views: AirportView[] }) {
         <section className="ov-pane" data-overview-now tabIndex={-1} aria-label={t('ov.now')}>
           <header><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M2 12h5l3-9 4 18 3-9h5" /></svg>
-            <h2>{t('ov.now')}</h2><span className="ov-count">{issues.length}</span>
+            <h2>{t('ov.now')}</h2><span className="ov-count">{!issues.length && (pending || gaps.filter(r => r.missing.length || r.old.length).length === rows.length) ? '—' : issues.length}</span>
           </header>
           <List limit={Math.max(5, critical.length)} empty={empty('ov.empty')}>
             {issues.map(r => <button className="ov-item" key={r.v.icao} data-critical={r.critical || undefined} onClick={() => inspect(r.v.icao)}>

@@ -49,14 +49,15 @@ function currentIssue(site: Site, hub: Hub, l: L) {
   for (const issue of [...site.issues].sort((a,b) => Number(b.level==='crit') - Number(a.level==='crit'))) {
     const {code, detail} = issue;
     if (issue.level==='info' || ['NOTAM','CFG','DATA','STALE','NOATIS','NONOTAM'].includes(code)) continue;
-    const notam = ['CLSD','ILS'].includes(code);
-    const atis = ['CAT23','ILS','XW','TW'].includes(code);
-    const wx = !notam && code!=='CAT23';
+    const notam = ['CLSD','ADCLSD','ILS'].includes(code);
+    const atis = ['CAT23','LVP','ILS','XW','TW'].includes(code);
+    const wx = !notam && code!=='CAT23' && code!=='LVP';
     if ((notam && !fresh(site,'NOTAM')) || (atis && !hub.atisStamp) || (wx && !hub.observed)) continue;
     const source = join(notam ? 'NOTAM' : '', atis ? hub.atisStamp : '', wx ? hub.observed.split(' · ')[0] : '');
     const labels: Partial<Record<Attention['code'], string>> = {
       IFR:'IFR', LIFR:'LIFR', CAT23:'CAT II/III', RVR1:'RVR', RVR2:'RVR',
-      CLSD:l('RWY CLSD','Piste fermée'), ILS:'ILS', TS:'TS/CB', FZ:l('FZ PRECIP / PL','Précip. verglaçantes / PL'),
+      CLSD:l('RWY CLSD','Piste fermée'), ADCLSD:l('AD CLSD','Aérodrome fermé'), LVP:l('Low vis. procedures','Proc. faible visibilité'),
+      SNOW:l('Snow','Neige'), WXUNK:l('Vis./ceiling not reported','Vis./plafond non signalés'), ILS:'ILS', TS:'TS/CB', FZ:l('FZ PRECIP / PL','Précip. verglaçantes / PL'),
       GUST:l('Strong gusts','Fortes rafales'),
       POSS_XW:l('Possible crosswind · runways unknown','Vent traversier possible · pistes inconnues'),
       XW:l('Crosswind','Vent traversier'), TW:l('Tailwind','Vent arrière'),

@@ -49,6 +49,8 @@ export function parseNotam(rawText: string, opts: ParseNotamOpts): Notam | null 
     const key = m[1];
     // E) text may legitimately contain "A)" etc. — only accept items in order
     if (positions.length && key <= positions[positions.length - 1].key) continue;
+    // F) and G) are vertical limits: "(SEE NOTE F) ..." inside E) is text, not an item
+    if (key >= 'F' && !/^(?:SFC|GND|FL\s?\d|UNL|\d{1,5}\s?(?:FT|M)\b)/.test(body.slice(m.index + m[0].length))) continue;
     positions.push({ key, start: m.index, contentStart: m.index + m[0].length });
   }
   positions.forEach((p, k) => {
@@ -172,6 +174,17 @@ export function classify(qcode: string | null, text: string): { category: NotamC
     if (bay) return { category, subjects: [bay[1] + ' BAY' + (bay[2] ? ' ' + bay[2] : '')] };
   }
   return { category, subjects };
+}
+
+/** An aerodrome closed by the text of its NOTAM: to everyone, or only to some traffic or with exceptions. */
+export function aerodromeClosure(text: string): 'full' | 'partial' | null {
+  let found: 'partial' | null = null;
+  for (const s of text.toUpperCase().replace(/\s+/g, ' ').split(/\.(?!\d)|;/)) {
+    const m = /^\s*(?:(?!RWY|TWY|APN|APRON|HELIPAD|TERMINAL)[A-Z0-9'’()\/-]+ ){0,6}?(?:AD|AERODROME|AIRPORT|ARPT)\s+(?:IS\s+)?(?:CLSD|CLOSED)\b(.*)$/.exec(s);
+    if (!m || /\b(?:WHEN|IF|NOT)\b/.test(s.slice(0, s.length - m[1].length))) continue;
+    if (/^\s*(?:TO|FOR|EXC|EXCEPT|EXCP|AVBL|BTN)\b|\b(?:EXC|EXCEPT|PPR|AVBL)\b/.test(m[1])) found = 'partial'; else return 'full';
+  }
+  return found;
 }
 
 export function isBayClosure(n: Notam): boolean {

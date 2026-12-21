@@ -95,6 +95,8 @@ export interface GdpParams {
   rates: number[];
   /** arrival rate after the program ends, per clock hour (AAR); used to place flights pushed past the end */
   afterRate: (hourMs: number) => number | null;
+  /** arrival rate before the program starts, per clock hour (AAR); used only to warn of flights already waiting */
+  beforeRate?: (hourMs: number) => number | null;
   /** slots held back each program hour for flights not yet in the data (pop-ups) */
   popups: number;
   /** pop-ups as a share of each hour's program rate (Low / Medium / High); used instead of `popups` when set */
@@ -193,10 +195,16 @@ const MIN = 60_000;
 function makeSlots(p: GdpParams, until: number): number[] {
   const out: number[] = [];
   const h0 = Math.floor(p.start / H) * H;
+  // a fractional rate (an hour with two rates: 37.5) gives whole slots, the fraction carried to the next hour
+  let carry = 0, lastH = NaN;
   const add = (h: number, rate: number, from: number, to: number) => {
     if (!(rate > 0) || from >= to) return;
-    for (let k = 0; k < rate; k++) {
-      const s = h + Math.floor((k * 60) / rate) * MIN;
+    let n = rate;
+    if (!Number.isInteger(rate)) {
+      if (h !== lastH) { const x = rate + carry; n = Math.floor(x + 1e-9); carry = Math.max(0, x - n); lastH = h; } else n = Math.floor(rate);
+    }
+    for (let k = 0; k < n; k++) {
+      const s = h + Math.floor((k * 60) / n) * MIN;
       if (s >= from && s < to) out.push(s);
     }
   };
@@ -206,6 +214,21 @@ function makeSlots(p: GdpParams, until: number): number[] {
     if (h + H > p.end) add(h, p.afterRate(h) ?? p.rates[p.rates.length - 1] ?? 0, Math.max(h, p.end), h + H);
   }
   return out.sort((a, b) => a - b);
+}
+
+/** Arrivals still waiting at the start are worth a warning from this many on. */
+export const BACKLOG_MIN = 3;
+/** Flights due before the program start that the airport rate cannot land by then (demand above the rate in the 3 h
+ *  before): the model gives them no slot, so its delays are too low. */
+function backlogAt(ertas: number[], p: GdpParams): number {
+  let left = 0;
+  const h0 = Math.floor(p.start / H) * H;
+  for (let h = h0 - 3 * H; h < p.start; h += H) {
+    const to = Math.min(h + H, p.start), rate = p.beforeRate?.(h);
+    if (rate == null) { left = 0; continue; }
+    left = Math.max(0, left + ertas.filter(e => e >= h && e < to).length - (rate * (to - h)) / H);
+  }
+  return Math.round(left);
 }
 
 /** The pop-up share (whole %, 0–60) whose modelled average delay comes closest to a target (FSM's anticipated average
@@ -374,6 +397,8 @@ export function modelGdp(d: DemandAirport, p: GdpParams): GdpResult {
   const dataEnd = d.buckets.length ? Date.parse(d.buckets[d.buckets.length - 1].start) + 15 * 60_000 : p.end;
   if (p.end > dataEnd) warnings.push({ code: 'beyondData', x: new Date(dataEnd).toISOString() });
   if (p.start < p.now - 5 * 60_000) warnings.push({ code: 'startPast' });
+  const waiting = backlogAt(all.map(f => f.erta), p);
+  if (waiting >= BACKLOG_MIN) warnings.push({ code: 'backlog', n: waiting });
   if (spillers.length) warnings.push({ code: 'spill', n: spillers.length, x: lastSlot != null ? new Date(Math.ceil(lastSlot / H) * H).toISOString() : '' });
   if (p.scope.unknown.length) warnings.push({ code: 'unknownCodes', x: p.scope.unknown.join(' ') });
   const seen = new Set(all.map(f => f.center.toUpperCase()));

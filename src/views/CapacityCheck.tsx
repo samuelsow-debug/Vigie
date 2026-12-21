@@ -5,8 +5,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { aiFailure, aiHeaders, aiName, useAIProvider } from '../ai';
 import { readBriefing } from '../aiReply';
-import type { DemandAirport } from '../../shared/aadc';
-import { rowLabel, rowShort, runCheck, type AtfmData, type CatKey, type CheckResult, type HourCheck } from '../../shared/capacity';
+import type { AarSpec, DemandAirport } from '../../shared/aadc';
+import { closedMinutes, rowLabel, rowShort, runCheck, type AtfmData, type CatKey, type CheckResult, type HourCheck } from '../../shared/capacity';
 import { findEnd, getAirport } from '../airports';
 import { condFor, type AirportView } from '../derive';
 import { useT } from '../i18n';
@@ -43,9 +43,12 @@ const range = (lo: number, hi: number, open = false, upper = false) => `${upper 
 const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 type T = (k: string, p?: Record<string, string | number>) => string;
 
-export function CapacityCheck({ icao, d, v, now, tz, comparison, prefs, patch, focused }: {
+export function CapacityCheck({ icao, d, spec, v, now, tz, comparison, prefs, patch, focused }: {
   comparison?: (hours: HourCheck[]) => ReactElement;
-  icao: string; d: DemandAirport | null; v: AirportView | undefined; now: number; tz: string;
+  icao: string; d: DemandAirport | null;
+  /** the user's own arrival rates (Demand tab) */
+  spec?: AarSpec;
+  v: AirportView | undefined; now: number; tz: string;
   prefs: Pick<Prefs, 'capRow' | 'capHours' | 'capWinter' | 'lang' | 'demo'>;
   patch: (change: Partial<Pick<Prefs, 'capRow' | 'capHours' | 'capWinter'>>) => void;
   focused?: boolean;
@@ -75,15 +78,15 @@ export function CapacityCheck({ icao, d, v, now, tz, comparison, prefs, patch, f
       surfaceNow: rwy => condFor(v, rwy, v.condOverride).cond,
       hdg: rwy => findEnd(apDb, rwy)?.end.hdgTrue ?? null,
       recip: rwy => { const e = findEnd(apDb, rwy); return e?.runway.ends.map(x => x.id).find(id => id !== e.end.id) ?? null; },
-      closed: (rwy, from, to) => closures.some(n => n.subjects.some(s => s.startsWith('RWY') && ends(s).some(e => e.replace(/^0/, '') === rwy.replace(/^0/, '')))
-        && n.intervals.some(iv => Date.parse(iv.start) < to && (iv.end == null || Date.parse(iv.end) > from))),
+      closedMin: (rwy, from, to) => closedMinutes(closures.filter(n => n.subjects.some(s => s.startsWith('RWY') && ends(s).some(e => e.replace(/^0/, '') === rwy.replace(/^0/, ''))))
+        .flatMap(n => n.intervals), from, to),
       vigie: { contam: v.limits.contam, tail: v.limits.tail },
-      demand: d, winter: prefs.capWinter, tiers: tiers.tiers[icao] ?? [],
+      demand: d, aar: spec, winter: prefs.capWinter, tiers: tiers.tiers[icao] ?? [],
       scopeUpdate: tiers.update, individualFor: lookup, scopeError,
     });
     // the check moves with the hour, not with every clock tick
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, ap, v, d, hourStart, prefs.capHours, prefs.capWinter, rowId, closures, tiers, icao, lookup, scopeError]);
+  }, [data, ap, v, d, hourStart, prefs.capHours, prefs.capWinter, rowId, closures, spec, tiers, icao, lookup, scopeError]);
   const scenarios = res?.assessment?.gdpByTier ?? [];
   const program = scenarios[0];
   const update = activeUpdate(tiers?.update, icao, program?.start ?? hourStart);
@@ -133,6 +136,7 @@ export function CapacityCheck({ icao, d, v, now, tz, comparison, prefs, patch, f
       {update && icao === 'CYYZ' && <ScopeComparison rows={scenarios} update={update} />}
       {res.hours.some(h => h.plan == null) ? null : tmi.health === 'loading' ? <p className="small muted">{t('tm.loading')}</p> : <Briefing period={hhmm(hourStart) + '–' + hhmm(horizon - 60000) + (f.mode === 'utc' ? '' : ' ' + f.zone(new Date(hourStart).toISOString(), tz))} key={icao} icao={icao} lang={prefs.lang} payload={payload} cacheKey={`${icao}|${prefs.lang}|${hourStart}|${rowId ?? 'auto'}|${prefs.capHours}|${prefs.capWinter}|${prefs.demo}|${scopeError ? 'unavailable' : update?.id ?? ''}`} demo={prefs.demo} hhmm={hhmm} />}
       <HourTable tmi={tmi} res={res} hhmm={hhmm} catLabel={catLabel} />
+      {res.late.moved + res.late.dropped > 0 && <p className="small muted" data-cc-late>{t('cc.late', { a: res.late.moved, b: res.late.dropped })}</p>}
       <Disclosure summary={t('cc.about')}>
         <div className="small cc-about">
           <p>{t('cc.aboutText', { src: data.source })}</p>
@@ -223,6 +227,8 @@ function HourRow({ h, res, hhmm, catLabel, tmi }: { tmi: TmiContext; h: HourChec
       </td>
       <td className="small"><span className="mono">{h.wx.winds.map(windText).join(' / ') || '—'}</span>
         {worst && <div className={worst.over || worst.tailOver ? 'src-warn' : 'muted'}>{t('cc.xw', { r: worst.rwy, x: worst.cross ?? '—', l: worst.limit, c: t(`cc.surf.${worst.cond}`) })}</div>}
+        {h.rwys.some(c => c.vrbOver) && <div className="src-warn">{t('cc.vrbOver')}</div>}
+        {h.rwys.filter(c => c.closedMin > 0 && !c.closed).map(c => <div className="src-warn" key={c.rwy}>{t('cc.shortClosure', { r: c.rwy, n: c.closedMin })}</div>)}
       </td>
       <td className="small">
         {h.config
@@ -231,7 +237,7 @@ function HourRow({ h, res, hhmm, catLabel, tmi }: { tmi: TmiContext; h: HourChec
         {h.changedFrom && <div className="small muted">{t('cc.changedFrom', { x: rowShort(h.changedFrom), why: t(`cc.why.${h.why}`) })}</div>}
         {h.blockedBy.length > 0 && !h.changedFrom && <div className="src-warn">{h.blockedBy.map(b => t(`cc.blk.${b}`)).join(', ')}</div>}
       </td>
-      <td className="num">{h.fsm ?? '—'}</td>
+      <td className="num" data-cc-rate={h.fsmFrom ?? 'none'}>{h.fsm ?? '—'}{h.fsm != null && (h.fsmFrom === 'own' || h.fsmFrom === 'default') && <div className="small src-warn">{t(`cc.from.${h.fsmFrom}`)}</div>}</td>
       <td className="num muted">{h.config ? range(h.config.lo, h.config.hi, h.config.open, h.config.upper) : '—'}{h.config?.winter ? '*' : ''}</td>
       <td className="num"><b>{h.plan ?? '—'}</b>{h.planWhy === 'capped' && <div className="small src-warn">{t('cc.cappedShort')}</div>}</td>
       <td className="num"><b>{h.demand}</b><div className="small muted">{t('cc.firm', { n: h.firm })}</div></td>
@@ -358,9 +364,9 @@ export function checkPayload(icao: string, res: CheckResult, v: AirportView, clo
       hour: z(h.start), publishedPrograms: tmi?.health === 'ok' ? programsInHour(tmi, h.start) : undefined,
       weather: { from: h.wx.source, category: catLabel(h.wx.cat), risk: h.wx.risk ? `${h.wx.risk.label}${h.wx.risk.cat ? ` ${catLabel(h.wx.risk.cat)}` : ''}${h.wx.risk.wx.length ? ` ${h.wx.risk.wx.join(' ')}` : ''}` : null, wind: h.wx.winds.map(windText), wx: h.wx.wx, winterStorm: h.winter, adverse: h.adverse },
       config: h.config ? rowLabel(h.config.row) : null, why: h.why, changedFrom: h.changedFrom ? rowLabel(h.changedFrom) : null, blockedBy: h.blockedBy,
-      runways: h.rwys.map(c => ({ rwy: c.rwy, surface: c.cond, crosswind: c.cross, xwLimit: c.limit, tailwind: c.tail, tailLimit: c.tailLimit, over: c.over || c.tailOver, tempoOver: c.risk, closed: c.closed })),
+      runways: h.rwys.map(c => ({ rwy: c.rwy, surface: c.cond, crosswind: c.cross, xwLimit: c.limit, tailwind: c.tail, tailLimit: c.tailLimit, over: c.over || c.tailOver, tempoOver: c.risk, closed: c.closed, closedMinutes: c.closedMin, variableWindOver: c.vrbOver })),
       manual: h.config ? { range: range(h.config.lo, h.config.hi, h.config.open, h.config.upper), column: catLabel(h.config.col), fallbackFromVisual: h.config.fallback, winterStorm: h.config.winter?.label ?? null } : null,
-      fsmAar: h.fsm, planAar: h.plan, planNote: h.planWhy, fsmBelowManual: h.belowManual,
+      fsmAar: h.fsm, arrivalRateSource: h.fsmFrom, planAar: h.plan, planNote: h.planWhy, fsmBelowManual: h.belowManual,
       demand: { total: h.demand, airborneOrLanded: h.firm, notDeparted: h.ground, quarters: h.quarters }, overPlan: h.plan != null ? h.over : null,
       noTmiDelay: a?.noTmi.byHour.find(x => x.start === h.start) ?? null,
     })),

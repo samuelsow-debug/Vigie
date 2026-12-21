@@ -38,7 +38,7 @@ describe('a real adsb.lol answer shape (checked live on 2026-12-04: ac, msg, now
 describe('bands, emergencies, filters and labels', () => {
   it('altitude bands and emergency squawks', () => {
     expect(['gnd', null, 9999, 10000, 24400, 24500].map(a => altBand(a as TrafficAc['a']))).toEqual(['gnd', 'unk', 'low', 'mid', 'mid', 'high']);
-    expect([['7500', null], ['7600', null], ['7700', null], ['2345', 'nordo'], ['2345', 'lifeguard'], ['2345', null]].map(([sq, em]) => emergencyOf({ sq, em }))).toEqual(['7500', '7600', '7700', '7600', 'other', null]);
+    expect([['7500', null], ['7600', null], ['7700', null], ['2345', 'nordo'], ['2345', 'lifeguard'], ['2345', null]].map(([sq, em]) => emergencyOf({ sq, em }))).toEqual(['7500', '7600', '7700', '7600', null, null]);
   });
   it('filters: FL180 split, ground hidden unless asked, an emergency always shown', () => {
     const l = [ac({ h: 'hi', a: 35000 }), ac({ h: 'lo', a: 8000 }), ac({ h: 'g', a: 'gnd' }), ac({ h: 'em', a: 'gnd', sq: '7700' }), ac({ h: 'u', a: null })];
@@ -74,7 +74,7 @@ describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
   beforeEach(() => {
     _resetTraffic();
     calls = [];
-    reply = () => Response.json({ ac: [{ hex: 'c0ffee', flight: 'ACA1', alt_baro: 30000, lat: 44, lon: -79, seen_pos: 1, type: 'adsb_icao' }], now: 1 }, { headers: { 'x-ratelimit-remaining': '987', 'x-ratelimit-limit': '1000, 1000;w=86400' } });
+    reply = () => Response.json({ ac: [{ hex: 'c0ffee', flight: 'ACA1', alt_baro: 30000, lat: 44, lon: -79, seen_pos: 1, type: 'adsb_icao' }], now: Date.now() }, { headers: { 'x-ratelimit-remaining': '987', 'x-ratelimit-limit': '1000, 1000;w=86400' } });
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
       calls.push({ url: String(input), key: new Headers(init?.headers).get('x-api-key') });
       return reply();

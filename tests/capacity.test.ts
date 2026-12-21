@@ -53,7 +53,9 @@ function demand(n: number[], airborneUntil = '1100', aar = 40) {
     const air = ms < T(airborneUntil);
     // ETAs spread evenly over the 15 minutes
     const at = (j: number) => new Date(ms + Math.floor((j * 15) / Math.max(1, k)) * 60_000).toISOString().slice(11, 16).replace(':', '');
-    const flights = Array.from({ length: k }, (_, j) => ({ acid: `T${i}${j}`, type: 'A320', origin: j % 2 ? 'CYOW' : 'KBOS', etd: `${air ? 'E' : 'P'}30/1000`, destination: 'CXXX', eta: `E30/${at(j)}`, ete: '60', departureCenter: j % 2 ? 'CZY' : 'ZBW', majorAirline: 'ACA' }));
+    // one hour of flight; a flight still on the ground at 1105 leaves at 1110 at the earliest
+    const off = (j: number) => air ? '1000' : new Date(Math.max(T('1110'), ms + Math.floor((j * 15) / Math.max(1, k)) * 60_000 - 3600_000)).toISOString().slice(11, 16).replace(':', '');
+    const flights = Array.from({ length: k }, (_, j) => ({ acid: `T${i}${j}`, type: 'A320', origin: j % 2 ? 'CYOW' : 'KBOS', etd: `${air ? 'E' : 'P'}30/${off(j)}`, destination: 'CXXX', eta: `E30/${at(j)}`, ete: '60', departureCenter: j % 2 ? 'CZY' : 'ZBW', majorAirline: 'ACA' }));
     const counts = [{ type: 'STATUS', name: 'Flight Active', count: String(air ? k : 0) }, { type: 'STATUS', name: 'Departing', count: String(air ? 0 : k) }];
     return { day: 30, time: hhmm, counts, flights };
   });
@@ -65,7 +67,7 @@ const taf = (s: string) => parseTaf(`TAF CXXX 301040Z 3011/0111 ${s}`, REF);
 const input = (over: Partial<CheckInput> = {}): CheckInput => ({
   icao: 'CXXX', data: DATA, now: T('1105'), hours: 4, arr: ['09L', '09R'], dep: ['09L', '09R'],
   metar: metar('301100Z 09010KT P6SM FEW050 M02/M08 A3000'), metarFresh: true, taf: taf('09010KT P6SM FEW050'), rvrFt: null,
-  surfaceNow: () => 'dry', hdg: r => HDG[r] ?? null, recip: r => RECIP[r] ?? null, closed: () => false, vigie: { contam: 10, tail: 5 },
+  surfaceNow: () => 'dry', hdg: r => HDG[r] ?? null, recip: r => RECIP[r] ?? null, closedMin: () => 0, vigie: { contam: 10, tail: 5 },
   demand: demand(Array(16).fill(5)), winter: 'auto', ...over,
 });
 
@@ -273,7 +275,7 @@ describe('capacity check', () => {
     expect(r2.assessment!.configChanges[0]).toMatchObject({ at: T('1200'), to: null });
   });
   it('moves off a closed runway and off a configuration that has no rate in the weather', () => {
-    const r = runCheck(input({ closed: rwy => rwy === '09L' || rwy === '27R' }))!;
+    const r = runCheck(input({ closedMin: rwy => (rwy === '09L' || rwy === '27R' ? 60 : 0) }))!;
     expect(r.hours[0].blockedBy).toEqual(['closed']);
     expect(r.hours[1].why).toBe('closed');
     expect(r.hours[1].config?.row.kind).toBe('single');
@@ -305,7 +307,7 @@ describe('capacity check', () => {
 
 describe('unavailable planning capacity', () => {
   it('keeps the published rate separate when all runways are closed, including the ATIS hour', () => {
-    const r = runCheck(input({ closed: () => true, demand: demand(Array(16).fill(10)) }))!;
+    const r = runCheck(input({ closedMin: () => 60, demand: demand(Array(16).fill(10)) }))!;
     expect(r.hours.every(h => h.fsm === 40 && h.plan === null && h.planWhy === 'none')).toBe(true);
     expect(r.assessment).toMatchObject({ status: 'blocked', holdingFits: false, gdp: null, gdpByTier: [], noTmi: { flights: [] } });
   });
@@ -316,7 +318,7 @@ describe('unavailable planning capacity', () => {
     expect(r.assessment).toMatchObject({ status: 'unknown', capped: [], overHours: [], gdp: null, noTmi: { flights: [] } });
   });
   it('resumes hourly planning when usable runways return', () => {
-    const r = runCheck(input({ arr: [], dep: [], closed: (_, from) => from < T('1200') }))!;
+    const r = runCheck(input({ arr: [], dep: [], closedMin: (_, from) => (from < T('1200') ? 60 : 0) }))!;
     expect(r.hours[0].plan).toBeNull();
     expect(r.hours[1].plan).toBeGreaterThan(0);
     expect(r.assessment!.status).toBe('blocked');

@@ -25,10 +25,11 @@ const remainingQuota = (resp: Response): number | null => {
 };
 
 /** adsb.lol / ADSBx-v2 response → compact list (positions only; stale positions over 60 s dropped). */
-export function normalizeAdsb(j: unknown): { ac: TrafficAc[]; total: number } {
+export function normalizeAdsb(j: unknown): { ac: TrafficAc[]; total: number; truncated?: boolean } {
   const list = aircraftList(j);
   if (!list) return { ac: [], total: 0 };
   const out: TrafficAc[] = [];
+  let truncated = false, vehicles = 0;
   for (const record of list) {
     if (!record || typeof record !== 'object' || Array.isArray(record)) continue;
     const x = record as Record<string, unknown>;
@@ -36,16 +37,19 @@ export function normalizeAdsb(j: unknown): { ac: TrafficAc[]; total: number } {
     if (lat == null || lon == null || Math.abs(lat) > 90 || Math.abs(lon) > 180 || !h) continue;
     const age = num(x.seen_pos) ?? num(x.seen);
     if (age != null && age > 60) continue;
-    const alt = x.alt_baro === 'ground' ? 'gnd' : num(x.alt_baro);
+    // emitter category C: airport vehicles and obstacles, not aircraft
+    if (/^C\d$/.test(str(x.category) ?? '')) { vehicles++; continue; }
+    if (out.length >= MAX_AC) { truncated = true; break; }
+    const baro = x.alt_baro === 'ground' ? 'gnd' : num(x.alt_baro), geom = baro == null ? num(x.alt_geom) : null;
+    const alt = baro ?? geom;
     const em = str(x.emergency);
     out.push({
       h: h.toLowerCase(), c: str(x.flight), r: str(x.r), t: str(x.t), a: alt, gs: num(x.gs), trk: num(x.track) ?? num(x.true_heading),
       vr: num(x.baro_rate) ?? num(x.geom_rate), sq: str(x.squawk), em: em && em !== 'none' ? em : null,
-      lat: Math.round(lat * 1e5) / 1e5, lon: Math.round(lon * 1e5) / 1e5, age, src: str(x.type) ?? 'other',
+      lat: Math.round(lat * 1e5) / 1e5, lon: Math.round(lon * 1e5) / 1e5, age, src: str(x.type) ?? 'other', ...(geom != null ? { ag: true as const } : {}),
     });
-    if (out.length >= MAX_AC) break;
   }
-  return { ac: out, total: list.length };
+  return { ac: out, total: list.length - vehicles, ...(truncated ? { truncated } : {}) };
 }
 
 /** Snap a request to a shared area: centre to 0.25°, radius up to the next 25 NM (25–250). */
@@ -100,15 +104,19 @@ export async function traffic(lat: number, lon: number, r: number): Promise<Traf
       const status = body as { error?: unknown; msg?: unknown } | null;
       const message = str(status?.msg)?.toLowerCase();
       if (!aircraftList(body) || status?.error || (message && message !== 'no error')) throw new Error('adsb.lol: invalid aircraft response');
+      // the provider dates its snapshot (ms, or s): an old one must not pass for live
+      const now = num((body as { now?: unknown }).now), taken = now == null ? null : now < 1e12 ? now * 1000 : now;
+      if (taken != null && (Date.now() - taken >= 60_000 || taken > Date.now() + 10_000)) throw new Error('adsb.lol: the snapshot is out of date');
       const n = normalizeAdsb(body), left = remainingQuota(resp);
       console.log(`[traffic] adsb.lol ${resp.status} ${n.ac.length}/${n.total} aircraft r=${area.r} ${Date.now() - t0} ms key=${key ? 'yes' : 'no'} left=${left ?? '?'}`);
-      return { ...n, quotaLeft: left };
+      return { ...n, quotaLeft: left, taken };
     }, { staleMaxMs: 120_000 });
     const limited = retryUntil > Date.now();
     const quota = limited ? { retryAt: new Date(retryUntil).toISOString() } : {};
     // A slow failure may cross the expiry while cached() awaits it; enforce the age again at delivery.
     if (res.stale && Date.now() - res.fetchedAt > 120_000) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: res.error, source, ...quota };
-    return { configured: Boolean(key), fetchedAt: new Date(res.fetchedAt).toISOString(), area, ac: res.value.ac, total: res.value.total, quotaLeft: res.value.quotaLeft, stale: res.stale || limited || undefined, error: res.error, source, ...quota };
+    const at = Math.min(res.fetchedAt, res.value.taken ?? res.fetchedAt);
+    return { configured: Boolean(key), fetchedAt: new Date(at).toISOString(), area, ac: res.value.ac, total: res.value.total, ...(res.value.truncated ? { truncated: true } : {}), quotaLeft: res.value.quotaLeft, stale: res.stale || limited || undefined, error: res.error, source, ...quota };
   } catch (e) {
     if (e instanceof QuotaError) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(e.until).toISOString(), source };
     return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: e instanceof Error ? e.message : String(e), source };

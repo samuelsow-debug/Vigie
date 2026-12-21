@@ -55,7 +55,8 @@ export function categorize(cond: Pick<Conditions, 'vis' | 'ceilingFt' | 'cavok' 
   if (cond.cavok) return { cat: 'VFR', byVis: 'VFR', byCeiling: 'VFR', drivers: [], partial: false };
   const byVis = catFromVis(cond.vis);
   const ceilingUnknown = cond.clouds.some(l => (l.cover === 'BKN' || l.cover === 'OVC' || l.cover === 'VV') && l.baseFt == null);
-  const byCeiling = catFromCeiling(cond.ceilingFt);
+  // an obscured or unmeasured ceiling with no other layer is unknown, not "no ceiling"
+  const byCeiling = ceilingUnknown && cond.ceilingFt == null ? null : catFromCeiling(cond.ceilingFt);
   const cat = worse(byVis, byCeiling);
   const drivers: Array<'vis' | 'ceiling'> = [];
   if (cat && cat !== 'VFR') {

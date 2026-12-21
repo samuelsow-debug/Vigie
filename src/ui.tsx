@@ -98,11 +98,11 @@ export function useFmt() {
 }
 
 // ---------------------------------------------------------------- badges
-export function CatBadge({ cat, partial, small, large }: { cat: FlightCat | null | undefined; partial?: boolean; small?: boolean; large?: boolean }) {
+export function CatBadge({ cat, partial, stale, small, large }: { cat: FlightCat | null | undefined; partial?: boolean; /** from an observation that is out of date */ stale?: boolean; small?: boolean; large?: boolean }) {
   const t = useT();
   const size = small ? ' sm' : large ? ' xl' : '';
   if (!cat) return <span className={`cat cat-none${size}`} title={t('cat.none')}>—</span>;
-  return <span className={`cat cat-${cat}${size}`} title={partial ? `${cat} (${t('cat.partial')})` : cat}>{cat}{partial ? '?' : ''}</span>;
+  return <span className={`cat cat-${cat}${size}${stale ? ' cat-old' : ''}`} title={[partial ? `${cat} (${t('cat.partial')})` : cat, stale && t('stale')].filter(Boolean).join(' · ')}>{cat}{partial ? '?' : ''}</span>;
 }
 
 export function Fresh({ stale, missing, label, title }: { stale: boolean; missing?: boolean; label: ReactNode; title?: string }) {

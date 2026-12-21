@@ -729,9 +729,10 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   const trails = useRef(new TrailStore());
   const scope = tfAp === ALL_MONITORED ? apChoices.join(',') : tfAp;
   const fields = useMemo(() => scope.split(',').map(getAirport).filter((a): a is Airport => !!a), [scope]);
+  const altim = useMemo(() => new Map(views.map(v => [v.icao, v.metarStale ? null : v.metar?.altimInHg ?? null])), [views]);
   const roleSets = useMemo(() => departureRoles(tf.ac,
-    demo || tf.stale || !tf.fetchedAt ? [] : fields, trails.current, tf.fetchedAt ?? 0, known),
-    [tf.ac, fields, demo, tf.stale, tf.fetchedAt, known]);
+    demo || tf.stale || !tf.fetchedAt ? [] : fields, trails.current, tf.fetchedAt ?? 0, known, icao => altim.get(icao) ?? null),
+    [tf.ac, fields, demo, tf.stale, tf.fetchedAt, known, altim]);
   const coloured = Boolean(roleSets.arr || roleSets.dep || (!demo && fields.length));
   const tfList = useMemo(() => showFilter(tf.ac, tfFlow, roleSets), [tf.ac, tfFlow, roleSets]);
   const roleCounts = useMemo(() => {

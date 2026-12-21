@@ -135,12 +135,15 @@ export function briefingWeatherPeriods(taf: Taf, from: number, to: number): Peri
   // Keep the BECMG uncertainty window, then carry its resulting state forward
   // without printing the same conditions a second time.
   for (let i = 0; i < taf.prevailing.length; i++) {
-    const s = taf.prevailing[i];
+    const s = taf.prevailing[i], before = taf.prevailing[i - 1];
     let end = Date.parse(s.to);
     if (s.transition && taf.prevailing[i + 1]?.groupIdx === s.groupIdx) end = Date.parse(taf.prevailing[++i].to);
     const start = Math.max(from, Date.parse(s.from));
     end = Math.min(to, end);
     if (end <= start) continue;
+    // The period opens inside a BECMG: the change may not have happened yet, so the conditions before it still count.
+    if (s.transition && Date.parse(s.from) < start && Date.parse(s.to) > start && before)
+      result.push({ from: start, to: Math.min(to, Date.parse(s.to)), cond: before.cond, kind: 'prevailing' });
     result.push({ from: start, to: end, cond: s.cond,
       kind: s.transition && Date.parse(s.to) > start ? 'transition' : 'prevailing',
       ...(s.transition ? { changeEnd: Math.min(to, Date.parse(s.to)) } : {}) });
@@ -192,6 +195,7 @@ function conciseConditions(cond: Conditions, lang: BriefingLanguage): string {
       const direction = w.variable ? 'variable winds' : w.dir == null ? 'winds of unknown direction' : `winds from ${w.dir}° true`;
       parts.push(`${direction} at ${w.speed} knots${w.gust != null ? ', gusting to ' + w.gust + ' knots' : ''}`);
     }
+    if (cond.shear) parts.push(`low-level wind shear (${cond.shear})`);
     return parts.join(', ');
   }
   const result = [category.partial && category.cat === 'VFR' || !category.cat
@@ -202,6 +206,7 @@ function conciseConditions(cond: Conditions, lang: BriefingLanguage): string {
   if (wind && !wind.missing && (wind.speed >= 20 || (wind.gust ?? 0) >= 25)) {
     result.push(`${wind.variable ? 'VRB' : wind.dir == null ? '???' : String(wind.dir).padStart(3, '0') + '°T'} ${wind.speed}${wind.gust != null ? 'G' + wind.gust : ''}kt`);
   }
+  if (cond.shear) result.push(cond.shear);
   return result.join(', ');
 }
 

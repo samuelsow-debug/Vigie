@@ -128,10 +128,13 @@ export function WxDiscussion({ v, views, now, focusIcao }: { v: AirportView; vie
     if (!x || x === v.icao) { set({ other: '' }); setOtherText(''); return; }
     if (/^[A-Z0-9]{4}$/.test(x)) set({ other: x });
   };
-  const copyText = disc ? `${icao} — ${span}\n\n${disc.text.replace(/^## /gm, '')}` : '';
+  // what leaves the app keeps its origin: made by an AI, when, and from what
+  const origin = disc ? t('wd.copyHead', { m: disc.model || 'AI', t: `${new Date(disc.at).toISOString().slice(0, 16).replace('T', ' ')}Z` }) : '';
+  const madeFrom = disc?.sources.length ? `\n\n${t('wd.copySources', { x: disc.sources.filter(s => s.ok).map(s => s.label).join(', ') || '—' })}${disc.sources.some(s => !s.ok) ? ` · ${t('ov.missing')}: ${disc.sources.filter(s => !s.ok).map(s => s.label).join(', ')}` : ''}` : '';
+  const copyText = disc ? `${icao} — ${span}\n${origin}\n\n${disc.text.replace(/^## /gm, '')}${madeFrom}` : '';
   // the briefing, read aloud at the ops briefing: shown apart, in bold, with its own Copy button
   const parts = disc?.text ? splitBriefing(disc.text) : null;
-  const briefText = parts?.briefing ? `${icao} — ${span}\n\n${parts.briefing}` : '';
+  const briefText = parts?.briefing ? `${icao} — ${span}\n${origin}\n\n${parts.briefing}${madeFrom}` : '';
 
   return (
     <section className="wd" data-wd aria-busy={st.loading}>

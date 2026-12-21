@@ -122,15 +122,35 @@ async function sha256(s: string): Promise<string> {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
   return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
-export const sessionToken = async (passcode: string) => sha256(`vigie:${passcode}:${env('VIGIE_SESSION_SALT') ?? 'v1'}`);
+/** True on the public site when no passcode is set: licensed data and paid requests are refused there. (Previews have
+ *  Vercel's own access protection; a local server has no VERCEL_ENV.) */
+export const unprotected = () => env('VERCEL_ENV') === 'production' && !env('VIGIE_PASSCODE')?.trim();
+
+export const SESSION_MS = 30 * 86_400_000;
+async function mac(passcode: string, text: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(`vigie:${passcode}:${env('VIGIE_SESSION_SALT') ?? 'v1'}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return [...new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(text)))].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+/** A session: its end (seconds) and a signature of it. It ends for the server too, not only in the browser. Changing
+ *  the passcode or VIGIE_SESSION_SALT ends every session. */
+export const sessionToken = async (passcode: string, until = Date.now() + SESSION_MS) => {
+  const exp = String(Math.floor(until / 1000));
+  return `${exp}.${await mac(passcode, exp)}`;
+};
+function same(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
 
 /** Returns a 401 Response when a passcode is configured and the request lacks a valid session cookie. */
 export async function guard(req: Request): Promise<Response | null> {
   const pass = env('VIGIE_PASSCODE');
   if (!pass) return null;
-  const cookie = req.headers.get('cookie') ?? '';
-  const m = /(?:^|;\s*)vigie_session=([a-f0-9]{64})/.exec(cookie);
-  if (m && m[1] === (await sessionToken(pass))) return null;
+  const m = /(?:^|;\s*)vigie_session=(\d{1,12})\.([a-f0-9]{64})(?:;|$)/.exec(req.headers.get('cookie') ?? '');
+  if (m && Number(m[1]) * 1000 > Date.now() && same(m[2], await mac(pass, m[1]))) return null;
   return json({ error: 'authentication required', auth: true }, { status: 401 });
 }
 
@@ -156,7 +176,7 @@ export async function handleAuth(req: Request): Promise<Response> {
   let body: { passcode?: string } = {};
   try { body = await req.json(); } catch { /* empty */ }
   // constant-ish time compare via hashes
-  if (!body.passcode || (await sessionToken(body.passcode)) !== (await sessionToken(pass))) {
+  if (typeof body.passcode !== 'string' || !body.passcode || !same(await sha256(body.passcode), await sha256(pass))) {
     recent.push(at);
     if (authFails.size > 5000) for (const [k, v] of authFails) if (!v.some(t => at - t < AUTH_LIMIT.windowMs)) authFails.delete(k);
     authFails.set(who, recent);
@@ -169,7 +189,7 @@ export async function handleAuth(req: Request): Promise<Response> {
     headers: {
       'content-type': 'application/json',
       'cache-control': 'no-store',
-      'set-cookie': `vigie_session=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${60 * 60 * 24 * 30}`,
+      'set-cookie': `vigie_session=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_MS / 1000}`,
     },
   });
 }

@@ -190,7 +190,7 @@ export function AirportFocus({ v, views, children }: {
           }}>
             {views.map(x => <option key={x.icao} value={x.icao}>{x.icao} · {x.ap?.city ?? x.ap?.name}</option>)}
           </select>
-          <CatBadge cat={v.metar?.cat.cat} partial={v.metar?.cat.partial}/>
+          <CatBadge cat={v.metar?.cat.cat} partial={v.metar?.cat.partial} stale={v.metarStale} />
           <span>{v.ap?.name}</span>
         </h2>
         {changes > 0 && <button className="solo-other" title={t('airport.changes',{n:changes})} aria-label={t('airport.changes',{n:changes})}

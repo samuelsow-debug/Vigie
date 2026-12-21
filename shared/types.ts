@@ -51,6 +51,8 @@ export interface Conditions {
   ceilingFt: number | null; // null = no ceiling (no BKN/OVC/VV)
   cavok: boolean;
   nsw?: boolean;
+  /** non-convective low-level wind shear forecast (TAF), as written: WS015/27045KT */
+  shear?: string;
 }
 
 export interface CatResult {
@@ -118,6 +120,8 @@ export interface Taf {
   validTo: string;
   amended: boolean;
   corrected: boolean;
+  /** the bulletin cancels the TAF (CNL): it forecasts nothing */
+  cancelled?: boolean;
   groups: TafGroup[];
   /** Prevailing timeline (BASE/FM/BECMG), contiguous from validFrom to validTo */
   prevailing: TafSegment[];
@@ -209,6 +213,8 @@ export interface AtisBulletin {
   /** arrival runways inferred from approach statements only */
   arrInferred: boolean;
   cat23: { reported: boolean; text: string | null; negative: boolean };
+  /** low visibility procedures or operations stated as in effect */
+  lvp?: boolean;
   rsc: string[];
   notes: string[];
   warnings: string[];

@@ -114,6 +114,11 @@ function weatherWindows(weather: AirportWeatherBrief, from: number, to: number, 
   const taf = source ? parseTaf(source.raw, new Date(now)) : null;
   if (taf && taf.station === weather.icao && Date.parse(taf.issued) <= now && Date.parse(taf.validTo) > now) {
     for (const p of briefingWeatherPeriods(taf, from, to)) result.push({ from: p.from, to: p.to, risks: weatherRisks(p.cond) });
+    // until a BECMG ends, the conditions before it may still apply
+    taf.prevailing.forEach((s, i) => {
+      const a = Math.max(from, Date.parse(s.from)), b = Math.min(to, Date.parse(s.to));
+      if (s.transition && i > 0 && b > a) result.push({ from: a, to: b, risks: weatherRisks(taf.prevailing[i - 1].cond) });
+    });
   }
   const latest = weather.sources.find(s => s.kind === 'METAR');
   const metar = latest && !latest.stale ? parseMetar(latest.raw, new Date(now)) : null;

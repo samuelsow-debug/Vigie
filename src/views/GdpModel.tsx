@@ -55,7 +55,7 @@ function defaultForm(d: DemandAirport, now: number, spec: AarSpec, response: Tie
   const startMs = i0 >= 0 ? Date.parse(future[i0].start) : nowH + H;
   let endMs = startMs + 2 * H;
   if (i0 >= 0) { let j = i0; while (j + 1 < future.length && future[j + 1].over > 0) j++; endMs = Math.max(endMs, Date.parse(future[j].start) + H); }
-  const aar = hrs.find(p => Date.parse(p.start) === startMs)?.cap ?? ownRateAt(spec, startMs) ?? d.defaultAar ?? 30;
+  const aar = hrs.find(p => Date.parse(p.start) === startMs)?.cap ?? ownRateAt(spec, startMs) ?? d.defaultAar ?? 0; // no published rate: the user enters one
   const update = activeUpdate(response?.update, icao, startMs);
   const tier = publishedTiers(response?.tiers[icao] ?? [], icao, update)[0] ?? null;
   return { followTier: true, start: new Date(startMs).toISOString(), end: new Date(endMs).toISOString(), rate: Math.round(aar), byHour: {}, tier: tier?.name ?? null, scopeText: tier?.scope ?? '', popups: 0 };
@@ -112,9 +112,9 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
   const afterAt = (h: number) => (afterMode === 'aar' ? aarAt(h) : lastRate);
   const asOf = form.asOf ? Date.parse(form.asOf) : null;
   const targetMult = form.targetMult ?? UDP_DEFAULTS.targetMult, delayLimit = form.delayLimit ?? UDP_DEFAULTS.delayLimit;
-  const params: GdpParams = { individual: applyTrial ? exemptions.matches : undefined, start, end, rates: progHours.map(rateAt), afterRate: afterAt, popups: level === 'custom' ? form.popups : 0, popupShare: pct != null ? pct / 100 : null, scope, now,
+  const params: GdpParams = { individual: applyTrial ? exemptions.matches : undefined, start, end, rates: progHours.map(rateAt), afterRate: afterAt, beforeRate: aarAt, popups: level === 'custom' ? form.popups : 0, popupShare: pct != null ? pct / 100 : null, scope, now,
     orderEta: times.order, preEta: times.pre, asOf, targetMult, delayLimit, afterProgramOnly: afterMode === 'program' };
-  const r: GdpResult | null = useMemo(() => (end > start && !missing && scopeText.trim() ? modelGdp(d, params) : null), [d, form, scopeText, spec, lv, times, missing, applyTrial, exemptions.matches, Math.floor(now / 60_000)]);
+  const r: GdpResult | null = useMemo(() => (end > start && !missing && scopeText.trim() && progHours.every(h => rateAt(h) > 0) ? modelGdp(d, params) : null), [d, form, scopeText, spec, lv, times, missing, applyTrial, exemptions.matches, Math.floor(now / 60_000)]);
   const comparisons = useMemo(() => update && icao === 'CYYZ' && end > start ? comparePrograms(d, params, tiers) : [],
     [d, form, spec, lv, times, update, icao, Math.floor(now / 60_000)]);
   const adv = form.adv ?? null;
@@ -186,7 +186,7 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
         <TimeField id="end" label={t('ge.endUntil')} value={end} tz={tz} now={now} end min={start} onChange={e => set({ end: new Date(e).toISOString() })} />
         <label className="gdp-f">
           <span>{t('gdp.rate')}</span>
-          <input type="number" min={1} max={120} inputMode="numeric" value={form.rate} onChange={e => { const n = Number(e.target.value); if (n > 0) set({ rate: n }); }} />
+          <input type="number" min={1} max={120} inputMode="numeric" value={form.rate || ''} aria-invalid={form.rate > 0 ? undefined : true} onChange={e => { const n = Number(e.target.value); if (n > 0) set({ rate: n }); }} />
         </label>
         <label className="gdp-f">
           <span>{t('gdp.tier')}</span>
@@ -270,7 +270,7 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
         <p className="small muted">{t('gdp.pu.help')}</p>
         <p className="small muted">{t('gdp.after.help')}</p>
       </Disclosure>
-      {!r && !missing && <p className="note warn">{t('gdp.needScope')}</p>}
+      {!r && !missing && <p className="note warn">{t(progHours.every(h => rateAt(h) > 0) ? 'gdp.needScope' : 'gdp.needRate')}</p>}
       {r && (
         <div className="d-body">
           <div className="d-chartbox">
@@ -334,7 +334,7 @@ export function GdpModel({ icao, d, tz, now, spec, gran }: { icao: string; d: De
               {r.spill > 0 ? <li className="warn">{t('gdp.spill', { n: r.spill, e: zEnd(end), x: r.lastSlot != null ? z(r.lastSlot) : '—' })}</li> : <li>{t('gdp.noSpill', { e: zEnd(end) })}</li>}
               {r.byCenter.length > 0 && <li>{t('gdp.topCenters')}: {r.byCenter.slice(0, 5).map(g => `${g.name} ${g.controlled} (${Math.round(g.avg)} min)`).join(' · ')}</li>}
               {r.warnings.filter(w => w.code !== 'spill').map(w => (
-                <li key={w.code} className={['existing', 'statusDiff', 'beyondData', 'unplaced', 'unknownCodes', 'asOfBeforeData', 'ctaNoPre'].includes(w.code) ? 'warn' : 'muted'}>
+                <li key={w.code} className={['existing', 'statusDiff', 'beyondData', 'unplaced', 'unknownCodes', 'asOfBeforeData', 'ctaNoPre', 'backlog'].includes(w.code) ? 'warn' : 'muted'}>
                   {t(`gdp.w.${w.code}`, { n: w.n ?? 0, x: w.code === 'beyondData' && w.x ? zEnd(Date.parse(w.x) + 60_000) : w.code === 'asOfBeforeData' && w.x ? z(Date.parse(w.x)) : w.x ?? '' })}
                 </li>
               ))}

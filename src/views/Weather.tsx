@@ -130,10 +130,10 @@ function WxCard({ v, on, onSelect }: { v: WxAirport; on: boolean; onSelect: () =
     <button className={`wxcard${cat ? ` c-${cat}` : ''}${on ? ' on' : ''}`} onClick={onSelect} aria-pressed={on} title={v.ap?.name ?? v.icao}>
       <span className="wxc-h">
         <b className="wxc-code">{v.icao}</b>
-        <CatBadge cat={cat} partial={m?.cat.partial} />
+        <CatBadge cat={cat} partial={m?.cat.partial} stale={v.metarStale} />
         {m?.type === 'SPECI' && <span className="tag tag-info">SPECI</span>}
         <span className="sp" />
-        {m ? <Fresh stale={v.metarStale} label={<>{f.time(m.time, v.tz)} <span className="age">{f.age(v.metarAge)}</span></>} /> : <span className="muted small">{t('wx.noMetar')}</span>}
+        {m ? <Fresh stale={v.metarStale} label={<>{f.timeZ(m.time, v.tz)} <span className="age">{f.age(v.metarAge)}</span></>} /> : <span className="muted small">{t('wx.noMetar')}</span>}
       </span>
       <span className="wxc-city">{v.ap?.city ?? ''}</span>
       {!m && <CurrentWind v={v}>{null}</CurrentWind>}
@@ -544,7 +544,7 @@ function WxDetail({ v, views, onBack, focusIcao, initialGroup }: {
         <div>
           {onBack && <button ref={back} className="btn btn-sm btn-quiet back-btn" onClick={onBack}><Icon.back />{t('wx.allAirports')}</button>}
           <div className="name">{v.ap?.name ?? v.icao} <TmiBadge icao={v.icao} /></div>
-          <div className="big">{v.icao}<CatBadge cat={m?.cat.cat} partial={m?.cat.partial} large />{m?.type === 'SPECI' && <span className="tag tag-info">SPECI</span>}
+          <div className="big">{v.icao}<CatBadge cat={m?.cat.cat} partial={m?.cat.partial} large stale={v.metarStale} />{m?.type === 'SPECI' && <span className="tag tag-info">SPECI</span>}
             {!focusIcao && <AirportFocusButton icao={v.icao} compact />}
           </div>
         </div>
@@ -691,8 +691,8 @@ function WxStack({ views, all }: { views: WxAirport[]; all: WxAirport[] }) {
         return (
           <div key={v.icao} className={`wxs-row${cat ? ` c-${cat}` : ''}${isOpen ? ' open' : ''}`} id={`wxs-${v.icao}`}>
             <button className="wxs-main" onClick={() => { setOpen(isOpen ? null : v.icao); if (!isOpen) setPref('selected', v.icao); }} aria-expanded={isOpen} title={t(isOpen ? 'wx.stackClose' : 'wx.stackOpen', { x: v.icao })}>
-              <span className="wxs-ap"><b>{v.icao}</b><CatBadge cat={cat} partial={m?.cat.partial} small />{m?.type === 'SPECI' && <span className="tag tag-info">SPECI</span>}<span className="wxs-city">{v.ap?.city ?? ''}</span></span>
-              <span className="wxs-obs" data-k={t('wx.stackObs')}>{m ? <Fresh stale={v.metarStale} label={<>{f.time(m.time, v.tz)} <span className="age">{f.age(v.metarAge)}</span></>} /> : <span className="muted">{t('wx.noMetar')}</span>}</span>
+              <span className="wxs-ap"><b>{v.icao}</b><CatBadge cat={cat} partial={m?.cat.partial} small stale={v.metarStale} />{m?.type === 'SPECI' && <span className="tag tag-info">SPECI</span>}<span className="wxs-city">{v.ap?.city ?? ''}</span></span>
+              <span className="wxs-obs" data-k={t('wx.stackObs')}>{m ? <Fresh stale={v.metarStale} label={<>{f.timeZ(m.time, v.tz)} <span className="age">{f.age(v.metarAge)}</span></>} /> : <span className="muted">{t('wx.noMetar')}</span>}</span>
               <span className="wxs-c" data-k={t('wx.wind')}><CurrentWind v={v}>{m && w && !w.missing ? (w.calm || w.speed === 0 ? t('xw.calm') : <><span className="u">{w.variable || w.dir == null ? 'VRB' : windShort(w, v.ap, prefs.magnetic, lang).split(' ')[0]}</span> <span className="u">{w.speed}{w.gust ? <em>G{w.gust}</em> : null}<small>kt</small></span></>) : '—'}</CurrentWind></span>
               <span className={`wxs-c${drv('vis')}`} data-k={t('wx.visShort')}>{m ? <>{visShort(m, lang, false)}{visM && m.vis?.sm != null && !m.cavok && <small className="alt">{metresAfter(m.vis.sm, lang, true).trim()}</small>}</> : '—'}</span>
               <span className={`wxs-c${drv('ceiling')}`} data-k={t('wx.cigShort')}>{m ? (m.ceilingFt != null ? <>{new Intl.NumberFormat(lang === 'fr' ? 'fr-CA' : 'en-CA').format(m.ceilingFt)}<small>{lang === 'fr' ? 'pi' : 'ft'}</small></> : <span className="none">{t('wx.none')}</span>) : '—'}</span>

@@ -29,7 +29,8 @@ export function parseMetar(rawIn: string, ref: Date = new Date()): Metar | null 
     tokens.push({ ...toks[i], kind: 'type' });
     i++;
   }
-  if (toks[i]?.text === 'COR') { cor = true; tokens.push({ ...toks[i], kind: 'type' }); i++; }
+  const isCor = (s?: string) => s != null && /^(?:COR|CC[A-Z])$/.test(s); // CCA, CCB…: first, second correction
+  if (isCor(toks[i]?.text)) { cor = true; tokens.push({ ...toks[i], kind: 'type' }); i++; }
   const stationTok = toks[i];
   if (!stationTok || !/^[A-Z][A-Z0-9]{3}$/.test(stationTok.text)) return null;
   const station = stationTok.text;
@@ -66,7 +67,7 @@ export function parseMetar(rawIn: string, ref: Date = new Date()): Metar | null 
       tokens.push({ text: raw.slice(t.start), start: t.start, end: raw.length, kind: 'rmk' });
       break;
     }
-    if (s === 'AUTO' || s === 'COR') { if (s === 'AUTO') auto = true; else cor = true; tokens.push({ ...t, kind: 'type' }); continue; }
+    if (s === 'AUTO' || isCor(s)) { if (s === 'AUTO') auto = true; else cor = true; tokens.push({ ...t, kind: 'type' }); continue; }
     if (!wind) {
       const w = parseWind(s);
       if (w) { wind = w; tokens.push({ ...t, kind: 'wind' }); continue; }

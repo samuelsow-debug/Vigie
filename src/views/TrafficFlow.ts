@@ -21,6 +21,9 @@ export interface RolesState {
 }
 
 type DemandFeed = { airports?: Record<string, { ok: boolean; covered: boolean | null; error?: string; fetchedAt?: string; data?: { updated?: string | null; buckets?: Array<{ flights?: Array<{ acid?: string; origin?: string }> }> } }> };
+/** A Flightradar24 answer says what a flight is doing now: after this the aircraft may be back on another leg. */
+export const FR24_ROLE_MS = 25 * 60_000;
+const current = (r: Fr24AirportResult | undefined): r is Fr24AirportResult => !!r && r.fetchedAt != null && Date.now() - Date.parse(r.fetchedAt) < FR24_ROLE_MS;
 const fr24Cache = new Map<string, Fr24AirportResult>();
 const fromFr24 = (r: Fr24AirportResult): FlowSet => {
   const s = emptyFlowSet();
@@ -29,7 +32,7 @@ const fromFr24 = (r: Fr24AirportResult): FlowSet => {
 };
 /** Departures (or arrivals) already fetched from Flightradar24 this session: one airport, or all of them. */
 const cachedFr24 = (dir: 'in' | 'out', ap: string, monitored: string[] = []): { set: FlowSet; last: Fr24AirportResult } | null => {
-  const rs = ap === ALL_MONITORED ? [...fr24Cache.entries()].filter(([k, r]) => k.startsWith(`${dir}:`) && monitored.includes(r.ap)).map(([, r]) => r) : [fr24Cache.get(`${dir}:${ap}`)].filter((r): r is Fr24AirportResult => !!r);
+  const rs = ap === ALL_MONITORED ? [...fr24Cache.entries()].filter(([k, r]) => k.startsWith(`${dir}:`) && monitored.includes(r.ap)).map(([, r]) => r).filter(current) : [fr24Cache.get(`${dir}:${ap}`)].filter(current);
   if (!rs.length) return null;
   return { set: mergeFlowSets(rs.map(r => ({ ap: r.ap, set: fromFr24(r) }))), last: rs[rs.length - 1] };
 };
@@ -74,6 +77,19 @@ export function useRoles(on: boolean, ap: string, monitored: string[], demo: boo
     const fr = ap !== ALL_MONITORED && !faaSet ? cachedFr24('in', ap) : null;
     setArr(faaSet ? { set: faaSet, source: 'faa', faa } : fr ? { set: fr.set, source: 'fr24', fr24: fr.last, faa } : { set: null, source: null, faa });
   }, [on, demo, ap, idsKey, feed.data, feed.error, feed.loading]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // roles from Flightradar24 end with their answer
+  const depAt = dep.source === 'fr24' ? dep.fr24?.fetchedAt : null, arrAt = arr.source === 'fr24' ? arr.fr24?.fetchedAt : null;
+  useEffect(() => {
+    if (!depAt) return;
+    const id = setTimeout(() => { const d = cachedFr24('out', ap, idsKey.split(',')); setDep(d ? { set: d.set, source: 'fr24', fr24: d.last } : { set: null, source: null }); }, Math.max(0, Date.parse(depAt) + FR24_ROLE_MS - Date.now()) + 500);
+    return () => clearTimeout(id);
+  }, [depAt, ap, idsKey]);
+  useEffect(() => {
+    if (!arrAt) return;
+    const id = setTimeout(() => setArr(s => ({ set: null, source: null, faa: s.faa })), Math.max(0, Date.parse(arrAt) + FR24_ROLE_MS - Date.now()) + 500);
+    return () => clearTimeout(id);
+  }, [arrAt]);
 
   /** one Flightradar24 query for one airport, on request */
   const askFr24 = useCallback(async (dir: 'in' | 'out') => {

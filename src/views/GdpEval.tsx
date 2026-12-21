@@ -66,7 +66,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
     let start: number, end: number, rate: number;
     let tierName: string | null = tier?.name ?? null, scopeText: string = tier?.scope ?? "";
     if (model) { start = Date.parse(model.start); end = Date.parse(model.end); rate = model.rate; tierName = model.tier; scopeText = model.scopeText || scopeText; }
-    else { start = Math.floor(now / H) * H; end = start + 4 * H; rate = d.defaultAar ?? 30; }
+    else { start = Math.floor(now / H) * H; end = start + 4 * H; rate = d.defaultAar ?? 0; }
     return { followTier: model ? (model.followTier ?? (model.adv ? false : undefined)) : true, start: new Date(start).toISOString(), end: new Date(end).toISOString(), rate, byHour: model?.byHour ?? {}, tier: tierName, scopeText, source: 'fsm', fsmText: '', hasHeader: true, mapping: null, period: 'prev', from: new Date(start).toISOString(), to: new Date(start + H).toISOString(), by: 'arr', v: 3, delays: {}, emptyAsZero: false, overrides: {} };
   };
   // set-ups kept from before: 1.48 took the period by CTA (now by arrival time); 1.52 makes the FSM list the source (once)
@@ -259,7 +259,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
     exemptions.save([]);
     const s0 = Math.floor(now / H) * H;
     const tier = publishedTiers(original, icao, activeUpdate(tiersResp?.update, icao, s0))[0] ?? null;
-    set({ followTier: true, start: iso(s0), end: iso(s0 + 4 * H), rate: d.defaultAar ?? 30, byHour: {}, tier: tier?.name ?? null, scopeText: tier?.scope ?? '', programAt: undefined, adv: null });
+    set({ followTier: true, start: iso(s0), end: iso(s0 + 4 * H), rate: d.defaultAar ?? 0, byHour: {}, tier: tier?.name ?? null, scopeText: tier?.scope ?? '', programAt: undefined, adv: null });
     setNewAsk(false); setAdvOpen(false);
   };
   // the program from a pasted advisory: window, AAR of each hour, scope
@@ -327,7 +327,7 @@ export function GdpEval({ icao, d, tz, now }: { icao: string; d: DemandAirport; 
           <TimeField id="start" label={t('gdp.start')} value={start} tz={tz} now={now} onChange={s => setProgram({ start: iso(s), end: iso(end > s ? end : s + H) })} />
           <TimeField id="end" label={t('ge.endUntil')} value={end} tz={tz} now={now} end min={start} onChange={e => setProgram({ end: iso(e) })} />
           <label className="gdp-f"><span>{t('gdp.rate')}</span>
-            <input type="number" min={1} max={120} inputMode="numeric" value={form.rate} data-ge-rate onChange={e => { const n = Number(e.target.value); if (n > 0) setProgram({ rate: n }); }} />
+            <input type="number" min={1} max={120} inputMode="numeric" value={form.rate || ''} aria-invalid={form.rate > 0 ? undefined : true} data-ge-rate onChange={e => { const n = Number(e.target.value); if (n > 0) setProgram({ rate: n }); }} />
           </label>
           <label className="gdp-f"><span>{t('gdp.tier')}</span>
             <select value={retired ? '' : form.tier ?? ''} onChange={e => chooseTier(e.target.value || null)}>

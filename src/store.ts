@@ -200,7 +200,8 @@ export const defaultPrefs: Prefs = {
   outlookDay: 0,
   outlookPeriod: 'full',
   paused: [],
-  sidebar: true,
+  // under 1,280 px the open menu pushes the main chart of a view off the screen
+  sidebar: typeof matchMedia !== 'function' || !matchMedia('(max-width: 1279px)').matches,
   sectionOrder: defaultSections,
   hiddenSections: [],
   wxTab: 'metar',

@@ -54,7 +54,8 @@ export function AarPeriods({ icao, d, tz, now }: { icao: string; d: DemandAirpor
   const add = () => {
     const last = list.length ? Math.max(...list.map(x => Date.parse(x.to))) : null;
     const from = last != null && last > now ? last : Math.floor(now / H) * H;
-    const r = rateAt(d, aarSpecOf(prefs, icao), from) ?? d.defaultAar ?? 30;
+    const r = rateAt(d, aarSpecOf(prefs, icao), from) ?? d.defaultAar;
+    if (r == null) return; // no rate published to start from: use the single field first
     save([...list, { from: new Date(from).toISOString(), to: new Date(from + 2 * H).toISOString(), rate: Math.round(r) }]);
   };
   const elsewhere = base != null ? t('dc.aarP.elseYours', { n: base }) : t('dc.aarP.elseFaa');

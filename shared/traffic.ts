@@ -1,5 +1,7 @@
 // Live traffic: shared shapes, altitude bands, emergency squawks and the demo aircraft (invented, labelled DEMO).
 
+import { acidNorm } from './etaLog';
+
 export interface TrafficAc {
   /** ICAO 24-bit address (hex) */ h: string;
   /** callsign */ c: string | null;
@@ -14,6 +16,7 @@ export interface TrafficAc {
   lat: number;
   lon: number;
   /** seconds since the position was received */ age: number | null;
+  /** the altitude is geometric (GPS): no barometric altitude was received */ ag?: true;
   /** position source: adsb_icao, mlat, tisb_…, adsr_…, mode_s, other */ src: string;
 }
 
@@ -23,6 +26,8 @@ export interface TrafficResult {
   area: { lat: number; lon: number; r: number };
   ac: TrafficAc[];
   total: number;
+  /** more aircraft than Vigie keeps: some are missing */
+  truncated?: boolean;
   /** Remaining requests reported by adsb.lol for its applicable rate-limit window. */
   quotaLeft?: number | null;
   /** quota reached: no request before this time */
@@ -45,8 +50,12 @@ export function emergencyOf(x: Pick<TrafficAc, 'sq' | 'em'>): '7500' | '7600' | 
   if (x.sq === '7500' || x.sq === '7600' || x.sq === '7700') return x.sq;
   if (x.em === 'unlawful') return '7500';
   if (x.em === 'nordo') return '7600';
-  if (x.em) return 'other';
+  if (x.em && !priorityOf(x)) return 'other';
   return null;
+}
+/** Statuses the aircraft reports that are not emergencies: a medical flight (MEDEVAC) or minimum fuel. */
+export function priorityOf(x: Pick<TrafficAc, 'em'>): 'lifeguard' | 'minfuel' | null {
+  return x.em === 'lifeguard' || x.em === 'minfuel' ? x.em : null;
 }
 
 /** Filter by the layer's choices: altitude ("high" = FL180 and above) and whether aircraft on the ground show. */
@@ -83,10 +92,12 @@ export function trafficTooltip(x: TrafficAc, t: T, lang: 'en' | 'fr'): string {
   const vr = x.vr == null || x.a === 'gnd' ? '' : Math.abs(x.vr) < 300 ? ` · ${t('tf.level')}` : ` · ${x.vr > 0 ? '↑' : '↓'} ${n(Math.abs(Math.round(x.vr / 100) * 100))} ${lang === 'fr' ? 'pi/min' : 'ft/min'}`;
   const lines = [
     `<b>${esc(x.c ?? x.h.toUpperCase())}</b>${x.r || x.t ? ` <span class="muted">${esc([x.r, x.t].filter(Boolean).join(' · '))}</span>` : ''}`,
-    `${altLabel(x.a, lang)}${vr}`,
+    `${altLabel(x.a, lang)}${x.ag ? ` (${t('tf.geom')})` : ''}${vr}`,
     [x.gs != null ? `${Math.round(x.gs)} kt` : null, x.trk != null ? `${t('tf.track')} ${String(Math.round(x.trk) % 360).padStart(3, '0')}°T` : null].filter(Boolean).join(' · '),
     [x.sq ? `${t('tf.squawk')} ${esc(x.sq)}` : null, srcLabel(x.src), x.age != null ? t('tf.ago', { s: Math.round(x.age) }) : null].filter(Boolean).join(' · '),
   ];
+  const pr = priorityOf(x);
+  if (pr) lines.push(`<b>${t(`tf.pr.${pr}`)}</b>`);
   if (em) lines.push(`<span class="ac-em-t">${t(`tf.em.${em}`)}</span>`);
   return lines.filter(Boolean).join('<br>');
 }
@@ -193,7 +204,18 @@ export function mergeFlowSets(sets: Array<{ ap: string; set: FlowSet }>): FlowSe
   }
   return out;
 }
-const inSet = (x: TrafficAc, set: FlowSet | null) => set != null && ((x.c != null && set.ids.has(x.c.toUpperCase())) || set.hexes.has(x.h.toLowerCase()));
+const spelt = new WeakMap<Set<string>, { size: number; by: Map<string, string> }>();
+/** The callsign as a set spells it: KAL71 and KAL071 are the same flight. */
+export function idIn(ids: Set<string>, callsign: string | null | undefined): string | null {
+  const c = callsign?.trim().toUpperCase();
+  if (!c) return null;
+  if (ids.has(c)) return c;
+  let m = spelt.get(ids);
+  if (!m || m.size !== ids.size) { m = { size: ids.size, by: new Map([...ids].map(id => [acidNorm(id), id])) }; spelt.set(ids, m); }
+  const id = m.by.get(acidNorm(c));
+  return id && ids.has(id) ? id : null;
+}
+const inSet = (x: TrafficAc, set: FlowSet | null) => set != null && (idIn(set.ids, x.c) != null || set.hexes.has(x.h.toLowerCase()));
 /** The role of an aircraft from the confirmed sets (FAA arrival list, Flightradar24); null when unknown. */
 export function roleOf(x: TrafficAc, sets: { arr: FlowSet | null; dep: FlowSet | null }): Role | null {
   return inSet(x, sets.arr) ? 'arr' : inSet(x, sets.dep) ? 'dep' : null;
@@ -201,7 +223,8 @@ export function roleOf(x: TrafficAc, sets: { arr: FlowSet | null; dep: FlowSet |
 /** The airport an aircraft arrives at / departs from, as its set says. */
 export function roleAirport(x: TrafficAc, set: FlowSet | null): string | null {
   if (!set?.airport) return null;
-  return (x.c ? set.airport.get(x.c.toUpperCase()) : undefined) ?? set.airport.get(x.h.toLowerCase()) ?? null;
+  const id = idIn(set.ids, x.c);
+  return (id ? set.airport.get(id) : undefined) ?? set.airport.get(x.h.toLowerCase()) ?? null;
 }
 /**
  * What to draw for a choice: everything, or only the arrivals / departures / both. Until a set is known nothing is

@@ -105,6 +105,7 @@ export function TopBar() {
       <div className="topbar-r">
         <RefreshStatus />
         <Clock />
+        {prefs.timeMode === 'local' && <span className="local-flag" data-local-flag title={t('time.localHint')}>{t('time.localFlag')}</span>}
         <Seg label={t('set.time')} small value={prefs.timeMode} onChange={v => patch({ timeMode: v })} options={[{ v: 'utc', label: t('time.utc') }, { v: 'local', label: t('time.local'), title: t('time.localHint') }]} />
         <Seg label={t('set.lang')} small value={prefs.lang} onChange={v => { patch({ lang: v }); document.documentElement.lang = v; }} options={[{ v: 'en', label: 'EN' }, { v: 'fr', label: 'FR' }]} />
         <button className="icon-btn hide-sm" onClick={() => patch({ theme: dark ? 'light' : 'dark' })} title={dark ? t('set.theme.light') : t('set.theme.dark')} aria-label={t('set.theme')} aria-pressed={dark}>{dark ? <Icon.sun /> : <Icon.moon />}</button>

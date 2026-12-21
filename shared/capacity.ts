@@ -3,7 +3,7 @@
 // model (FSM: delay = slot − ETA) and the manual's TMI triggers. The manual's tables and criteria are NAV CANADA
 // proprietary: they are not in this code. They arrive at run time as AtfmData (sealed on the server, served behind
 // the passcode); the tests use invented values. A planning aid — the ODM / NOC decide (CDM).
-import type { DemandAirport } from './aadc';
+import { capacityBetween, hasOwnRate, ownRateAt, type AarSpec, type DemandAirport } from './aadc';
 import { modelGdp, parseScope, type GdpTier } from './gdp';
 import { activeUpdate, publishedTiers, distanceTrial, firstMatch, isTrialTier, type GdpUpdate } from './gdpPolicy';
 import { CAT1_FT, CAT2_FT } from './rvr';
@@ -182,8 +182,10 @@ export function hourWeather(o: { metar: Metar | null; metarFresh: boolean; taf: 
   let cat: CatKey | null = null, cond: Conditions | null = null, partial = false;
   const winds: Wind[] = [], wx = new Set<string>();
   let cb = false;
-  for (const s of taf.prevailing) {
-    if (Date.parse(s.to) <= start || Date.parse(s.from) >= end) continue;
+  // during a BECMG the change may not have happened yet: the conditions before it count too
+  const segs = taf.prevailing.flatMap((s, i) => Date.parse(s.to) <= start || Date.parse(s.from) >= end ? []
+    : s.transition && i > 0 && Date.parse(taf.prevailing[i - 1].to) <= start ? [taf.prevailing[i - 1], s] : [s]);
+  for (const s of segs) {
     const c = categoryOf(s.cond, thr);
     partial ||= c.partial;
     if (!cond || (c.cat && (cat == null || CAT_RANK[c.cat] > CAT_RANK[cat]))) { cat = c.cat ?? cat; cond = s.cond; }
@@ -222,11 +224,23 @@ export function xwLimits(data: AtfmData, icao: string, visSmV: number | null, rv
   return { dry: lowVis ? m.wet : m.dry, wet: m.wet, contam: m.wet, ref: m.ref, contamNotInManual: true, lowVis };
 }
 
-export interface RwyCheck { rwy: string; cond: SurfaceCond; cross: number | null; limit: number; tail: number | null; tailLimit: number; over: boolean; tailOver: boolean; risk: boolean; closed: boolean; sector: boolean }
+export interface RwyCheck { rwy: string; cond: SurfaceCond; cross: number | null; limit: number; tail: number | null; tailLimit: number; over: boolean; tailOver: boolean; risk: boolean; closed: boolean; /** minutes closed in the hour, also when too short to take the runway out */ closedMin: number; sector: boolean; /** a variable wind that would exceed a limit from its worst direction (no direction to decide on) */ vrbOver: boolean }
 
-function checkRwy(rwy: string, winds: Wind[], riskWinds: Wind[], hdg: number | null, cond: SurfaceCond, lim: XwLimit, tailLimit: number, closed: boolean): RwyCheck {
+/** Minutes of [from, to) covered by the closure periods (overlapping periods counted once). */
+export function closedMinutes(periods: Array<{ start: string; end: string | null }>, from: number, to: number): number {
+  const list = periods.map(p => [Math.max(from, Date.parse(p.start)), Math.min(to, p.end == null ? to : Date.parse(p.end))])
+    .filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
+  let sum = 0, upTo = from;
+  for (const [a, b] of list) { if (b > upTo) { sum += b - Math.max(a, upTo); upTo = b; } }
+  return Math.round(sum / 60_000);
+}
+
+/** A closure this long in an hour takes the runway out for that hour; a shorter one is only shown. */
+export const CLOSED_HOUR_MIN = 15;
+
+function checkRwy(rwy: string, winds: Wind[], riskWinds: Wind[], hdg: number | null, cond: SurfaceCond, lim: XwLimit, tailLimit: number, closedMin: number): RwyCheck {
   const ls: LimitSettings = { dry: lim.dry, wet: lim.wet, contam: lim.contam, tail: tailLimit, nearXw: 0, nearTw: 0 };
-  let cross: number | null = null, tail: number | null = null, over = false, tailOver = false, sector = false, risk = false;
+  let cross: number | null = null, tail: number | null = null, over = false, tailOver = false, sector = false, risk = false, vrbOver = false;
   for (const w of winds) {
     const c = checkRunwayWind(runwayWind(w, rwy, hdg), ls, cond);
     if (c.cross.value != null) cross = Math.max(cross ?? 0, c.cross.value);
@@ -234,13 +248,14 @@ function checkRwy(rwy: string, winds: Wind[], riskWinds: Wind[], hdg: number | n
     over ||= c.cross.status === 'over';
     tailOver ||= c.tail.status === 'over';
     sector ||= c.cross.why === 'sector' || c.cross.why === 'vrb';
+    vrbOver ||= (c.cross.why === 'vrb' && (c.cross.worst ?? 0) > c.cross.limit) || (c.tail.why === 'vrb' && (c.tail.worst ?? 0) > c.tail.limit);
   }
   for (const w of riskWinds) {
     const c = checkRunwayWind(runwayWind(w, rwy, hdg), ls, cond);
     risk ||= c.cross.status === 'over' || c.tail.status === 'over';
   }
   const limit = cond === 'dry' ? lim.dry : cond === 'wet' ? lim.wet : lim.contam;
-  return { rwy, cond, cross, limit, tail, tailLimit, over, tailOver, risk: risk && !over, closed, sector };
+  return { rwy, cond, cross, limit, tail, tailLimit, over, tailOver, risk: risk && !over, closed: closedMin >= CLOSED_HOUR_MIN, closedMin, sector, vrbOver };
 }
 
 // ---------------------------------------------------------------- rates of a table row
@@ -350,9 +365,12 @@ export interface CheckInput {
   hdg: (rwy: string) => number | null;
   /** the other end of the same runway (06L → 24R) */
   recip: (rwy: string) => string | null;
-  closed: (rwy: string, from: number, to: number) => boolean;
+  /** minutes of the period during which the runway is closed */
+  closedMin: (rwy: string, from: number, to: number) => number;
   vigie: { contam: number; tail: number };
   demand: DemandAirport | null;
+  /** the user's own arrival rates (Demand tab), used before the FAA's */
+  aar?: AarSpec;
   winter: 'auto' | 'on' | 'off';
   /** Standing tiers and any dated change, applied at the modelled program start. */
   tiers?: GdpTier[];
@@ -363,6 +381,9 @@ export interface CheckInput {
 
 export type ConfigWhy = 'manual' | 'atis' | 'wind0' | 'kept' | 'wind' | 'closed' | 'cat' | 'none';
 export type Block = 'cat' | 'xw' | 'tail' | 'closed';
+
+/** Where an hour's arrival rate comes from: entered in the Demand tab, the FAA hourly AAR, or the FAA default rate. */
+export type RateFrom = 'own' | 'faa' | 'default' | null;
 
 export interface HourCheck {
   start: number;
@@ -376,8 +397,9 @@ export interface HourCheck {
   blockedBy: Block[];
   /** crosswind / tailwind / closure on each runway of the expected configuration */
   rwys: RwyCheck[];
-  /** FSM AAR set by NTMU, as published in the FAA AADC */
+  /** the arrival rate used: the user's own, FSM's as published in the FAA AADC, or the FAA default for the airport */
   fsm: number | null;
+  fsmFrom: RateFrom;
   /** planning AAR: the FSM AAR, capped at the top of the manual's range for the expected configuration and weather */
   plan: number | null;
   planWhy: 'fsm' | 'capped' | 'manual' | 'none';
@@ -422,11 +444,15 @@ export interface Assessment {
   advisory: boolean;
 }
 
+/** Flights still on the ground past their departure time, and past this delay: the record is old, not a late departure. */
+const LATE_MAX_MS = 3 * H;
 export interface CheckResult {
   ap: AtfmAirport; match: ConfigMatch;
   start: { row: AtfmRow | null; variant: RowUse | null; why: ConfigWhy };
   hours: HourCheck[];
   assessment: Assessment | null;
+  /** flights not yet departed after their departure time: moved to now + flight time in the delay models, or left out */
+  late: { moved: number; dropped: number };
 }
 
 const reciprocalUse = (v: RowUse, recip: (r: string) => string | null): RowUse | null => {
@@ -451,6 +477,7 @@ export function runCheck(inp: CheckInput): CheckResult | null {
   // demand per hour and the flights for the models
   const dem = new Map<number, { total: number; firm: number; ground: number; q: number[]; fsm: number | null }>();
   const flights: Array<Omit<ModelFlight, 'slot' | 'delay'>> = [];
+  const late = { moved: 0, dropped: 0 };
   if (inp.demand) {
     for (const b of inp.demand.buckets) {
       const ms = Date.parse(b.start), h = Math.floor(ms / H) * H;
@@ -460,13 +487,32 @@ export function runCheck(inp: CheckInput): CheckResult | null {
       dem.set(h, e);
       for (const f of b.flights) {
         if (f.eta.startsWith('A') || !f.etaIso) continue;
-        const eta = Date.parse(f.etaIso);
+        let eta = Date.parse(f.etaIso);
         if (eta < start0 - H) continue;
-        flights.push({ acid: f.acid, origin: f.origin, center: f.center, eta, airborne: /^[AE]/.test(f.etd) });
+        const airborne = /^[AE]/.test(f.etd);
+        if (!airborne) {
+          // Not departed after its departure time: it cannot land at the published ETA. Earliest = now + flight time.
+          const etd = f.etdIso ? Date.parse(f.etdIso) : NaN;
+          if (Number.isFinite(etd) && etd < inp.now) {
+            if (eta <= etd || inp.now - etd > LATE_MAX_MS) { late.dropped++; continue; }
+            eta += inp.now - etd; late.moved++;
+          } else if (!Number.isFinite(etd) && eta < inp.now) { late.dropped++; continue; }
+        }
+        flights.push({ acid: f.acid, origin: f.origin, center: f.center, eta, airborne });
       }
     }
   }
-  const fsmAt = (h: number) => inp.demand?.rates.find(r => Date.parse(r.start) === h)?.aar ?? inp.demand?.defaultAar ?? null;
+  /** The user's own rate for the hour, else the FAA's hourly AAR, else the FAA default (labelled as such). */
+  const rateAtHour = (h: number): { v: number | null; from: RateFrom } => {
+    if (inp.demand && hasOwnRate(inp.aar)) {
+      const own = capacityBetween(inp.demand, inp.aar, h, h + H);
+      if (own != null && [0, 15, 30, 45].some(m => ownRateAt(inp.aar, h + m * 60_000) != null)) return { v: Math.round(own), from: 'own' };
+    }
+    const hourly = inp.demand?.rates.find(r => Date.parse(r.start) === h)?.aar;
+    if (hourly != null) return { v: hourly, from: 'faa' };
+    return { v: inp.demand?.defaultAar ?? null, from: inp.demand?.defaultAar != null ? 'default' : null };
+  };
+  const fsmAt = (h: number) => rateAtHour(h).v;
 
   const hours: HourCheck[] = [];
   let cur: { row: AtfmRow; variant: RowUse } | null = null;
@@ -479,7 +525,7 @@ export function runCheck(inp: CheckInput): CheckResult | null {
     const adverse = isAdverse(wx.wx, wx.cb) || (wx.risk ? isAdverse(wx.risk.wx, wx.risk.cb) : false);
     const lim = xwLimits(inp.data, inp.icao, vis, wx.rvrFt, inp.vigie.contam);
     const condAt = (rwy: string) => (wx.source === 'metar' ? inp.surfaceNow(rwy) : surfaceLater(inp.surfaceNow(rwy), wx.wx));
-    const check = (rwy: string) => checkRwy(rwy, wx.winds, wx.risk?.winds ?? [], inp.hdg(rwy), condAt(rwy), lim, inp.vigie.tail, inp.closed(rwy, start, end));
+    const check = (rwy: string) => checkRwy(rwy, wx.winds, wx.risk?.winds ?? [], inp.hdg(rwy), condAt(rwy), lim, inp.vigie.tail, inp.closedMin(rwy, start, end));
     const usable = (row: AtfmRow, variant: RowUse) => {
       const cs = [...new Set([...variant.a, ...variant.d])].map(check);
       const blocked: Block[] = [];
@@ -555,13 +601,13 @@ export function runCheck(inp: CheckInput): CheckResult | null {
     hours.push({
       start, wx, winter, adverse, config: rate, why, changedFrom: changedFrom && chosen && changedFrom.id !== chosen.row.id ? changedFrom : null,
       blockedBy: i === 0 ? blockedNow : blockedBy, rwys: chosen?.u.cs ?? [],
-      fsm, plan, planWhy, belowManual: Boolean(rate && fsm != null && fsm < rate.lo),
+      fsm, fsmFrom: rateAtHour(start).from, plan, planWhy, belowManual: Boolean(rate && fsm != null && fsm < rate.lo),
       demand: d?.total ?? 0, firm: d?.firm ?? 0, ground: d?.ground ?? 0, quarters: d?.q ?? [0, 0, 0, 0],
       over: plan != null ? (d?.total ?? 0) - plan : 0,
     });
   }
   const assessment = inp.demand ? assess(inp, hours, flights, start0) : null;
-  return { ap, match, start: { row: hours[0]?.config?.row ?? null, variant: hours[0]?.config?.variant ?? null, why: startWhy }, hours, assessment };
+  return { ap, match, start: { row: hours[0]?.config?.row ?? null, variant: hours[0]?.config?.variant ?? null, why: startWhy }, hours, assessment, late };
 }
 
 function bestVariant(row: AtfmRow, arr: string[], dep: string[]): RowUse {

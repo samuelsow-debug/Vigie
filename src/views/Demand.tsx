@@ -396,7 +396,7 @@ export function DemandView({ views, focusIcao }: { views: AirportView[]; focusIc
       <button className="btn btn-sm" onClick={()=>refreshDemand(true)} disabled={feedState.loading}><Icon.refresh />{t('ol.retrieve')}</button>
     </>}>
       {comparison}
-      <CapacityCheck d={data} icao={cptAirport} v={site} now={now} tz="UTC" prefs={prefs} patch={patch}
+      <CapacityCheck d={data} spec={aarSpecOf(prefs, cptAirport)} icao={cptAirport} v={site} now={now} tz="UTC" prefs={prefs} patch={patch}
         comparison={hours=><CptPlans key={cptAirport} locked={!!focusIcao} icao={cptAirport} d={data} fetched={e?.fetchedAt} hours={hours} now={now}/>} />
     </Panel>;
   }
@@ -413,7 +413,7 @@ export function DemandView({ views, focusIcao }: { views: AirportView[]; focusIc
         {cptTarget && <button className="btn btn-sm" data-cpt-open onClick={()=>setCptAirport(cptTarget)}>{l('CPT plans','Plans CPT')}</button>}
         {d?.updated && <Fresh stale={Date.now() - Date.parse(d.updated) > 20 * 60_000
           || !!focusIcao && (!!feedState.error || !!entry?.stale || !entry?.fetchedAt || now - Date.parse(entry.fetchedAt) > 600000)}
-          label={t('dc.updated', { t: f.time(d.updated, tz) })} />}
+          label={t('dc.updated', { t: d.updated ? f.timeZ(d.updated, tz) : '—' })} />}
         {!focusIcao && <button className={`btn btn-sm${editing ? ' on' : ''}`} onClick={() => setEditing(e => !e)} aria-expanded={editing} data-edit-ap>{t('dc.editAp')}</button>}
         <button className={`btn btn-sm${feedState.loading ? ' spin' : ''}`} onClick={() => refreshDemand(true)} disabled={feedState.loading}><Icon.refresh />{t('ol.retrieve')}</button>
       </>
@@ -448,7 +448,7 @@ export function DemandView({ views, focusIcao }: { views: AirportView[]; focusIc
               <div className="d-head">
                 <div className="d-title">
                   <b>{sel}</b>{!focusIcao && v && <AirportFocusButton icao={sel} compact />}<span>{getAirport(sel)?.name ?? ''}</span>
-                  {v?.metar && <CatBadge cat={v.metar.cat.cat} small />}
+                  {v?.metar && <CatBadge cat={v.metar.cat.cat} small stale={v.metarStale} />}
                   <span className={`tag ${!tmi.conflict && /no gdp|none/i.test(d.control ?? '') ? 'tag-ok' : 'tag-warn'}`}>AADC · {d.control ?? '—'}</span>
                   {prefs.demandMode === 'demand' && policy && (sel === 'CYYZ' || distanceTrial(policy)) && (
                     <button type="button" className="btn btn-sm" data-open-scope onClick={() => patch({ demandMode: 'gdp' })}>
@@ -484,7 +484,7 @@ export function DemandView({ views, focusIcao }: { views: AirportView[]; focusIc
                 </>
               )}
               {prefs.demandMode === 'eval' && <GdpEval icao={sel} d={d} tz={tz} now={now} />}
-              {prefs.demandMode === 'check' && <CapacityCheck icao={sel} d={d} v={v} now={now} tz={tz} prefs={prefs} patch={patch} focused={!!focusIcao} />}
+              {prefs.demandMode === 'check' && <CapacityCheck icao={sel} d={d} spec={spec} v={v} now={now} tz={tz} prefs={prefs} patch={patch} focused={!!focusIcao} />}
               {prefs.demandMode === 'demand' && <>
               <div className="d-controls">
                 <Seg label={t('dc.frame')} small value={prefs.demandFrame} onChange={x => patch({ demandFrame: x })} options={[

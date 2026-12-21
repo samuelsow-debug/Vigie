@@ -14,7 +14,7 @@ function mergeCond(base: Conditions, stated: Partial<Conditions>, replaceAll: bo
     // FM groups that omit an element inherit nothing for wx; but keep wind/vis/clouds if not stated (rare, defensive)
     if (!stated.wind) c.wind = base.wind;
     if (!stated.vis) c.vis = base.vis;
-    if (!stated.clouds || stated.clouds.length === 0) c.clouds = stated.cavok ? [] : base.clouds;
+    if (!stated.clouds) c.clouds = stated.cavok ? [] : base.clouds; // [] = SKC / NSC / CLR: a clear sky, not "not stated"
     c.ceilingFt = ceilingOf(c.clouds);
     return c;
   }
@@ -22,9 +22,10 @@ function mergeCond(base: Conditions, stated: Partial<Conditions>, replaceAll: bo
     wind: stated.wind ?? base.wind,
     vis: stated.vis ?? base.vis,
     wx: stated.nsw ? [] : stated.wx && stated.wx.length ? stated.wx : base.wx,
-    clouds: stated.clouds && stated.clouds.length ? stated.clouds : stated.cavok ? [] : base.clouds,
+    clouds: stated.clouds ?? (stated.cavok ? [] : base.clouds),
     ceilingFt: null,
     cavok: stated.cavok ?? false,
+    ...(stated.shear ?? base.shear ? { shear: stated.shear ?? base.shear } : {}),
   };
   if (stated.cavok) c.vis = { sm: 6.2, plus: true, minus: false, raw: 'CAVOK' };
   c.ceilingFt = ceilingOf(c.clouds);
@@ -62,6 +63,11 @@ export function parseTaf(rawIn: string, ref: Date = new Date()): Taf | null {
   const validTo = resolveDayTime(Number(vt[3]), Number(vt[4]), 0, validFrom);
   if (validTo <= validFrom) errors.push('validity end not after start');
   i++;
+  // "TAF AMD CYXX 201530Z 2015/2112 CNL": no forecast at all, never an empty (clear) one
+  if (toks[i]?.text === 'CNL') return {
+    raw, station, issued: issued.toISOString(), validFrom: validFrom.toISOString(), validTo: validTo.toISOString(),
+    amended, corrected, cancelled: true, groups: [], prevailing: [], remarks: '', errors: ['TAF cancelled'],
+  };
 
   const periodToDates = (p: string): [Date, Date] | null => {
     const m = /^(\d{2})(\d{2})\/(\d{2})(\d{2})$/.exec(p);
@@ -125,7 +131,8 @@ export function parseTaf(rawIn: string, ref: Date = new Date()): Taf | null {
       }
       if (s === 'NSW') { stated.nsw = true; tokens.push({ ...t, kind: 'wx' }); continue; }
       const c = parseCloud(s);
-      if (c) { if (c.cover !== 'NSC' && c.cover !== 'SKC' && c.cover !== 'CLR') clouds.push(c); else clouds.length = 0; tokens.push({ ...t, kind: 'cloud' }); if (c.cover === 'NSC' || c.cover === 'SKC') (stated as { clearSky?: boolean }).clearSky = true; continue; }
+      if (c) { if (c.cover !== 'NSC' && c.cover !== 'SKC' && c.cover !== 'CLR') clouds.push(c); else clouds.length = 0; tokens.push({ ...t, kind: 'cloud' }); if (c.cover === 'NSC' || c.cover === 'SKC' || c.cover === 'CLR') (stated as { clearSky?: boolean }).clearSky = true; continue; }
+      if (/^WS\d{3}\/(?:\d{3}|VRB)\d{2,3}(?:G\d{2,3})?KT$/.test(s)) { stated.shear = s; tokens.push({ ...t, kind: 'wind' }); continue; }
       if (isWx(s)) { wx.push(s); tokens.push({ ...t, kind: 'wx' }); continue; }
       tokens.push({ ...t, kind: 'other' });
     }

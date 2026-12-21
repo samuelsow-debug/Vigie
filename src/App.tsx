@@ -166,6 +166,7 @@ export default function App() {
             </Suspense>
           </ViewBoundary>
         </main>
+        <footer className="app-foot" data-disclaimer>{t('app.disclaimer')} <span className="touch-only">{t('tip.touch')}</span></footer>
       </div>
       {ui.menuOpen && <div className="scrim" onClick={() => setUi({ menuOpen: false })} aria-hidden />}
       {ui.overviewAirport && !ui.authRequired && <AirportSheet icao={ui.overviewAirport} views={views}/>}

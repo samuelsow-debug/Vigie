@@ -33,7 +33,7 @@ import { traces, traffic } from './traffic';
 import { TRACE_MAX } from '../shared/traffic';
 import { fr24Airport, fr24Lookup } from './fr24';
 import type { AtisBulletin, Metar, Notam, RscReport, SourceStatus, Taf } from '../shared/types';
-import { cached, env, errorJson, handleAuth, json, mapLimit, parseIds, status, VERSION, wrap } from './http';
+import { cached, env, errorJson, handleAuth, json, mapLimit, parseIds, status, VERSION, wrap, unprotected } from './http';
 import {
   ATIS_SOURCES, atisSourceConfigured, AtisSourceId, awcMetars, awcTafs, cfpsMetar, cfpsNotam, cfpsTaf, ECCC_CITY, ecccCity,
   faaBoundaries, faaNavdata, NAT_FEED_URL, natTracks, fetchAtis, RawWx, wmsTimes, aadcAirport, aadcList, aerodromeDiagram
@@ -338,6 +338,7 @@ export const handleOcr = wrap(async (req, url) => {
  *  repository: they come from the VIGIE_GDP_TIERS environment variable and are only served behind the passcode,
  *  never cached by the CDN. */
 export const handleTiers = wrap(async (_req, url) => {
+  if (unprotected()) return json({ configured: false, tiers: {}, airports: {}, ...(env('VIGIE_GDP_UPDATE') ? { updateError: true } : {}), error: 'VIGIE_PASSCODE is not set: licensed data is not served' });
   // NOC bedpost positions ride on this function (?what=bedposts): the Hobby plan allows 12 functions per deployment
   if (url.searchParams.get('what') === 'bedposts') return bedposts();
   if (url.searchParams.get('what') === 'procedures') return procedures();
@@ -581,6 +582,7 @@ export const handleTracks = wrap(async (_req, url) => {
     return json(await traces(hex)); // private: behind the passcode, never cached by the CDN
   }
   // Flightradar24: one aircraft, on request (paid credits): /api/tracks?what=fr24&cs=&reg=
+  if (url.searchParams.get('what')?.startsWith('fr24') && unprotected()) return errorJson('Protected session required', 403);
   if (url.searchParams.get('what') === 'fr24') {
     const cs = url.searchParams.get('cs'), reg = url.searchParams.get('reg');
     if (!cs && !reg) return errorJson('cs (callsign) or reg (registration) is required');
@@ -591,6 +593,9 @@ export const handleTracks = wrap(async (_req, url) => {
     const ap = (url.searchParams.get('ap') ?? '').toUpperCase(), dir = url.searchParams.get('dir'), b = url.searchParams.get('b') ?? '';
     const nums = b.split(',').map(Number);
     if (!/^[A-Z0-9]{4}$/.test(ap) || (dir !== 'in' && dir !== 'out') || nums.length !== 4 || !nums.every(Number.isFinite) || nums[0] <= nums[1]) return errorJson('ap (ICAO), dir (in|out) and b (north,south,west,east) are required');
+    // the box the map asks for is about 200 NM around the airport (6.7° of latitude): never a free search of the world
+    const lat = Math.max(Math.abs(nums[0]), Math.abs(nums[1]));
+    if (nums[0] - nums[1] > 7 || nums[3] - nums[2] > 7 / Math.max(0.2, Math.cos(lat * Math.PI / 180)) || nums[3] <= nums[2]) return errorJson('b: at most about 200 NM around the airport');
     return json(await fr24Airport(ap, dir, nums.map(n => n.toFixed(2)).join(','))); // private, never cached by the CDN
   }
   const force = url.searchParams.get('fresh') === '1';

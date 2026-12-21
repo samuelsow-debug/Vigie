@@ -280,16 +280,16 @@ function RunwayCard({ v, selected, compact, onNotams }: { v: AirportView; select
   const notices = `${t('nav.notams')} · ${v.icao}`;
   const cfg = v.alerts.find(a => a.kind === 'config');
   const dot = !v.atis ? 'none' : v.atisStale ? 'stale' : '';
-  const obs = v.metar ? `METAR ${f.time(v.metar.time, v.tz)}` : undefined;
+  const obs = v.metar ? `METAR ${f.timeZ(v.metar.time, v.tz)}` : undefined;
   return (
     <article id={`${focused ? 'focus-' : ''}rw-${v.icao}`} data-severity={priorityAttention(v).some(a => a.level === 'crit') ? 'critical' : undefined} className={`rwcard${selected ? ' sel' : ''}${cfg ? ' changed' : ''}${compact ? ' compact' : ''}`} aria-label={`${v.icao} ${v.ap?.name ?? ''}`}>
       <div className="rwc-top">
         <button type="button" className="rwc-id" aria-pressed={selected} disabled={focused} onClick={() => setPref('selected', v.icao)}>
-          <span className="rwc-code"><i className={`dot ${dot}`} aria-hidden /><b>{v.icao}</b><CatBadge cat={v.metar?.cat.cat} partial={v.metar?.cat.partial} small /></span>
+          <span className="rwc-code"><i className={`dot ${dot}`} aria-hidden /><b>{v.icao}</b><CatBadge cat={v.metar?.cat.cat} partial={v.metar?.cat.partial} small stale={v.metarStale} /></span>
           <span className="rwc-city">{v.ap?.city ?? v.ap?.name ?? ''} <TmiBadge icao={v.icao} /></span>
           {v.atis ? (
             <span className={`rwc-atis${v.atisStale ? ' stale' : ''}`}>
-              <Fresh stale={v.atisStale} label={<>ATIS {v.atis.letter ?? '?'} · {f.time(v.atis.broadcastTime, v.tz)} <span className="age">{f.age(v.atisAge)}</span></>} />
+              <Fresh stale={v.atisStale} label={<>ATIS {v.atis.letter ?? '?'} · {v.atis.broadcastTime ? f.timeZ(v.atis.broadcastTime, v.tz) : '—'} <span className="age">{f.age(v.atisAge)}</span></>} />
               <SourceTag s={v.atis.source} />
             </span>
           ) : v.pending ? <span className="rwc-atis muted" data-rw-pending>{t('rw.loading')}</span>
@@ -349,7 +349,7 @@ function RunwayCard({ v, selected, compact, onNotams }: { v: AirportView; select
       {xwOpen && (
         <div className="rwc-panel">
           <CrosswindDetail v={v} wind={v.metar?.wind ?? null} caption="METAR" note={
-            <span className="small">{t('xw.obs')}: {v.metar ? <Fresh stale={v.metarStale} label={`${f.time(v.metar.time, v.tz)} (${f.age(v.metarAge)})`} /> : '—'} · ATIS: {v.atis ? <Fresh stale={v.atisStale} label={`${v.atis.letter} ${f.time(v.atis.broadcastTime, v.tz)} (${f.age(v.atisAge)})`} /> : '—'}</span>
+            <span className="small">{t('xw.obs')}: {v.metar ? <Fresh stale={v.metarStale} label={`${f.timeZ(v.metar.time, v.tz)} (${f.age(v.metarAge)})`} /> : '—'} · ATIS: {v.atis ? <Fresh stale={v.atisStale} label={`${v.atis.letter} ${v.atis.broadcastTime ? f.timeZ(v.atis.broadcastTime, v.tz) : '—'} (${f.age(v.atisAge)})`} /> : '—'}</span>
           } />
           {v.metarStale && v.metar && <p className="note warn">{t('xw.staleObs')}</p>}
         </div>

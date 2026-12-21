@@ -3,7 +3,7 @@ import { blocks, ilsImpacts, type IlsImpact } from '../shared/ils';
 import { procNotams, type ProcNotam } from '../shared/procNotam';
 import { useEffect, useMemo, useState } from 'react';
 import { arrivalRunways, departureRunways } from '../shared/atis';
-import { atEstimatedEnd, isActiveAt } from '../shared/notam';
+import { aerodromeClosure, atEstimatedEnd, isActiveAt } from '../shared/notam';
 import { parseRvr, worstBand, type Rvr } from '../shared/rvr';
 import { ageMinutes } from '../shared/tz';
 import type { AtisBulletin, Metar, Notam, RscReport, Taf } from '../shared/types';
@@ -19,7 +19,7 @@ export interface StationWxView {
   recent: Array<{ raw: string; time: string; source: string }>; alternates: Array<{ kind: string; source: string; raw: string; time: string }>; errors: string[];
 }
 
-export type Attention = { code: 'IFR' | 'LIFR' | 'XW' | 'TW' | 'CLSD' | 'CFG' | 'STALE' | 'NOATIS' | 'GUST' | 'POSS_XW' | 'POSS_TW' | 'CAT23' | 'RVR1' | 'RVR2' | 'TS' | 'FZ' | 'NOTAM' | 'NONOTAM' | 'DATA' | 'ILS'; level: 'info' | 'warn' | 'crit'; detail?: string };
+export type Attention = { code: 'IFR' | 'LIFR' | 'XW' | 'TW' | 'CLSD' | 'CFG' | 'STALE' | 'NOATIS' | 'GUST' | 'POSS_XW' | 'POSS_TW' | 'CAT23' | 'RVR1' | 'RVR2' | 'TS' | 'FZ' | 'NOTAM' | 'NONOTAM' | 'DATA' | 'ILS' | 'ADCLSD' | 'SNOW' | 'LVP' | 'WXUNK'; level: 'info' | 'warn' | 'crit'; detail?: string };
 
 export interface AirportView {
   icao: string;
@@ -129,7 +129,7 @@ export function buildAirportView(icao: string, opts: {
   const metar = wx?.metar ?? null;
   const metarAge = ageMinutes(metar?.time, opts.now);
   const metarStale = metarAge == null || metarAge > opts.staleMetarMin;
-  const taf = wx?.taf ?? null;
+  const taf = wx?.taf && !wx.taf.cancelled ? wx.taf : null; // a cancelled TAF forecasts nothing
   const tafExpired = Boolean(taf && Date.parse(taf.validTo) <= opts.now);
   const sel = selectionFor(icao, opts.atis);
   const atis = sel.selected;
@@ -177,7 +177,10 @@ export function buildAirportView(icao: string, opts: {
     const r = wr.rvr;
     attention.push({ code: wr.band === 'belowCat2' ? 'RVR2' : 'RVR1', level: wr.band === 'belowCat2' ? 'crit' : 'warn', detail: `${r.rwy} ${r.minMod === 'M' ? '<' : ''}${r.min}${r.max != null ? `–${r.max}` : ''} ${r.unit}` });
   }
-  if (closuresNow.length) attention.push({ code: 'CLSD', level: 'warn', detail: closuresNow.flatMap(n => n.subjects.filter(s => s.startsWith('RWY'))).join(', ') });
+  // the whole aerodrome closed now: to everyone, or only to some traffic
+  const adClosed = notams.filter(n => n.category === 'AD' && isActiveAt(n, opts.now)).map(n => aerodromeClosure(n.text)).filter(x => x != null);
+  if (adClosed.length) attention.push({ code: 'ADCLSD', level: adClosed.includes('full') ? 'crit' : 'warn' });
+  if (closuresNow.length) attention.push({ code: 'CLSD', level: closuresNow.some(n => n.subjects.some(s => s.startsWith('RWY') && s.slice(4).split('/').some(r => inUse.includes(r)))) ? 'crit' : 'warn', detail: closuresNow.flatMap(n => n.subjects.filter(s => s.startsWith('RWY'))).join(', ') });
   // the ILS (or glide path) of an arrival runway in use out now; CAT II/III taken away matters when it is in use or visibility is low
   const ilsNow = ils.filter(x => isActiveAt(x.notam, opts.now) && x.rwys.some(r => arr.includes(r)) && (blocks(x.effect) === 'ils' || ((x.effect === 'cat23' || x.effect === 'cat3') && (atis?.cat23.reported || cat === 'LIFR'))));
   if (ilsNow.length) attention.push({ code: 'ILS', level: atis?.cat23.reported || cat === 'LIFR' ? 'crit' : 'warn', detail: ilsNow.map(x => `${x.item} ${x.rwys.filter(r => arr.includes(r)).join(' ')} ${x.cond}`).join(', ') });
@@ -185,6 +188,12 @@ export function buildAirportView(icao: string, opts: {
   if (alerts.some(a => a.kind.startsWith('notam'))) attention.push({ code: 'NOTAM', level: 'warn' });
   if (metar && (metar.wx.some(w => /TS/.test(w)) || metar.clouds.some(c => c.type === 'CB'))) attention.push({ code: 'TS', level: 'warn' });
   if (metar && metar.wx.some(w => /FZ|PL/.test(w))) attention.push({ code: 'FZ', level: 'warn' });
+  const snow = metar?.wx.filter(w => /SN|SG/.test(w) && !w.startsWith('VC')) ?? [];
+  if (snow.length) attention.push({ code: 'SNOW', level: 'warn', detail: snow.join(' ') });
+  if (atis?.lvp) attention.push({ code: 'LVP', level: 'warn' });
+  // fog, snow or an obscured sky with neither visibility nor ceiling reported: no category is not good weather
+  if (metar && !metarStale && metar.cat.partial && (metar.cat.cat == null || metar.cat.cat === 'VFR') && (metar.wx.some(w => /FG|SN|FZ|DS|SS/.test(w)) || metar.clouds.some(c => c.cover === 'VV')))
+    attention.push({ code: 'WXUNK', level: 'warn' });
   if (!opts.pending && !atis) attention.push({ code: 'NOATIS', level: 'info' });
   // Without a configuration these are possible components, never confirmed exceedances.
   if (!metarStale && metar?.wind && !metar.wind.missing && (metar.wind.gust ?? 0) >= 30)

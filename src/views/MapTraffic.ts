@@ -20,6 +20,8 @@ export interface TrafficState {
   configured?: boolean;
   stale?: boolean;
   quotaLeft?: number | null;
+  /** more aircraft in the area than are kept */
+  truncated?: boolean;
 }
 
 const MAX_R = 250;
@@ -129,7 +131,7 @@ export function startTrafficPolling(o: {
       else {
         lastArea = j.area ?? a;
         emit({ state: 'ok', ac: j.ac, fetchedAt: at, configured: j.configured, area: j.area ?? a,
-          capped: a.capped, stale: false, quotaLeft: j.quotaLeft });
+          capped: a.capped, stale: false, quotaLeft: j.quotaLeft, truncated: j.truncated });
       }
     } catch (e) {
       if (!stopped && id === generation) failed(e instanceof Error ? e.message : String(e), a);
