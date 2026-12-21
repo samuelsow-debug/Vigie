@@ -15,7 +15,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { ADM_V, admRadius, compactOverpass, overpassQuery, type AdmData } from '../shared/aerodrome';
 
-const INSTANCES = ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter'];
+const OVERPASS = 'https://overpass-api.de/api/interpreter';
 const UA = 'Vigie (NOC operational awareness; airport diagram snapshot at build time)';
 const args = process.argv.slice(2);
 const build = args.includes('--build');
@@ -45,7 +45,7 @@ async function live(icao: string): Promise<AdmData | null> {
   } catch { return null; }
 }
 
-async function fetchOne(icao: string, lane: number): Promise<AdmData> {
+async function fetchOne(icao: string): Promise<AdmData> {
   const ap = db.airports.find(a => a.icao === icao);
   if (!ap) throw new Error('not in src/data/airports.json');
   const q = encodeURIComponent(overpassQuery(ap.lat, ap.lon, admRadius(ap)));
@@ -53,16 +53,15 @@ async function fetchOne(icao: string, lane: number): Promise<AdmData> {
   for (let attempt = 0; attempt < (build ? 3 : 6); attempt++) {
     const left = deadline - Date.now();
     if (left < 5000) break;
-    const base = INSTANCES[(attempt + lane) % INSTANCES.length];
     try {
-      const res = await fetch(`${base}?data=${q}`, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(Math.min(build ? 40_000 : 90_000, left)) });
+      const res = await fetch(`${OVERPASS}?data=${q}`, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(Math.min(build ? 40_000 : 90_000, left)) });
       const text = await res.text();
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d = compactOverpass(JSON.parse(text), icao, undefined, [ap.lon, ap.lat]);
       if (!d.ways.some(w => w.k === 'rwy' || w.k === 'twy')) throw new Error('no runway or taxiway mapped');
       return d;
     } catch (e) {
-      errors.push(`${new URL(base).host}: ${e instanceof Error ? e.message : String(e)}`);
+      errors.push(`${new URL(OVERPASS).host}: ${e instanceof Error ? e.message : String(e)}`);
       await sleep(Math.min(5000 * (attempt + 1), Math.max(0, deadline - Date.now() - 5000)));
     }
   }
@@ -92,11 +91,11 @@ for (const icao of [...queue]) {
   console.log(`adm-snapshot ${icao}: copy of ${d.fetchedAt.slice(0, 10)} carried over from production`);
 }
 queue.sort((a, b) => (cached(a) ? Date.parse(cached(a)!.fetchedAt) : 0) - (cached(b) ? Date.parse(cached(b)!.fetchedAt) : 0));
-// two lanes, one per Overpass instance to start with (each instance allows a couple of queries at a time)
-await Promise.all([0, 1].map(async lane => {
+// two lanes: Overpass allows a couple of queries at a time
+await Promise.all([0, 1].map(async () => {
   for (let icao = queue.shift(); icao; icao = queue.shift()) {
     try {
-      const d = await fetchOne(icao, lane);
+      const d = await fetchOne(icao);
       writeFileSync(`${CACHE}/${icao}.json`, JSON.stringify(d));
       keep(icao, d);
       console.log(`adm-snapshot ${icao}: ${d.ways.length} ways, ${JSON.stringify(d).length} bytes`);

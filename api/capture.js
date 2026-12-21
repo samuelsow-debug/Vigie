@@ -373,7 +373,7 @@ var setupOpen = (b) => !b.users.some((u) => u.admin && usable(u));
 var passcodeAllowed = (b) => !b.passcodeOff || setupOpen(b);
 
 // server/http.ts
-var VERSION = "4.2.0";
+var VERSION = "4.2.1";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -7713,10 +7713,9 @@ async function faaNavdata(force = false) {
     return { updated, points, navaids };
   }, { force, staleMaxMs: 14 * 24 * 36e5 });
 }
-var OVERPASS = [
-  ["https://maps.mail.ru/osm/tools/overpass/api/interpreter", 15e3],
-  ["https://overpass-api.de/api/interpreter", 1e4]
-];
+var OVERPASS = "https://overpass-api.de/api/interpreter";
+var OVERPASS_TRIES = [15e3, 1e4];
+var OVERPASS_PAUSE_MS = 1500;
 var lastFresh = /* @__PURE__ */ new Map();
 async function aerodromeDiagram(icao, lat, lon, r, force = false) {
   if (force) {
@@ -7726,9 +7725,10 @@ async function aerodromeDiagram(icao, lat, lon, r, force = false) {
   return cached(`adm2:${icao}:${lat.toFixed(4)},${lon.toFixed(4)},${Math.round(r)}`, 7 * 24 * 36e5, async () => {
     const q = encodeURIComponent(overpassQuery(lat, lon, r));
     const errors = [];
-    for (const [base, timeoutMs] of OVERPASS) {
+    for (const [i, timeoutMs] of OVERPASS_TRIES.entries()) {
+      if (i) await new Promise((r2) => setTimeout(r2, OVERPASS_PAUSE_MS));
       try {
-        const res = await fetchUpstream(`${base}?data=${q}`, { accept: "application/json", timeoutMs });
+        const res = await fetchUpstream(`${OVERPASS}?data=${q}`, { accept: "application/json", timeoutMs });
         let j;
         try {
           j = JSON.parse(res.text);
@@ -7739,7 +7739,7 @@ async function aerodromeDiagram(icao, lat, lon, r, force = false) {
         if (!d.ways.some((w) => w.k === "rwy" || w.k === "twy")) throw new UpstreamError("no runway or taxiway mapped here");
         return d;
       } catch (e) {
-        errors.push(`${new URL(base).host}: ${e instanceof Error ? e.message : String(e)}`);
+        errors.push(`${new URL(OVERPASS).host}: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
     throw new UpstreamError(errors.join("; "));

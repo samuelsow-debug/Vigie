@@ -65,6 +65,8 @@ Under **Map → NC-AirSit**, [compare the NC-AirSit image with the map](docs/air
 - **No administrator left, or PIN forgotten:** change `VIGIE_PASSCODE` on the server and redeploy. Every PIN and session stops, and the new passcode opens the set-up again. The usernames remain; each needs a new PIN.
 - **Storage.** One private document on the connected Blob store, or the file named by `VIGIE_ACCOUNTS_FILE`. It holds no PIN, only salted scrypt hashes keyed with `VIGIE_PASSCODE`. If it cannot be read, people already signed in keep working (a removal then waits) and nobody new can sign in. Without storage, only the shared passcode is offered.
 
+- **Airport diagrams (4.2.1).** `maps.mail.ru` is no longer asked. OpenStreetMap data comes only from `overpass-api.de`, asked twice when busy. The copies made at each deployment, and those already kept, still open first.
+
 ## 4.1 — independent audit fixes and a simpler phone layout
 
 - **Weather.** The conditions before a `BECMG` count until it ends. `SKC`, `NSC` and `CLR` remove the earlier ceiling. Cancelled TAFs, wind shear groups and `CCA`-type corrections are read. No category is shown when neither visibility nor ceiling is measured.

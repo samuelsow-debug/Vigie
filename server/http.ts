@@ -3,7 +3,7 @@
 import type { SourceStatus } from '../shared/types';
 import * as acc from './accounts';
 
-export const VERSION = '4.2.0';
+export const VERSION = '4.2.1';
 export const USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 
 const env = (k: string): string | undefined => {

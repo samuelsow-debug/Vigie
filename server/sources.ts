@@ -380,11 +380,10 @@ export async function faaNavdata(force = false) {
 
 // ---------------------------------------------------------------- Airport diagrams (OpenStreetMap via Overpass)
 
-/** Public Overpass instances, tried in turn (the main one is often at capacity). */
-export const OVERPASS = [
-  ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 15000],
-  ['https://overpass-api.de/api/interpreter', 10000],
-] as const; // 25 s in all, inside the 30 s function limit
+/** The main public Overpass instance. It is often at capacity, and may answer a moment later: asked twice. */
+const OVERPASS = 'https://overpass-api.de/api/interpreter';
+const OVERPASS_TRIES = [15000, 10000]; // 25 s in all, plus the pause: inside the 30 s function limit
+const OVERPASS_PAUSE_MS = 1500;
 /** Runways, taxiways, aprons, buildings, stands and holding positions around an airport, compacted; kept a week (layouts rarely change). */
 const lastFresh = new Map<string, number>();
 /** force: a refresh asked for by a user — OpenStreetMap is asked again, ten minutes apart at the least for one airport. */
@@ -393,15 +392,16 @@ export async function aerodromeDiagram(icao: string, lat: number, lon: number, r
   return cached(`adm2:${icao}:${lat.toFixed(4)},${lon.toFixed(4)},${Math.round(r)}`, 7 * 24 * 3600_000, async (): Promise<AdmData> => {
     const q = encodeURIComponent(overpassQuery(lat, lon, r));
     const errors: string[] = [];
-    for (const [base, timeoutMs] of OVERPASS) {
+    for (const [i, timeoutMs] of OVERPASS_TRIES.entries()) {
+      if (i) await new Promise(r => setTimeout(r, OVERPASS_PAUSE_MS));
       try {
-        const res = await fetchUpstream(`${base}?data=${q}`, { accept: 'application/json', timeoutMs });
+        const res = await fetchUpstream(`${OVERPASS}?data=${q}`, { accept: 'application/json', timeoutMs });
         let j: unknown;
         try { j = JSON.parse(res.text); } catch { throw new UpstreamError('not JSON (instance busy)'); }
         const d = compactOverpass(j, icao, undefined, [lon, lat]);
         if (!d.ways.some(w => w.k === 'rwy' || w.k === 'twy')) throw new UpstreamError('no runway or taxiway mapped here');
         return d;
-      } catch (e) { errors.push(`${new URL(base).host}: ${e instanceof Error ? e.message : String(e)}`); }
+      } catch (e) { errors.push(`${new URL(OVERPASS).host}: ${e instanceof Error ? e.message : String(e)}`); }
     }
     throw new UpstreamError(errors.join('; '));
   }, { force, staleMaxMs: 60 * 24 * 3600_000 });
