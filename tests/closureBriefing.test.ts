@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseMetar } from '../shared/metar';
-import { classify, extractSubjects, parseNotam, isActiveAt, resolveNotamSet } from '../shared/notam';
+import { classify, explicitClosedRunways, extractSubjects, parseNotam, isActiveAt, resolveNotamSet } from '../shared/notam';
 import { closedItems } from '../shared/aerodrome';
 import { buildAirportView } from '../src/derive';
 import { defaultPrefs } from '../src/store';
@@ -157,5 +157,37 @@ describe('airport status under incomplete information', () => {
     expect(withoutAtis('VRB10G30KT').attention.some(a => a.code === 'GUST')).toBe(true);
     expect(withoutAtis('VRB10G29KT').attention.some(a => a.code === 'GUST')).toBe(false);
     expect(withoutAtis('31022G35KT', during + 7200000).attention.some(a => a.code === 'GUST')).toBe(false);
+  });
+});
+
+describe('each runway is judged on its own closure statement', () => {
+  it.each([
+    ['CLSD. TWY A CLSD TO ACFT WINGSPAN ABOVE 50M', 'a taxiway restriction'],
+    ['CLSD. TWY C CLSD FOR TAXI', 'a taxiway closed for taxi'],
+    ['CLSD. RWY 15/33 FIRST 1000FT CLSD', 'another runway partly closed'],
+    ['CLSD. RWY 15/33 CLSD TO ARR', 'another runway closed to arrivals'],
+    ['CLSD BTN 0500 AND 1100', 'a time window, not a portion'],
+    ['CLSD TO TFC', 'all traffic'],
+    ['CLSD TO ALL ACFT EXC MEDEVAC', 'all aircraft'],
+    ['CLSD FOR AIRCRAFT RECOVERY', 'a reason naming aircraft'],
+    ['CLSD FOR IFR FLT CHECK', 'a reason naming IFR'],
+  ])('keeps the full closure in "RWY 05/23 %s" (%s)', suffix => {
+    const text = 'RWY 05/23 ' + suffix;
+    expect(classify('MRLC', text)).toEqual({ category: 'RWY_CLOSURE', subjects: ['RWY 05/23'] });
+    expect(explicitClosedRunways(text)).toEqual(['05/23']);
+  });
+  it.each([
+    'RWY 05/23 BTN TWY C AND TWY U CLSD', 'RWY 05/23 CLSD BTN TWY C AND TWY U', 'RWY 05/23 CLSD E OF TWY C',
+    'RWY 05/23 CLSD BTN 1000 FT AND 3000 FT', 'FIRST 1000FT RWY 05 CLSD', 'RWY 05/23 BTN TWY C AND RWY 15/33 CLSD',
+  ])('does not announce a whole runway closed in "%s"', text => {
+    expect(classify('MRLC', text).category).toBe('RWY_PARTIAL');
+    expect(explicitClosedRunways(text)).toEqual([]);
+  });
+  it.each(['TO ACFT 50M WINGSPAN OR MORE', 'TO ALL ACFT WITH WINGSPAN ABOVE 50M', 'TO ALL ARR', 'FOR IFR ARR'])('keeps "CLSD %s" a restriction', suffix => {
+    expect(classify('MRLC', 'RWY 05/23 CLSD ' + suffix).category).toBe('RWY');
+  });
+  it('draws the restricted runway of a mixed notice as restricted and leaves out the partial one', () => {
+    expect(closedItems('RWY 05/23 CLSD. RWY 15/33 CLSD TO ARR. RWY 10/28 FIRST 1000FT CLSD.', 'RWY_CLOSURE')).toEqual([
+      { kind: 'rwy', ref: '05/23', restricted: false }, { kind: 'rwy', ref: '15/33', restricted: true }]);
   });
 });

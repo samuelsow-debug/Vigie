@@ -1001,16 +1001,36 @@ function parseNotam(rawText, opts) {
 var RWY_SUBJECTS = /* @__PURE__ */ new Set(["MR", "MT", "MD", "MS", "MU", "MW", "MB"]);
 var TWY_SUBJECTS = /* @__PURE__ */ new Set(["MX", "MY", "MG"]);
 var APRON_SUBJECTS = /* @__PURE__ */ new Set(["MN", "MP", "MK"]);
-function explicitClosedRunways(text) {
-  const named = /* @__PURE__ */ new Set();
-  const list = /\bRWYS?\s+(\d{2}[LRC]?(?:\/\d{2}[LRC]?)?(?:\s*(?:,|&|\bAND\b)\s*(?:RWY\s+)?\d{2}[LRC]?(?:\/\d{2}[LRC]?)?)*)\s+(?:CLSD|CLOSED)\b/g;
-  const T = text.toUpperCase().replace(/\b(?:HOLDING|TURNING|TURN)\s+BAY\s+RWY\b/g, "BAY");
-  for (const m of T.matchAll(list)) {
-    for (const rwy of m[1].match(/\d{2}[LRC]?(?:\/\d{2}[LRC]?)?/g) ?? []) named.add(rwy);
-  }
-  return [...named];
+var RWY_ID = String.raw`\d{2}[LRC]?(?:\/\d{2}[LRC]?)?`;
+var SIDE = "(?:N|S|E|W|NE|NW|SE|SW|NORTH|SOUTH|EAST|WEST)";
+var TIME = String.raw`(?:\d{4}(?:Z|UTC)?\b(?!\s*(?:FT|M)\b)|SR\b|SS\b|(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|MON|TUE|WED|THU|FRI|SAT|SUN)\b)`;
+var PART = String.raw`(?:(?:FIRST|LAST)\s+\d+\s*(?:FT|M)\b|(?:BTN|BETWEEN|FM|FROM)\s+(?!${TIME})|${SIDE}\s+OF\b)`;
+var partAfter = new RegExp(String.raw`^\s+${PART}`);
+var partBefore = new RegExp(String.raw`\bRWY\s+(${RWY_ID})\s+${PART}(?:(?!\b(?:CLSD|CLOSED)\b)[^.,;])*\b(?:CLSD|CLOSED)\b`, "g");
+var toEveryone = /^\s+TO\s+(?:ALL(?:\s+(?:TFC|TRAFFIC|ACFT|AIRCRAFT|OPS|OPERATIONS))?|TFC|TRAFFIC|ACFT|AIRCRAFT|OPS|OPERATIONS)\s*(?:[.,;)]|$|\b(?:EXC|EXCEPT|DUE|WIP|MAINT|BTN|AVBL|DLY)\b|\d{4}-\d{4}\b)/;
+var forSome = /^\s+FOR\s+(?:(?:LDG|TKOF|LANDINGS?|TAKE[ -]?OFFS?|WINGSPAN|TAXI?|ARR|DEP|HELICOPTERS?|HELI)\b|(?:ACFT|AIRCRAFT)\b(?!\s+(?:REMOVAL|RECOVERY|INCIDENT|ACCIDENT|PARKING|TOWING)\b)|(?:IFR|VFR)\b(?!\s+(?:FLT|FLIGHT)\s+(?:CK|CHECK|INSPECTION)\b))/;
+function closureState(after) {
+  if (partAfter.test(after)) return "partial";
+  if (/^\s+TO\b/.test(after) && !toEveryone.test(after) || forSome.test(after)) return "restricted";
+  return "full";
 }
-var partialRunway = /\bRWY\s+\d{2}[LRC]?(?:\/\d{2}[LRC]?)?\s+(?:(?:FIRST|LAST)\s+\d+\s*(?:FT|M)\s+(?:CLSD|CLOSED)|(?:CLSD|CLOSED)\s+(?:BTN|BETWEEN|FIRST|LAST)\b)/;
+function runwayClosures(text) {
+  const T = text.toUpperCase().replace(/\b(?:HOLDING|TURNING|TURN)\s+BAY\s+RWY\b/g, "BAY");
+  const out = [];
+  const add = (ref, state) => {
+    if (!out.some((x) => x.ref === ref && x.state === state)) out.push({ ref, state });
+  };
+  const list = new RegExp(String.raw`\bRWYS?\s+(${RWY_ID}(?:\s*(?:,|&|\bAND\b)\s*(?:RWY\s+)?${RWY_ID})*)\s+(?:CLSD|CLOSED)\b`, "g");
+  for (const m of T.matchAll(list)) {
+    const before = T.slice(0, m.index);
+    if (/\b(?:BTN|BETWEEN|FM|FROM)\s(?:(?!\b(?:CLSD|CLOSED)\b)[^.,;])*\b(?:AND|TO)\s+$/.test(before)) continue;
+    const state = /\b(?:FIRST|LAST)\s+\d+\s*(?:FT|M)\s+(?:OF\s+)?$/.test(before) ? "partial" : closureState(T.slice(m.index + m[0].length));
+    for (const ref of m[1].match(new RegExp(RWY_ID, "g")) ?? []) add(ref, state);
+  }
+  for (const m of T.matchAll(partBefore)) add(m[1], "partial");
+  return out;
+}
+var explicitClosedRunways = (text) => runwayClosures(text).filter((c) => c.state === "full").map((c) => c.ref);
 function classify2(qcode, text) {
   const subjects = extractSubjects(text);
   const subj = qcode?.slice(0, 2) ?? "";
@@ -1018,9 +1038,8 @@ function classify2(qcode, text) {
   const T = text.toUpperCase();
   let category = "OTHER";
   if (/^RSC\b|\bRSC\s+\d{2}[LRC]?\s+\d\/\d\/\d/.test(T)) category = "RSC";
-  else if (partialRunway.test(T)) category = "RWY_PARTIAL";
   else if (RWY_SUBJECTS.has(subj) || subj === "XX" && /\bRWY\b/.test(T) && !/\bTWY\b/.test(T)) {
-    category = subj !== "MU" && isFullRunwayClosure(T, subj === "MR" && cond === "LC") ? "RWY_CLOSURE" : "RWY";
+    category = subj === "MU" ? "RWY" : runwayCategory(T, subj === "MR" && cond === "LC") ?? "RWY";
   } else if (TWY_SUBJECTS.has(subj)) category = "TWY";
   else if (APRON_SUBJECTS.has(subj)) category = "APRON";
   else if (subj.startsWith("M")) category = "AD";
@@ -1030,8 +1049,8 @@ function classify2(qcode, text) {
   else if (subj.startsWith("P")) category = "PROC";
   else if (subj === "OB" || subj === "OL") category = "OBST";
   else if (subj === "OE") category = "AIRSPACE";
-  else if (subj.startsWith("F")) category = isFullRunwayClosure(T, false) ? "RWY_CLOSURE" : "AD";
-  else if (isFullRunwayClosure(T, false)) category = "RWY_CLOSURE";
+  else if (subj.startsWith("F")) category = runwayCategory(T, false) ?? "AD";
+  else if (runwayCategory(T, false)) category = runwayCategory(T, false);
   else if (/\bTWY\b.*\bCLSD\b/.test(T)) category = "TWY";
   else if (/\bCRANE|OBST/.test(T)) category = "OBST";
   if (category === "RWY_CLOSURE") {
@@ -1044,10 +1063,13 @@ function classify2(qcode, text) {
   }
   return { category, subjects };
 }
-function isFullRunwayClosure(T, runwayClosed) {
-  if (!runwayClosed && !explicitClosedRunways(T).length) return false;
-  if (/\b(?:CLSD|CLOSED)\s+(?:TO\b(?!\s+ALL\b)|FOR\s+(?:LDG|TKOF|LANDINGS?|TAKE[ -]?OFFS?|ACFT|AIRCRAFT|WINGSPAN|TAXI?|IFR|VFR|ARR|DEP|HELICOPTERS?|HELI)\b)/.test(T)) return false;
-  return true;
+function runwayCategory(T, codedClosed) {
+  const closures = runwayClosures(T);
+  if (closures.some((c) => c.state === "full")) return "RWY_CLOSURE";
+  if (closures.some((c) => c.state === "partial")) return "RWY_PARTIAL";
+  if (closures.length || !codedClosed) return null;
+  const said = [...T.matchAll(/\b(?:CLSD|CLOSED)\b/g)];
+  return said.length && said.every((m) => closureState(T.slice(m.index + m[0].length)) !== "full") ? null : "RWY_CLOSURE";
 }
 function extractSubjects(text) {
   const out = /* @__PURE__ */ new Set();

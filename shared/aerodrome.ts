@@ -2,7 +2,7 @@
 // positions from OpenStreetMap (ODbL), with the runway and taxiway closures of the NOTAMs laid on them — whole
 // runways or taxiways, or the part of a taxiway between two others ("TWY A BTN TWY B AND TWY C CLSD"), or on one
 // side of another ("TWY A W OF TWY B CLSD").
-import { explicitClosedRunways, isActiveAt } from './notam';
+import { isActiveAt, runwayClosures } from './notam';
 import type { Notam } from './types';
 
 /**
@@ -540,7 +540,7 @@ export function closedItems(text: string, category: string): Array<{ kind: 'rwy'
   if (category === 'RWY_PARTIAL') return out;
   if (category === 'RWY_CLOSURE' || category === 'RWY') {
     const limited = category === 'RWY' || /\b(?:EXC|NOT AVBL TO)\b/.test(T);
-    for (const ref of explicitClosedRunways(T)) add({ kind: 'rwy', ref, restricted: limited });
+    for (const c of runwayClosures(T)) if (c.state !== 'partial') add({ kind: 'rwy', ref: c.ref, restricted: limited || c.state === 'restricted' });
     return out;
   }
   if (category !== 'TWY' && !/\bTWY\b/.test(T)) return out;

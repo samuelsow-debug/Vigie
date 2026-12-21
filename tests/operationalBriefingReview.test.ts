@@ -401,3 +401,13 @@ describe('concise posted operational briefings', () => {
     expect(result.backgroundText!.length).toBeGreaterThan(result.text.length);
   });
 });
+
+describe('partial runway closures in the briefing', () => {
+  it('lists a partial closure ahead of lesser notices instead of dropping it past the eight shown', () => {
+    const others = Array.from({ length: 9 }, (_, k) => notice('RWY 15L/33R CLSD TO LDG.', { id: `A20${k}0/26`, start: '2612231200' }));
+    const partial = notice('RWY 05/23 FIRST 1000FT CLSD.', { id: 'A3000/26' });
+    expect(partial.category).toBe('RWY_PARTIAL');
+    const a = assessAirportOperations('CYYZ', fixture({ stations: { CYYZ: station({ notams: [...others, partial] }) } }));
+    expect(a.notams[0].id).toBe('A3000/26');
+  });
+});

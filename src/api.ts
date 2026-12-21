@@ -300,7 +300,7 @@ export interface NotamFeed {
   parseErrors: string[];
 }
 
-const RUNWAY_CATS = new Set(['RWY_CLOSURE', 'RWY']);
+const RUNWAY_CATS = new Set(['RWY_CLOSURE', 'RWY_PARTIAL', 'RWY']);
 
 export function detectNotamChanges(feed: NotamFeed) {
   const st = usePersist.getState();

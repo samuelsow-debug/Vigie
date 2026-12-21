@@ -138,6 +138,17 @@ describe('integrity of readings and change alerts', () => {
     expect(usePersist.getState().procBaseline.CYUL).toHaveProperty('b');
   });
 
+  it('announces a partial runway closure and does not report its recategorised notice as removed', () => {
+    const n = { ...closure().notams[0], id: 'X9/26', category: 'RWY_PARTIAL', text: 'RWY 06L/24R FIRST 1000FT CLSD', end: '2099-01-01T00:00:00Z' };
+    const feed = { ...clear(), notams: [n] } as unknown as NotamFeed;
+    usePersist.setState({ notamBaseline: { CYUL: {} }, alerts: [] });
+    detectNotamChanges(feed);
+    expect(usePersist.getState().alerts.map(a => a.kind)).toEqual(['notam-new']);
+    usePersist.setState({ alerts: [] });
+    detectNotamChanges(feed);
+    expect(usePersist.getState().alerts).toEqual([]);
+  });
+
   it('keeps the latest ATIS comparison time even when only the letter changes', () => {
     const receive = (time: string, runway: string, letter: string) => {
       const b = parseAtis(`CYUL ARR ATIS ${letter} ${time}Z. LDG RWY ${runway}.`, {

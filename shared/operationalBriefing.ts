@@ -133,6 +133,7 @@ function relevantNotam(n: Notam, icao: BriefingHub, from: number, to: number) {
 }
 function notamPriority(n: Notam) {
   if (n.category === 'RWY_CLOSURE') return 0;
+  if (n.category === 'RWY_PARTIAL') return 1;
   if (n.category === 'TWY' && /\b(?:CLSD|CLOSED)\b/i.test(n.text)) return 1;
   const priority: Partial<Record<Notam['category'], number>> = { RSC: 2, RWY: 3, AD: 3, NAV: 4, LIGHTING: 4, PROC: 5, TWY: 6 };
   return priority[n.category] ?? 7;
