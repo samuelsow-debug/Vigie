@@ -85,6 +85,8 @@ with sync_playwright() as p:
     page.route('**/api/tiers?what=bedposts', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'configured': True, 'positions': NOC})))
     page.goto(BASE + '/', wait_until='networkidle'); time.sleep(1.5)
     bp = lambda fix: page.locator(f'.bp[data-fix="{fix}"]').get_attribute('data-bp')
+    page.locator('.bp[data-fix="RAGID"]').wait_for(state='attached')
+    page.locator('.bp-miss').wait_for(state='detached', timeout=15000)
     check('Live: NOC positions from the server place BOXUM (+DUVOS) and RAGID (+UDNOX); nothing unknown', fixes(page, 'CYYZ') == ['BOXUM', 'IMEBA', 'LINNG', 'NUBER', 'RAGID'] and bp('RAGID') == 'RAGID UDNOX' and page.locator('.bp-miss').count() == 0, fixes(page, 'CYYZ'))
     check('…and VERKO as the small point of the VERKO ONE arrival', page.locator('.bp.wpt[data-wpt="VERKO"]').count() == 1)
     page.locator('.bp[data-fix="RAGID"]').dispatch_event('mouseover'); time.sleep(.3)

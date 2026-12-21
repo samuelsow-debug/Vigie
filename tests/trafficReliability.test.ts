@@ -63,6 +63,17 @@ describe('adsb.lol refresh continuity (upstream mocked)', () => {
     expect(calls).toHaveLength(3);
   });
 
+  it('expires two minutes after the provider snapshot even when received 45 seconds late', async () => {
+    reply = () => Response.json({ now: (NOW - 45000) / 1000, ac: [AIRCRAFT] });
+    expect((await api.traffic(...AREA)).ac).toHaveLength(1);
+    reply = () => new Response('limited', { status: 429, headers: { 'retry-after': '600' } });
+    vi.setSystemTime(NOW + 74999);
+    expect((await api.traffic(...AREA)).ac).toHaveLength(1);
+    vi.setSystemTime(NOW + 75000);
+    expect(await api.traffic(...AREA)).toMatchObject({ ac: [], fetchedAt: null });
+    expect(calls).toHaveLength(2);
+  });
+
   it('a trace rate limit marks cached traffic stale without erasing it or making more upstream calls', async () => {
     const first = await api.traffic(...AREA);
     vi.setSystemTime(NOW + 1000);

@@ -2,7 +2,7 @@ import { arrivalRunways, departureRunways, selectArrivalBulletin } from './atis'
 import { cptPlanWindows, emptyReviewedOperationalInputs, type ReviewedOperationalInputs, type StaffingPeriod } from './briefingInputs';
 import { categorize } from './flightcat';
 import { parseMetar } from './metar';
-import { explicitClosedRunways, extractRsc, needsVerification, resolveNotamSet } from './notam';
+import { airportRestriction, explicitClosedRunways, extractRsc, needsVerification, resolveNotamSet } from './notam';
 import { parseTaf } from './taf';
 import { addDays, dayKey, shortTime, startOfDay } from './tz';
 import type { AtisBulletin, Conditions, Notam } from './types';
@@ -45,6 +45,7 @@ export interface CapacityPeriod {
   terminalLimit: number | null;
   /** An upper bound from explicit published/planned rates, not a newly declared AAR. */
   planningCeiling: number | null;
+  airportClosed: boolean;
   cptConflict: boolean;
   needsAssessment: boolean;
 }
@@ -129,6 +130,7 @@ function weatherWindows(weather: AirportWeatherBrief, from: number, to: number, 
 
 function relevantNotam(n: Notam, icao: BriefingHub, from: number, to: number) {
   if (!n.locations.includes(icao)) return false;
+  if (airportRestriction(n)) return activeDuring(n, from, to);
   if (!['RWY_CLOSURE', 'RWY_PARTIAL', 'RWY', 'TWY', 'RSC', 'NAV', 'LIGHTING', 'PROC'].includes(n.category) &&
       !(n.category === 'AD' && /\b(?:AD|AIRPORT|AERODROME)\b.*\b(?:CLSD|CLOSED|RESTRICTED|NOT AVBL)\b/i.test(n.text))) return false;
   // A renamed taxiway or an unrelated UHF frequency is not an AAR restriction.
@@ -137,6 +139,7 @@ function relevantNotam(n: Notam, icao: BriefingHub, from: number, to: number) {
   return n.intervals.some(i => overlaps(from, to, Date.parse(i.start), i.end ? Date.parse(i.end) : Infinity));
 }
 function notamPriority(n: Notam) {
+  if (airportRestriction(n) === 'full') return -1;
   if (n.category === 'RWY_CLOSURE') return 0;
   if (n.category === 'RWY_PARTIAL') return 1;
   if (n.category === 'TWY' && /\b(?:CLSD|CLOSED)\b/i.test(n.text)) return 1;
@@ -172,7 +175,7 @@ function coversPeriod(rows: StaffingPeriod[], unit: 'tower' | 'terminal', from: 
   return until >= to;
 }
 function sameCapacity(a: CapacityPeriod, b: CapacityPeriod) {
-  return a.to === b.from && (['publishedAar', 'cptAar', 'towerLimit', 'terminalLimit', 'planningCeiling', 'cptConflict', 'needsAssessment'] as const).every(k => a[k] === b[k]);
+  return a.to === b.from && (['publishedAar', 'cptAar', 'towerLimit', 'terminalLimit', 'planningCeiling', 'airportClosed', 'cptConflict', 'needsAssessment'] as const).every(k => a[k] === b[k]);
 }
 const sourceLabel = (source: string) => source === 'aeroview' ? 'NC-AeroView' : source === 'arinc' ? 'ARINC' : source;
 
@@ -307,13 +310,14 @@ export function assessAirportOperations(icao: BriefingHub, input: OperationalBri
     // A staffing cap alone is not a full airport plan. A conflicting CPT cannot
     // establish a rate for its stated runway configuration. Independent limits
     // are ceilings: never sum or compound their reductions.
-    const planningCeiling = cptConflict || (publishedAar == null && cptAar == null) ? null : Math.min(...explicit);
+    const airportClosed = notices.some(n => airportRestriction(n) === 'full');
+    const planningCeiling = airportClosed || cptConflict || (publishedAar == null && cptAar == null) ? null : Math.min(...explicit);
     const staffUncertain = [tower, terminal].some(s => !s || s.status !== 'adequate' || (s.available != null && s.required != null && s.available < s.required) || now - s.reviewedAt > 24 * HOUR);
     const needsAssessment = cptConflict || staffUncertain || !notamFresh || Boolean(station?.notamParseErrors) || notices.length > 0 ||
       risks.some(r => r.risks.length && overlaps(a, b, r.from, r.to)) || (weather?.warnings.length ?? 1) > 0 ||
       (a <= now && now < b && atisStale) ||
       (cp != null && (!cp.row.arrRwy || !cp.row.depRwy || now - cp.plan.reviewedAt > 24 * HOUR));
-    const period = { from: a, to: b, publishedAar, cptAar, towerLimit, terminalLimit, planningCeiling, cptConflict, needsAssessment };
+    const period = { from: a, to: b, publishedAar, cptAar, towerLimit, terminalLimit, planningCeiling, airportClosed, cptConflict, needsAssessment };
     const previous = capacity.at(-1);
     if (previous && sameCapacity(previous, period)) previous.to = b;
     else capacity.push(period);
@@ -407,7 +411,11 @@ function conciseCapacity(a: OperationalAssessment, input: OperationalBriefingInp
   const primaryRisk = (['convection', 'winter', 'low', 'wind', 'rain'] as const).find(r => a.weatherRisks.includes(r));
   if (primaryRisk) issues.push(riskLabels[primaryRisk]);
   if (a.notams.some(needsVerification)) issues.push(t('a restriction past its estimated end that needs confirmation', 'restriction à confirmer après sa fin estimée'));
-  if (a.notams.some(n => n.category === 'RWY_CLOSURE' || n.category === 'RWY_PARTIAL')) issues.push(t('runway restrictions', 'restrictions RWY'));
+  if (a.capacity.some(p => p.airportClosed)) {
+    const windows = a.capacity.filter(p => p.airportClosed).map(p => localRange(p.from, p.to)).join(', ');
+    rates = t(`Airport closure notice for ${windows}. Verify the times before planning. `, `Avis de fermeture de l’aérodrome pour ${windows}. Vérifier les heures. `) + rates;
+  } else if (a.notams.some(n => airportRestriction(n) === 'partial')) issues.push(t('restrictions on some flights', 'restrictions pour certains vols'));
+  else if (a.notams.some(n => n.category === 'RWY_CLOSURE' || n.category === 'RWY_PARTIAL')) issues.push(t('runway restrictions', 'restrictions RWY'));
   else if (a.notams.some(n => n.category === 'TWY')) issues.push(t('taxiway restrictions', 'restrictions TWY'));
   else if (a.notams.length) issues.push(t('ground or approach restrictions', 'restrictions sol/approche'));
   if (a.staffing.some(s => s.aarLimit == null && (s.status === 'limited' || s.status === 'unavailable' || s.available != null && s.required != null && s.available < s.required)))

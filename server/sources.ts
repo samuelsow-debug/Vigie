@@ -3,7 +3,7 @@ import { XMLParser } from 'fast-xml-parser';
 import { parseAadc } from '../shared/aadc';
 import { parseNmsNat } from '../shared/tracks';
 import { faaNavaidsToWire, faaPointsToWire, type FaaNavdata } from '../shared/navdata';
-import { compactOverpass, overpassQuery, type AdmData } from '../shared/aerodrome';
+import { ADM_AGENT, ADM_OVERPASS, validAdm, compactOverpass, overpassQuery, type AdmData } from '../shared/aerodrome';
 import { cached, env, fetchUpstream, fetchUpstreamBytes, mapLimit, UpstreamError } from './http';
 
 // ---------------------------------------------------------------- aviationweather.gov (NOAA AWC) Data API
@@ -380,11 +380,6 @@ export async function faaNavdata(force = false) {
 
 // ---------------------------------------------------------------- Airport diagrams (OpenStreetMap via Overpass)
 
-/** Public Overpass instances, tried in turn (the main one is often at capacity). */
-export const OVERPASS = [
-  ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 15000],
-  ['https://overpass-api.de/api/interpreter', 10000],
-] as const; // 25 s in all, inside the 30 s function limit
 /** Runways, taxiways, aprons, buildings, stands and holding positions around an airport, compacted; kept a week (layouts rarely change). */
 const lastFresh = new Map<string, number>();
 /** force: a refresh asked for by a user — OpenStreetMap is asked again, ten minutes apart at the least for one airport. */
@@ -392,18 +387,14 @@ export async function aerodromeDiagram(icao: string, lat: number, lon: number, r
   if (force) { if (Date.now() - (lastFresh.get(icao) ?? -Infinity) < 600_000) force = false; else lastFresh.set(icao, Date.now()); }
   return cached(`adm2:${icao}:${lat.toFixed(4)},${lon.toFixed(4)},${Math.round(r)}`, 7 * 24 * 3600_000, async (): Promise<AdmData> => {
     const q = encodeURIComponent(overpassQuery(lat, lon, r));
-    const errors: string[] = [];
-    for (const [base, timeoutMs] of OVERPASS) {
-      try {
-        const res = await fetchUpstream(`${base}?data=${q}`, { accept: 'application/json', timeoutMs });
-        let j: unknown;
-        try { j = JSON.parse(res.text); } catch { throw new UpstreamError('not JSON (instance busy)'); }
-        const d = compactOverpass(j, icao, undefined, [lon, lat]);
-        if (!d.ways.some(w => w.k === 'rwy' || w.k === 'twy')) throw new UpstreamError('no runway or taxiway mapped here');
-        return d;
-      } catch (e) { errors.push(`${new URL(base).host}: ${e instanceof Error ? e.message : String(e)}`); }
-    }
-    throw new UpstreamError(errors.join('; '));
+    const res = await fetchUpstream(`${ADM_OVERPASS}?data=${q}`, {
+      accept: 'application/json', timeoutMs: 20_000, headers: { 'user-agent': ADM_AGENT },
+    });
+    let j: unknown;
+    try { j = JSON.parse(res.text); } catch { throw new UpstreamError('not JSON (instance busy)'); }
+    const d = compactOverpass(j, icao, undefined, [lon, lat]);
+    if (!validAdm(d, icao)) throw new UpstreamError('no runway or taxiway mapped here');
+    return d;
   }, { force, staleMaxMs: 60 * 24 * 3600_000 });
 }
 

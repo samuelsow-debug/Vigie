@@ -84,7 +84,15 @@ with sync_playwright() as p:
         lp = {'base': 'aviation', 'on': on, 'opacity': {}, 'saved': [], 'kmlOn': {}, 'kmlGroup': 'fir', 'kmlFirOn': [], 'kmlFirNodes': {}, 'view': {'lat': 43.7, 'lon': -79.6, 'zoom': zoom}, **({'traffic': traffic} if traffic else {})}
         st = {'state': {'prefs': {'demo': demo, 'lang': lang, 'view': 'map', 'timeMode': 'utc'}, 'layerPrefs': lp}, 'version': 2}
         page.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ localStorage.setItem('vigie.v1', {json.dumps(json.dumps(st))}); sessionStorage.setItem('seeded', '1'); }}")
-        page.goto(BASE + '/', wait_until='networkidle'); time.sleep(1.8)
+        page.goto(BASE + '/', wait_until='networkidle')
+        # A lazy map import can still be pending at networkidle. Let Playwright
+        # service its routes while waiting for the feed, including error states.
+        if on.get('traffic'):
+            if demo:
+                page.locator('.ac i[data-ac="DEMO106"]').wait_for(state='attached')
+            else:
+                page.locator('.tf-status').wait_for(state='attached')
+        page.wait_for_timeout(1800)
         return ctx, page
 
     def tip(page, sel):
@@ -231,6 +239,7 @@ with sync_playwright() as p:
     check('Choice of view and airport kept', tp.get('flow') == 'all' and tp.get('ap') == 'CYYZ', tp)
     ctx.close()
     ctx, page = new_page({'traffic': True}, traffic={'flow': 'arr', 'ap': 'CYYZ'})
+    page.locator('.ac i[data-ac="DEMO101"]').wait_for(state='attached')
     check('Demo: invented CYYZ arrivals only (and the emergency), no request', ids(page) == ['DEMO101', 'DEMO103', 'DEMO105', 'DEMO106'] and 'invented arrivals' in page.locator('[data-flow-st]').inner_text(), ids(page))
     ctx.close()
     ctx, page = new_page({'traffic': True}, demo=False, lang='fr', traffic={'flow': 'dep', 'ap': 'CYYZ'})
@@ -278,6 +287,8 @@ with sync_playwright() as p:
       return n; }"""
     trh = []
     ctx, page = new_page({'traffic': True}, clock='2026-12-04T01:20:00Z', traffic={'every': 30}, tr_hits=trh)
+    page.locator('[data-trail-note]').wait_for(state='attached')
+    page.locator('.ac i[data-ac="DEMO104"]').wait_for(state='attached')
     t0 = page.evaluate(TRAIL_JS)
     note = page.locator('[data-trail-note]').inner_text() if page.locator('[data-trail-note]').count() else ''
     check('Demo: trail 5 min by default, said to be invented', 'Last 5 min' in note and 'invented past' in note, note)
@@ -318,7 +329,8 @@ with sync_playwright() as p:
         return {'configured': True, 'traces': [known[h] for h in hx if h in known], 'none': [h for h in hx if h not in known], 'asked': len(hx), 'skipped': [], 'quotaLeft': 700, 'source': 'test'}
     trh, fr = [], []
     ctx, page = new_page({'traffic': True}, demo=False, fr24=fr, tr_hits=trh, tr_answer=tr_ans, traffic={'flow': 'all', 'ap': 'CYYZ'})
-    page.wait_for_timeout(800)
+    page.locator('.ac i[data-ac="TEST01"]').wait_for(state='attached')
+    page.wait_for_function('() => (' + TRAIL_JS + ')().arr > 40', polling=250, timeout=15000)
     t0 = page.evaluate(TRAIL_JS)
     check('Live: one request at opening, for the coloured aircraft only (the FAA arrival; not the unknown or the ground one)', trh == [['aaaaa1']], trh)
     check('Live: its past trail is there at once, in amber', t0['arr'] > 40 and t0['dep'] == 0, t0)

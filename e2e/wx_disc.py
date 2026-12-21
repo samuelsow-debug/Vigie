@@ -93,6 +93,7 @@ with sync_playwright() as p:
     ctx.close()
 
     ctx, page, sent = new_page(lang='fr', status=501)
+    page.locator('[data-wd-go]').wait_for(state='visible')
     check('French labels', page.get_by_role('tab', name='Discussion', exact=True).count() == 1 and 'Rédiger la discussion' in page.locator('[data-wd-go]').inner_text() and page.get_by_role('radio', name='12 prochaines h').count() == 1)
     page.locator('[data-wd-go]').click(); time.sleep(.8)
     check('Missing AI provider is named', re.search(r'(OpenAI|Claude) n’est pas configuré',  page.locator('[data-wd] [role=alert]').inner_text()))

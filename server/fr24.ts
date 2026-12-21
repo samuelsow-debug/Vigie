@@ -77,15 +77,16 @@ export async function fr24Lookup(callsign: string | null, reg: string | null): P
     if (recent.length >= FR24_PER_MIN) return { ...base, error: `Vigie limit: at most ${FR24_PER_MIN} Flightradar24 lookups a minute, try again shortly` };
     recent.push(now);
     p = (async () => {
-      if (!await reserveFr24(FR24_CREDITS_FULL)) throw new Error(FR24_DAY_ERROR);
+      const day = new Date().toISOString().slice(0, 10);
+      if (!await reserveFr24(FR24_CREDITS_FULL, day)) throw new Error(FR24_DAY_ERROR);
       const u = new URL('/api/live/flight-positions/full', FR24_BASE);
       for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v as string);
       u.searchParams.set('limit', '1');
       const t0 = Date.now();
       const res = await fetch(u, { headers: { Accept: 'application/json', 'Accept-Version': 'v1', Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(8000) });
-      if (!res.ok) { console.log(`[fr24] ${res.status} ${id} ${Date.now() - t0} ms`); await settleFr24(FR24_CREDITS_FULL, 0); throw new Error(refusal(res.status)); }
+      if (!res.ok) { console.log(`[fr24] ${res.status} ${id} ${Date.now() - t0} ms`); await settleFr24(FR24_CREDITS_FULL, 0, day); throw new Error(refusal(res.status)); }
       const all = fr24Flights(await res.json());
-      await settleFr24(FR24_CREDITS_FULL, all.length ? FR24_CREDITS_FULL * all.length : FR24_CREDITS_EMPTY);
+      await settleFr24(FR24_CREDITS_FULL, all.length ? FR24_CREDITS_FULL * all.length : FR24_CREDITS_EMPTY, day);
       const f = all.find(x => matchesQuery(x, q)) ?? null;
       const other = !f && all.length ? describe(all[0]) : null;
       console.log(`[fr24] 200 ${f ? 'found' : other ? `OTHER FLIGHT (${other})` : 'empty'} ${id} ${Date.now() - t0} ms`);
@@ -135,16 +136,17 @@ export async function fr24Airport(ap: string, dir: 'in' | 'out', bounds: string,
   recent.push(now);
   const most = lim * FR24_CREDITS_LIGHT;
   try {
-    if (!await reserveFr24(most)) return { ...base, error: FR24_DAY_ERROR };
+    const day = new Date().toISOString().slice(0, 10);
+    if (!await reserveFr24(most, day)) return { ...base, error: FR24_DAY_ERROR };
     const u = new URL('/api/live/flight-positions/light', FR24_BASE);
     u.searchParams.set('bounds', bounds);
     u.searchParams.set('airports', `${dir === 'in' ? 'inbound' : 'outbound'}:${ap}`);
     u.searchParams.set('limit', String(lim));
     const t0 = Date.now();
     const res = await fetch(u, { headers: { Accept: 'application/json', 'Accept-Version': 'v1', Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10_000) });
-    if (!res.ok) { console.log(`[fr24] ${res.status} ${dir}:${ap} ${Date.now() - t0} ms`); await settleFr24(most, 0); return { ...base, error: refusal(res.status) }; }
+    if (!res.ok) { console.log(`[fr24] ${res.status} ${dir}:${ap} ${Date.now() - t0} ms`); await settleFr24(most, 0, day); return { ...base, error: refusal(res.status) }; }
     const ac = normalizeFr24Light(await res.json());
-    await settleFr24(most, ac.length ? ac.length * FR24_CREDITS_LIGHT : FR24_CREDITS_EMPTY);
+    await settleFr24(most, ac.length ? ac.length * FR24_CREDITS_LIGHT : FR24_CREDITS_EMPTY, day);
     console.log(`[fr24] 200 ${dir === 'in' ? 'inbound' : 'outbound'}:${ap} ${ac.length} flights (limit ${lim}) ${Date.now() - t0} ms`);
     const value: Fr24AirportResult = { ...base, ac, fetchedAt: new Date().toISOString(), credits: ac.length ? ac.length * FR24_CREDITS_LIGHT : FR24_CREDITS_EMPTY, capped: ac.length >= lim };
     apMemo.set(ck, { value, expires: Date.now() + FR24_AP_TTL_MS });

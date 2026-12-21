@@ -3,7 +3,7 @@ import { blocks, ilsImpacts, type IlsImpact } from '../shared/ils';
 import { procNotams, type ProcNotam } from '../shared/procNotam';
 import { useEffect, useMemo, useState } from 'react';
 import { arrivalRunways, departureRunways } from '../shared/atis';
-import { aerodromeClosure, atEstimatedEnd, isActiveAt } from '../shared/notam';
+import { airportRestriction, needsVerification, atEstimatedEnd, isActiveAt } from '../shared/notam';
 import { parseRvr, worstBand, type Rvr } from '../shared/rvr';
 import { ageMinutes } from '../shared/tz';
 import type { AtisBulletin, Metar, Notam, RscReport, Taf } from '../shared/types';
@@ -19,7 +19,7 @@ export interface StationWxView {
   recent: Array<{ raw: string; time: string; source: string }>; alternates: Array<{ kind: string; source: string; raw: string; time: string }>; errors: string[];
 }
 
-export type Attention = { code: 'IFR' | 'LIFR' | 'XW' | 'TW' | 'CLSD' | 'CFG' | 'STALE' | 'NOATIS' | 'GUST' | 'POSS_XW' | 'POSS_TW' | 'CAT23' | 'RVR1' | 'RVR2' | 'TS' | 'FZ' | 'NOTAM' | 'NONOTAM' | 'DATA' | 'ILS' | 'ADCLSD' | 'SNOW' | 'LVP' | 'WXUNK'; level: 'info' | 'warn' | 'crit'; detail?: string };
+export type Attention = { code: 'IFR' | 'LIFR' | 'XW' | 'TW' | 'CLSD' | 'CFG' | 'STALE' | 'NOATIS' | 'GUST' | 'POSS_XW' | 'POSS_TW' | 'CAT23' | 'RVR1' | 'RVR2' | 'TS' | 'FZ' | 'NOTAM' | 'NONOTAM' | 'DATA' | 'ILS' | 'ADCLSD' | 'ADRESTR' | 'ADVERIFY' | 'SNOW' | 'LVP' | 'WXUNK'; level: 'info' | 'warn' | 'crit'; detail?: string };
 
 export interface AirportView {
   icao: string;
@@ -49,6 +49,7 @@ export interface AirportView {
   closuresNow: Notam[];
   /** every runway-closure NOTAM for the airport (to judge another time than now) */
   closures: Notam[];
+  airportClosures: Notam[];
   /** runway and taxiway NOTAMs of the airport (closures and restrictions), for the airport diagram */
   movement: Notam[];
   /** ILS / CAT II-III / low-visibility support items out of service per the aerodrome NOTAMs (1.44), any time */
@@ -178,9 +179,13 @@ export function buildAirportView(icao: string, opts: {
     attention.push({ code: wr.band === 'belowCat2' ? 'RVR2' : 'RVR1', level: wr.band === 'belowCat2' ? 'crit' : 'warn', detail: `${r.rwy} ${r.minMod === 'M' ? '<' : ''}${r.min}${r.max != null ? `–${r.max}` : ''} ${r.unit}` });
   }
   // the whole aerodrome closed now: to everyone, or only to some traffic
-  const adClosed = notams.filter(n => n.category === 'AD' && isActiveAt(n, opts.now)).map(n => aerodromeClosure(n.text)).filter(x => x != null);
-  if (adClosed.length) attention.push({ code: 'ADCLSD', level: adClosed.includes('full') ? 'crit' : 'warn' });
-  if (closuresNow.length) attention.push({ code: 'CLSD', level: closuresNow.some(n => n.subjects.some(s => s.startsWith('RWY') && s.slice(4).split('/').some(r => inUse.includes(r)))) ? 'crit' : 'warn', detail: closuresNow.flatMap(n => n.subjects.filter(s => s.startsWith('RWY'))).join(', ') });
+  const airportClosures = notams.filter(n => airportRestriction(n) === 'full');
+  const active = airportClosures.filter(n => isActiveAt(n, opts.now));
+  if (active.some(n => n.scheduleParsed && !needsVerification(n))) attention.push({ code: 'ADCLSD', level: 'crit' });
+  else if (active.length) attention.push({ code: 'ADVERIFY', level: 'warn' });
+  else if (notams.some(n => airportRestriction(n) === 'partial' && isActiveAt(n, opts.now)))
+    attention.push({ code: 'ADRESTR', level: 'warn' });
+  if (closuresNow.length) attention.push({ code: 'CLSD', level: !atisStale && closuresNow.some(n => n.scheduleParsed && !needsVerification(n) && n.subjects.some(s => s.startsWith('RWY') && s.slice(4).split('/').some(r => inUse.includes(r)))) ? 'crit' : 'warn', detail: closuresNow.flatMap(n => n.subjects.filter(s => s.startsWith('RWY'))).join(', ') });
   // the ILS (or glide path) of an arrival runway in use out now; CAT II/III taken away matters when it is in use or visibility is low
   const ilsNow = ils.filter(x => isActiveAt(x.notam, opts.now) && x.rwys.some(r => arr.includes(r)) && (blocks(x.effect) === 'ils' || ((x.effect === 'cat23' || x.effect === 'cat3') && (atis?.cat23.reported || cat === 'LIFR'))));
   if (ilsNow.length) attention.push({ code: 'ILS', level: atis?.cat23.reported || cat === 'LIFR' ? 'crit' : 'warn', detail: ilsNow.map(x => `${x.item} ${x.rwys.filter(r => arr.includes(r)).join(' ')} ${x.cond}`).join(', ') });
@@ -219,7 +224,7 @@ export function buildAirportView(icao: string, opts: {
   if (unknownRunways.length) attention.push({ code: 'DATA', level: 'crit', detail: unknownRunways.join(' ') });
   return {
     icao, ap, tz, wx, metar, metarAge, metarStale, taf, tafExpired, atis, atisReason: sel.reason, atisConsidered: sel.considered, atisAge, atisStale,
-    arr, dep, inUse, rvr, unknownRunways, rsc, winds, windsInUse: inUse.length > 0, worstXw, tail, closuresNow, closures, movement: notams.filter(n => ['RWY_CLOSURE', 'RWY_PARTIAL', 'RWY', 'TWY'].includes(n.category)), ils, procNotams: procN, nextClosure, notamIssue, restrictions, attention, alerts,
+    arr, dep, inUse, rvr, unknownRunways, rsc, winds, windsInUse: inUse.length > 0, worstXw, tail, closuresNow, closures, airportClosures, movement: notams.filter(n => ['RWY_CLOSURE', 'RWY_PARTIAL', 'RWY', 'TWY'].includes(n.category)), ils, procNotams: procN, nextClosure, notamIssue, restrictions, attention, alerts,
     atisErrors: opts.atis?.stations[icao]?.errors ?? {}, atisNotes: opts.atis?.stations[icao]?.notes ?? {},
     limits: opts.limits, condOverride, assess, windStatus, pending: Boolean(opts.pending),
   };

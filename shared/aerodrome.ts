@@ -29,6 +29,17 @@ export interface AdmData {
   /** set in the browser when the corrections could not be asked for: the extract is then shown as it is, and says so */
   fixError?: boolean;
 }
+/** Validate snapshots before replacing another copy, including data read back from browser storage. */
+export function validAdm(d: AdmData | undefined | null, icao: string): boolean {
+  const coords = (c: number[]) => Array.isArray(c) && c.length >= 2 && c.length % 2 === 0 &&
+    c.every((x, i) => Number.isFinite(x) && Math.abs(x) <= (i % 2 ? 90 : 180));
+  return d?.icao === icao && Number.isFinite(Date.parse(d.fetchedAt)) && Date.parse(d.fetchedAt) <= Date.now() + 300_000 &&
+    Array.isArray(d.ways) && d.ways.every(w => w && coords(w.c) && (!w.h || (Array.isArray(w.h) && w.h.every(coords)))) &&
+    d.ways.some(w => (w.k === 'rwy' || w.k === 'twy') && w.c.length >= 4);
+}
+// North America, including Canada. Keep interactive requests and snapshots on the same service.
+export const ADM_OVERPASS = 'https://ovp.dresel.systems/api-na/interpreter';
+export const ADM_AGENT = 'Vigie (https://vigieaero.ca; airport diagrams)';
 export const ADM_V = 2;
 export const ADM_SOURCE = '© OpenStreetMap contributors (ODbL), via the Overpass API';
 /** Pavement widths (m) drawn where OpenStreetMap gives none. */
@@ -169,6 +180,14 @@ const OUTSIDE = new Set<AdmKind>(['apron', 'term', 'bldg', 'pave', 'heli', 'stan
  * centre: [lon, lat] of the airport, to tell its boundary from a neighbour's when the ICAO code is not tagged.
  */
 export function compactOverpass(j: unknown, icao: string, fetchedAt = new Date().toISOString(), centre?: [number, number]): AdmData {
+  // Overpass can respond 200 with a runtime error and incomplete geometry.
+  if ((j as { remark?: string })?.remark) throw new Error('Incomplete Overpass result');
+  const timestamp = (j as { osm3s?: { timestamp_osm_base?: string } })?.osm3s?.timestamp_osm_base;
+  if (timestamp != null) {
+    const base = Date.parse(timestamp), received = Date.parse(fetchedAt);
+    if (!Number.isFinite(base) || base > received + 300_000) throw new Error('Invalid Overpass timestamp');
+    fetchedAt = new Date(Math.min(base, received)).toISOString();
+  }
   const all = ((j as { elements?: OsmEl[] })?.elements ?? []).filter(e => e && e.tags && (e.tags.aeroway || e.tags['area:aeroway']));
   const lines = all.flatMap(e => {
     if (e.type !== 'way') return [];

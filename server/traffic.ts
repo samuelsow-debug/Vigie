@@ -114,9 +114,9 @@ export async function traffic(lat: number, lon: number, r: number): Promise<Traf
     }, { staleMaxMs: 120_000 });
     const limited = retryUntil > Date.now();
     const quota = limited ? { retryAt: new Date(retryUntil).toISOString() } : {};
-    // A slow failure may cross the expiry while cached() awaits it; enforce the age again at delivery.
-    if (res.stale && Date.now() - res.fetchedAt > 120_000) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: res.error, source, ...quota };
+    // Provider data can already be almost a minute old on receipt.
     const at = Math.min(res.fetchedAt, res.value.taken ?? res.fetchedAt);
+    if (Date.now() - at >= 120_000) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: res.error ?? 'adsb.lol: the snapshot is out of date', source, ...quota };
     return { configured: Boolean(key), fetchedAt: new Date(at).toISOString(), area, ac: res.value.ac, total: res.value.total, ...(res.value.truncated ? { truncated: true } : {}), quotaLeft: res.value.quotaLeft, stale: res.stale || limited || undefined, error: res.error, source, ...quota };
   } catch (e) {
     if (e instanceof QuotaError) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(e.until).toISOString(), source };

@@ -56,7 +56,14 @@ export function useAdsbExchange(map: RefObject<L.Map | null>, enabled: boolean, 
   async function request() {
     if (!enabled || !map.current || pending.current || retry > Date.now()) return;
     const point = map.current.getCenter().wrap();
-    const count = Number(sessionStorage.getItem(budgetKey) || 0);
+    let count: number;
+    try {
+      count = Number(sessionStorage.getItem(budgetKey) || 0);
+      if (!Number.isSafeInteger(count) || count < 0) throw new Error();
+    } catch {
+      setError(tr('Cannot track usage in this tab. No request sent.', 'Suivi des requêtes indisponible dans cet onglet. Aucune requête envoyée.'));
+      return;
+    }
     if (count >= cap) {
       setError(tr('5 requests used in this tab.', '5 requêtes utilisées dans cet onglet.'));
       return;
@@ -81,7 +88,7 @@ export function useAdsbExchange(map: RefObject<L.Map | null>, enabled: boolean, 
       if (res.status === 401) { useLive.getState().setUi({authRequired:true}); return; }
       const data = await res.json();
       if (controller.signal.aborted) return;
-      if (data.retryAt) setRetry(data.retryAt);
+      if (Number.isFinite(data.retryAt)) setRetry(prev => Math.max(prev, data.retryAt));
       if (!res.ok) {
         const messages: Record<string, string> = {
           protection: 'VIGIE_PASSCODE',
@@ -97,9 +104,9 @@ export function useAdsbExchange(map: RefObject<L.Map | null>, enabled: boolean, 
           ? tr('Missing production setting ', 'Configuration manquante en production ') + reason : reason);
         return;
       }
-      if (!Array.isArray(data.ac) || !Number.isFinite(data.at) || data.at + 60000 <= Date.now()) throw Error();
+      if (!Array.isArray(data.ac) || !Number.isFinite(data.at) || data.at > Date.now() + 10000 || data.at + 60000 <= Date.now()) throw Error();
       setNow(Date.now());
-      setSnapshot({state:'ok', ac:data.ac, fetchedAt:data.at, quotaLeft:data.remaining});
+      setSnapshot({state:'ok', ac:data.ac, fetchedAt:Math.min(Date.now(), data.at), quotaLeft:data.remaining});
     } catch {
       if (!controller.signal.aborted || controller.signal.reason === 'timeout')
         setError(tr('Snapshot unavailable.', 'Instantané indisponible.'));

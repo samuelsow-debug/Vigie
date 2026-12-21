@@ -110,7 +110,7 @@ const partBefore = new RegExp(String.raw`\bRWY\s+(${RWY_ID})\s+${PART}(?:(?!\b(?
 // Closed to everyone: "TO TFC", "TO ALL ACFT". Anything else after TO (wingspan, weight, operation) is a restriction.
 const toEveryone = /^\s+TO\s+(?:ALL(?:\s+(?:TFC|TRAFFIC|ACFT|AIRCRAFT|OPS|OPERATIONS))?|TFC|TRAFFIC|ACFT|AIRCRAFT|OPS|OPERATIONS)\s*(?:[.,;)]|$|\b(?:EXC|EXCEPT|DUE|WIP|MAINT|BTN|AVBL|DLY)\b|\d{4}-\d{4}\b)/;
 // Only an operation or an aircraft type restricts. A reason (MAINT, ACFT RECOVERY, IFR FLT CHECK) closes the runway.
-const forSome = /^\s+FOR\s+(?:(?:LDG|TKOF|LANDINGS?|TAKE[ -]?OFFS?|WINGSPAN|TAXI?|ARR|DEP|HELICOPTERS?|HELI)\b|(?:ACFT|AIRCRAFT)\b(?!\s+(?:REMOVAL|RECOVERY|INCIDENT|ACCIDENT|PARKING|TOWING)\b)|(?:IFR|VFR)\b(?!\s+(?:FLT|FLIGHT)\s+(?:CK|CHECK|INSPECTION)\b))/;
+const forSome = /^\s+FOR\s+(?:(?:LDG|TKOF|LANDINGS?|TAKE[ -]?OFFS?|WINGSPAN|TAXI?|ARR|DEP|HELICOPTERS?|HEL(?:I)?|CIRCUITS?|CCTS?|TRAINING|TRG|(?:CIV(?:ILIAN)?|MIL(?:ITARY)?|JET|TURBOPROP)\s+(?:ACFT|AIRCRAFT)|[AB]\d{3}[A-Z]?|DH8[A-D]|CRJ\d)\b|(?:ACFT|AIRCRAFT)\b(?!\s+(?:REMOVAL|RECOVERY|INCIDENT|ACCIDENT|PARKING|TOWING)\b)|(?:IFR|VFR)\b(?!\s+(?:FLT|FLIGHT)\s+(?:CK|CHECK|INSPECTION)\b))/;
 
 /** `after` is the text that follows CLSD. */
 function closureState(after: string): RunwayClosure['state'] {
@@ -179,12 +179,22 @@ export function classify(qcode: string | null, text: string): { category: NotamC
 /** An aerodrome closed by the text of its NOTAM: to everyone, or only to some traffic or with exceptions. */
 export function aerodromeClosure(text: string): 'full' | 'partial' | null {
   let found: 'partial' | null = null;
-  for (const s of text.toUpperCase().replace(/\s+/g, ' ').split(/\.(?!\d)|;/)) {
-    const m = /^\s*(?:(?!RWY|TWY|APN|APRON|HELIPAD|TERMINAL)[A-Z0-9'’()\/-]+ ){0,6}?(?:AD|AERODROME|AIRPORT|ARPT)\s+(?:IS\s+)?(?:CLSD|CLOSED)\b(.*)$/.exec(s);
+  for (const s of text.toUpperCase().replace(/\s+/g, ' ').split(/\.(?!\d)|;|\bAMEND PUBLICATIONS:/)) {
+    if (/^\s*(?:AD|AERODROME|AIRPORT|ARPT)\s+(?:NOT AVBL TO\b|AVBL (?:PPR|\d+\s*(?:MIN|HR) PN)\b)/.test(s)) found = 'partial';
+    const m = /^\s*(?:(?!RWY|TWY|APN|APRON|HELIPAD|TERMINAL)[A-Z0-9'’()\/-]+ ){0,6}?(?:AD|AERODROME|AIRPORT|ARPT)\s+(?:IS\s+)?(?:PERMANENTLY\s+)?(?:CLSD|CLOSED)\b(.*)$/.exec(s);
     if (!m || /\b(?:WHEN|IF|NOT)\b/.test(s.slice(0, s.length - m[1].length))) continue;
-    if (/^\s*(?:TO|FOR|EXC|EXCEPT|EXCP|AVBL|BTN)\b|\b(?:EXC|EXCEPT|PPR|AVBL)\b/.test(m[1])) found = 'partial'; else return 'full';
+    const after = m[1];
+    // "FOR MAINT" describes the reason, while "TO NON-SKED ACFT" limits the scope.
+    const reason = /^\s+FOR\s+(?:MAINT(?:ENANCE)?|SNOW REMOVAL|WIP|CONSTRUCTION|REPAIRS?|WORKS?)\b/.test(after);
+    if (/\b(?:EXC|EXCEPT|EXCP|PPR|AVBL|WHEN|IF)\b/.test(after) ||
+        (/^\s*(?:TO|FOR)\b/.test(after) && !toEveryone.test(after) && !reason)) found = 'partial';
+    else return 'full';
   }
   return found;
+}
+
+export function airportRestriction(n: Notam) {
+  return n.category === 'AD' ? aerodromeClosure(n.text) : null;
 }
 
 export function isBayClosure(n: Notam): boolean {

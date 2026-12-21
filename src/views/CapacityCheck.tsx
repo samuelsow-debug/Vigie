@@ -78,6 +78,7 @@ export function CapacityCheck({ icao, d, spec, v, now, tz, comparison, prefs, pa
       surfaceNow: rwy => condFor(v, rwy, v.condOverride).cond,
       hdg: rwy => findEnd(apDb, rwy)?.end.hdgTrue ?? null,
       recip: rwy => { const e = findEnd(apDb, rwy); return e?.runway.ends.map(x => x.id).find(id => id !== e.end.id) ?? null; },
+      airportClosures: v.airportClosures?.flatMap(n => n.intervals),
       closedMin: (rwy, from, to) => closedMinutes(closures.filter(n => n.subjects.some(s => s.startsWith('RWY') && ends(s).some(e => e.replace(/^0/, '') === rwy.replace(/^0/, ''))))
         .flatMap(n => n.intervals), from, to),
       vigie: { contam: v.limits.contam, tail: v.limits.tail },
@@ -164,7 +165,7 @@ function headline(res: CheckResult, t: T, hhmm: (ms: number) => string, catLabel
     const blocked = gaps.filter(h => h.wx.cat != null || h.blockedBy.length > 0);
     const missing = gaps.filter(h => h.wx.cat == null);
     const times = (rows: HourCheck[]) => rows.map(h => hhmm(h.start)).join(', ');
-    return [blocked.length && t('cc.h.blocked', { x: times(blocked) }),
+    return [gaps.some(h => h.blockedBy.includes('airport')) && t('cc.blk.airport') + '.', blocked.length && t('cc.h.blocked', { x: times(blocked) }),
       missing.length && t('cc.h.unknown', { x: times(missing) }), t('cc.h.noModel')].filter(Boolean).join(' ');
   }
   if (!a) return t('cc.h.noDemand');

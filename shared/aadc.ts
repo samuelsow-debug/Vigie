@@ -163,6 +163,11 @@ function planOf(spec: AarSpec): { base: number | null; periods: Array<{ a: numbe
 }
 /** True when the user set any rate of their own. */
 export function hasOwnRate(spec: AarSpec): boolean { const p = planOf(spec); return p.base != null || p.periods.length > 0; }
+/** Half-open interval, including short overrides between quarter-hour marks. */
+export function hasOwnRateBetween(spec: AarSpec, from: number, to: number): boolean {
+  const p = planOf(spec);
+  return to > from && (p.base != null || p.periods.some(x => x.a < to && x.b > from));
+}
 /** True when the user set rates by period. */
 export function hasRatePeriods(spec: AarSpec): boolean { return planOf(spec).periods.length > 0; }
 /** The user's own rate in force at `ms` (per hour), or null where they set none. */

@@ -16,6 +16,7 @@ with sync_playwright() as p:
     st = {'state': {'prefs': {'lang': 'en', 'view': 'wx', 'demo': True}}, 'version': 2}
     page.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ localStorage.setItem('vigie.v1', {json.dumps(json.dumps(st))}); sessionStorage.setItem('seeded', '1'); }}")
     page.goto(BASE + '/', wait_until='networkidle'); time.sleep(1)
+    page.locator('.wxd-panel').wait_for(state='visible')
     check('Cards stay the default (list + detail)', page.locator('.wxcard').count() == 11 and page.locator('.wxd-panel').count() == 1)
     page.get_by_role('radio', name='Stack').click(); time.sleep(.5)
     mode = page.locator('.work-tools [role=radio]')

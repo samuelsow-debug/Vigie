@@ -56,6 +56,25 @@ function notice(text: string, options: { id?: string; qcode?: string; start?: st
 }
 
 describe('operational rate provenance', () => {
+  it('withholds the planning limit only during the scheduled airport closure and reports local times', () => {
+    const n = notice('AD CLSD FOR MAINT', { qcode: 'FALC', schedule: 'DAILY 1315-1345' });
+    const input = fixture({ stations: { CYYZ: station({ notams: [n] }) } });
+    const a = assessAirportOperations('CYYZ', input);
+    expect(a.capacity.filter(p => p.airportClosed)).toMatchObject([
+      { from: at('13:15'), to: at('13:45'), planningCeiling: null, publishedAar: 48 },
+    ]);
+    expect(a.capacity.filter(p => !p.airportClosed).every(p => p.planningCeiling != null)).toBe(true);
+    expect(a.demandComparison.compared).toBe(a.demandComparison.expected - 2);
+    expect(buildOperationalBriefing(input).text).toContain('Airport closure notice for 08:15–08:45');
+    expect(buildOperationalBriefing({ ...input, weather: { ...input.weather, language: 'fr' } }).text)
+      .toContain('Avis de fermeture de l’aérodrome pour 08:15–08:45');
+  });
+  it('does not treat an aircraft-specific restriction as closure of the airport', () => {
+    const n = notice('AD CLSD TO NON-SKED ACFT', { qcode: 'FALC' });
+    const input = fixture({ stations: { CYYZ: station({ notams: [n] }) } });
+    expect(assessAirportOperations('CYYZ', input).capacity.every(p => p.planningCeiling != null)).toBe(true);
+    expect(buildOperationalBriefing(input).text).toContain('restrictions on some flights');
+  });
   it('takes the lowest applicable explicit limit, keeps DEP separate and preserves an explicit zero', () => {
     const i = fixture({ inputs: inputs([staff({ aarLimit: 32 }), staff({ id: 'terminal', unit: 'terminal', aarLimit: 28 })], [cpt({ dep: '10' })]) });
     const a = assessAirportOperations('CYYZ', i);

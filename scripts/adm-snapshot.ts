@@ -13,27 +13,31 @@
 //   npx tsx scripts/adm-snapshot.ts CYQB …    by hand, for given airports
 // Data © OpenStreetMap contributors, ODbL 1.0 — see public/adm2/LICENSE.md. Never fails the build.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { ADM_V, admRadius, compactOverpass, overpassQuery, type AdmData } from '../shared/aerodrome';
+import { ADM_AGENT as UA, ADM_OVERPASS, ADM_V, validAdm, admRadius, compactOverpass, overpassQuery, type AdmData } from '../shared/aerodrome';
 
-const INSTANCES = ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter'];
-const UA = 'Vigie (NOC operational awareness; airport diagram snapshot at build time)';
 const args = process.argv.slice(2);
 const build = args.includes('--build');
 const deadline = Date.now() + (build ? 240_000 : 30 * 60_000);
 const defaults = [...readFileSync('src/store.ts', 'utf8').matchAll(/DEFAULT_AIRPORTS = \[([^\]]*)\]/g)][0]?.[1].match(/[A-Z0-9]{4}/g) ?? [];
 const list = args.filter(a => !a.startsWith('--')).map(s => s.toUpperCase());
-const todo = list.length ? list : defaults;
+const todo = list.length ? list : [...new Set([...defaults, 'CYQB'])];
 const db = JSON.parse(readFileSync('src/data/airports.json', 'utf8')) as { airports: Array<{ icao: string; lat: number; lon: number; runways: Array<{ ends: Array<{ lat: number | null; lon: number | null }> }> }> };
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const CACHE = 'node_modules/.cache/vigie-adm2';
 const OLD_CACHE = 'node_modules/.cache/vigie-adm';
 const REUSE_DAYS = 7;
-const cached = (icao: string): AdmData | null => {
-  try { const d = JSON.parse(readFileSync(`${CACHE}/${icao}.json`, 'utf8')) as AdmData; return d.ways?.length && d.v === ADM_V ? d : null; } catch { return null; }
-};
+function copy(dir: string, icao: string): AdmData | null {
+  try {
+    const d = JSON.parse(readFileSync(`${dir}/${icao}.json`, 'utf8')) as AdmData;
+    return d.v === ADM_V && validAdm(d, icao) ? d : null;
+  } catch { return null; }
+}
+const newest = (a: AdmData | null, b: AdmData | null) => !a || (b && Date.parse(b.fetchedAt) > Date.parse(a.fetchedAt)) ? b : a;
+const copies = new Map(todo.map(id => [id, newest(copy(CACHE, id), copy('data/adm-backup', id))]));
+const cached = (icao: string) => copies.get(icao) ?? null;
 const age = (d: AdmData) => (Date.now() - Date.parse(d.fetchedAt)) / 86400_000;
 /** Where the app is in production (its static copies are public): on Vercel the project's production address. */
-const LIVE = (process.env.VIGIE_ADM_FROM ?? (process.env.VERCEL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL || 'vigie-one-gamma.vercel.app'}` : '')).replace(/\/$/, '');
+const LIVE = (process.env.VIGIE_ADM_FROM ?? (process.env.VERCEL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL || 'vigieaero.ca'}` : '')).replace(/\/$/, '');
 /** The copy production is serving for an airport, or null (not there, or the address answers something else). */
 async function live(icao: string): Promise<AdmData | null> {
   if (!LIVE) return null;
@@ -41,11 +45,11 @@ async function live(icao: string): Promise<AdmData | null> {
     const res = await fetch(`${LIVE}/adm2/${icao}.json`, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
     if (!res.ok) return null;
     const d = (await res.json()) as AdmData;
-    return d?.icao === icao && Array.isArray(d.ways) && d.ways.length && Number.isFinite(Date.parse(d.fetchedAt)) ? d : null;
+    return validAdm(d, icao) ? d : null;
   } catch { return null; }
 }
 
-async function fetchOne(icao: string, lane: number): Promise<AdmData> {
+async function fetchOne(icao: string): Promise<AdmData> {
   const ap = db.airports.find(a => a.icao === icao);
   if (!ap) throw new Error('not in src/data/airports.json');
   const q = encodeURIComponent(overpassQuery(ap.lat, ap.lon, admRadius(ap)));
@@ -53,13 +57,13 @@ async function fetchOne(icao: string, lane: number): Promise<AdmData> {
   for (let attempt = 0; attempt < (build ? 3 : 6); attempt++) {
     const left = deadline - Date.now();
     if (left < 5000) break;
-    const base = INSTANCES[(attempt + lane) % INSTANCES.length];
+    const base = ADM_OVERPASS;
     try {
       const res = await fetch(`${base}?data=${q}`, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(Math.min(build ? 40_000 : 90_000, left)) });
       const text = await res.text();
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d = compactOverpass(JSON.parse(text), icao, undefined, [ap.lon, ap.lat]);
-      if (!d.ways.some(w => w.k === 'rwy' || w.k === 'twy')) throw new Error('no runway or taxiway mapped');
+      if (!validAdm(d, icao)) throw new Error('no runway or taxiway mapped');
       return d;
     } catch (e) {
       errors.push(`${new URL(base).host}: ${e instanceof Error ? e.message : String(e)}`);
@@ -92,17 +96,19 @@ for (const icao of [...queue]) {
   console.log(`adm-snapshot ${icao}: copy of ${d.fetchedAt.slice(0, 10)} carried over from production`);
 }
 queue.sort((a, b) => (cached(a) ? Date.parse(cached(a)!.fetchedAt) : 0) - (cached(b) ? Date.parse(cached(b)!.fetchedAt) : 0));
-// two lanes, one per Overpass instance to start with (each instance allows a couple of queries at a time)
-await Promise.all([0, 1].map(async lane => {
+// At most two simultaneous queries per build.
+await Promise.all([0, 1].map(async () => {
   for (let icao = queue.shift(); icao; icao = queue.shift()) {
     try {
-      const d = await fetchOne(icao, lane);
+      const d = await fetchOne(icao);
+      const previous = newest(cached(icao), serving.get(icao) ?? null);
+      if (previous && newest(previous, d) === previous) { keep(icao, previous); continue; }
       writeFileSync(`${CACHE}/${icao}.json`, JSON.stringify(d));
       keep(icao, d);
       console.log(`adm-snapshot ${icao}: ${d.ways.length} ways, ${JSON.stringify(d).length} bytes`);
     } catch (e) {
       // the copy of the build cache, else the one production is serving (older than a week, or of the earlier form)
-      const c = cached(icao) ?? serving.get(icao) ?? null;
+      const c = newest(cached(icao), serving.get(icao) ?? null);
       if (c) keep(icao, c);
       console.log(`adm-snapshot ${icao}: ${c ? `kept the copy of ${c.fetchedAt.slice(0, 10)}${c.v === ADM_V ? '' : ' (earlier form)'}` : 'skipped'} (${e instanceof Error ? e.message : String(e)})`);
     }

@@ -120,6 +120,7 @@ export function startTrafficPolling(o: {
       if (stopped || id !== generation) return;
       if (!j || !Array.isArray(j.ac)) throw new Error('Invalid traffic response');
       const at = validTime(j.fetchedAt);
+      if (at != null && at > Date.now() + 10_000) throw new Error('Traffic snapshot time is in the future');
       const nextRetryAt = validTime(j.retryAt) ?? 0;
       if (at == null && (j.ac.length || (!j.error && nextRetryAt <= Date.now()))) throw new Error('Traffic response has no snapshot time');
       retryAt = nextRetryAt;

@@ -182,6 +182,15 @@ describe('traffic polling reliability', () => {
     }
   });
 
+  it('rejects future snapshots without extending the previous lifetime', async () => {
+    fetcher.mockResolvedValueOnce(Response.json(answer()));
+    start(); await settle();
+    fetcher.mockResolvedValueOnce(Response.json(answer({ ac: [], fetchedAt: new Date(NOW + 3600000).toISOString() })));
+    poll!.refresh(); await settle();
+    expect(latest()).toMatchObject({ state: 'error', stale: true, fetchedAt: NOW });
+    expect(latest().ac).toHaveLength(1);
+  });
+
   it('accepts a newer timestamped empty last-good cache during a source failure', async () => {
     fetcher.mockResolvedValueOnce(Response.json(answer())); start(); await settle();
     await vi.advanceTimersByTimeAsync(5_000);

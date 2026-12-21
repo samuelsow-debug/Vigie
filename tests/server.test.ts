@@ -106,7 +106,7 @@ function respond(url: string): Response {
     if (u.searchParams.get('returnCountOnly')) return Response.json({ count: all.length });
     return Response.json({ features: all });
   }
-  if (u.hostname === 'maps.mail.ru' || u.hostname === 'overpass-api.de') {
+  if (u.hostname === 'ovp.dresel.systems' && u.pathname === '/api-na/interpreter') {
     // an invented aerodrome around the point asked: a runway, a taxiway with a holding position on it, a stand, an apron
     const m = /around:(\d+),(-?[\d.]+),(-?[\d.]+)/.exec(u.searchParams.get('data') ?? '')!, lat = Number(m[2]), lon = Number(m[3]);
     const g = (...p: Array<[number, number]>) => p.map(([x, y]) => ({ lat: lat + y / 110_540, lon: lon + x / 78_000 }));
@@ -341,19 +341,19 @@ describe('Airspace endpoint (FAA Boundary_Airspace mocked + DAH Gander)', () => 
     expect(full.body.v).toBe(2);
     expect([...new Set(full.body.ways.map((w: any) => w.k))].sort()).toEqual(['apron', 'hold', 'rwy', 'stand', 'twy']);
     expect(full.headers.get('cache-control')).toMatch(/s-maxage=604800/);
-    expect(calls.filter(c => c.includes('maps.mail.ru')).length).toBe(1);
-    expect(decodeURIComponent(calls.find(c => c.includes('maps.mail.ru'))!)).toContain('nwr["aeroway"](around:3000,45.00000,-75.00000)');
+    expect(calls.filter(c => c.includes('ovp.dresel.systems/api-na/interpreter')).length).toBe(1);
+    expect(decodeURIComponent(calls.find(c => c.includes('ovp.dresel.systems/api-na/interpreter'))!)).toContain('nwr["aeroway"](around:3000,45.00000,-75.00000)');
     // a page of an earlier version (no v): same airport, served from the copy just made, without the new kinds
     const old = await get(handleAirspace, '/api/airspace?kind=aerodrome&icao=CXXA&lat=45&lon=-75&r=3000');
     expect(old.body.v).toBeUndefined();
     expect([...new Set(old.body.ways.map((w: any) => w.k))].sort()).toEqual(['apron', 'rwy', 'twy']);
-    expect(calls.filter(c => c.includes('maps.mail.ru')).length).toBe(1);
+    expect(calls.filter(c => c.includes('ovp.dresel.systems/api-na/interpreter')).length).toBe(1);
     expect((await get(handleAirspace, '/api/airspace?kind=aerodrome&icao=CXXA&lat=95&lon=-75')).status).toBe(400);
   });
   it('airport diagram: a refresh asks OpenStreetMap again, ten minutes apart at the least; a made-up "fresh" does not', async () => {
     const { handleAirspace } = await import('../server/handlers');
     const url = (extra = '') => `/api/airspace?kind=aerodrome&v=2&icao=CXXB&lat=46&lon=-76&r=3000${extra}`;
-    const asked = () => calls.filter(c => c.includes('maps.mail.ru')).length;
+    const asked = () => calls.filter(c => c.includes('ovp.dresel.systems/api-na/interpreter')).length;
     const hour = Math.floor(NOW.getTime() / 3600_000);
     await get(handleAirspace, url());
     expect(asked()).toBe(1);

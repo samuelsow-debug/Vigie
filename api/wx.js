@@ -1190,7 +1190,7 @@ var PART = String.raw`(?:(?:FIRST|LAST)\s+\d+\s*(?:FT|M)\b|(?:BTN|BETWEEN|FM|FRO
 var partAfter = new RegExp(String.raw`^\s+${PART}`);
 var partBefore = new RegExp(String.raw`\bRWY\s+(${RWY_ID})\s+${PART}(?:(?!\b(?:CLSD|CLOSED)\b)[^.,;])*\b(?:CLSD|CLOSED)\b`, "g");
 var toEveryone = /^\s+TO\s+(?:ALL(?:\s+(?:TFC|TRAFFIC|ACFT|AIRCRAFT|OPS|OPERATIONS))?|TFC|TRAFFIC|ACFT|AIRCRAFT|OPS|OPERATIONS)\s*(?:[.,;)]|$|\b(?:EXC|EXCEPT|DUE|WIP|MAINT|BTN|AVBL|DLY)\b|\d{4}-\d{4}\b)/;
-var forSome = /^\s+FOR\s+(?:(?:LDG|TKOF|LANDINGS?|TAKE[ -]?OFFS?|WINGSPAN|TAXI?|ARR|DEP|HELICOPTERS?|HELI)\b|(?:ACFT|AIRCRAFT)\b(?!\s+(?:REMOVAL|RECOVERY|INCIDENT|ACCIDENT|PARKING|TOWING)\b)|(?:IFR|VFR)\b(?!\s+(?:FLT|FLIGHT)\s+(?:CK|CHECK|INSPECTION)\b))/;
+var forSome = /^\s+FOR\s+(?:(?:LDG|TKOF|LANDINGS?|TAKE[ -]?OFFS?|WINGSPAN|TAXI?|ARR|DEP|HELICOPTERS?|HEL(?:I)?|CIRCUITS?|CCTS?|TRAINING|TRG|(?:CIV(?:ILIAN)?|MIL(?:ITARY)?|JET|TURBOPROP)\s+(?:ACFT|AIRCRAFT)|[AB]\d{3}[A-Z]?|DH8[A-D]|CRJ\d)\b|(?:ACFT|AIRCRAFT)\b(?!\s+(?:REMOVAL|RECOVERY|INCIDENT|ACCIDENT|PARKING|TOWING)\b)|(?:IFR|VFR)\b(?!\s+(?:FLT|FLIGHT)\s+(?:CK|CHECK|INSPECTION)\b))/;
 function closureState(after) {
   if (partAfter.test(after)) return "partial";
   if (/^\s+TO\b/.test(after) && !toEveryone.test(after) || forSome.test(after)) return "restricted";
@@ -1244,6 +1244,22 @@ function classify2(qcode, text) {
     if (bay) return { category, subjects: [bay[1] + " BAY" + (bay[2] ? " " + bay[2] : "")] };
   }
   return { category, subjects };
+}
+function aerodromeClosure(text) {
+  let found = null;
+  for (const s of text.toUpperCase().replace(/\s+/g, " ").split(/\.(?!\d)|;|\bAMEND PUBLICATIONS:/)) {
+    if (/^\s*(?:AD|AERODROME|AIRPORT|ARPT)\s+(?:NOT AVBL TO\b|AVBL (?:PPR|\d+\s*(?:MIN|HR) PN)\b)/.test(s)) found = "partial";
+    const m = /^\s*(?:(?!RWY|TWY|APN|APRON|HELIPAD|TERMINAL)[A-Z0-9'’()\/-]+ ){0,6}?(?:AD|AERODROME|AIRPORT|ARPT)\s+(?:IS\s+)?(?:PERMANENTLY\s+)?(?:CLSD|CLOSED)\b(.*)$/.exec(s);
+    if (!m || /\b(?:WHEN|IF|NOT)\b/.test(s.slice(0, s.length - m[1].length))) continue;
+    const after = m[1];
+    const reason = /^\s+FOR\s+(?:MAINT(?:ENANCE)?|SNOW REMOVAL|WIP|CONSTRUCTION|REPAIRS?|WORKS?)\b/.test(after);
+    if (/\b(?:EXC|EXCEPT|EXCP|PPR|AVBL|WHEN|IF)\b/.test(after) || /^\s*(?:TO|FOR)\b/.test(after) && !toEveryone.test(after) && !reason) found = "partial";
+    else return "full";
+  }
+  return found;
+}
+function airportRestriction(n) {
+  return n.category === "AD" ? aerodromeClosure(n.text) : null;
 }
 function runwayCategory(T, codedClosed) {
   const closures = runwayClosures(T);
@@ -1735,6 +1751,12 @@ function parseTaf(rawIn, ref = /* @__PURE__ */ new Date()) {
 }
 
 // shared/aerodrome.ts
+function validAdm(d, icao) {
+  const coords = (c) => Array.isArray(c) && c.length >= 2 && c.length % 2 === 0 && c.every((x, i) => Number.isFinite(x) && Math.abs(x) <= (i % 2 ? 90 : 180));
+  return d?.icao === icao && Number.isFinite(Date.parse(d.fetchedAt)) && Date.parse(d.fetchedAt) <= Date.now() + 3e5 && Array.isArray(d.ways) && d.ways.every((w) => w && coords(w.c) && (!w.h || Array.isArray(w.h) && w.h.every(coords))) && d.ways.some((w) => (w.k === "rwy" || w.k === "twy") && w.c.length >= 4);
+}
+var ADM_OVERPASS = "https://ovp.dresel.systems/api-na/interpreter";
+var ADM_AGENT = "Vigie (https://vigieaero.ca; airport diagrams)";
 var ADM_V = 2;
 var ADM_SOURCE = "\xA9 OpenStreetMap contributors (ODbL), via the Overpass API";
 var ADM_WIDTH = { rwy: 45, twy: 23, tl: 15 };
@@ -1866,6 +1888,13 @@ var holdType = (t) => {
 };
 var OUTSIDE = /* @__PURE__ */ new Set(["apron", "term", "bldg", "pave", "heli", "stand", "gate", "twr"]);
 function compactOverpass(j, icao, fetchedAt = (/* @__PURE__ */ new Date()).toISOString(), centre) {
+  if (j?.remark) throw new Error("Incomplete Overpass result");
+  const timestamp2 = j?.osm3s?.timestamp_osm_base;
+  if (timestamp2 != null) {
+    const base = Date.parse(timestamp2), received = Date.parse(fetchedAt);
+    if (!Number.isFinite(base) || base > received + 3e5) throw new Error("Invalid Overpass timestamp");
+    fetchedAt = new Date(Math.min(base, received)).toISOString();
+  }
   const all = (j?.elements ?? []).filter((e) => e && e.tags && (e.tags.aeroway || e.tags["area:aeroway"]));
   const lines = all.flatMap((e) => {
     if (e.type !== "way") return [];
@@ -7714,10 +7743,6 @@ async function faaNavdata(force = false) {
     return { updated, points, navaids };
   }, { force, staleMaxMs: 14 * 24 * 36e5 });
 }
-var OVERPASS = [
-  ["https://maps.mail.ru/osm/tools/overpass/api/interpreter", 15e3],
-  ["https://overpass-api.de/api/interpreter", 1e4]
-];
 var lastFresh = /* @__PURE__ */ new Map();
 async function aerodromeDiagram(icao, lat, lon, r, force = false) {
   if (force) {
@@ -7726,24 +7751,20 @@ async function aerodromeDiagram(icao, lat, lon, r, force = false) {
   }
   return cached(`adm2:${icao}:${lat.toFixed(4)},${lon.toFixed(4)},${Math.round(r)}`, 7 * 24 * 36e5, async () => {
     const q = encodeURIComponent(overpassQuery(lat, lon, r));
-    const errors = [];
-    for (const [base, timeoutMs] of OVERPASS) {
-      try {
-        const res = await fetchUpstream(`${base}?data=${q}`, { accept: "application/json", timeoutMs });
-        let j;
-        try {
-          j = JSON.parse(res.text);
-        } catch {
-          throw new UpstreamError("not JSON (instance busy)");
-        }
-        const d = compactOverpass(j, icao, void 0, [lon, lat]);
-        if (!d.ways.some((w) => w.k === "rwy" || w.k === "twy")) throw new UpstreamError("no runway or taxiway mapped here");
-        return d;
-      } catch (e) {
-        errors.push(`${new URL(base).host}: ${e instanceof Error ? e.message : String(e)}`);
-      }
+    const res = await fetchUpstream(`${ADM_OVERPASS}?data=${q}`, {
+      accept: "application/json",
+      timeoutMs: 2e4,
+      headers: { "user-agent": ADM_AGENT }
+    });
+    let j;
+    try {
+      j = JSON.parse(res.text);
+    } catch {
+      throw new UpstreamError("not JSON (instance busy)");
     }
-    throw new UpstreamError(errors.join("; "));
+    const d = compactOverpass(j, icao, void 0, [lon, lat]);
+    if (!validAdm(d, icao)) throw new UpstreamError("no runway or taxiway mapped here");
+    return d;
   }, { force, staleMaxMs: 60 * 24 * 36e5 });
 }
 var NAT_FEED_URL = "https://nms.aim.faa.gov/datanat/nat.json";
@@ -8705,8 +8726,8 @@ async function traffic(lat, lon, r) {
     }, { staleMaxMs: 12e4 });
     const limited = retryUntil > Date.now();
     const quota = limited ? { retryAt: new Date(retryUntil).toISOString() } : {};
-    if (res.stale && Date.now() - res.fetchedAt > 12e4) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: res.error, source: source2, ...quota };
     const at = Math.min(res.fetchedAt, res.value.taken ?? res.fetchedAt);
+    if (Date.now() - at >= 12e4) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: res.error ?? "adsb.lol: the snapshot is out of date", source: source2, ...quota };
     return { configured: Boolean(key), fetchedAt: new Date(at).toISOString(), area, ac: res.value.ac, total: res.value.total, ...res.value.truncated ? { truncated: true } : {}, quotaLeft: res.value.quotaLeft, stale: res.stale || limited || void 0, error: res.error, source: source2, ...quota };
   } catch (e) {
     if (e instanceof QuotaError) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(e.until).toISOString(), source: source2 };
@@ -8807,36 +8828,45 @@ async function readShared() {
   if (typeof s?.day !== "string" || !Number.isSafeInteger(s.used) || s.used < 0) throw new Error("unreadable");
   return { state: rolled(s), etag: meta.etag };
 }
-async function change(delta) {
+var unavailable2 = "Flightradar24 paused because the shared credit balance cannot be verified. Try again later.";
+async function change(delta, day) {
   const limit = fr24DailyLimit();
-  memory2 = rolled(memory2);
-  if (delta > 0 && memory2.used + delta > limit) return false;
-  if (env("BLOB_STORE_ID")?.trim() || env("BLOB_READ_WRITE_TOKEN")?.trim()) {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const { state, etag } = await readShared();
-        if (delta > 0 && state.used + delta > limit) return false;
-        await put3(path2, JSON.stringify({ day: state.day, used: Math.max(0, state.used + delta) }), {
-          access: "private",
-          addRandomSuffix: false,
-          contentType: "application/json",
-          ...etag ? { ifMatch: etag } : { allowOverwrite: false }
-        });
-        break;
-      } catch (e) {
-        if (e instanceof BlobPreconditionFailedError3) continue;
-        console.log("[fr24] shared credit count unavailable, counting in this instance only");
-        break;
-      }
+  const shared = env("BLOB_STORE_ID")?.trim() || env("BLOB_READ_WRITE_TOKEN")?.trim();
+  if (!shared) {
+    if (env("VERCEL_ENV") === "production") throw new Error(unavailable2);
+    memory2 = rolled(memory2);
+    if (memory2.day !== day || delta > 0 && memory2.used + delta > limit) return false;
+    memory2.used = Math.max(0, memory2.used + delta);
+    return true;
+  }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const { state, etag } = await readShared();
+      if (state.day !== day) throw new Error(unavailable2);
+      if (delta > 0 && state.used + delta > limit) return false;
+      await put3(path2, JSON.stringify({ day, used: Math.max(0, state.used + delta) }), {
+        access: "private",
+        addRandomSuffix: false,
+        contentType: "application/json",
+        ...etag ? { ifMatch: etag } : { allowOverwrite: false }
+      });
+      if (today2() !== day) throw new Error(unavailable2);
+      return true;
+    } catch (e) {
+      if (!(e instanceof BlobPreconditionFailedError3)) break;
     }
   }
-  memory2.used = Math.max(0, memory2.used + delta);
-  return true;
+  throw new Error(unavailable2);
 }
-var reserveFr24 = (max) => change(max);
-var settleFr24 = async (max, actual) => {
-  if (actual !== max) await change(actual - max);
-};
+var reserveFr24 = (max, day = today2()) => change(max, day);
+async function settleFr24(max, actual, day = today2()) {
+  if (actual === max || day !== today2()) return;
+  try {
+    await change(actual - max, day);
+  } catch {
+    console.warn("[fr24] credit adjustment unavailable, retaining reservation");
+  }
+}
 var FR24_DAY_ERROR = "Vigie limit: the Flightradar24 credits allowed for today are used up (resets at 0000Z)";
 
 // server/fr24.ts
@@ -8900,7 +8930,8 @@ async function fr24Lookup(callsign, reg) {
     if (recent.length >= FR24_PER_MIN) return { ...base, error: `Vigie limit: at most ${FR24_PER_MIN} Flightradar24 lookups a minute, try again shortly` };
     recent.push(now);
     p = (async () => {
-      if (!await reserveFr24(FR24_CREDITS_FULL)) throw new Error(FR24_DAY_ERROR);
+      const day = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+      if (!await reserveFr24(FR24_CREDITS_FULL, day)) throw new Error(FR24_DAY_ERROR);
       const u = new URL("/api/live/flight-positions/full", FR24_BASE);
       for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v);
       u.searchParams.set("limit", "1");
@@ -8908,11 +8939,11 @@ async function fr24Lookup(callsign, reg) {
       const res = await fetch(u, { headers: { Accept: "application/json", "Accept-Version": "v1", Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(8e3) });
       if (!res.ok) {
         console.log(`[fr24] ${res.status} ${id} ${Date.now() - t0} ms`);
-        await settleFr24(FR24_CREDITS_FULL, 0);
+        await settleFr24(FR24_CREDITS_FULL, 0, day);
         throw new Error(refusal(res.status));
       }
       const all = fr24Flights(await res.json());
-      await settleFr24(FR24_CREDITS_FULL, all.length ? FR24_CREDITS_FULL * all.length : FR24_CREDITS_EMPTY);
+      await settleFr24(FR24_CREDITS_FULL, all.length ? FR24_CREDITS_FULL * all.length : FR24_CREDITS_EMPTY, day);
       const f = all.find((x) => matchesQuery(x, q)) ?? null;
       const other = !f && all.length ? describe2(all[0]) : null;
       console.log(`[fr24] 200 ${f ? "found" : other ? `OTHER FLIGHT (${other})` : "empty"} ${id} ${Date.now() - t0} ms`);
@@ -8956,7 +8987,8 @@ async function fr24Airport(ap, dir, bounds, limit = FR24_AIRPORT_LIMIT) {
   recent.push(now);
   const most = lim * FR24_CREDITS_LIGHT;
   try {
-    if (!await reserveFr24(most)) return { ...base, error: FR24_DAY_ERROR };
+    const day = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+    if (!await reserveFr24(most, day)) return { ...base, error: FR24_DAY_ERROR };
     const u = new URL("/api/live/flight-positions/light", FR24_BASE);
     u.searchParams.set("bounds", bounds);
     u.searchParams.set("airports", `${dir === "in" ? "inbound" : "outbound"}:${ap}`);
@@ -8965,11 +8997,11 @@ async function fr24Airport(ap, dir, bounds, limit = FR24_AIRPORT_LIMIT) {
     const res = await fetch(u, { headers: { Accept: "application/json", "Accept-Version": "v1", Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(1e4) });
     if (!res.ok) {
       console.log(`[fr24] ${res.status} ${dir}:${ap} ${Date.now() - t0} ms`);
-      await settleFr24(most, 0);
+      await settleFr24(most, 0, day);
       return { ...base, error: refusal(res.status) };
     }
     const ac = normalizeFr24Light(await res.json());
-    await settleFr24(most, ac.length ? ac.length * FR24_CREDITS_LIGHT : FR24_CREDITS_EMPTY);
+    await settleFr24(most, ac.length ? ac.length * FR24_CREDITS_LIGHT : FR24_CREDITS_EMPTY, day);
     console.log(`[fr24] 200 ${dir === "in" ? "inbound" : "outbound"}:${ap} ${ac.length} flights (limit ${lim}) ${Date.now() - t0} ms`);
     const value = { ...base, ac, fetchedAt: (/* @__PURE__ */ new Date()).toISOString(), credits: ac.length ? ac.length * FR24_CREDITS_LIGHT : FR24_CREDITS_EMPTY, capped: ac.length >= lim };
     apMemo.set(ck, { value, expires: Date.now() + FR24_AP_TTL_MS });
@@ -9209,7 +9241,7 @@ var handleAirspace = wrap(async (_req, url) => {
     try {
       const fresh3 = Math.abs(Number(url.searchParams.get("fresh") ?? NaN) - Date.now() / 36e5) <= 1.5;
       const d = await aerodromeDiagram(icao, lat, lon, r2, fresh3);
-      return json({ ...url.searchParams.get("v") === "2" ? d.value : admV1(d.value), stale: d.stale }, fresh3 ? { sMaxAge: 3600, swr: 0 } : { sMaxAge: 7 * 86400, swr: 30 * 86400 });
+      return json({ ...url.searchParams.get("v") === "2" ? d.value : admV1(d.value), stale: d.stale }, d.stale ? { sMaxAge: 60, swr: 0 } : fresh3 ? { sMaxAge: 3600, swr: 0 } : { sMaxAge: 7 * 86400, swr: 30 * 86400 });
     } catch (e) {
       return json({ icao, fetchedAt: (/* @__PURE__ */ new Date()).toISOString(), source: ADM_SOURCE, ways: [], error: e instanceof Error ? e.message : String(e) });
     }
@@ -10079,7 +10111,7 @@ function briefingProduction() {
 function briefingStorageConfigured() {
   return Boolean(env("BLOB_STORE_ID")?.trim() || env("BLOB_READ_WRITE_TOKEN")?.trim());
 }
-var unavailable2 = () => new BriefingError(503, "storage_unavailable", "Private briefing storage is unavailable. Check the Vigie Blob connection.");
+var unavailable3 = () => new BriefingError(503, "storage_unavailable", "Private briefing storage is unavailable. Check the Vigie Blob connection.");
 var tooLarge = () => new BriefingError(413, "storage_size_limit", "The briefing exceeds the protected storage limit. Reduce imported operational detail and try again.");
 var fresh2 = () => ({ version: 1, schedules: [], runs: [], retiredNames: [] });
 var validTime2 = (n) => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
@@ -10101,7 +10133,7 @@ function sealBriefingState(state) {
   return bytes;
 }
 function openBriefingState(bytes) {
-  if (bytes.length < 33 || bytes.length > maxStoredBytes || !bytes.subarray(0, 4).equals(magic)) throw unavailable2();
+  if (bytes.length < 33 || bytes.length > maxStoredBytes || !bytes.subarray(0, 4).equals(magic)) throw unavailable3();
   const decipher = createDecipheriv2("aes-256-gcm", encryptionKey(), bytes.subarray(4, 16));
   decipher.setAAD(Buffer.from(BRIEFING_STORE_PATH));
   decipher.setAuthTag(bytes.subarray(16, 32));
@@ -10111,17 +10143,17 @@ function openBriefingState(bytes) {
 function decode2(raw) {
   if (Buffer.byteLength(raw) > maxBytes2) throw tooLarge();
   const state = JSON.parse(raw);
-  if (state?.version !== 1 || !Array.isArray(state.schedules) || state.schedules.length > MAX_BRIEFING_SCHEDULES || !Array.isArray(state.runs) || state.runs.length > MAX_BRIEFING_RUNS || !Array.isArray(state.retiredNames) || state.retiredNames.length > 64 || state.retiredNames.some((n) => !validPlatformName(n))) throw unavailable2();
-  if (state.reviewedInputs !== void 0 && !isReviewedOperationalInputs(state.reviewedInputs) || state.inputsRevision !== void 0 && (!Number.isSafeInteger(state.inputsRevision) || state.inputsRevision < 0)) throw unavailable2();
+  if (state?.version !== 1 || !Array.isArray(state.schedules) || state.schedules.length > MAX_BRIEFING_SCHEDULES || !Array.isArray(state.runs) || state.runs.length > MAX_BRIEFING_RUNS || !Array.isArray(state.retiredNames) || state.retiredNames.length > 64 || state.retiredNames.some((n) => !validPlatformName(n))) throw unavailable3();
+  if (state.reviewedInputs !== void 0 && !isReviewedOperationalInputs(state.reviewedInputs) || state.inputsRevision !== void 0 && (!Number.isSafeInteger(state.inputsRevision) || state.inputsRevision < 0)) throw unavailable3();
   if (state.reviewedInputs && Buffer.byteLength(JSON.stringify(state.reviewedInputs)) > maxInputsBytes) throw tooLarge();
   const ids = /* @__PURE__ */ new Set();
   for (const s of state.schedules) {
     parseBriefingSchedule(s);
-    if (!validBriefingId(s.id) || ids.has(s.id) || !validTime2(s.createdAt) || !validTime2(s.updatedAt) || !Number.isSafeInteger(s.revision) || s.revision < 1 || !["pending", "ready", "error"].includes(s.sync) || s.platformName !== void 0 && !validPlatformName(s.platformName) || s.lastTerminalAt !== void 0 && !validTime2(s.lastTerminalAt) || s.nextRunAt !== null && !validTime2(s.nextRunAt)) throw unavailable2();
+    if (!validBriefingId(s.id) || ids.has(s.id) || !validTime2(s.createdAt) || !validTime2(s.updatedAt) || !Number.isSafeInteger(s.revision) || s.revision < 1 || !["pending", "ready", "error"].includes(s.sync) || s.platformName !== void 0 && !validPlatformName(s.platformName) || s.lastTerminalAt !== void 0 && !validTime2(s.lastTerminalAt) || s.nextRunAt !== null && !validTime2(s.nextRunAt)) throw unavailable3();
     ids.add(s.id);
   }
   for (const run of state.runs) {
-    if (!validBriefingId(run.id) || run.scheduleId !== null && !validBriefingId(run.scheduleId) || typeof run.name !== "string" || run.name.length > 80 || !validTime2(run.scheduledFor) || !validTime2(run.startedAt) || !["running", "completed", "failed", "missed"].includes(run.status) || run.completedAt !== void 0 && !validTime2(run.completedAt) || !["scheduled", "manual"].includes(run.trigger) || !Number.isInteger(run.attempts) || run.attempts < 1 || run.attempts > 3 || run.planningDay !== void 0 && run.planningDay !== "today" && run.planningDay !== "tomorrow" || run.inputsSnapshot !== void 0 && !isReviewedOperationalInputs(run.inputsSnapshot) || run.inputsRevision !== void 0 && (!Number.isSafeInteger(run.inputsRevision) || run.inputsRevision < 0) || run.briefing && (run.briefing.version !== 1 || typeof run.briefing.text !== "string")) throw unavailable2();
+    if (!validBriefingId(run.id) || run.scheduleId !== null && !validBriefingId(run.scheduleId) || typeof run.name !== "string" || run.name.length > 80 || !validTime2(run.scheduledFor) || !validTime2(run.startedAt) || !["running", "completed", "failed", "missed"].includes(run.status) || run.completedAt !== void 0 && !validTime2(run.completedAt) || !["scheduled", "manual"].includes(run.trigger) || !Number.isInteger(run.attempts) || run.attempts < 1 || run.attempts > 3 || run.planningDay !== void 0 && run.planningDay !== "today" && run.planningDay !== "tomorrow" || run.inputsSnapshot !== void 0 && !isReviewedOperationalInputs(run.inputsSnapshot) || run.inputsRevision !== void 0 && (!Number.isSafeInteger(run.inputsRevision) || run.inputsRevision < 0) || run.briefing && (run.briefing.version !== 1 || typeof run.briefing.text !== "string")) throw unavailable3();
     if (run.briefing && (run.briefing.text.length > 1e5 || Buffer.byteLength(JSON.stringify(run.briefing)) > maxReportBytes) || run.inputsSnapshot && Buffer.byteLength(JSON.stringify(run.inputsSnapshot)) > maxInputsBytes) throw tooLarge();
   }
   return state;
@@ -10131,15 +10163,15 @@ async function readFile(path3) {
     if (error instanceof BlobNotFoundError4) return null;
     throw error;
   });
-  if (meta && (!meta.etag || meta.size > maxStoredBytes)) throw unavailable2();
+  if (meta && (!meta.etag || meta.size > maxStoredBytes)) throw unavailable3();
   const file2 = await get4(path3, { access: "private", useCache: false });
   if (!file2 && !meta) return null;
   if (!file2 || !meta) throw new BlobPreconditionFailedError4();
-  if (file2.statusCode !== 200 || !file2.blob.etag || file2.blob.size > maxStoredBytes) throw unavailable2();
+  if (file2.statusCode !== 200 || !file2.blob.etag || file2.blob.size > maxStoredBytes) throw unavailable3();
   return { bytes: Buffer.from(await new Response(file2.stream).arrayBuffer()), etag: meta.etag };
 }
 async function read3() {
-  if (!briefingStorageConfigured()) throw unavailable2();
+  if (!briefingStorageConfigured()) throw unavailable3();
   encryptionKey();
   const current = await readFile(BRIEFING_STORE_PATH);
   if (current) return { state: openBriefingState(current.bytes), etag: current.etag };
@@ -10151,7 +10183,7 @@ async function readBriefingStore() {
     return (await read3()).state;
   } catch (error) {
     if (error instanceof BriefingError) throw error;
-    throw unavailable2();
+    throw unavailable3();
   }
 }
 async function transactBriefings(change2) {
@@ -10171,7 +10203,7 @@ async function transactBriefings(change2) {
       return result.value;
     } catch (error) {
       if (error instanceof BriefingError) throw error;
-      if (!(error instanceof BlobPreconditionFailedError4)) throw unavailable2();
+      if (!(error instanceof BlobPreconditionFailedError4)) throw unavailable3();
     }
   }
   throw new BriefingError(409, "storage_conflict", "Another briefing update is in progress. Refresh and try again.");
@@ -10652,12 +10684,14 @@ function weatherWindows(weather, from, to, now) {
 }
 function relevantNotam(n, icao, from, to) {
   if (!n.locations.includes(icao)) return false;
+  if (airportRestriction(n)) return activeDuring(n, from, to);
   if (!["RWY_CLOSURE", "RWY_PARTIAL", "RWY", "TWY", "RSC", "NAV", "LIGHTING", "PROC"].includes(n.category) && !(n.category === "AD" && /\b(?:AD|AIRPORT|AERODROME)\b.*\b(?:CLSD|CLOSED|RESTRICTED|NOT AVBL)\b/i.test(n.text))) return false;
   if (n.category === "TWY" && !/\b(?:CLSD|CLOSED|RESTRICT|NOT AVBL|WINGSPAN|WIDTH|NARROW|WORK|WIP)\b/i.test(n.text)) return false;
   if (["NAV", "LIGHTING"].includes(n.category) && !/\b(?:ILS|LOC|GP|DME|GLIDE|APCH|APPROACH|RNAV|RNP|CAT|ALS|PAPI|RVR|RWY)\b/i.test(n.text)) return false;
   return n.intervals.some((i) => overlaps(from, to, Date.parse(i.start), i.end ? Date.parse(i.end) : Infinity));
 }
 function notamPriority(n) {
+  if (airportRestriction(n) === "full") return -1;
   if (n.category === "RWY_CLOSURE") return 0;
   if (n.category === "RWY_PARTIAL") return 1;
   if (n.category === "TWY" && /\b(?:CLSD|CLOSED)\b/i.test(n.text)) return 1;
@@ -10693,7 +10727,7 @@ function coversPeriod(rows, unit2, from, to) {
   return until >= to;
 }
 function sameCapacity(a, b) {
-  return a.to === b.from && ["publishedAar", "cptAar", "towerLimit", "terminalLimit", "planningCeiling", "cptConflict", "needsAssessment"].every((k) => a[k] === b[k]);
+  return a.to === b.from && ["publishedAar", "cptAar", "towerLimit", "terminalLimit", "planningCeiling", "airportClosed", "cptConflict", "needsAssessment"].every((k) => a[k] === b[k]);
 }
 var sourceLabel = (source2) => source2 === "aeroview" ? "NC-AeroView" : source2 === "arinc" ? "ARINC" : source2;
 function assessAirportOperations(icao, input) {
@@ -10857,10 +10891,11 @@ ${n.raw}`).join("\n\n") : t("No matching decoded restrictions in the analysis wi
     const publishedAar = publishedAt(a), cptAar = cp && validRate(Number(cp.row.aar)) ? Number(cp.row.aar) : null;
     const towerLimit = tower?.aarLimit ?? null, terminalLimit = terminal?.aarLimit ?? null;
     const explicit = [publishedAar, cptAar, towerLimit, terminalLimit].filter(validRate);
-    const planningCeiling = cptConflict || publishedAar == null && cptAar == null ? null : Math.min(...explicit);
+    const airportClosed = notices.some((n) => airportRestriction(n) === "full");
+    const planningCeiling = airportClosed || cptConflict || publishedAar == null && cptAar == null ? null : Math.min(...explicit);
     const staffUncertain = [tower, terminal].some((s) => !s || s.status !== "adequate" || s.available != null && s.required != null && s.available < s.required || now - s.reviewedAt > 24 * HOUR2);
     const needsAssessment = cptConflict || staffUncertain || !notamFresh || Boolean(station?.notamParseErrors) || notices.length > 0 || risks.some((r) => r.risks.length && overlaps(a, b, r.from, r.to)) || (weather?.warnings.length ?? 1) > 0 || a <= now && now < b && atisStale || cp != null && (!cp.row.arrRwy || !cp.row.depRwy || now - cp.plan.reviewedAt > 24 * HOUR2);
-    const period2 = { from: a, to: b, publishedAar, cptAar, towerLimit, terminalLimit, planningCeiling, cptConflict, needsAssessment };
+    const period2 = { from: a, to: b, publishedAar, cptAar, towerLimit, terminalLimit, planningCeiling, airportClosed, cptConflict, needsAssessment };
     const previous = capacity.at(-1);
     if (previous && sameCapacity(previous, period2)) previous.to = b;
     else capacity.push(period2);
@@ -10967,7 +11002,11 @@ function conciseCapacity(a, input) {
   const primaryRisk = ["convection", "winter", "low", "wind", "rain"].find((r) => a.weatherRisks.includes(r));
   if (primaryRisk) issues.push(riskLabels[primaryRisk]);
   if (a.notams.some(needsVerification)) issues.push(t("a restriction past its estimated end that needs confirmation", "restriction \xE0 confirmer apr\xE8s sa fin estim\xE9e"));
-  if (a.notams.some((n) => n.category === "RWY_CLOSURE" || n.category === "RWY_PARTIAL")) issues.push(t("runway restrictions", "restrictions RWY"));
+  if (a.capacity.some((p) => p.airportClosed)) {
+    const windows = a.capacity.filter((p) => p.airportClosed).map((p) => localRange(p.from, p.to)).join(", ");
+    rates2 = t(`Airport closure notice for ${windows}. Verify the times before planning. `, `Avis de fermeture de l\u2019a\xE9rodrome pour ${windows}. V\xE9rifier les heures. `) + rates2;
+  } else if (a.notams.some((n) => airportRestriction(n) === "partial")) issues.push(t("restrictions on some flights", "restrictions pour certains vols"));
+  else if (a.notams.some((n) => n.category === "RWY_CLOSURE" || n.category === "RWY_PARTIAL")) issues.push(t("runway restrictions", "restrictions RWY"));
   else if (a.notams.some((n) => n.category === "TWY")) issues.push(t("taxiway restrictions", "restrictions TWY"));
   else if (a.notams.length) issues.push(t("ground or approach restrictions", "restrictions sol/approche"));
   if (a.staffing.some((s) => s.aarLimit == null && (s.status === "limited" || s.status === "unavailable" || s.available != null && s.required != null && s.available < s.required)))

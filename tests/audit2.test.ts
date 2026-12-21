@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseMetar } from '../shared/metar';
 import { parseTaf } from '../shared/taf';
 import { parseAtis } from '../shared/atis';
-import { aerodromeClosure, parseNotam } from '../shared/notam';
+import { runwayClosures, aerodromeClosure, parseNotam } from '../shared/notam';
 import { closedMinutes, hourWeather, runCheck, type AtfmData } from '../shared/capacity';
 import { modelGdp, parseScope, type GdpParams } from '../shared/gdp';
 import { parseAadc } from '../shared/aadc';
@@ -83,10 +83,16 @@ describe('NOTAM', () => {
     expect(n('TWY A CLSD (SEE NOTE F) RWY 06L/24R CLSD').text).toContain('RWY 06L/24R CLSD');
     expect(n('DRONE ACT\nF) SFC G) 400FT AGL')).toMatchObject({ text: 'DRONE ACT', lower: 'SFC' });
   });
+  it('distinguishes restrictions by operation or aircraft from work closing the runway', () => {
+    for (const reason of ['CIRCUITS', 'TRAINING', 'CIVILIAN ACFT', 'B737', 'HEL', 'IFR OPS'])
+      expect(runwayClosures('RWY 06/24 CLSD FOR ' + reason)[0].state, reason).toBe('restricted');
+    for (const reason of ['ACFT RECOVERY', 'IFR FLT CHECK', 'MAINT'])
+      expect(runwayClosures('RWY 06/24 CLSD FOR ' + reason)[0].state, reason).toBe('full');
+  });
   it('tells a closed aerodrome from a limited or unrelated closure', () => {
-    for (const s of ['AD CLSD', 'AD CLSD DUE SNOW REMOVAL', 'CYQB QUEBEC/JEAN LESAGE INTL AD CLSD']) expect(aerodromeClosure(s), s).toBe('full');
-    for (const s of ['AD CLSD TO NON-SKED ACFT', 'AD CLSD EXC MEDEVAC', 'AD CLSD, 2 HR PPR']) expect(aerodromeClosure(s), s).toBe('partial');
-    for (const s of ['RWY 06L/24R CLSD', 'TWY A CLSD', 'AD BEACON U/S', 'RWY 11/29 CLSD WHEN AD CLSD']) expect(aerodromeClosure(s), s).toBeNull();
+    for (const s of ['CWC1 WHITE CITY (RADOMSKY) AMEND PUBLICATIONS: AD PERMANENTLY CLSD', 'AD PERMANENTLY CLSD', 'AD CLSD', 'AD CLSD DUE SNOW REMOVAL', 'AD CLSD FOR MAINT', 'AD CLSD TO ALL ACFT', 'CYQB QUEBEC/JEAN LESAGE INTL AD CLSD']) expect(aerodromeClosure(s), s).toBe('full');
+    for (const s of ['AD CLSD WHEN RVR BLW 1200FT', 'AD AVBL 30MIN PN', 'AD NOT AVBL TO HEL', 'AD CLSD TO NON-SKED ACFT', 'AD CLSD EXC MEDEVAC', 'AD CLSD FOR MAINT EXC MEDEVAC', 'AD CLSD, 2 HR PPR']) expect(aerodromeClosure(s), s).toBe('partial');
+    for (const s of ['TWY AD CLSD', 'RWY 06L/24R CLSD', 'TWY A CLSD', 'AD BEACON U/S', 'RWY 11/29 CLSD WHEN AD CLSD']) expect(aerodromeClosure(s), s).toBeNull();
   });
 });
 
@@ -105,9 +111,19 @@ describe('alerts', () => {
     expect(codes(view('METAR CYUL 201500Z 27005KT ////SM FG VV/// M05/M05 A2990'))).toContain('WXUNK:warn');
     expect(codes(view('METAR CYUL 201500Z 27005KT 15SM SKC M05/M08 A2990', ['AD CLSD']))).toContain('ADCLSD:crit');
   });
+  it('distinguishes airport restrictions from a complete closure', () => {
+    const m = 'METAR CYUL 201500Z 27005KT 15SM SKC M05/M08 A2990';
+    const restricted = view(m, ['AD CLSD EXC MEDEVAC']);
+    expect(codes(restricted)).toContain('ADRESTR:warn');
+    expect(restricted.airportClosures).toHaveLength(0);
+    expect(view(m, ['AD CLSD FOR MAINT']).airportClosures).toHaveLength(1);
+  });
   it('a closed runway is critical only when the ATIS has it in use', () => {
     const m = 'METAR CYUL 201500Z 27005KT 15SM SKC M05/M08 A2990', n = ['RWY 06L/24R CLSD'];
     expect(codes(view(m, n))).toContain('CLSD:warn');
+    const old = view(m, n, 'CYUL ARR ATIS INFO A 1300Z. LANDING RWY 24R.');
+    expect(old.inUse).toContain('24R');
+    expect(codes(old)).toContain('CLSD:warn');
     expect(codes(view(m, n, 'CYUL ARR ATIS INFO A 1500Z. LANDING RWY 24R.'))).toContain('CLSD:crit');
     expect(codes(view(m, n, 'CYUL ARR ATIS INFO A 1500Z. LANDING RWY 24L.'))).toContain('CLSD:warn');
   });
@@ -137,6 +153,21 @@ const check = (over: Partial<Parameters<typeof runCheck>[0]>) => runCheck({
 })!;
 
 describe('capacity check', () => {
+  it('weights a five-minute override without rounding it to a whole arrival', () => {
+    const aar = { periods: [{ from: new Date(at('201505')).toISOString(), to: new Date(at('201510')).toISOString(), rate: 12 }] };
+    const r = check({ demand: demand([]), aar });
+    expect(r.hours[0]).toMatchObject({ fsm: 28.5, fsmFrom: 'own' });
+    expect(r.hours[1]).toMatchObject({ fsm: 30, fsmFrom: 'faa' });
+  });
+  it('withholds the hourly plan and GDP across a full airport closure even if a runway is available', () => {
+    const r = check({ demand: demand([]), airportClosures: [
+      { start: '2026-12-20T15:00Z', end: '2026-12-20T15:05Z' },
+      { start: '2026-12-20T16:05Z', end: '2026-12-20T16:10Z' },
+    ] });
+    expect(r.hours.map(h => h.plan)).toEqual([30, null, 30]);
+    expect(r.hours[1].blockedBy).toEqual(['airport']);
+    expect(r.assessment).toMatchObject({ status: 'blocked', gdp: null, gdpByTier: [] });
+  });
   it('a flight past its departure time is not landing now', () => {
     const late = Array.from({ length: 20 }, () => ({ eta: '1510', etd: 'P1410' }));
     const r = check({ demand: demand(late) });

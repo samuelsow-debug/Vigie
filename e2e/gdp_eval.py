@@ -295,9 +295,14 @@ with sync_playwright() as p:
         'icao': 'CYYZ', 'updated': '2026-12-01T18:00:00.000Z', 'control': 'No GDP', 'defaultAar': 48, 'rates': [], 'totalFlights': 2, 'cancelled': 0, 'fixes': [],
         'buckets': [{'start': '2026-12-01T17:30:00Z', 'status': {'arrived': 2, 'active': 0, 'departing': 0, 'pastDept': 0, 'edct': 0, 'irregular': 0}, 'raw': {'Arrived': 2}, 'total': 2, 'fix': {}, 'center': {},
                      'flights': [fl('TST101', 'CYOW', 'CZU', '1640', '1735'), fl('TST102', 'KJFK', 'ZNY', '1630', '1745')]}]}}}}
-    IDB = """() => new Promise(res => { const r = indexedDB.open('keyval-store'); r.onerror = () => res(-1);
-      r.onsuccess = () => { try { const g = r.result.transaction('keyval').objectStore('keyval').get('vigie.etalog.CYYZ'); g.onsuccess = () => res(g.result ? Object.keys(g.result.log).length : null); g.onerror = () => res(-2); } catch (e) { res(-3); } }; })"""
+    # Opening a missing database creates it without the application's object store.
+    IDB = """async () => {
+      if (!(await indexedDB.databases()).some(db => db.name === 'keyval-store')) return null;
+      return new Promise(res => { const r = indexedDB.open('keyval-store'); r.onerror = () => res(-1);
+      r.onsuccess = () => { try { const g = r.result.transaction('keyval').objectStore('keyval').get('vigie.etalog.CYYZ'); g.onsuccess = () => res(g.result ? Object.keys(g.result.log).length : null); g.onerror = () => res(-2); } catch (e) { res(-3); } finally { r.result.close(); } }; });
+    }"""
     ctx, page = new_page(demo=False, demand=LIVE)
+    page.wait_for_function('async () => await (' + IDB + ')() === 2', timeout=15000)
     check('Live: Vigie still records the FAA list for the GDP model (2 flights in this device\'s history), but the evaluation lists nothing until an FSM list is given',
           page.evaluate(IDB) == 2 and page.locator('.gde-tab tbody tr td.mono b').count() == 0 and 'No FSM list yet' in page.locator('[data-ge-norows]').inner_text(), page.evaluate(IDB))
     page.locator('[data-ge-clear]').click(); time.sleep(.2)

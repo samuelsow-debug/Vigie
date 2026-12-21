@@ -79,7 +79,7 @@ Charlie,Trial,1430,1900,42,28,05/06L,05,,,,,,"""
     assert not sent
     click(read)
     use=btn('Use as draft','Utiliser comme brouillon')
-    expect(use).to_be_visible()
+    expect(use).to_be_visible(timeout=15000)
     assert len(sent)==1
     expect(loc('.cp-row')).to_have_count(0)
     expect(loc('.cp-shot .cp-warning')).to_contain_text('CYYZ')

@@ -1177,7 +1177,7 @@ var PART = String.raw`(?:(?:FIRST|LAST)\s+\d+\s*(?:FT|M)\b|(?:BTN|BETWEEN|FM|FRO
 var partAfter = new RegExp(String.raw`^\s+${PART}`);
 var partBefore = new RegExp(String.raw`\bRWY\s+(${RWY_ID})\s+${PART}(?:(?!\b(?:CLSD|CLOSED)\b)[^.,;])*\b(?:CLSD|CLOSED)\b`, "g");
 var toEveryone = /^\s+TO\s+(?:ALL(?:\s+(?:TFC|TRAFFIC|ACFT|AIRCRAFT|OPS|OPERATIONS))?|TFC|TRAFFIC|ACFT|AIRCRAFT|OPS|OPERATIONS)\s*(?:[.,;)]|$|\b(?:EXC|EXCEPT|DUE|WIP|MAINT|BTN|AVBL|DLY)\b|\d{4}-\d{4}\b)/;
-var forSome = /^\s+FOR\s+(?:(?:LDG|TKOF|LANDINGS?|TAKE[ -]?OFFS?|WINGSPAN|TAXI?|ARR|DEP|HELICOPTERS?|HELI)\b|(?:ACFT|AIRCRAFT)\b(?!\s+(?:REMOVAL|RECOVERY|INCIDENT|ACCIDENT|PARKING|TOWING)\b)|(?:IFR|VFR)\b(?!\s+(?:FLT|FLIGHT)\s+(?:CK|CHECK|INSPECTION)\b))/;
+var forSome = /^\s+FOR\s+(?:(?:LDG|TKOF|LANDINGS?|TAKE[ -]?OFFS?|WINGSPAN|TAXI?|ARR|DEP|HELICOPTERS?|HEL(?:I)?|CIRCUITS?|CCTS?|TRAINING|TRG|(?:CIV(?:ILIAN)?|MIL(?:ITARY)?|JET|TURBOPROP)\s+(?:ACFT|AIRCRAFT)|[AB]\d{3}[A-Z]?|DH8[A-D]|CRJ\d)\b|(?:ACFT|AIRCRAFT)\b(?!\s+(?:REMOVAL|RECOVERY|INCIDENT|ACCIDENT|PARKING|TOWING)\b)|(?:IFR|VFR)\b(?!\s+(?:FLT|FLIGHT)\s+(?:CK|CHECK|INSPECTION)\b))/;
 function closureState(after) {
   if (partAfter.test(after)) return "partial";
   if (/^\s+TO\b/.test(after) && !toEveryone.test(after) || forSome.test(after)) return "restricted";
@@ -1721,6 +1721,12 @@ function parseTaf(rawIn, ref = /* @__PURE__ */ new Date()) {
 }
 
 // shared/aerodrome.ts
+function validAdm(d, icao) {
+  const coords = (c) => Array.isArray(c) && c.length >= 2 && c.length % 2 === 0 && c.every((x, i) => Number.isFinite(x) && Math.abs(x) <= (i % 2 ? 90 : 180));
+  return d?.icao === icao && Number.isFinite(Date.parse(d.fetchedAt)) && Date.parse(d.fetchedAt) <= Date.now() + 3e5 && Array.isArray(d.ways) && d.ways.every((w) => w && coords(w.c) && (!w.h || Array.isArray(w.h) && w.h.every(coords))) && d.ways.some((w) => (w.k === "rwy" || w.k === "twy") && w.c.length >= 4);
+}
+var ADM_OVERPASS = "https://ovp.dresel.systems/api-na/interpreter";
+var ADM_AGENT = "Vigie (https://vigieaero.ca; airport diagrams)";
 var ADM_V = 2;
 var ADM_SOURCE = "\xA9 OpenStreetMap contributors (ODbL), via the Overpass API";
 var ADM_WIDTH = { rwy: 45, twy: 23, tl: 15 };
@@ -1852,6 +1858,13 @@ var holdType = (t) => {
 };
 var OUTSIDE = /* @__PURE__ */ new Set(["apron", "term", "bldg", "pave", "heli", "stand", "gate", "twr"]);
 function compactOverpass(j, icao, fetchedAt = (/* @__PURE__ */ new Date()).toISOString(), centre) {
+  if (j?.remark) throw new Error("Incomplete Overpass result");
+  const timestamp = j?.osm3s?.timestamp_osm_base;
+  if (timestamp != null) {
+    const base = Date.parse(timestamp), received = Date.parse(fetchedAt);
+    if (!Number.isFinite(base) || base > received + 3e5) throw new Error("Invalid Overpass timestamp");
+    fetchedAt = new Date(Math.min(base, received)).toISOString();
+  }
   const all = (j?.elements ?? []).filter((e) => e && e.tags && (e.tags.aeroway || e.tags["area:aeroway"]));
   const lines = all.flatMap((e) => {
     if (e.type !== "way") return [];
@@ -7700,10 +7713,6 @@ async function faaNavdata(force = false) {
     return { updated, points, navaids };
   }, { force, staleMaxMs: 14 * 24 * 36e5 });
 }
-var OVERPASS = [
-  ["https://maps.mail.ru/osm/tools/overpass/api/interpreter", 15e3],
-  ["https://overpass-api.de/api/interpreter", 1e4]
-];
 var lastFresh = /* @__PURE__ */ new Map();
 async function aerodromeDiagram(icao, lat, lon, r, force = false) {
   if (force) {
@@ -7712,24 +7721,20 @@ async function aerodromeDiagram(icao, lat, lon, r, force = false) {
   }
   return cached(`adm2:${icao}:${lat.toFixed(4)},${lon.toFixed(4)},${Math.round(r)}`, 7 * 24 * 36e5, async () => {
     const q = encodeURIComponent(overpassQuery(lat, lon, r));
-    const errors = [];
-    for (const [base, timeoutMs] of OVERPASS) {
-      try {
-        const res = await fetchUpstream(`${base}?data=${q}`, { accept: "application/json", timeoutMs });
-        let j;
-        try {
-          j = JSON.parse(res.text);
-        } catch {
-          throw new UpstreamError("not JSON (instance busy)");
-        }
-        const d = compactOverpass(j, icao, void 0, [lon, lat]);
-        if (!d.ways.some((w) => w.k === "rwy" || w.k === "twy")) throw new UpstreamError("no runway or taxiway mapped here");
-        return d;
-      } catch (e) {
-        errors.push(`${new URL(base).host}: ${e instanceof Error ? e.message : String(e)}`);
-      }
+    const res = await fetchUpstream(`${ADM_OVERPASS}?data=${q}`, {
+      accept: "application/json",
+      timeoutMs: 2e4,
+      headers: { "user-agent": ADM_AGENT }
+    });
+    let j;
+    try {
+      j = JSON.parse(res.text);
+    } catch {
+      throw new UpstreamError("not JSON (instance busy)");
     }
-    throw new UpstreamError(errors.join("; "));
+    const d = compactOverpass(j, icao, void 0, [lon, lat]);
+    if (!validAdm(d, icao)) throw new UpstreamError("no runway or taxiway mapped here");
+    return d;
   }, { force, staleMaxMs: 60 * 24 * 36e5 });
 }
 var NAT_FEED_URL = "https://nms.aim.faa.gov/datanat/nat.json";
@@ -8564,8 +8569,8 @@ async function traffic(lat, lon, r) {
     }, { staleMaxMs: 12e4 });
     const limited = retryUntil > Date.now();
     const quota = limited ? { retryAt: new Date(retryUntil).toISOString() } : {};
-    if (res.stale && Date.now() - res.fetchedAt > 12e4) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: res.error, source, ...quota };
     const at = Math.min(res.fetchedAt, res.value.taken ?? res.fetchedAt);
+    if (Date.now() - at >= 12e4) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: res.error ?? "adsb.lol: the snapshot is out of date", source, ...quota };
     return { configured: Boolean(key), fetchedAt: new Date(at).toISOString(), area, ac: res.value.ac, total: res.value.total, ...res.value.truncated ? { truncated: true } : {}, quotaLeft: res.value.quotaLeft, stale: res.stale || limited || void 0, error: res.error, source, ...quota };
   } catch (e) {
     if (e instanceof QuotaError) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(e.until).toISOString(), source };
@@ -8666,36 +8671,45 @@ async function readShared() {
   if (typeof s?.day !== "string" || !Number.isSafeInteger(s.used) || s.used < 0) throw new Error("unreadable");
   return { state: rolled(s), etag: meta.etag };
 }
-async function change(delta) {
+var unavailable2 = "Flightradar24 paused because the shared credit balance cannot be verified. Try again later.";
+async function change(delta, day) {
   const limit = fr24DailyLimit();
-  memory2 = rolled(memory2);
-  if (delta > 0 && memory2.used + delta > limit) return false;
-  if (env("BLOB_STORE_ID")?.trim() || env("BLOB_READ_WRITE_TOKEN")?.trim()) {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const { state, etag } = await readShared();
-        if (delta > 0 && state.used + delta > limit) return false;
-        await put3(path2, JSON.stringify({ day: state.day, used: Math.max(0, state.used + delta) }), {
-          access: "private",
-          addRandomSuffix: false,
-          contentType: "application/json",
-          ...etag ? { ifMatch: etag } : { allowOverwrite: false }
-        });
-        break;
-      } catch (e) {
-        if (e instanceof BlobPreconditionFailedError3) continue;
-        console.log("[fr24] shared credit count unavailable, counting in this instance only");
-        break;
-      }
+  const shared = env("BLOB_STORE_ID")?.trim() || env("BLOB_READ_WRITE_TOKEN")?.trim();
+  if (!shared) {
+    if (env("VERCEL_ENV") === "production") throw new Error(unavailable2);
+    memory2 = rolled(memory2);
+    if (memory2.day !== day || delta > 0 && memory2.used + delta > limit) return false;
+    memory2.used = Math.max(0, memory2.used + delta);
+    return true;
+  }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const { state, etag } = await readShared();
+      if (state.day !== day) throw new Error(unavailable2);
+      if (delta > 0 && state.used + delta > limit) return false;
+      await put3(path2, JSON.stringify({ day, used: Math.max(0, state.used + delta) }), {
+        access: "private",
+        addRandomSuffix: false,
+        contentType: "application/json",
+        ...etag ? { ifMatch: etag } : { allowOverwrite: false }
+      });
+      if (today2() !== day) throw new Error(unavailable2);
+      return true;
+    } catch (e) {
+      if (!(e instanceof BlobPreconditionFailedError3)) break;
     }
   }
-  memory2.used = Math.max(0, memory2.used + delta);
-  return true;
+  throw new Error(unavailable2);
 }
-var reserveFr24 = (max) => change(max);
-var settleFr24 = async (max, actual) => {
-  if (actual !== max) await change(actual - max);
-};
+var reserveFr24 = (max, day = today2()) => change(max, day);
+async function settleFr24(max, actual, day = today2()) {
+  if (actual === max || day !== today2()) return;
+  try {
+    await change(actual - max, day);
+  } catch {
+    console.warn("[fr24] credit adjustment unavailable, retaining reservation");
+  }
+}
 var FR24_DAY_ERROR = "Vigie limit: the Flightradar24 credits allowed for today are used up (resets at 0000Z)";
 
 // server/fr24.ts
@@ -8759,7 +8773,8 @@ async function fr24Lookup(callsign, reg) {
     if (recent.length >= FR24_PER_MIN) return { ...base, error: `Vigie limit: at most ${FR24_PER_MIN} Flightradar24 lookups a minute, try again shortly` };
     recent.push(now);
     p = (async () => {
-      if (!await reserveFr24(FR24_CREDITS_FULL)) throw new Error(FR24_DAY_ERROR);
+      const day = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+      if (!await reserveFr24(FR24_CREDITS_FULL, day)) throw new Error(FR24_DAY_ERROR);
       const u = new URL("/api/live/flight-positions/full", FR24_BASE);
       for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v);
       u.searchParams.set("limit", "1");
@@ -8767,11 +8782,11 @@ async function fr24Lookup(callsign, reg) {
       const res = await fetch(u, { headers: { Accept: "application/json", "Accept-Version": "v1", Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(8e3) });
       if (!res.ok) {
         console.log(`[fr24] ${res.status} ${id} ${Date.now() - t0} ms`);
-        await settleFr24(FR24_CREDITS_FULL, 0);
+        await settleFr24(FR24_CREDITS_FULL, 0, day);
         throw new Error(refusal(res.status));
       }
       const all = fr24Flights(await res.json());
-      await settleFr24(FR24_CREDITS_FULL, all.length ? FR24_CREDITS_FULL * all.length : FR24_CREDITS_EMPTY);
+      await settleFr24(FR24_CREDITS_FULL, all.length ? FR24_CREDITS_FULL * all.length : FR24_CREDITS_EMPTY, day);
       const f = all.find((x) => matchesQuery(x, q)) ?? null;
       const other = !f && all.length ? describe2(all[0]) : null;
       console.log(`[fr24] 200 ${f ? "found" : other ? `OTHER FLIGHT (${other})` : "empty"} ${id} ${Date.now() - t0} ms`);
@@ -8815,7 +8830,8 @@ async function fr24Airport(ap, dir, bounds, limit = FR24_AIRPORT_LIMIT) {
   recent.push(now);
   const most = lim * FR24_CREDITS_LIGHT;
   try {
-    if (!await reserveFr24(most)) return { ...base, error: FR24_DAY_ERROR };
+    const day = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+    if (!await reserveFr24(most, day)) return { ...base, error: FR24_DAY_ERROR };
     const u = new URL("/api/live/flight-positions/light", FR24_BASE);
     u.searchParams.set("bounds", bounds);
     u.searchParams.set("airports", `${dir === "in" ? "inbound" : "outbound"}:${ap}`);
@@ -8824,11 +8840,11 @@ async function fr24Airport(ap, dir, bounds, limit = FR24_AIRPORT_LIMIT) {
     const res = await fetch(u, { headers: { Accept: "application/json", "Accept-Version": "v1", Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(1e4) });
     if (!res.ok) {
       console.log(`[fr24] ${res.status} ${dir}:${ap} ${Date.now() - t0} ms`);
-      await settleFr24(most, 0);
+      await settleFr24(most, 0, day);
       return { ...base, error: refusal(res.status) };
     }
     const ac = normalizeFr24Light(await res.json());
-    await settleFr24(most, ac.length ? ac.length * FR24_CREDITS_LIGHT : FR24_CREDITS_EMPTY);
+    await settleFr24(most, ac.length ? ac.length * FR24_CREDITS_LIGHT : FR24_CREDITS_EMPTY, day);
     console.log(`[fr24] 200 ${dir === "in" ? "inbound" : "outbound"}:${ap} ${ac.length} flights (limit ${lim}) ${Date.now() - t0} ms`);
     const value = { ...base, ac, fetchedAt: (/* @__PURE__ */ new Date()).toISOString(), credits: ac.length ? ac.length * FR24_CREDITS_LIGHT : FR24_CREDITS_EMPTY, capped: ac.length >= lim };
     apMemo.set(ck, { value, expires: Date.now() + FR24_AP_TTL_MS });
@@ -9068,7 +9084,7 @@ var handleAirspace = wrap(async (_req, url) => {
     try {
       const fresh2 = Math.abs(Number(url.searchParams.get("fresh") ?? NaN) - Date.now() / 36e5) <= 1.5;
       const d = await aerodromeDiagram(icao, lat, lon, r2, fresh2);
-      return json({ ...url.searchParams.get("v") === "2" ? d.value : admV1(d.value), stale: d.stale }, fresh2 ? { sMaxAge: 3600, swr: 0 } : { sMaxAge: 7 * 86400, swr: 30 * 86400 });
+      return json({ ...url.searchParams.get("v") === "2" ? d.value : admV1(d.value), stale: d.stale }, d.stale ? { sMaxAge: 60, swr: 0 } : fresh2 ? { sMaxAge: 3600, swr: 0 } : { sMaxAge: 7 * 86400, swr: 30 * 86400 });
     } catch (e) {
       return json({ icao, fetchedAt: (/* @__PURE__ */ new Date()).toISOString(), source: ADM_SOURCE, ways: [], error: e instanceof Error ? e.message : String(e) });
     }

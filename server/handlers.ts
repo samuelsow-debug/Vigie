@@ -269,7 +269,7 @@ export const handleAirspace = wrap(async (_req, url) => {
       // fresh (the hour, sent when the user asks for a refresh): OpenStreetMap is asked again, the answer kept an hour
       const fresh = Math.abs(Number(url.searchParams.get('fresh') ?? NaN) - Date.now() / 3600_000) <= 1.5;
       const d = await aerodromeDiagram(icao, lat, lon, r, fresh);
-      return json({ ...(url.searchParams.get('v') === '2' ? d.value : admV1(d.value)), stale: d.stale }, fresh ? { sMaxAge: 3600, swr: 0 } : { sMaxAge: 7 * 86400, swr: 30 * 86400 });
+      return json({ ...(url.searchParams.get('v') === '2' ? d.value : admV1(d.value)), stale: d.stale }, d.stale ? { sMaxAge: 60, swr: 0 } : fresh ? { sMaxAge: 3600, swr: 0 } : { sMaxAge: 7 * 86400, swr: 30 * 86400 });
     } catch (e) {
       return json({ icao, fetchedAt: new Date().toISOString(), source: ADM_SOURCE, ways: [], error: e instanceof Error ? e.message : String(e) });
     }

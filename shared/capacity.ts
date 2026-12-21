@@ -3,7 +3,7 @@
 // model (FSM: delay = slot − ETA) and the manual's TMI triggers. The manual's tables and criteria are NAV CANADA
 // proprietary: they are not in this code. They arrive at run time as AtfmData (sealed on the server, served behind
 // the passcode); the tests use invented values. A planning aid — the ODM / NOC decide (CDM).
-import { capacityBetween, hasOwnRate, ownRateAt, type AarSpec, type DemandAirport } from './aadc';
+import { capacityBetween, hasOwnRateBetween, type AarSpec, type DemandAirport } from './aadc';
 import { modelGdp, parseScope, type GdpTier } from './gdp';
 import { activeUpdate, publishedTiers, distanceTrial, firstMatch, isTrialTier, type GdpUpdate } from './gdpPolicy';
 import { CAT1_FT, CAT2_FT } from './rvr';
@@ -366,6 +366,8 @@ export interface CheckInput {
   /** the other end of the same runway (06L → 24R) */
   recip: (rwy: string) => string | null;
   /** minutes of the period during which the runway is closed */
+  /** Full aerodrome closures invalidate a whole-hour estimate even for a short overlap. */
+  airportClosures?: Array<{ start: string; end: string | null }>;
   closedMin: (rwy: string, from: number, to: number) => number;
   vigie: { contam: number; tail: number };
   demand: DemandAirport | null;
@@ -380,7 +382,7 @@ export interface CheckInput {
 }
 
 export type ConfigWhy = 'manual' | 'atis' | 'wind0' | 'kept' | 'wind' | 'closed' | 'cat' | 'none';
-export type Block = 'cat' | 'xw' | 'tail' | 'closed';
+export type Block = 'airport' | 'cat' | 'xw' | 'tail' | 'closed';
 
 /** Where an hour's arrival rate comes from: entered in the Demand tab, the FAA hourly AAR, or the FAA default rate. */
 export type RateFrom = 'own' | 'faa' | 'default' | null;
@@ -504,15 +506,14 @@ export function runCheck(inp: CheckInput): CheckResult | null {
   }
   /** The user's own rate for the hour, else the FAA's hourly AAR, else the FAA default (labelled as such). */
   const rateAtHour = (h: number): { v: number | null; from: RateFrom } => {
-    if (inp.demand && hasOwnRate(inp.aar)) {
+    if (inp.demand && hasOwnRateBetween(inp.aar, h, h + H)) {
       const own = capacityBetween(inp.demand, inp.aar, h, h + H);
-      if (own != null && [0, 15, 30, 45].some(m => ownRateAt(inp.aar, h + m * 60_000) != null)) return { v: Math.round(own), from: 'own' };
+      if (own != null) return { v: own, from: 'own' };
     }
     const hourly = inp.demand?.rates.find(r => Date.parse(r.start) === h)?.aar;
     if (hourly != null) return { v: hourly, from: 'faa' };
     return { v: inp.demand?.defaultAar ?? null, from: inp.demand?.defaultAar != null ? 'default' : null };
   };
-  const fsmAt = (h: number) => rateAtHour(h).v;
 
   const hours: HourCheck[] = [];
   let cur: { row: AtfmRow; variant: RowUse } | null = null;
@@ -547,12 +548,13 @@ export function runCheck(inp: CheckInput): CheckResult | null {
       near.sort((x, y) => Number(y.row.kind === cur?.row.kind) - Number(x.row.kind === cur?.row.kind) || (y.u.rate!.lo - x.u.rate!.lo));
       return near[0];
     };
+    const { v: fsm, from: fsmFrom } = rateAtHour(start);
     let why: ConfigWhy = 'none', changedFrom: AtfmRow | null = null, blockedBy: Block[] = [];
     let chosen: { row: AtfmRow; variant: RowUse; u: ReturnType<typeof usable> } | null = null;
     if (i === 0) {
       // several table rows on the same runways (e.g. dual / staggered): the one whose range fits the FSM AAR
       let atisRow = match.row, atisVariant = match.variant;
-      const fsm0 = fsmAt(start);
+      const fsm0 = fsm;
       if (atisRow && match.alternates.length && fsm0 != null) {
         const fit = (row: AtfmRow) => {
           const r = rateFor(ap, row, bestVariant(row, inp.arr, inp.dep), wx.cat, winter);
@@ -590,20 +592,21 @@ export function runCheck(inp: CheckInput): CheckResult | null {
       if (chosen) why = 'wind0';
     }
     // the hour in progress keeps the configuration in use even when it is blocked: the next hour moves it
-    const blockedNow: Block[] = i === 0 && chosen ? chosen.u.blocked : [];
+    const airportClosed = inp.airportClosures?.some(iv => Date.parse(iv.start) < end &&
+      (!iv.end || Date.parse(iv.end) > Math.max(start, inp.now)));
+    const blockedNow: Block[] = airportClosed ? ['airport'] : i === 0 && chosen ? chosen.u.blocked : [];
     if (chosen) cur = { row: chosen.row, variant: chosen.variant };
     const rate = blockedNow.length ? null : chosen?.u.rate ?? null;
     const d = dem.get(start);
-    const fsm = fsmAt(start);
     let plan = rate ? fsm : null, planWhy: HourCheck['planWhy'] = plan != null ? 'fsm' : 'none';
     if (rate && fsm != null && !rate.open && fsm > rate.hi) { plan = rate.hi; planWhy = 'capped'; }
     else if (rate && fsm == null) { plan = rate.lo; planWhy = 'manual'; }
     hours.push({
-      start, wx, winter, adverse, config: rate, why, changedFrom: changedFrom && chosen && changedFrom.id !== chosen.row.id ? changedFrom : null,
-      blockedBy: i === 0 ? blockedNow : blockedBy, rwys: chosen?.u.cs ?? [],
-      fsm, fsmFrom: rateAtHour(start).from, plan, planWhy, belowManual: Boolean(rate && fsm != null && fsm < rate.lo),
+      start, wx, winter, adverse, config: rate, why, changedFrom: !airportClosed && changedFrom && chosen && changedFrom.id !== chosen.row.id ? changedFrom : null,
+      blockedBy: airportClosed || i === 0 ? blockedNow : blockedBy, rwys: chosen?.u.cs ?? [],
+      fsm, fsmFrom, plan, planWhy, belowManual: Boolean(rate && fsm != null && fsm < rate.lo),
       demand: d?.total ?? 0, firm: d?.firm ?? 0, ground: d?.ground ?? 0, quarters: d?.q ?? [0, 0, 0, 0],
-      over: plan != null ? (d?.total ?? 0) - plan : 0,
+      over: plan != null ? Math.round(((d?.total ?? 0) - plan) * 1000) / 1000 : 0,
     });
   }
   const assessment = inp.demand ? assess(inp, hours, flights, start0) : null;

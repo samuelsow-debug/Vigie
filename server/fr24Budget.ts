@@ -1,6 +1,6 @@
 // Daily ceiling on Flightradar24 credits (paid), shared by every server instance through the private Blob store that the
 // AI budget uses. The most a request can cost is counted before it is sent, then replaced by what it did cost.
-// Without a Blob store, or when it cannot be reached, each instance counts on its own.
+// Production needs a shared counter. Only local development and previews without a store use memory.
 import { BlobNotFoundError, BlobPreconditionFailedError, get, head, put } from '@vercel/blob';
 import { env } from './http';
 
@@ -29,33 +29,42 @@ async function readShared(): Promise<{ state: State; etag: string | null }> {
   return { state: rolled(s), etag: meta.etag };
 }
 
-/** Add `delta` credits to today's count; false when that would pass the ceiling (nothing is counted then). */
-async function change(delta: number): Promise<boolean> {
+const unavailable = 'Flightradar24 paused because the shared credit balance cannot be verified. Try again later.';
+
+async function change(delta: number, day: string): Promise<boolean> {
   const limit = fr24DailyLimit();
-  memory = rolled(memory);
-  if (delta > 0 && memory.used + delta > limit) return false;
-  if (env('BLOB_STORE_ID')?.trim() || env('BLOB_READ_WRITE_TOKEN')?.trim()) {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const { state, etag } = await readShared();
-        if (delta > 0 && state.used + delta > limit) return false;
-        await put(path, JSON.stringify({ day: state.day, used: Math.max(0, state.used + delta) }), {
-          access: 'private', addRandomSuffix: false, contentType: 'application/json',
-          ...(etag ? { ifMatch: etag } : { allowOverwrite: false }),
-        });
-        break;
-      } catch (e) {
-        if (e instanceof BlobPreconditionFailedError) continue;
-        console.log('[fr24] shared credit count unavailable, counting in this instance only');
-        break;
-      }
+  const shared = env('BLOB_STORE_ID')?.trim() || env('BLOB_READ_WRITE_TOKEN')?.trim();
+  if (!shared) {
+    if (env('VERCEL_ENV') === 'production') throw new Error(unavailable);
+    memory = rolled(memory);
+    if (memory.day !== day || (delta > 0 && memory.used + delta > limit)) return false;
+    memory.used = Math.max(0, memory.used + delta);
+    return true;
+  }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const { state, etag } = await readShared();
+      if (state.day !== day) throw new Error(unavailable);
+      if (delta > 0 && state.used + delta > limit) return false;
+      await put(path, JSON.stringify({ day, used: Math.max(0, state.used + delta) }), {
+        access: 'private', addRandomSuffix: false, contentType: 'application/json',
+        ...(etag ? { ifMatch: etag } : { allowOverwrite: false }),
+      });
+      if (today() !== day) throw new Error(unavailable);
+      return true;
+    } catch (e) {
+      if (!(e instanceof BlobPreconditionFailedError)) break;
     }
   }
-  memory.used = Math.max(0, memory.used + delta);
-  return true;
+  throw new Error(unavailable);
 }
 
-export const reserveFr24 = (max: number) => change(max);
-/** The request cost `actual` of the `max` credits counted for it. */
-export const settleFr24 = async (max: number, actual: number) => { if (actual !== max) await change(actual - max); };
+export const reserveFr24 = (max: number, day = today()) => change(max, day);
+/** Never refund an old reservation against the new UTC day. If a refund fails,
+ * leave the original reservation in place and still deliver the paid response. */
+export async function settleFr24(max: number, actual: number, day = today()) {
+  if (actual === max || day !== today()) return;
+  try { await change(actual - max, day); }
+  catch { console.warn('[fr24] credit adjustment unavailable, retaining reservation'); }
+}
 export const FR24_DAY_ERROR = 'Vigie limit: the Flightradar24 credits allowed for today are used up (resets at 0000Z)';
