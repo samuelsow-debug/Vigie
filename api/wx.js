@@ -1291,15 +1291,21 @@ var CARRY_DAYS = 8;
 function carriedWindows(n, now) {
   if (!n.schedule || !n.scheduleParsed || !n.end || /^\s*H24\s*$/i.test(n.schedule)) return [];
   const midnight = Math.floor(Math.max(now, Date.parse(n.end)) / 864e5) * 864e5;
-  const { intervals, parsed } = expandSchedule(n.schedule, n.start, new Date(midnight + CARRY_DAYS * 864e5).toISOString());
-  return parsed ? intervals.filter((i) => Date.parse(i.end) > now).map((i) => ({ ...i, estEnd: true })) : [];
+  const horizon = new Date(midnight + CARRY_DAYS * 864e5).toISOString();
+  const read3 = (schedule) => {
+    const { intervals, parsed } = expandSchedule(schedule, n.start, horizon);
+    return parsed ? intervals.filter((i) => Date.parse(i.end) > now).map((i) => ({ ...i, estEnd: true })) : [];
+  };
+  const asWritten = read3(n.schedule);
+  if (asWritten.length || /\d{4}-[A-Z]{3}/i.test(n.schedule)) return asWritten;
+  return read3(n.schedule.replace(/\b(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\b|(?<![\d-])\d{2}(?:-\d{2})?(?![\d-])/gi, " "));
 }
 function atEstimatedEnd(n, now) {
   if (!n.endEst || !n.end) return n;
   if (n.intervals.some((i) => !i.estEnd && (i.end == null || Date.parse(i.end) > now))) return n;
   const carried = carriedWindows(n, now);
   if (carried.length) return { ...n, intervals: carried };
-  if (Date.parse(n.end) > now || n.intervals.some((i) => i.estEnd && !i.end)) return n;
+  if (n.intervals.some((i) => i.estEnd && !i.end)) return n;
   const start = n.intervals.find((i) => i.end === n.end)?.start ?? n.end;
   return { ...n, intervals: [{ start, end: null, estEnd: true }] };
 }
@@ -1336,8 +1342,7 @@ function resolveNotamSet(list, now = /* @__PURE__ */ new Date()) {
       active3.push({ ...n, intervals: iv });
       continue;
     }
-    const carried = atEstimatedEnd(n, now.getTime());
-    if (needsVerification(carried)) active3.push(carried);
+    if (n.endEst) active3.push(atEstimatedEnd(n, now.getTime()));
     else expired.push(n.id);
   }
   return { active: active3, expired, cancelled, replaced };

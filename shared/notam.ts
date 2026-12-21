@@ -333,19 +333,26 @@ export interface NotamSetResult {
 // How far a schedule is carried past an estimated end. Eight days always reach the next weekly window.
 const CARRY_DAYS = 8;
 
-/** The windows an item D) schedule keeps giving once the listed ones have run out. Empty when it names dates
- * that are over, or was not decoded: nothing then says at which hours the restriction would apply. */
+/** The windows an item D) schedule keeps giving once the listed ones have run out. Dates that are over
+ * ("DEC 18-20 0500-1100") leave their hours, taken as daily. Empty when no hours can be read. */
 function carriedWindows(n: Notam, now: number): NotamInterval[] {
   if (!n.schedule || !n.scheduleParsed || !n.end || /^\s*H24\s*$/i.test(n.schedule)) return [];
   const midnight = Math.floor(Math.max(now, Date.parse(n.end)) / 86400_000) * 86400_000;
-  const { intervals, parsed } = expandSchedule(n.schedule, n.start, new Date(midnight + CARRY_DAYS * 86400_000).toISOString());
-  return parsed ? intervals.filter(i => Date.parse(i.end!) > now).map(i => ({ ...i, estEnd: true })) : [];
+  const horizon = new Date(midnight + CARRY_DAYS * 86400_000).toISOString();
+  const read = (schedule: string) => {
+    const { intervals, parsed } = expandSchedule(schedule, n.start, horizon);
+    return parsed ? intervals.filter(i => Date.parse(i.end!) > now).map(i => ({ ...i, estEnd: true })) : [];
+  };
+  const asWritten = read(n.schedule);
+  // "DEC 18 2300-DEC 20 0500" is one period, not daily hours.
+  if (asWritten.length || /\d{4}-[A-Z]{3}/i.test(n.schedule)) return asWritten;
+  return read(n.schedule.replace(/\b(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\b|(?<![\d-])\d{2}(?:-\d{2})?(?![\d-])/gi, ' '));
 }
 
 /**
  * A notice whose C) is only an estimate stays in force until it is cancelled or replaced. Once its listed periods
- * are over it is carried on, marked `estEnd` (to verify): at its scheduled hours when D) repeats, otherwise
- * without an end. Also re-evaluates cached notices between source refreshes, including on a lost connection.
+ * are over it is carried on, marked `estEnd` (to verify): at its scheduled hours when D) gives any, otherwise
+ * without an end from the estimated one. Also re-evaluates cached notices between source refreshes, including on a lost connection.
  * The original C) timestamp is preserved and a permanent closure is never inferred.
  */
 export function atEstimatedEnd(n: Notam, now: number): Notam {
@@ -353,7 +360,7 @@ export function atEstimatedEnd(n: Notam, now: number): Notam {
   if (n.intervals.some(i => !i.estEnd && (i.end == null || Date.parse(i.end) > now))) return n;
   const carried = carriedWindows(n, now);
   if (carried.length) return { ...n, intervals: carried };
-  if (Date.parse(n.end) > now || n.intervals.some(i => i.estEnd && !i.end)) return n;
+  if (n.intervals.some(i => i.estEnd && !i.end)) return n;
   const start = n.intervals.find(i => i.end === n.end)?.start ?? n.end;
   return { ...n, intervals: [{ start, end: null, estEnd: true }] };
 }
@@ -393,8 +400,7 @@ export function resolveNotamSet(list: Notam[], now: Date = new Date()): NotamSet
     const iv = n.intervals.filter(i => i.end == null || Date.parse(i.end) > now.getTime());
     if (iv.length) { active.push({ ...n, intervals: iv }); continue; }
     // The last listed window is over but the estimated end is not reached: keep the notice listed.
-    const carried = atEstimatedEnd(n, now.getTime());
-    if (needsVerification(carried)) active.push(carried);
+    if (n.endEst) active.push(atEstimatedEnd(n, now.getTime()));
     else expired.push(n.id);
   }
   return { active, expired, cancelled, replaced };

@@ -229,11 +229,25 @@ E) RWY 06L/24R CLSD)`, { source: 'fixture', queriedFor: 'CYUL' })!;
     expect(n.intervals[0].start).toBe('2026-12-28T03:00:00.000Z');
   });
   it('keeps the open, to-be-verified closure when the schedule gives no later window', () => {
-    for (const d of ['DEC 18-20 0500-1100', 'SR-SS', 'H24']) {
+    for (const d of ['DEC 18 0500-DEC 20 1100', 'SR-SS', 'H24']) {
       const n = read(scheduled(d, '2612201100EST'), T('20T12:00'));
       expect(n.intervals.at(-1), d).toMatchObject({ end: null, estEnd: true });
       expect(isActiveAt(n, T('20T12:00'))).toBe(true);
     }
+  });
+  it('carries the hours of a dated schedule once its dates are over', () => {
+    for (const d of ['DEC 18-20 0500-1100', 'DEC 18 19 20 0500-1100', 'DEC 18-19 0500-1100, DEC 20 0500-1100'])
+      for (const c of ['2612201100EST', '2612202359EST']) {
+        const n = scheduled(d, c), closed = (at: string) => isActiveAt(read(n, T(at)), T(at));
+        expect(needsVerification(read(n, T('20T12:00'))), d + c).toBe(true);
+        expect([closed('20T12:00'), closed('21T06:00'), closed('21T12:00')], d + c).toEqual([false, true, false]);
+      }
+  });
+  it('stays listed until the estimated end after one dated period, then open and to be verified', () => {
+    const n = scheduled('DEC 18 0500-DEC 20 1100', '2612202359EST');
+    expect(read(n, T('20T12:00')).intervals).toEqual([{ start: n.end, end: null, estEnd: true }]);
+    expect(isActiveAt(read(n, T('20T12:00')), T('20T12:00'))).toBe(false);
+    expect(isActiveAt(read(n, T('21T00:30')), T('21T00:30'))).toBe(true);
   });
   it('moves on with the clock when a cached notice is read again, and still ends on a firm end or cancellation', () => {
     const cached = atEstimatedEnd(read(daily, T('20T12:00')), T('22T12:00'));
