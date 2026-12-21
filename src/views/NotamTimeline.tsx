@@ -6,7 +6,7 @@
 import './airfieldUx.css';
 import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createStore, useStore, type StoreApi } from 'zustand';
-import { atEstimatedEnd, isActiveAt } from '../../shared/notam';
+import { atEstimatedEnd, isActiveAt, needsVerification } from '../../shared/notam';
 import {
   canvasBounds, clampSpan, clampStart, clock, fromLocalInput, inRange, liveIntervals, presetStart, RANGES, relClock, relDays,
   SPAN_H, spanHours, tickStep, toLocalInput, type TimelineRange,
@@ -435,7 +435,7 @@ function NotamRow({ r, W, vx, mode, lang, now, onOpen }: { r: NRow; W: number; v
           <b className="nl-id">{n.id}</b>
           {n.relation === 'AREA' && <span className="ntag" title={t('nt.rel.AREA')}>{t('nt.tag.AREA')} {n.locations.join(' ')}</span>}
           {n.relation === 'FIR' && n.locations.length > 0 && <span className="ntag" title={t('nt.rel.FIR')}>{n.locations.join(' ')}</span>}
-          {n.endEst && <span className="ntag est" title={t('nt.est')}>EST</span>}
+          {n.endEst && <span className="ntag est" title={t(needsVerification(n) ? 'nt.estVerify' : 'nt.est')}>{needsVerification(n) ? t('nt.verifyTag') : 'EST'}</span>}
           {n.perm && <span className="ntag" title={t('nt.perm')}>PERM</span>}
           {!n.scheduleParsed && <span className="ntag warn" title={t('nt.schedUnparsed')}>D) ?</span>}
           <i className={`nl-st${r.active ? ' on' : ''}`} title={t(r.active ? 'nt.st.on' : 'nt.st.later')} aria-label={t(r.active ? 'nt.st.on' : 'nt.st.later')} />
@@ -521,7 +521,7 @@ export function NotamDrawer({ id, onClose, focusIcao }: { id: string; onClose: (
         {n.kind === 'R' && n.ref && <Kv k="NOTAMR">{t('nt.replaces', { id: n.ref })}</Kv>}
         <Kv k={t('source')}><SourceTag s={n.source} /> {fetched ? `${t('retrieved')} ${f.timeDay(fetched, tz, null)}` : ''} {n.issued ? `· ${t('nt.issued')} ${f.timeDay(n.issued, tz, null)}` : ''}</Kv>
       </div>
-      {n.intervals.some(i => i.estEnd && !i.end) ? <p className="note warn">{t('nt.overdue')}</p> : n.category === 'RWY_CLOSURE' && n.end && <p className="note">{t('nt.ends')}: {t('nt.notConfirmed')}.</p>}
+      {needsVerification(n) ? <p className="note warn">{t(n.end && Date.parse(n.end) > now ? 'nt.estVerify' : 'nt.overdue')}</p> : n.category === 'RWY_CLOSURE' && n.end && <p className="note">{t('nt.ends')}: {t('nt.notConfirmed')}.</p>}
       <div className="raw-h">
         <h4>{t('nt.original')}</h4>
         {n.textFr && <Seg label={t('set.lang')} small value={fr ? 'fr' : 'en'} onChange={v => setFr(v === 'fr')} options={[{ v: 'en', label: t('nt.english') }, { v: 'fr', label: t('nt.french') }]} />}

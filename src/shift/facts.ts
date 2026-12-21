@@ -1,5 +1,5 @@
 import { upcoming, closureNotices, closureSubject, type Change, HOUR } from '../overview';
-import { isActiveAt } from '../../shared/notam';
+import { isActiveAt, needsVerification } from '../../shared/notam';
 import { currentPrograms, fresh, when, z, type Site, type L } from './model';
 
 export function eventText(c: Change, l: L) {
@@ -12,14 +12,15 @@ export function eventText(c: Change, l: L) {
         ? l('Estimated end', 'Fin estimée')
         : l('Scheduled end', 'Fin prévue')) +
     ' · ' +
-    (l(closureSubject(c.n), closureSubject(c.n, 'fr')) || c.n.id)
+    (l(closureSubject(c.n), closureSubject(c.n, 'fr')) || c.n.id) +
+    (c.verify ? l(' · after estimated end, verify', ' · après la fin estimée, à confirmer') : '')
   );
 }
 export function activeClosures(r: Site, now: number, l: L, withId = false) {
   if (!fresh(r, 'NOTAM')) return [];
   return closureNotices(r.v).filter(n => isActiveAt(n, now)).map(n => {
     const subject = l(closureSubject(n), closureSubject(n, 'fr'));
-    const state = n.intervals.some(i => i.estEnd && !i.end)
+    const state = needsVerification(n)
       ? l('CLSD · estimated end passed, verify', 'Fermée · fin estimée dépassée, à confirmer')
       : n.schedule && !n.scheduleParsed
       ? l('Check schedule', 'Horaire à vérifier')

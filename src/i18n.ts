@@ -423,6 +423,8 @@ export const DICT: Record<string, Entry> = {
   'nt.scope.all': ['All airports', 'Tous les aéroports'],
   'nt.scope.sel': ['Selected airport', 'Aéroport sélectionné'],
   'nt.cat.RWY_CLOSURE': ['Runway closures', 'Fermetures de piste'],
+  'nt.verifyTag': ['EST · verify', 'EST · vérif.'],
+  'nt.estVerify': ['After the estimated end · verify status', 'Après la fin estimée · à confirmer'],
   'nt.overdue': ['Estimated end passed · verify status', 'Fin estimée dépassée · à confirmer'],
   'nt.cat.RWY_PARTIAL': ['Partial runway closures', 'Fermetures partielles de piste'],
   'nt.cat.RWY': ['Runway', 'Piste'],

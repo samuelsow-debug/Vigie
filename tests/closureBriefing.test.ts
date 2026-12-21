@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseMetar } from '../shared/metar';
-import { classify, explicitClosedRunways, extractSubjects, parseNotam, isActiveAt, resolveNotamSet } from '../shared/notam';
+import { atEstimatedEnd, classify, explicitClosedRunways, extractSubjects, parseNotam, isActiveAt, needsVerification, resolveNotamSet } from '../shared/notam';
 import { closedItems } from '../shared/aerodrome';
 import { buildAirportView } from '../src/derive';
 import { defaultPrefs } from '../src/store';
@@ -189,5 +189,64 @@ describe('each runway is judged on its own closure statement', () => {
   it('draws the restricted runway of a mixed notice as restricted and leaves out the partial one', () => {
     expect(closedItems('RWY 05/23 CLSD. RWY 15/33 CLSD TO ARR. RWY 10/28 FIRST 1000FT CLSD.', 'RWY_CLOSURE')).toEqual([
       { kind: 'rwy', ref: '05/23', restricted: false }, { kind: 'rwy', ref: '15/33', restricted: true }]);
+  });
+});
+
+describe('a scheduled closure whose end is only estimated', () => {
+  const scheduled = (d: string, c: string) => parseNotam(`(X0009/26 NOTAMN
+Q) CZUL/QMRLC/IV/NBO/A/000/999/4528N07344W005
+A) CYUL B) 2612180500 C) ${c}
+D) ${d}
+E) RWY 06L/24R CLSD)`, { source: 'fixture', queriedFor: 'CYUL' })!;
+  const T = (s: string) => Date.parse('2026-12-' + s + 'Z');
+  const read = (n: ReturnType<typeof scheduled>, at: number) => resolveNotamSet([n], new Date(at)).active[0];
+  const daily = scheduled('DLY 0500-1100', '2612202359EST');
+
+  it('stays listed between its last window and the estimated end, without being closed', () => {
+    const now = T('20T12:00'), n = read(daily, now);
+    expect(resolveNotamSet([daily], new Date(now)).expired).toEqual([]);
+    expect(needsVerification(n)).toBe(true);
+    expect(isActiveAt(n, now)).toBe(false);
+    expect(n.end).toBe(daily.end);
+    expect(n.intervals[0]).toEqual({ start: '2026-12-21T05:00:00.000Z', end: '2026-12-21T11:00:00.000Z', estEnd: true });
+  });
+  it('is closed only at its daily hours once the estimated end has passed', () => {
+    for (const [at, closed] of [['21T02:00', false], ['21T06:00', true], ['21T12:00', false], ['25T06:00', true]] as const)
+      expect(isActiveAt(read(daily, T(at)), T(at)), at).toBe(closed);
+  });
+  it('is not marked while a listed window is still to come', () => {
+    expect(needsVerification(read(daily, T('20T04:00')))).toBe(false);
+  });
+  it('finishes a window cut short by the estimated end', () => {
+    const cut = scheduled('DLY 0500-1100', '2612200800EST');
+    expect(read(cut, T('20T07:00')).intervals).toEqual([{ start: '2026-12-20T05:00:00.000Z', end: '2026-12-20T08:00:00.000Z' }]);
+    expect(isActiveAt(read(cut, T('20T09:00')), T('20T09:00'))).toBe(true);
+    expect(isActiveAt(read(cut, T('20T12:00')), T('20T12:00'))).toBe(false);
+  });
+  it('waits for the next weekly window', () => {
+    const n = read(scheduled('MON 0300-1100', '2612211100EST'), T('21T12:00'));
+    expect(isActiveAt(n, T('21T12:00'))).toBe(false);
+    expect(n.intervals[0].start).toBe('2026-12-28T03:00:00.000Z');
+  });
+  it('keeps the open, to-be-verified closure when the schedule gives no later window', () => {
+    for (const d of ['DEC 18-20 0500-1100', 'SR-SS', 'H24']) {
+      const n = read(scheduled(d, '2612201100EST'), T('20T12:00'));
+      expect(n.intervals.at(-1), d).toMatchObject({ end: null, estEnd: true });
+      expect(isActiveAt(n, T('20T12:00'))).toBe(true);
+    }
+  });
+  it('moves on with the clock when a cached notice is read again, and still ends on a firm end or cancellation', () => {
+    const cached = atEstimatedEnd(read(daily, T('20T12:00')), T('22T12:00'));
+    expect(cached.intervals[0].start).toBe('2026-12-23T05:00:00.000Z');
+    const firm = scheduled('DLY 0500-1100', '2612202359');
+    expect(resolveNotamSet([firm], new Date(T('20T12:00'))).active).toEqual([]);
+    const cancel = { ...daily, id: 'X0010/26', kind: 'C' as const, ref: daily.id };
+    expect(resolveNotamSet([daily, cancel], new Date(T('21T06:00'))).active).toEqual([]);
+  });
+  it('says so in the shift brief, whether closed now or due to close again', () => {
+    const off = T('21T03:30'), on = T('21T06:30');
+    expect(site(off, [daily]).v.closuresNow).toEqual([]);
+    expect(outlook([site(off, [daily])], off, 3).map(c => eventText(c, en))).toEqual(['Closure · RWY 06L/24R · after estimated end, verify']);
+    expect(activeClosures(site(on, [daily]), on, en)).toEqual(['RWY 06L/24R CLSD · estimated end passed, verify']);
   });
 });

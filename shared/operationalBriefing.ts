@@ -2,7 +2,7 @@ import { arrivalRunways, departureRunways, selectArrivalBulletin } from './atis'
 import { cptPlanWindows, emptyReviewedOperationalInputs, type ReviewedOperationalInputs, type StaffingPeriod } from './briefingInputs';
 import { categorize } from './flightcat';
 import { parseMetar } from './metar';
-import { explicitClosedRunways, extractRsc, resolveNotamSet } from './notam';
+import { explicitClosedRunways, extractRsc, needsVerification, resolveNotamSet } from './notam';
 import { parseTaf } from './taf';
 import { addDays, dayKey, shortTime, startOfDay } from './tz';
 import type { AtisBulletin, Conditions, Notam } from './types';
@@ -229,7 +229,7 @@ export function assessAirportOperations(icao: BriefingHub, input: OperationalBri
       }
       const intervals = n.intervals.filter(i => overlaps(from, to, Date.parse(i.start), i.end ? Date.parse(i.end) : Infinity));
       const when = intervals.slice(0, 2).map(i => range(Math.max(from, Date.parse(i.start)), Math.min(to, i.end ? Date.parse(i.end) : to), icao)).join('; ');
-      lines.push(`NOTAM ${n.id} ${when}${!n.scheduleParsed ? t(' (schedule uncertain)', ' (horaire incertain)') : ''}: ${excerpt(lang === 'fr' && n.textFr ? n.textFr : n.text, 240)}${n.intervals.some(i => i.estEnd && !i.end) ? t(' [estimated end passed, verify]', ' [fin estimée dépassée, à confirmer]') : n.endEst ? ' [EST]' : ''}`);
+      lines.push(`NOTAM ${n.id} ${when}${!n.scheduleParsed ? t(' (schedule uncertain)', ' (horaire incertain)') : ''}: ${excerpt(lang === 'fr' && n.textFr ? n.textFr : n.text, 240)}${needsVerification(n) ? t(' [after the estimated end, verify]', ' [après la fin estimée, à confirmer]') : n.endEst ? ' [EST]' : ''}`);
     }
     if (notams.length > 8) lines.push(t(`${notams.length - 8} additional relevant NOTAMs; consult the linked official list.`, `${notams.length - 8} autres NOTAM pertinents; consulter la liste officielle liée.`));
   } else if (notamFresh && from < to) lines.push(t('No decoded runway/taxiway or approach restriction overlaps the remaining daytime window.', 'Aucune restriction piste/voie de circulation/approche décodée ne recoupe la période de jour restante.'));
@@ -401,7 +401,7 @@ function conciseCapacity(a: OperationalAssessment, input: OperationalBriefingInp
   };
   const primaryRisk = (['convection', 'winter', 'low', 'wind', 'rain'] as const).find(r => a.weatherRisks.includes(r));
   if (primaryRisk) issues.push(riskLabels[primaryRisk]);
-  if (a.notams.some(n => n.intervals.some(i => i.estEnd && !i.end))) issues.push(t('a restriction past its estimated end that needs confirmation', 'restriction à confirmer après sa fin estimée'));
+  if (a.notams.some(needsVerification)) issues.push(t('a restriction past its estimated end that needs confirmation', 'restriction à confirmer après sa fin estimée'));
   if (a.notams.some(n => n.category === 'RWY_CLOSURE' || n.category === 'RWY_PARTIAL')) issues.push(t('runway restrictions', 'restrictions RWY'));
   else if (a.notams.some(n => n.category === 'TWY')) issues.push(t('taxiway restrictions', 'restrictions TWY'));
   else if (a.notams.length) issues.push(t('ground or approach restrictions', 'restrictions sol/approche'));

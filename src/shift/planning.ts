@@ -90,7 +90,8 @@ function spokenClosures(r: Site, now: number, start: number, end: number, l: L) 
       const estimated = i.estEnd || (n.endEst && i.end === n.end);
       const ongoing = from <= now;
       const until = i.end && to <= end ? l(' until ', ' jusqu’à ') + z(i.end) : '';
-      const finish = estimated && until ? l(' (estimated)', ' (heure estimée)') : '';
+      const finish = i.estEnd ? l(', past the NOTAM’s estimated end, to be verified', ', au-delà de la fin estimée du NOTAM, à confirmer')
+        : estimated && until ? l(' (estimated)', ' (heure estimée)') : '';
       if (ongoing) return [label + l(' is closed', ' est fermée') + until + finish + '.'];
       return [label + l(' is scheduled to close at ', ' devrait fermer à ') + z(i.start) + until + finish + '.'];
     });

@@ -1,7 +1,7 @@
 import { informationOnly } from '../airportPriority';
 import { AirportFocusButton } from '../components/AirportFocusButton';
 import { useMemo, useState, type ReactNode } from 'react';
-import { isActiveAt } from '../../shared/notam';
+import { isActiveAt, needsVerification } from '../../shared/notam';
 import { NationalTmi, TmiPanel, TmiBadge } from '../components/Tmi';
 import { useShift } from '../shift/Provider';
 import { NationalWatch } from '../shift/NationalWatch';
@@ -127,7 +127,7 @@ export function issueText({ issues, excess, d, v }: Summary, t: T) {
       const [rwy, ...distance] = a.detail.split(' ');
       return 'RVR ' + rwy + ' · ' + distance.join(' ');
     }
-    if (a.code === 'CLSD' && v.closuresNow.some(n => n.intervals.some(i => i.estEnd && !i.end))) return t('att.CLSD') + ' ' + (a.detail ?? '') + ' · ' + t('nt.overdue');
+    if (a.code === 'CLSD' && v.closuresNow.some(needsVerification)) return t('att.CLSD') + ' ' + (a.detail ?? '') + ' · ' + t('nt.overdue');
     if (a.code === 'CLSD' && v.closuresNow.some(n => n.schedule && !n.scheduleParsed)) return 'NOTAM · ' + t('ov.verify');
     if (a.code === 'CLSD' && a.detail) return t('att.CLSD') + ' ' + a.detail.replace(/RWY /g, '');
     return [t(`att.${a.code}`), a.detail].filter(Boolean).join(' ');
@@ -143,7 +143,7 @@ export function describe(change: Change, t: T, lang: 'en' | 'fr') {
     return ['TAF', g.kind === 'BASE' ? '' : g.kind + (g.prob ?? ''), g.probTempo && 'TEMPO', g.cat.cat + (g.cat.partial ? '?' : '')].filter(Boolean).join(' ');
   }
   const subject = closureSubject(change.n, lang);
-  return t(`ov.${change.kind}`) + ' · ' + (subject || change.n.id);
+  return t(`ov.${change.kind}`) + ' · ' + (subject || change.n.id) + (change.verify ? ' · ' + t('nt.estVerify') : '');
 }
 
 function List({ children, limit, empty }: { children: ReactNode[]; limit: number; empty: string }) {

@@ -74,7 +74,7 @@ export function closureSubject(n: Notam, lang: 'fr' | 'en' = 'en') {
 }
 
 export type Change = { at: string; row: Summary } & (
-  { kind: 'start' | 'end' | 'estimate'; n: Notam } |
+  { kind: 'start' | 'end' | 'estimate'; n: Notam; verify?: boolean } |
   { kind: 'taf'; group: TafGroup } |
   { kind: 'demand'; demand: number; capacity: number }
 );
@@ -87,8 +87,8 @@ export function upcoming(rows: Summary[], now: number, hours: number) {
     for (const n of closureNotices(v)) {
       if (n.schedule && !n.scheduleParsed) continue;
       for (const iv of n.intervals) {
-        if (within(iv.start)) changes.push({ at: iv.start, row, kind: 'start', n });
-        if (iv.end && within(iv.end)) changes.push({ at: iv.end, row, kind: iv.estEnd || (n.endEst && iv.end === n.end) ? 'estimate' : 'end', n });
+        if (within(iv.start)) changes.push({ at: iv.start, row, kind: 'start', n, verify: iv.estEnd });
+        if (iv.end && within(iv.end)) changes.push({ at: iv.end, row, kind: iv.estEnd || (n.endEst && iv.end === n.end) ? 'estimate' : 'end', n, verify: iv.estEnd });
       }
     }
     if (v.taf && !old.includes('TAF')) {

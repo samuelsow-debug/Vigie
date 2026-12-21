@@ -1287,11 +1287,23 @@ function expandSchedule(schedule, startIso, endIso) {
   }
   return { intervals: merged, parsed: true };
 }
+var CARRY_DAYS = 8;
+function carriedWindows(n, now) {
+  if (!n.schedule || !n.scheduleParsed || !n.end || /^\s*H24\s*$/i.test(n.schedule)) return [];
+  const midnight = Math.floor(Math.max(now, Date.parse(n.end)) / 864e5) * 864e5;
+  const { intervals, parsed } = expandSchedule(n.schedule, n.start, new Date(midnight + CARRY_DAYS * 864e5).toISOString());
+  return parsed ? intervals.filter((i) => Date.parse(i.end) > now).map((i) => ({ ...i, estEnd: true })) : [];
+}
 function atEstimatedEnd(n, now) {
-  if (!n.endEst || !n.end || Date.parse(n.end) > now || n.intervals.some((i) => i.estEnd && !i.end)) return n;
+  if (!n.endEst || !n.end) return n;
+  if (n.intervals.some((i) => !i.estEnd && (i.end == null || Date.parse(i.end) > now))) return n;
+  const carried = carriedWindows(n, now);
+  if (carried.length) return { ...n, intervals: carried };
+  if (Date.parse(n.end) > now || n.intervals.some((i) => i.estEnd && !i.end)) return n;
   const start = n.intervals.find((i) => i.end === n.end)?.start ?? n.end;
   return { ...n, intervals: [{ start, end: null, estEnd: true }] };
 }
+var needsVerification = (n) => n.intervals.some((i) => i.estEnd);
 function resolveNotamSet(list, now = /* @__PURE__ */ new Date()) {
   const byId = /* @__PURE__ */ new Map();
   for (const n of list) {
@@ -1320,11 +1332,13 @@ function resolveNotamSet(list, now = /* @__PURE__ */ new Date()) {
       continue;
     }
     const iv = n.intervals.filter((i) => i.end == null || Date.parse(i.end) > now.getTime());
-    if (!iv.length) {
-      expired.push(n.id);
+    if (iv.length) {
+      active3.push({ ...n, intervals: iv });
       continue;
     }
-    active3.push({ ...n, intervals: iv });
+    const carried = atEstimatedEnd(n, now.getTime());
+    if (needsVerification(carried)) active3.push(carried);
+    else expired.push(n.id);
   }
   return { active: active3, expired, cancelled, replaced };
 }
@@ -2709,7 +2723,7 @@ async function checkedStream(o) {
   return { stream: r.stream, done };
 }
 
-// node_modules/fast-xml-parser/src/util.js
+// ../../../../../../home/user/vigie/node_modules/fast-xml-parser/src/util.js
 var nameStartChar = ":A-Za-z_\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD";
 var nameChar = nameStartChar + "\\-.\\d\\u00B7\\u0300-\\u036F\\u203F-\\u2040";
 var nameRegexp = "[" + nameStartChar + "][" + nameChar + "]*";
@@ -2750,7 +2764,7 @@ var DANGEROUS_PROPERTY_NAMES = [
 ];
 var criticalProperties = ["__proto__", "constructor", "prototype"];
 
-// node_modules/fast-xml-parser/src/validator.js
+// ../../../../../../home/user/vigie/node_modules/fast-xml-parser/src/validator.js
 var defaultOptions = {
   allowBooleanAttributes: false,
   //A tag can have attributes without any value
@@ -3102,7 +3116,7 @@ function getPositionFromMatch(match) {
   return match.startIndex + match[1].length;
 }
 
-// node_modules/@nodable/entities/src/entities.js
+// ../../../../../../home/user/vigie/node_modules/@nodable/entities/src/entities.js
 var CURRENCY = {
   cent: "\xA2",
   pound: "\xA3",
@@ -3150,7 +3164,7 @@ var COMMON_HTML = {
   frac34: "\xBE"
 };
 
-// node_modules/@nodable/entities/src/EntityDecoder.js
+// ../../../../../../home/user/vigie/node_modules/@nodable/entities/src/EntityDecoder.js
 var ENTITY_ACTION = Object.freeze({
   /** Resolve and expand the entity normally. */
   ALLOW: "allow",
@@ -3594,7 +3608,7 @@ var EntityDecoder = class {
   }
 };
 
-// node_modules/fast-xml-parser/src/xmlparser/OptionsBuilder.js
+// ../../../../../../home/user/vigie/node_modules/fast-xml-parser/src/xmlparser/OptionsBuilder.js
 var defaultOnDangerousProperty = (name) => {
   if (DANGEROUS_PROPERTY_NAMES.includes(name)) {
     return "__" + name;
@@ -3729,7 +3743,7 @@ var buildOptions = function(options) {
   return built;
 };
 
-// node_modules/fast-xml-parser/src/xmlparser/xmlNode.js
+// ../../../../../../home/user/vigie/node_modules/fast-xml-parser/src/xmlparser/xmlNode.js
 var METADATA_SYMBOL;
 if (typeof Symbol !== "function") {
   METADATA_SYMBOL = "@@xmlMetadata";
@@ -3772,7 +3786,7 @@ var XmlNode = class {
   }
 };
 
-// node_modules/xml-naming/src/index.js
+// ../../../../../../home/user/vigie/node_modules/xml-naming/src/index.js
 var nameStartChar10 = ":A-Za-z_\xC0-\xD6\xD8-\xF6\xF8-\u02FF\u0370-\u037D\u037F-\u0486\u0488-\u1FFF\u200C-\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD";
 var nameChar10 = nameStartChar10 + "\\-\\.\\d\xB7\u0300-\u036F\u203F-\u2040";
 var nameStartChar11 = ":A-Za-z_\xC0-\u02FF\u0370-\u037D\u037F-\u0486\u0488-\u1FFF\u200C-\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD\u{10000}-\u{EFFFF}";
@@ -3801,7 +3815,7 @@ var getRegexes = (xmlVersion = "1.0", asciiOnly = false) => {
 };
 var qName = (str3, { xmlVersion = "1.0", asciiOnly = false } = {}) => typeof str3 === "string" && getRegexes(xmlVersion, asciiOnly).qName.test(str3);
 
-// node_modules/fast-xml-parser/src/xmlparser/DocTypeReader.js
+// ../../../../../../home/user/vigie/node_modules/fast-xml-parser/src/xmlparser/DocTypeReader.js
 var DocTypeReader = class {
   constructor(options, xmlVersion) {
     this.suppressValidationErr = !options;
@@ -4092,7 +4106,7 @@ function validateEntityName2(name, xmlVersion) {
     throw new Error(`Invalid entity name ${name}`);
 }
 
-// node_modules/anynum/digitTable.js
+// ../../../../../../home/user/vigie/node_modules/anynum/digitTable.js
 var SCRIPT_ZEROS = [
   // Basic Latin (ASCII) — included for completeness / pass-through
   48,
@@ -4242,7 +4256,7 @@ for (const zero of SCRIPT_ZEROS) {
   }
 }
 
-// node_modules/anynum/anynum.js
+// ../../../../../../home/user/vigie/node_modules/anynum/anynum.js
 var CHAR_0 = 48;
 var CHAR_9 = 57;
 var CHAR_MINUS = 45;
@@ -4320,7 +4334,7 @@ function anynum(str3) {
 }
 var anynum_default = anynum;
 
-// node_modules/strnum/strnum.js
+// ../../../../../../home/user/vigie/node_modules/strnum/strnum.js
 var hexRegex = /^[-+]?0x[a-fA-F0-9]+$/;
 var binRegex = /^0b[01]+$/;
 var octRegex = /^0o[0-7]+$/;
@@ -4459,7 +4473,7 @@ function handleInfinity(str3, num3, options) {
   }
 }
 
-// node_modules/fast-xml-parser/src/ignoreAttributes.js
+// ../../../../../../home/user/vigie/node_modules/fast-xml-parser/src/ignoreAttributes.js
 function getIgnoreAttributesFn(ignoreAttributes) {
   if (typeof ignoreAttributes === "function") {
     return ignoreAttributes;
@@ -4479,7 +4493,7 @@ function getIgnoreAttributesFn(ignoreAttributes) {
   return () => false;
 }
 
-// node_modules/path-expression-matcher/src/Expression.js
+// ../../../../../../home/user/vigie/node_modules/path-expression-matcher/src/Expression.js
 var Expression = class {
   /**
    * Create a new Expression
@@ -4642,7 +4656,7 @@ var Expression = class {
   }
 };
 
-// node_modules/path-expression-matcher/src/ExpressionSet.js
+// ../../../../../../home/user/vigie/node_modules/path-expression-matcher/src/ExpressionSet.js
 var ExpressionSet = class {
   constructor() {
     this._byDepthAndTag = /* @__PURE__ */ new Map();
@@ -4811,7 +4825,7 @@ var ExpressionSet = class {
   }
 };
 
-// node_modules/path-expression-matcher/src/Matcher.js
+// ../../../../../../home/user/vigie/node_modules/path-expression-matcher/src/Matcher.js
 var MatcherView = class {
   /**
    * @param {Matcher} matcher - The parent Matcher instance to read from.
@@ -5328,7 +5342,7 @@ var Matcher = class {
   }
 };
 
-// node_modules/is-unsafe/src/contexts/html.js
+// ../../../../../../home/user/vigie/node_modules/is-unsafe/src/contexts/html.js
 var HTML_PATTERNS = [
   {
     id: "html-script-open",
@@ -5421,7 +5435,7 @@ var HTML_PATTERNS = [
 ];
 var html_default = HTML_PATTERNS;
 
-// node_modules/is-unsafe/src/contexts/xml.js
+// ../../../../../../home/user/vigie/node_modules/is-unsafe/src/contexts/xml.js
 var XML_PATTERNS = [
   {
     id: "xml-cdata-injection",
@@ -5489,7 +5503,7 @@ var XML_PATTERNS = [
 ];
 var xml_default = XML_PATTERNS;
 
-// node_modules/is-unsafe/src/contexts/svg.js
+// ../../../../../../home/user/vigie/node_modules/is-unsafe/src/contexts/svg.js
 var SVG_PATTERNS = [
   {
     id: "svg-script-element",
@@ -5561,7 +5575,7 @@ var SVG_PATTERNS = [
 ];
 var svg_default = SVG_PATTERNS;
 
-// node_modules/is-unsafe/src/contexts/sql.js
+// ../../../../../../home/user/vigie/node_modules/is-unsafe/src/contexts/sql.js
 var SQL_PATTERNS = [
   {
     id: "sql-block-comment-open",
@@ -5643,7 +5657,7 @@ var SQL_PATTERNS = [
 ];
 var sql_default = SQL_PATTERNS;
 
-// node_modules/is-unsafe/src/contexts/shell.js
+// ../../../../../../home/user/vigie/node_modules/is-unsafe/src/contexts/shell.js
 var SHELL_PATTERNS = [
   {
     id: "shell-path-traversal-unix",
@@ -5741,7 +5755,7 @@ var SHELL_PATTERNS = [
 ];
 var shell_default = SHELL_PATTERNS;
 
-// node_modules/is-unsafe/src/contexts/redos.js
+// ../../../../../../home/user/vigie/node_modules/is-unsafe/src/contexts/redos.js
 var REDOS_PATTERNS = [
   {
     id: "redos-nested-quantifier-plus",
@@ -5790,7 +5804,7 @@ var REDOS_PATTERNS = [
 ];
 var redos_default = REDOS_PATTERNS;
 
-// node_modules/is-unsafe/src/contexts/nosql.js
+// ../../../../../../home/user/vigie/node_modules/is-unsafe/src/contexts/nosql.js
 var sep = `["'\\s]*:`;
 var NOSQL_PATTERNS = [
   // ─── MongoDB $ operator injection ────────────────────────────────────────
@@ -5880,7 +5894,7 @@ var NOSQL_PATTERNS = [
 ];
 var nosql_default = NOSQL_PATTERNS;
 
-// node_modules/is-unsafe/src/contexts/log.js
+// ../../../../../../home/user/vigie/node_modules/is-unsafe/src/contexts/log.js
 var LOG_PATTERNS = [
   // ─── CRLF / newline injection ─────────────────────────────────────────────
   {
@@ -5954,7 +5968,7 @@ var LOG_PATTERNS = [
 ];
 var log_default = LOG_PATTERNS;
 
-// node_modules/is-unsafe/src/contexts/sql-strict.js
+// ../../../../../../home/user/vigie/node_modules/is-unsafe/src/contexts/sql-strict.js
 var SQL_STRICT_EXTRA = [
   {
     id: "sql-line-comment",
@@ -5975,7 +5989,7 @@ var SQL_STRICT_EXTRA = [
 var SQL_STRICT_PATTERNS = [...sql_default, ...SQL_STRICT_EXTRA];
 var sql_strict_default = SQL_STRICT_PATTERNS;
 
-// node_modules/is-unsafe/src/util/decode-entities.js
+// ../../../../../../home/user/vigie/node_modules/is-unsafe/src/util/decode-entities.js
 var NAMED = Object.freeze({
   colon: ":",
   Tab: "	",
@@ -5994,7 +6008,7 @@ function decodeEntities(input) {
   });
 }
 
-// node_modules/is-unsafe/src/index.js
+// ../../../../../../home/user/vigie/node_modules/is-unsafe/src/index.js
 html_default.label = "HTML";
 xml_default.label = "XML";
 svg_default.label = "SVG";
@@ -6077,7 +6091,7 @@ function isUnsafe(value, context) {
   return false;
 }
 
-// node_modules/fast-xml-parser/src/xmlparser/OrderedObjParser.js
+// ../../../../../../home/user/vigie/node_modules/fast-xml-parser/src/xmlparser/OrderedObjParser.js
 function extractRawAttributes(prefixedAttrs, options) {
   if (!prefixedAttrs) return {};
   const attrs = options.attributesGroupName ? prefixedAttrs[options.attributesGroupName] : prefixedAttrs;
@@ -6716,7 +6730,7 @@ function sanitizeName(name, options) {
   return name;
 }
 
-// node_modules/fast-xml-parser/src/xmlparser/node2json.js
+// ../../../../../../home/user/vigie/node_modules/fast-xml-parser/src/xmlparser/node2json.js
 var METADATA_SYMBOL2 = XmlNode.getMetaDataSymbol();
 function stripAttributePrefix(attrs, prefix) {
   if (!attrs || typeof attrs !== "object") return {};
@@ -6828,7 +6842,7 @@ function isLeafTag(obj, options) {
   return false;
 }
 
-// node_modules/fast-xml-parser/src/xmlparser/XMLParser.js
+// ../../../../../../home/user/vigie/node_modules/fast-xml-parser/src/xmlparser/XMLParser.js
 var XMLParser = class {
   constructor(options) {
     this.externalEntities = {};
@@ -10539,7 +10553,7 @@ function assessAirportOperations(icao, input) {
       }
       const intervals = n.intervals.filter((i) => overlaps(from, to, Date.parse(i.start), i.end ? Date.parse(i.end) : Infinity));
       const when = intervals.slice(0, 2).map((i) => range(Math.max(from, Date.parse(i.start)), Math.min(to, i.end ? Date.parse(i.end) : to), icao)).join("; ");
-      lines.push(`NOTAM ${n.id} ${when}${!n.scheduleParsed ? t(" (schedule uncertain)", " (horaire incertain)") : ""}: ${excerpt(lang === "fr" && n.textFr ? n.textFr : n.text, 240)}${n.intervals.some((i) => i.estEnd && !i.end) ? t(" [estimated end passed, verify]", " [fin estim\xE9e d\xE9pass\xE9e, \xE0 confirmer]") : n.endEst ? " [EST]" : ""}`);
+      lines.push(`NOTAM ${n.id} ${when}${!n.scheduleParsed ? t(" (schedule uncertain)", " (horaire incertain)") : ""}: ${excerpt(lang === "fr" && n.textFr ? n.textFr : n.text, 240)}${needsVerification(n) ? t(" [after the estimated end, verify]", " [apr\xE8s la fin estim\xE9e, \xE0 confirmer]") : n.endEst ? " [EST]" : ""}`);
     }
     if (notams.length > 8) lines.push(t(`${notams.length - 8} additional relevant NOTAMs; consult the linked official list.`, `${notams.length - 8} autres NOTAM pertinents; consulter la liste officielle li\xE9e.`));
   } else if (notamFresh && from < to) lines.push(t("No decoded runway/taxiway or approach restriction overlaps the remaining daytime window.", "Aucune restriction piste/voie de circulation/approche d\xE9cod\xE9e ne recoupe la p\xE9riode de jour restante."));
@@ -10744,7 +10758,7 @@ function conciseCapacity(a, input) {
   };
   const primaryRisk = ["convection", "winter", "low", "wind", "rain"].find((r) => a.weatherRisks.includes(r));
   if (primaryRisk) issues.push(riskLabels[primaryRisk]);
-  if (a.notams.some((n) => n.intervals.some((i) => i.estEnd && !i.end))) issues.push(t("a restriction past its estimated end that needs confirmation", "restriction \xE0 confirmer apr\xE8s sa fin estim\xE9e"));
+  if (a.notams.some(needsVerification)) issues.push(t("a restriction past its estimated end that needs confirmation", "restriction \xE0 confirmer apr\xE8s sa fin estim\xE9e"));
   if (a.notams.some((n) => n.category === "RWY_CLOSURE" || n.category === "RWY_PARTIAL")) issues.push(t("runway restrictions", "restrictions RWY"));
   else if (a.notams.some((n) => n.category === "TWY")) issues.push(t("taxiway restrictions", "restrictions TWY"));
   else if (a.notams.length) issues.push(t("ground or approach restrictions", "restrictions sol/approche"));

@@ -330,18 +330,41 @@ export interface NotamSetResult {
   replaced: Array<{ old: string; by: string }>;
 }
 
+// How far a schedule is carried past an estimated end. Eight days always reach the next weekly window.
+const CARRY_DAYS = 8;
+
+/** The windows an item D) schedule keeps giving once the listed ones have run out. Empty when it names dates
+ * that are over, or was not decoded: nothing then says at which hours the restriction would apply. */
+function carriedWindows(n: Notam, now: number): NotamInterval[] {
+  if (!n.schedule || !n.scheduleParsed || !n.end || /^\s*H24\s*$/i.test(n.schedule)) return [];
+  const midnight = Math.floor(Math.max(now, Date.parse(n.end)) / 86400_000) * 86400_000;
+  const { intervals, parsed } = expandSchedule(n.schedule, n.start, new Date(midnight + CARRY_DAYS * 86400_000).toISOString());
+  return parsed ? intervals.filter(i => Date.parse(i.end!) > now).map(i => ({ ...i, estEnd: true })) : [];
+}
+
 /**
- * Apply NOTAMC / NOTAMR semantics and drop notices whose validity has ended.
- * Notices without an end (PERM or missing C) are kept. Cancellation notices themselves are not shown.
+ * A notice whose C) is only an estimate stays in force until it is cancelled or replaced. Once its listed periods
+ * are over it is carried on, marked `estEnd` (to verify): at its scheduled hours when D) repeats, otherwise
+ * without an end. Also re-evaluates cached notices between source refreshes, including on a lost connection.
+ * The original C) timestamp is preserved and a permanent closure is never inferred.
  */
-// Re-evaluate cached notices between source refreshes, including on a lost connection.
-// Preserve the original C) timestamp and never infer a permanent closure.
 export function atEstimatedEnd(n: Notam, now: number): Notam {
-  if (!n.endEst || !n.end || Date.parse(n.end) > now || n.intervals.some(i => i.estEnd && !i.end)) return n;
+  if (!n.endEst || !n.end) return n;
+  if (n.intervals.some(i => !i.estEnd && (i.end == null || Date.parse(i.end) > now))) return n;
+  const carried = carriedWindows(n, now);
+  if (carried.length) return { ...n, intervals: carried };
+  if (Date.parse(n.end) > now || n.intervals.some(i => i.estEnd && !i.end)) return n;
   const start = n.intervals.find(i => i.end === n.end)?.start ?? n.end;
   return { ...n, intervals: [{ start, end: null, estEnd: true }] };
 }
 
+/** Carried past its estimated end: shown, but to be verified. */
+export const needsVerification = (n: Notam) => n.intervals.some(i => i.estEnd);
+
+/**
+ * Apply NOTAMC / NOTAMR semantics and drop notices whose validity has ended.
+ * Notices without an end (PERM or missing C) are kept. Cancellation notices themselves are not shown.
+ */
 export function resolveNotamSet(list: Notam[], now: Date = new Date()): NotamSetResult {
   const byId = new Map<string, Notam>();
   for (const n of list) {
@@ -368,8 +391,11 @@ export function resolveNotamSet(list: Notam[], now: Date = new Date()): NotamSet
     }
     // drop past intervals but keep the notice if any interval remains
     const iv = n.intervals.filter(i => i.end == null || Date.parse(i.end) > now.getTime());
-    if (!iv.length) { expired.push(n.id); continue; }
-    active.push({ ...n, intervals: iv });
+    if (iv.length) { active.push({ ...n, intervals: iv }); continue; }
+    // The last listed window is over but the estimated end is not reached: keep the notice listed.
+    const carried = atEstimatedEnd(n, now.getTime());
+    if (needsVerification(carried)) active.push(carried);
+    else expired.push(n.id);
   }
   return { active, expired, cancelled, replaced };
 }
