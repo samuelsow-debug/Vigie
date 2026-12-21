@@ -99,8 +99,69 @@ function currentAirSit(snapshot, now) {
   return { status: "ok", snapshot: { observed: snapshot.observed, aircraft } };
 }
 
+// server/accounts.ts
+import { createHmac, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
+import fs from "node:fs/promises";
+import { BlobNotFoundError, BlobPreconditionFailedError, get, head, put } from "@vercel/blob";
+var TEMP_MS = 7 * 864e5;
+var CACHE_MS = 6e4;
+var LOCK = { every: 5, ms: 15 * 6e4, maxMs: 24 * 36e5 };
+var blank = () => ({ v: 1, passcodeOff: false, users: [] });
+var pass = () => env("VIGIE_PASSCODE") ?? "";
+var passKey = () => createHmac("sha256", pass()).update("vigie-accounts").digest("hex").slice(0, 24);
+var file = () => env("VIGIE_ACCOUNTS_FILE")?.trim();
+var blob = () => Boolean(env("BLOB_STORE_ID")?.trim() || env("BLOB_READ_WRITE_TOKEN")?.trim());
+var accountsSupported = () => Boolean(pass() && (file() || blob()));
+var blobPath = () => `vigie/accounts/${env("VERCEL_ENV") === "production" ? "production" : "other"}.json`;
+function parse(text) {
+  const b = JSON.parse(text);
+  if (b?.v !== 1 || !Array.isArray(b.users)) throw new Error("unreadable accounts");
+  return b;
+}
+async function read() {
+  const f = file();
+  if (f) {
+    try {
+      return { book: parse(await fs.readFile(f, "utf8")) };
+    } catch (e) {
+      if (e.code === "ENOENT") return { book: blank() };
+      throw e;
+    }
+  }
+  const abortSignal = AbortSignal.timeout(5e3);
+  let etag;
+  try {
+    etag = (await head(blobPath(), { abortSignal })).etag;
+  } catch (e) {
+    if (e instanceof BlobNotFoundError) return { book: blank() };
+    throw e;
+  }
+  const r = await get(blobPath(), { access: "private", useCache: false, abortSignal });
+  if (!r || r.statusCode !== 200) throw new Error("unreadable accounts");
+  return { book: parse(await new Response(r.stream).text()), etag };
+}
+var kept = null;
+var reading = null;
+async function accounts(maxAge = CACHE_MS) {
+  if (!accountsSupported()) return blank();
+  if (kept && Date.now() - kept.at < maxAge) return kept.book;
+  const from = Date.now();
+  reading ??= read().then(({ book }) => {
+    if (kept && kept.at >= from) return kept.book;
+    kept = { book, at: Date.now() };
+    return book;
+  }).finally(() => {
+    reading = null;
+  });
+  return reading;
+}
+var queue = Promise.resolve();
+var usable = (u, now = Date.now()) => u.key === passKey() && !(u.tempUntil && u.tempUntil < now);
+var setupOpen = (b) => !b.users.some((u) => u.admin && usable(u));
+var passcodeAllowed = (b) => !b.passcodeOff || setupOpen(b);
+
 // server/http.ts
-var VERSION = "4.1.1";
+var VERSION = "4.2.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -213,11 +274,28 @@ function same(a, b) {
   for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return d === 0;
 }
+async function visitor(req) {
+  const pass2 = env("VIGIE_PASSCODE");
+  if (!pass2) return null;
+  const m = /(?:^|;\s*)vigie_session=(\d{1,12})(?:\.([a-f0-9]{16})\.(\d{1,9}))?\.([a-f0-9]{64})(?:;|$)/.exec(req.headers.get("cookie") ?? "");
+  if (!m || Number(m[1]) * 1e3 <= Date.now()) return null;
+  const [, exp, id, ver, sig] = m;
+  if (!same(sig, await mac(pass2, id ? `u:${exp}.${id}.${ver}` : exp))) return null;
+  if (!accountsSupported()) return id ? null : { user: null };
+  let book;
+  try {
+    book = await accounts();
+    if (id && !book.users.some((u) => u.id === id && u.ver === Number(ver))) book = await accounts(0);
+  } catch {
+    console.log("[accounts] list unavailable, signed session accepted");
+    return { user: null };
+  }
+  if (!id) return passcodeAllowed(book) ? { user: null } : null;
+  const user = book.users.find((u) => u.id === id);
+  return user && user.ver === Number(ver) && usable(user) ? { user } : null;
+}
 async function guard(req) {
-  const pass = env("VIGIE_PASSCODE");
-  if (!pass) return null;
-  const m = /(?:^|;\s*)vigie_session=(\d{1,12})\.([a-f0-9]{64})(?:;|$)/.exec(req.headers.get("cookie") ?? "");
-  if (m && Number(m[1]) * 1e3 > Date.now() && same(m[2], await mac(pass, m[1]))) return null;
+  if (!env("VIGIE_PASSCODE") || await visitor(req)) return null;
   return json({ error: "authentication required", auth: true }, { status: 401 });
 }
 var AUTH_LIMIT = { max: 8, windowMs: 10 * 6e4, delayMs: 600 };
@@ -1035,11 +1113,11 @@ function parseNotam(rawText, opts) {
   const raw = rawText.replace(/\r/g, "");
   const { en, fr } = splitBilingual(raw);
   const body = stripParens(en);
-  const head3 = /^([A-Z]\d{3,4}\/\d{2})\s+NOTAM([NRC])(?:\s+([A-Z]\d{3,4}\/\d{2}))?/.exec(body);
-  if (!head3) return null;
-  const id = head3[1];
-  const kind = head3[2];
-  const ref = head3[3];
+  const head4 = /^([A-Z]\d{3,4}\/\d{2})\s+NOTAM([NRC])(?:\s+([A-Z]\d{3,4}\/\d{2}))?/.exec(body);
+  if (!head4) return null;
+  const id = head4[1];
+  const kind = head4[2];
+  const ref = head4[3];
   let fir = null, qcode = null, scope = null;
   const q = /Q\)\s*([A-Z]{4})\/Q([A-Z]{4,5})\/([A-Z]*)\/([A-Z]*)\/([A-Z]*)\/(\d{3})\/(\d{3})\/(\S*)/.exec(body);
   if (q) {
@@ -1316,13 +1394,13 @@ function carriedWindows(n, now) {
   if (!n.schedule || !n.scheduleParsed || !n.end || /^\s*H24\s*$/i.test(n.schedule)) return [];
   const midnight = Math.floor(Math.max(now, Date.parse(n.end)) / 864e5) * 864e5;
   const horizon = new Date(midnight + CARRY_DAYS * 864e5).toISOString();
-  const read2 = (schedule) => {
+  const read3 = (schedule) => {
     const { intervals, parsed } = expandSchedule(schedule, n.start, horizon);
     return parsed ? intervals.filter((i) => Date.parse(i.end) > now).map((i) => ({ ...i, estEnd: true })) : [];
   };
-  const asWritten = read2(n.schedule);
+  const asWritten = read3(n.schedule);
   if (asWritten.length || /\d{4}-[A-Z]{3}/i.test(n.schedule)) return asWritten;
-  return read2(n.schedule.replace(/\b(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\b|(?<![\d-])\d{2}(?:-\d{2})?(?![\d-])/gi, " "));
+  return read3(n.schedule.replace(/\b(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\b|(?<![\d-])\d{2}(?:-\d{2})?(?![\d-])/gi, " "));
 }
 function atEstimatedEnd(n, now) {
   if (!n.endEst || !n.end) return n;
@@ -2241,7 +2319,7 @@ var cacheKey = (parts) => createHash("sha256").update(JSON.stringify(parts)).dig
 import { waitUntil } from "@vercel/functions";
 
 // server/aiLedger.ts
-import { BlobNotFoundError, BlobPreconditionFailedError, get, head, put } from "@vercel/blob";
+import { BlobNotFoundError as BlobNotFoundError2, BlobPreconditionFailedError as BlobPreconditionFailedError2, get as get2, head as head2, put as put2 } from "@vercel/blob";
 import { createHash as createHash2, randomUUID } from "node:crypto";
 var path = "vigie/ai/budget-v1.json";
 var unit = 1e6;
@@ -2303,18 +2381,18 @@ function view(s, available = true) {
 }
 var memory;
 var local = () => !env("VERCEL_ENV") && env("VERCEL") !== "1" && env("NODE_ENV") !== "production" && (env("VITEST") === "true" || env("VIGIE_AI_LOCAL_LEDGER") === "1");
-async function read() {
+async function read2() {
   if (!env("BLOB_STORE_ID")?.trim() && !env("BLOB_READ_WRITE_TOKEN")?.trim()) throw unavailable();
-  const meta = await head(path).catch((error) => {
-    if (error instanceof BlobNotFoundError) return null;
+  const meta = await head2(path).catch((error) => {
+    if (error instanceof BlobNotFoundError2) return null;
     throw error;
   });
   if (meta && (!meta.etag || meta.size > maxBytes)) throw unavailable();
-  const file = await get(path, { access: "private", useCache: false });
-  if (!file && !meta) return { state: fresh(today()), etag: null };
-  if (!file || !meta) throw new BlobPreconditionFailedError();
-  if (file.statusCode !== 200 || file.blob.size > maxBytes || !file.blob.etag) throw unavailable();
-  const raw = await new Response(file.stream).text();
+  const file2 = await get2(path, { access: "private", useCache: false });
+  if (!file2 && !meta) return { state: fresh(today()), etag: null };
+  if (!file2 || !meta) throw new BlobPreconditionFailedError2();
+  if (file2.statusCode !== 200 || file2.blob.size > maxBytes || !file2.blob.etag) throw unavailable();
+  const raw = await new Response(file2.stream).text();
   if (raw.length > maxBytes) throw unavailable();
   return { state: decode(raw), etag: meta.etag };
 }
@@ -2322,12 +2400,12 @@ async function transact(change2) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const useMemory = local();
-      const { state, etag } = useMemory ? { state: memory ? decode(memory) : fresh(today()), etag: null } : await read();
+      const { state, etag } = useMemory ? { state: memory ? decode(memory) : fresh(today()), etag: null } : await read2();
       roll(state, today());
       if (change2(state)) {
         const body = JSON.stringify({ state, checksum: digest(state) });
         if (useMemory) memory = body;
-        else await put(path, body, {
+        else await put2(path, body, {
           access: "private",
           addRandomSuffix: false,
           contentType: "application/json",
@@ -2337,7 +2415,7 @@ async function transact(change2) {
       return view(state);
     } catch (error) {
       if (error instanceof BudgetError) throw error;
-      if (!(error instanceof BlobPreconditionFailedError)) throw unavailable();
+      if (!(error instanceof BlobPreconditionFailedError2)) throw unavailable();
     }
   }
   throw unavailable();
@@ -5139,9 +5217,9 @@ var Matcher = class {
    * @returns {*} the value, or undefined if no ancestor kept this attribute
    */
   getAnyParentAttr(attrName) {
-    const kept = this._keptAttrs;
-    for (let i = kept.length - 1; i >= 0; i--) {
-      if (kept[i].name === attrName) return kept[i].value;
+    const kept2 = this._keptAttrs;
+    for (let i = kept2.length - 1; i >= 0; i--) {
+      if (kept2[i].name === attrName) return kept2[i].value;
     }
     return void 0;
   }
@@ -5152,9 +5230,9 @@ var Matcher = class {
    * @returns {boolean}
    */
   hasAnyParentAttr(attrName) {
-    const kept = this._keptAttrs;
-    for (let i = kept.length - 1; i >= 0; i--) {
-      if (kept[i].name === attrName) return true;
+    const kept2 = this._keptAttrs;
+    for (let i = kept2.length - 1; i >= 0; i--) {
+      if (kept2[i].name === attrName) return true;
     }
     return false;
   }
@@ -7341,11 +7419,11 @@ async function awcAround(lat, lon, nm, force = false) {
   const dLat = nm / 60, dLon = nm / 60 / Math.max(0.2, Math.cos(lat * Math.PI / 180));
   const bbox = [lat - dLat, lon - dLon, lat + dLat, lon + dLon].map((x) => x.toFixed(2)).join(",");
   return cached(`awc:around:${bbox}`, 5 * 6e4, async () => {
-    const get3 = async (kind) => {
+    const get4 = async (kind) => {
       const r = await fetchUpstream(`https://aviationweather.gov/api/data/${kind}?bbox=${bbox}&format=json`, { accept: "application/json", timeoutMs: 8e3 });
       return r.text.trim() ? JSON.parse(r.text) : [];
     };
-    const [m, t] = await Promise.all([get3("metar"), get3("taf").catch(() => [])]);
+    const [m, t] = await Promise.all([get4("metar"), get4("taf").catch(() => [])]);
     const latest = /* @__PURE__ */ new Map();
     for (const x of m) {
       if (!x.icaoId || !x.rawOb) continue;
@@ -7358,11 +7436,11 @@ async function awcAround(lat, lon, nm, force = false) {
 }
 async function awcWarnings(force = false) {
   return cached("awc:warnings", 5 * 6e4, async () => {
-    const get3 = async (path3) => {
+    const get4 = async (path3) => {
       const r = await fetchUpstream(`https://aviationweather.gov/api/data/${path3}?format=json`, { accept: "application/json" });
       return r.text.trim() ? JSON.parse(r.text) : [];
     };
-    const [intl, us] = await Promise.all([get3("isigmet"), get3("airsigmet").catch(() => [])]);
+    const [intl, us] = await Promise.all([get4("isigmet"), get4("airsigmet").catch(() => [])]);
     const conv = (x, raw) => ({
       raw: String(raw ?? "").trim(),
       from: Number(x.validTimeFrom) * 1e3,
@@ -7592,7 +7670,7 @@ async function faaBoundaries(kind) {
 var FAA_AIS = "https://services6.arcgis.com/ssFJjBXIUyZDrSYZ/arcgis/rest/services";
 async function esriAll(service, where, outFields, geometry) {
   const url = (extra) => `${FAA_AIS}/${service}/FeatureServer/0/query?${new URLSearchParams({ where, f: "json", ...extra })}`;
-  const parse = (text) => {
+  const parse2 = (text) => {
     let j;
     try {
       j = JSON.parse(text);
@@ -7602,10 +7680,10 @@ async function esriAll(service, where, outFields, geometry) {
     if (j.error) throw new UpstreamError(`FAA ${service}: ${j.error.message ?? "error"}`);
     return j;
   };
-  const n = parse((await fetchUpstream(url({ returnCountOnly: "true" }), { accept: "application/json", timeoutMs: 12e3 })).text).count;
+  const n = parse2((await fetchUpstream(url({ returnCountOnly: "true" }), { accept: "application/json", timeoutMs: 12e3 })).text).count;
   if (typeof n !== "number" || !Number.isFinite(n)) throw new UpstreamError(`FAA ${service}: no record count`);
   const pages = Array.from({ length: Math.ceil(n / 1e3) }, (_, i) => i * 1e3);
-  const got = await mapLimit(pages, 4, async (off) => parse((await fetchUpstream(url({
+  const got = await mapLimit(pages, 4, async (off) => parse2((await fetchUpstream(url({
     outFields,
     returnGeometry: String(geometry),
     outSR: "4326",
@@ -8546,7 +8624,7 @@ var SkipError = class extends Error {
 };
 
 // server/fr24Budget.ts
-import { BlobNotFoundError as BlobNotFoundError2, BlobPreconditionFailedError as BlobPreconditionFailedError2, get as get2, head as head2, put as put2 } from "@vercel/blob";
+import { BlobNotFoundError as BlobNotFoundError3, BlobPreconditionFailedError as BlobPreconditionFailedError3, get as get3, head as head3, put as put3 } from "@vercel/blob";
 var path2 = "vigie/fr24/credits-v1.json";
 var FR24_DAILY_DEFAULT = 3e3;
 var fr24DailyLimit = () => {
@@ -8557,14 +8635,14 @@ var today2 = () => (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
 var memory2 = { day: "", used: 0 };
 var rolled = (s) => s.day === today2() ? s : { day: today2(), used: 0 };
 async function readShared() {
-  const meta = await head2(path2).catch((e) => {
-    if (e instanceof BlobNotFoundError2) return null;
+  const meta = await head3(path2).catch((e) => {
+    if (e instanceof BlobNotFoundError3) return null;
     throw e;
   });
   if (!meta) return { state: rolled({ day: "", used: 0 }), etag: null };
-  const file = await get2(path2, { access: "private", useCache: false });
-  if (!file || file.statusCode !== 200) throw new Error("unreadable");
-  const s = JSON.parse(await new Response(file.stream).text());
+  const file2 = await get3(path2, { access: "private", useCache: false });
+  if (!file2 || file2.statusCode !== 200) throw new Error("unreadable");
+  const s = JSON.parse(await new Response(file2.stream).text());
   if (typeof s?.day !== "string" || !Number.isSafeInteger(s.used) || s.used < 0) throw new Error("unreadable");
   return { state: rolled(s), etag: meta.etag };
 }
@@ -8577,7 +8655,7 @@ async function change(delta) {
       try {
         const { state, etag } = await readShared();
         if (delta > 0 && state.used + delta > limit) return false;
-        await put2(path2, JSON.stringify({ day: state.day, used: Math.max(0, state.used + delta) }), {
+        await put3(path2, JSON.stringify({ day: state.day, used: Math.max(0, state.used + delta) }), {
           access: "private",
           addRandomSuffix: false,
           contentType: "application/json",
@@ -8585,7 +8663,7 @@ async function change(delta) {
         });
         break;
       } catch (e) {
-        if (e instanceof BlobPreconditionFailedError2) continue;
+        if (e instanceof BlobPreconditionFailedError3) continue;
         console.log("[fr24] shared credit count unavailable, counting in this instance only");
         break;
       }
@@ -9199,12 +9277,12 @@ async function assess(req) {
   const lang = body.lang === "fr" ? "fr" : "en";
   const now = Date.now();
   const ck = cacheKey([provider, icao, lang, model, effort, body.check]);
-  const head3 = (m, at2, cached2) => ({ "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", "x-vigie-provider": provider, "x-vigie-model": m, "x-vigie-at": at2, "x-vigie-cached": cached2 ? "1" : "0" });
+  const head4 = (m, at2, cached2) => ({ "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", "x-vigie-provider": provider, "x-vigie-model": m, "x-vigie-at": at2, "x-vigie-cached": cached2 ? "1" : "0" });
   for (const [k, v] of assessCache) if (v.exp < now) assessCache.delete(k);
   const hit = !inquiry && assessCache.get(ck);
   if (hit && !body.fresh) {
     console.log(`[assess] ${icao} cache ${model}`);
-    return new Response(hit.text, { headers: head3(hit.model, hit.at, true) });
+    return new Response(hit.text, { headers: head4(hit.model, hit.at, true) });
   }
   while (assessLog.length && now - assessLog[0] > 6e4) assessLog.shift();
   if (assessLog.length >= ASSESS_PER_MIN) return json({ configured: true, error: `Too many requests: at most ${ASSESS_PER_MIN} per minute.` }, { status: 429 });
@@ -9229,7 +9307,7 @@ ${JSON.stringify(body.check)}`;
     if (d.text && !d.error && d.stop === "end_turn") assessCache.set(ck, { text: d.text, model, at, exp: Date.now() + 15 * 6e4 });
   }).catch(() => {
   });
-  return new Response(r.stream, { headers: head3(model, at, false) });
+  return new Response(r.stream, { headers: head4(model, at, false) });
 }
 var WXD_PER_MIN = 6;
 var wxdLog = [];
@@ -9261,12 +9339,12 @@ async function wxDiscussion(req) {
   if (!g.notes.some((n) => (n.k === "metar" || n.k === "taf") && n.ok)) return json({ configured: true, error: `No METAR or TAF found for ${icao}.`, sources: g.notes }, { status: 404 });
   const sources = encodeURIComponent(JSON.stringify(g.notes));
   const ck = cacheKey([provider, icao, lang, model, effort, from, to, g.text.replace(/^Now: .*$/m, ""), g.blocks.filter((b) => b.type === "text")]);
-  const head3 = (m, at2, cachedHit, src) => ({ "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", "x-vigie-provider": provider, "x-vigie-model": m, "x-vigie-at": at2, "x-vigie-cached": cachedHit ? "1" : "0", "x-vigie-sources": src });
+  const head4 = (m, at2, cachedHit, src) => ({ "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", "x-vigie-provider": provider, "x-vigie-model": m, "x-vigie-at": at2, "x-vigie-cached": cachedHit ? "1" : "0", "x-vigie-sources": src });
   for (const [k, v] of wxdCache) if (v.exp < now) wxdCache.delete(k);
   const hit = !inquiry && wxdCache.get(ck);
   if (hit && !body.fresh) {
     console.log(`[wxdisc] ${icao} cache ${model}`);
-    return new Response(hit.text, { headers: head3(hit.model, hit.at, true, hit.sources) });
+    return new Response(hit.text, { headers: head4(hit.model, hit.at, true, hit.sources) });
   }
   while (wxdLog.length && now - wxdLog[0] > 6e4) wxdLog.shift();
   if (wxdLog.length >= WXD_PER_MIN) return json({ configured: true, error: `Too many requests: at most ${WXD_PER_MIN} per minute.` }, { status: 429 });
@@ -9282,7 +9360,7 @@ ${g.text}` }, ...g.blocks];
     if (d.text && !d.error && d.stop === "end_turn") wxdCache.set(ck, { text: d.text, model, at, sources, exp: Date.now() + 15 * 6e4 });
   }).catch(() => {
   });
-  return new Response(r.stream, { headers: head3(model, at, false, sources) });
+  return new Response(r.stream, { headers: head4(model, at, false, sources) });
 }
 function bedposts() {
   const raw = env("VIGIE_BEDPOST_POS");

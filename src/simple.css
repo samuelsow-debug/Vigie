@@ -59,3 +59,20 @@
 .tf-limit { stroke: var(--muted, #6b7f86); stroke-opacity: .9; }
 .tf-limit-label { width: max-content !important; height: auto !important; transform-origin: 0 0; translate: -50% 4px; padding: 2px 8px; border-radius: 4px; background: var(--panel, #fff); color: var(--ink, #123); font-size: 12px; white-space: nowrap; opacity: .92; }
 @media (max-width: 700px) { .tf-limit-label { white-space: normal; max-width: 220px; text-align: center; } }
+
+/* sign-in and accounts */
+.pin-field { display: block; margin-bottom: 12px; }
+.pin-field > span { display: block; margin-bottom: 4px; font-size: 13px; color: var(--muted); }
+.pin-field input, .drawer.auth .pin-field input { width: 100%; margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: inherit; font-size: 16px; }
+.auth-other { display: block; margin-top: 12px; }
+.acct-me, .acct-row { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; }
+.acct-me { justify-content: space-between; margin: 0 0 8px; }
+.acct-row { padding: 8px 0; border-top: 1px solid var(--line); }
+.acct-row > :first-child { flex: 1 1 130px; min-width: 0; overflow-wrap: anywhere; }
+.acct-fold { margin-bottom: 10px; }
+.acct-fold summary { cursor: pointer; padding: 8px 0; }
+.acct-fold form { max-width: 360px; padding: 6px 0 10px; }
+.acct-temp strong { display: block; font-size: 28px; letter-spacing: .15em; font-variant-numeric: tabular-nums; user-select: all; }
+.acct-add { display: flex; align-items: flex-end; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); margin-bottom: 8px; }
+.acct-add .pin-field { flex: 1; max-width: 280px; margin: 0; }
+.acct-do { display: inline-flex; gap: 8px; }

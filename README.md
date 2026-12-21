@@ -43,7 +43,7 @@ Open **Settings → AI provider** to select OpenAI or Claude for this browser. B
 
 - Production credentials belong in sensitive, production-only environment variables. Redeploy after a key change. **Check model access** looks up the selected analysis model in the provider’s catalogue without sending any work or generating text. It cannot confirm billing or generation permissions.
 - OpenAI uses GPT-6.3 Astra for text and image requests with low reasoning effort and Standard pricing. VIGIE disables prompt cache writes for changing inputs. The estimate includes reasoning tokens at the output rate and applies long-context rates above 272,000 input tokens.
-- Use **Edit limits** to change the shared USD estimates. Defaults are $2/day and $10/month. Either zero pauses new calls. Safety ceilings are $5/day, $25/month, 12 requests/day, 150 requests/month and 20 budget changes/month. Each FSM continuation counts. Counters reset at UTC day or month boundaries. Anyone with the shared production passcode can edit these limits.
+- Use **Edit limits** to change the shared USD estimates. Defaults are $2/day and $10/month. Either zero pauses new calls. Safety ceilings are $5/day, $25/month, 12 requests/day, 150 requests/month and 20 budget changes/month. Each FSM continuation counts. Counters reset at UTC day or month boundaries. Anyone signed in can edit these limits.
 - The server reserves estimated input and maximum output before each provider request. A complete usage receipt replaces the reservation with an estimate at standard rates. Uncertain requests keep the full hold. Cached responses do not consume another reservation. Provider invoices can differ. This has no effect on spending by other applications using those accounts.
 - A private ledger stores limits and usage in `vigie/ai/budget-v1.json`, separately from operational snapshots. A production deployment without the passcode, ledger access or a known model price cannot make a billable call. For isolated local development only, `VIGIE_AI_LOCAL_LEDGER=1` enables in-process accounting that resets on restart.
 - Run `npm run build:api` and commit the generated `api/ocr.js` when changing the AI server. Verify token prices in the [OpenAI](https://developers.openai.com/api/docs/models/gpt-6.3-astra) and [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) documentation before adding models.
@@ -54,6 +54,16 @@ Open **Settings → AI provider** to select OpenAI or Claude for this browser. B
 ## NC-AirSit on the Vigie map
 
 Under **Map → NC-AirSit**, [compare the NC-AirSit image with the map](docs/airsit.md). On a compatible PC, choose the NC-AirSit tab in the browser. Vigie looks for matching runway geometry on two video frames and checks for movement of the source. On iPad the map button opens the integrated viewer. Check the CYUL or saved guide, or use a local screenshot of the integrated viewer to locate the runways. **Basemap only** and **Show overlay** preserve the alignment. Source identity, timing and position remain unverified. This is a visual test only. The separate track overlay trial uses simulated aircraft.
+
+## 4.2 — sign in with a username and a PIN
+
+- **Each person has a username and a PIN** (6 to 12 digits). An administrator adds them under **Settings → Account → People**; Vigie shows a temporary PIN once, and the person chooses their own at the first sign-in, within 7 days. A browser stays signed in for 30 days.
+- **First use.** Sign in with the shared passcode, open **Settings → Account → Set up usernames and PINs** and create the first administrator. Do it soon after the update: until then, anyone with the passcode can. Nothing else changes until that is done.
+- **The shared passcode** keeps working, without administration, until an administrator clears *Also accept the shared passcode*. Clear it once everyone has an account.
+- **Removing a person or giving a new PIN** ends their sessions within about a minute. Changing one's own PIN ends one's other sessions.
+- **Wrong PINs.** Five in a row lock the account for 15 minutes, then longer (24 hours at most); attempts are also limited by network address. A new PIN from an administrator unlocks it.
+- **No administrator left, or PIN forgotten:** change `VIGIE_PASSCODE` on the server and redeploy. Every PIN and session stops, and the new passcode opens the set-up again. The usernames remain; each needs a new PIN.
+- **Storage.** One private document on the connected Blob store, or the file named by `VIGIE_ACCOUNTS_FILE`. It holds no PIN, only salted scrypt hashes keyed with `VIGIE_PASSCODE`. If it cannot be read, people already signed in keep working (a removal then waits) and nobody new can sign in. Without storage, only the shared passcode is offered.
 
 ## 4.1 — independent audit fixes and a simpler phone layout
 
@@ -245,7 +255,8 @@ Keep the code in a private GitHub repository connected to the Vercel project **v
 | `ANTHROPIC_API_KEY` | Production secret for the optional Claude provider. Production uses `claude-fable-5-2` for weather and capacity through `ANTHROPIC_WXDISC_MODEL` and `ANTHROPIC_ASSESS_MODEL`. Without those overrides discussions use `claude-opus-5-5`. Screenshots and webinar extraction default to `claude-sonnet-5-5`. All models must be priced in `server/ai.ts`. |
 | `BLOB_STORE_ID` | Private Vercel Blob connection for shared AI usage limits, operational history, and planning schedules/reviewed inputs. Set automatically when connecting the store to production. |
 | `BLOB_READ_WRITE_TOKEN` | Alternative server-only credential for the connected private Blob store when a store binding is not used. Never expose it to the client. |
-| `VIGIE_PASSCODE` | **Required for planning briefings; strongly recommended when ARINC is enabled.** It locks the API behind a passcode (HttpOnly session cookie, 30 days) and disables shared CDN caching, so a shared link does not expose licensed ATIS data. |
+| `VIGIE_PASSCODE` | **Required for planning briefings; strongly recommended when ARINC is enabled.** It locks the API behind a passcode (HttpOnly session cookie, 30 days) and disables shared CDN caching, so a shared link does not expose licensed ATIS data. It also opens the set-up of usernames and PINs; changing it voids every PIN (see 4.2). |
+| `VIGIE_ACCOUNTS_FILE` | Self-hosted servers only: path of the JSON file that keeps usernames and PIN hashes when no private Blob store is connected. |
 | `VIGIE_SESSION_SALT` | Optional. Change it to sign everyone out. |
 | `AEROVIEW_ATIS_URL`, `AEROVIEW_HEADERS` | Optional AeroView adapter: a URL template containing `{icao}`, plus JSON headers (e.g. an authorised token). Only use this with an interface NAV CANADA has authorised you to access. |
 | `ATIS_CUSTOM_URL`, `ATIS_CUSTOM_HEADERS` | Any other authorised ATIS feed (text or JSON); bulletins are extracted and parsed the same way. |

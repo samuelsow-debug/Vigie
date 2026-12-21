@@ -1,8 +1,9 @@
 // Runtime-agnostic HTTP helpers: upstream fetch with timeouts, in-memory TTL cache with
 // request de-duplication, JSON responses, and optional passcode protection.
 import type { SourceStatus } from '../shared/types';
+import * as acc from './accounts';
 
-export const VERSION = '4.1.1';
+export const VERSION = '4.2.0';
 export const USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 
 const env = (k: string): string | undefined => {
@@ -145,12 +146,33 @@ function same(a: string, b: string): boolean {
   return d === 0;
 }
 
-/** Returns a 401 Response when a passcode is configured and the request lacks a valid session cookie. */
-export async function guard(req: Request): Promise<Response | null> {
+/** Who a request comes from: a person with an account, someone who used the shared passcode, or nobody. */
+export type Visitor = { user: acc.Account | null } | null;
+export async function visitor(req: Request): Promise<Visitor> {
   const pass = env('VIGIE_PASSCODE');
   if (!pass) return null;
-  const m = /(?:^|;\s*)vigie_session=(\d{1,12})\.([a-f0-9]{64})(?:;|$)/.exec(req.headers.get('cookie') ?? '');
-  if (m && Number(m[1]) * 1000 > Date.now() && same(m[2], await mac(pass, m[1]))) return null;
+  const m = /(?:^|;\s*)vigie_session=(\d{1,12})(?:\.([a-f0-9]{16})\.(\d{1,9}))?\.([a-f0-9]{64})(?:;|$)/.exec(req.headers.get('cookie') ?? '');
+  if (!m || Number(m[1]) * 1000 <= Date.now()) return null;
+  const [, exp, id, ver, sig] = m;
+  if (!same(sig, await mac(pass, id ? `u:${exp}.${id}.${ver}` : exp))) return null;
+  if (!acc.accountsSupported()) return id ? null : { user: null };
+  let book: acc.Book;
+  try {
+    book = await acc.accounts();
+    // an account made or changed on another server a moment ago is not in the copy kept here
+    if (id && !book.users.some(u => u.id === id && u.ver === Number(ver))) book = await acc.accounts(0);
+  } catch {
+    // The signature is right; only the list of accounts cannot be read. Weather and NOTAMs must not go dark for that.
+    console.log('[accounts] list unavailable, signed session accepted');
+    return { user: null };
+  }
+  if (!id) return acc.passcodeAllowed(book) ? { user: null } : null;
+  const user = book.users.find(u => u.id === id);
+  return user && user.ver === Number(ver) && acc.usable(user) ? { user } : null;
+}
+/** Returns a 401 Response when a passcode is configured and the request lacks a valid session cookie. */
+export async function guard(req: Request): Promise<Response | null> {
+  if (!env('VIGIE_PASSCODE') || await visitor(req)) return null;
   return json({ error: 'authentication required', auth: true }, { status: 401 });
 }
 
@@ -161,37 +183,115 @@ export const AUTH_LIMIT = { max: 8, windowMs: 10 * 60_000, delayMs: 600 };
 const authFails = new Map<string, number[]>();
 const clientOf = (req: Request) => (req.headers.get('x-real-ip') ?? req.headers.get('x-forwarded-for')?.split(',')[0] ?? 'unknown').trim();
 
+const cookie = (value: string, maxAge: number) => `vigie_session=${value}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`;
+const answer = (body: unknown, set: string) => new Response(JSON.stringify(body), {
+  headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'set-cookie': set },
+});
+async function openSession(pass: string, u: acc.Account): Promise<Response> {
+  const text = `${Math.floor((Date.now() + SESSION_MS) / 1000)}.${u.id}.${u.ver}`;
+  return answer({ ok: true, user: { name: u.name, admin: u.admin } }, cookie(`${text}.${await mac(pass, `u:${text}`)}`, SESSION_MS / 1000));
+}
+function tooMany(until: number, code?: string): Response {
+  const waitSec = Math.max(1, Math.ceil((until - Date.now()) / 1000));
+  const res = json({ ok: false, error: code ?? 'too many attempts', retryAfterSec: waitSec }, { status: 429 });
+  res.headers.set('retry-after', String(waitSec));
+  return res;
+}
+
 export async function handleAuth(req: Request): Promise<Response> {
   const pass = env('VIGIE_PASSCODE');
-  if (req.method === 'GET') return json({ required: Boolean(pass), ok: pass ? !(await guard(req)) : true });
+  if (req.method === 'GET') {
+    if (!pass) return json({ required: false, ok: true });
+    const who = await visitor(req), supported = acc.accountsSupported();
+    const book = supported ? await acc.accounts().catch(() => null) : null;
+    return json({ required: true, ok: Boolean(who), user: who?.user ? { name: who.user.name, admin: who.user.admin } : null,
+      supported, accounts: supported && (!book || !acc.setupOpen(book)), passcode: book ? acc.passcodeAllowed(book) : true });
+  }
   if (!pass) return json({ required: false, ok: true });
+  let body: Record<string, unknown> = {};
+  try { const j = await req.json(); if (j && typeof j === 'object') body = j as Record<string, unknown>; } catch { /* empty */ }
+  try { return await signIn(req, pass, body); }
+  catch (e) {
+    if (!(e instanceof acc.AccountError)) throw e;
+    const until = (e as { until?: number }).until;
+    return until ? tooMany(until, 'locked') : json({ ok: false, error: e.message, code: e.code }, { status: e.status });
+  }
+}
+
+async function signIn(req: Request, pass: string, body: Record<string, unknown>): Promise<Response> {
+  const action = body.action;
+  if (action === 'signout') return answer({ ok: true }, cookie('', 0));
+
+  // ---- guesses, counted per address
   const who = clientOf(req), at = Date.now();
   const recent = (authFails.get(who) ?? []).filter(t => at - t < AUTH_LIMIT.windowMs);
-  if (recent.length >= AUTH_LIMIT.max) {
-    const waitSec = Math.max(1, Math.ceil((recent[0] + AUTH_LIMIT.windowMs - at) / 1000));
-    const res = json({ ok: false, error: 'too many attempts', retryAfterSec: waitSec }, { status: 429 });
-    res.headers.set('retry-after', String(waitSec));
-    return res;
-  }
-  let body: { passcode?: string } = {};
-  try { body = await req.json(); } catch { /* empty */ }
-  // constant-ish time compare via hashes
-  if (typeof body.passcode !== 'string' || !body.passcode || !same(await sha256(body.passcode), await sha256(pass))) {
+  // one office can share an address: PINs, which also lock per account, get more room there than the passcode
+  const max = AUTH_LIMIT.max * ('user' in body && action !== 'setup' || action === 'pin' ? 3 : 1);
+  const full = () => tooMany(recent[Math.max(0, recent.length - max)] + AUTH_LIMIT.windowMs);
+  const wrong = async (error: string) => {
     recent.push(at);
     if (authFails.size > 5000) for (const [k, v] of authFails) if (!v.some(t => at - t < AUTH_LIMIT.windowMs)) authFails.delete(k);
     authFails.set(who, recent);
-    await new Promise(r => setTimeout(r, AUTH_LIMIT.delayMs));
-    return json({ ok: false, error: 'invalid passcode', left: Math.max(0, AUTH_LIMIT.max - recent.length) }, { status: 401 });
+    // a real name costs storage time that an unknown one does not: both answer after the same time
+    await new Promise(r => setTimeout(r, Math.max(AUTH_LIMIT.delayMs, 'user' in body ? at + AUTH_LIMIT.delayMs * 2.5 - Date.now() : 0)));
+    return json({ ok: false, error, code: 'bad', left: Math.max(0, max - recent.length) }, { status: 401 });
+  };
+  // constant-ish time compare via hashes
+  const passcodeOk = async () => typeof body.passcode === 'string' && Boolean(body.passcode) && same(await sha256(body.passcode), await sha256(pass));
+
+  if (action === 'setup') {
+    if (recent.length >= max) return full();
+    if (!await passcodeOk()) return wrong('invalid passcode');
+    const u = await acc.setupAdmin(acc.cleanName(body.user), acc.checkPin(body.pin));
+    authFails.delete(who);
+    return openSession(pass, u);
   }
-  authFails.delete(who);
-  const token = await sessionToken(pass);
-  return new Response(JSON.stringify({ ok: true }), {
-    headers: {
-      'content-type': 'application/json',
-      'cache-control': 'no-store',
-      'set-cookie': `vigie_session=${token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_MS / 1000}`,
-    },
-  });
+  if (action === undefined && 'user' in body) {
+    if (recent.length >= max) return full();
+    const u = await acc.verifyPin(body.user, body.pin);
+    if (!u) return wrong('wrong username or PIN');
+    if (u.tempUntil && body.newPin === undefined) return json({ ok: false, change: true, code: 'change' }, { status: 409 });
+    if (u.tempUntil && body.newPin === body.pin) throw new acc.AccountError('choose another PIN', 400, 'same');
+    const done = await acc.signedIn(u.id, u.ver, u.tempUntil ? acc.checkPin(body.newPin) : undefined);
+    authFails.delete(who);
+    return openSession(pass, done);
+  }
+  if (action === undefined) {
+    if (recent.length >= max) return full();
+    if (!await passcodeOk()) return wrong('invalid passcode');
+    const book = await acc.accounts(0).catch(() => { throw new acc.AccountError('accounts unavailable', 503, 'unavailable'); });
+    if (!acc.passcodeAllowed(book)) throw new acc.AccountError('sign in with a username and PIN', 403, 'off');
+    authFails.delete(who);
+    return answer({ ok: true }, cookie(await sessionToken(pass), SESSION_MS / 1000));
+  }
+
+  // ---- for someone signed in with an account
+  const me = (await visitor(req))?.user;
+  if (!me) return json({ error: 'authentication required', auth: true }, { status: 401 });
+  if (action === 'pin') {
+    if (recent.length >= max) return full();
+    const next = acc.checkPin(body.newPin);
+    if (body.newPin === body.pin) throw new acc.AccountError('choose another PIN', 400, 'same');
+    const u = await acc.verifyPin(me.name, body.pin);
+    if (!u) return wrong('wrong PIN');
+    return openSession(pass, await acc.signedIn(u.id, u.ver, next));
+  }
+  if (!me.admin) throw new acc.AccountError('administrators only', 403, 'forbidden');
+  const id = typeof body.id === 'string' ? body.id : '';
+  let pin: string | undefined;
+  switch (action) {
+    case 'list': break;
+    case 'add': pin = await acc.addAccount(me, acc.cleanName(body.user), body.admin === true); break;
+    case 'reset': pin = await acc.resetPin(me, id); break;
+    case 'remove': await acc.removeAccount(me, id); break;
+    case 'admin': await acc.setAdmin(me, id, body.on === true); break;
+    case 'passcode': await acc.setPasscodeOff(me, body.on !== true); break;
+    default: throw new acc.AccountError('unknown action');
+  }
+  const book = await acc.accounts(0).catch(() => { throw new acc.AccountError('accounts unavailable', 503, 'unavailable'); });
+  const still = book.users.find(u => u.id === me.id);
+  if (!still?.admin || still.ver !== me.ver) throw new acc.AccountError('administrators only', 403, 'forbidden');
+  return json({ ok: true, ...acc.listed(book), ...(pin ? { pin } : {}) });
 }
 
 export function wrap(handler: (req: Request, url: URL) => Promise<Response>) {

@@ -7,6 +7,7 @@ import { defaultPrefs, useLive, usePersist } from '../store';
 import { DEFAULT_LIMITS, type WindLimits } from '../../shared/wind';
 import { Drawer, Kv, Seg, useFmt } from '../ui';
 import { AtisSettings } from './AtisSources';
+import { AccountSettings } from './AccountSettings';
 import { AISettings } from './AISettings';
 import { useXwRules } from '../xwRules';
 
@@ -35,6 +36,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         <Kv k={t('set.rvrM')}><Seg label={t('set.rvrM')} value={prefs.rvrMetres ? 'm' : 'ft'} onChange={v => patch({ rvrMetres: v === 'm' })} options={[{ v: 'ft', label: prefs.lang === 'fr' ? 'pi' : 'ft' }, { v: 'm', label: t('set.rvrM.both') }]} /></Kv>
         <Kv k={t('set.magnetic')}><Seg label={t('set.magnetic')} value={prefs.magnetic ? 'M' : 'T'} onChange={v => patch({ magnetic: v === 'M' })} options={[{ v: 'M', label: t('xw.mag') }, { v: 'T', label: t('xw.true') }]} /></Kv>
       </section>
+      <AccountSettings />
       <AISettings />
       <LimitsSettings />
       <section className="set">
@@ -53,7 +55,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         <button className="btn btn-quiet" onClick={() => { setUi({ modal: 'about' }); }}>{t('set.about')}</button>{' '}
         <button className="btn btn-quiet danger" onClick={() => { if (window.confirm(t('set.resetConfirm'))) { window.dispatchEvent(new Event('vigie:reset-shift')); reset(); onClose(); } }}>{t('set.reset')}</button>
         <p className="small muted">{t('side.keys')}</p>
-        <p className="small muted">Vigie 4.1{health?.version && ' · API ' + health.version}</p>
+        <p className="small muted">Vigie 4.2{health?.version && ' · API ' + health.version}</p>
       </section>
     </Drawer>
   );

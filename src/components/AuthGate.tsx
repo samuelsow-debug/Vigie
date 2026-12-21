@@ -1,37 +1,85 @@
-// The passcode screen: always loaded, unlike the other dialogs.
-import { useState } from 'react';
+// The sign-in screen: always loaded, unlike the other dialogs.
+import { useEffect, useRef, useState } from 'react';
+import { authCall, authError, authState } from '../auth';
+import type { AuthReply, AuthState } from '../auth';
 import { useT } from '../i18n';
 import { useLive } from '../store';
 import { ModalLayer } from '../ui';
 
+export function PinInput({ label, value, onChange, fresh }: { label: string; value: string; onChange: (v: string) => void; fresh?: boolean }) {
+  return <label className="pin-field"><span>{label}</span>
+    <input type="password" inputMode="numeric" maxLength={12} value={value} onChange={e => onChange(e.target.value.replace(/\D/g, ''))}
+      autoComplete={fresh ? 'new-password' : 'current-password'} />
+  </label>;
+}
+export function NameInput({ label, value, onChange, off }: { label: string; value: string; onChange: (v: string) => void; off?: boolean }) {
+  return <label className="pin-field"><span>{label}</span>
+    <input type="text" maxLength={32} value={value} onChange={e => onChange(e.target.value)} autoComplete={off ? 'off' : 'username'}
+      autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+  </label>;
+}
+
 export function AuthGate() {
   const t = useT();
-  const [pass, setPass] = useState('');
-  const [err, setErr] = useState<false | 'bad' | 'wait' | 'net'>(false);
-  const [waitMin, setWaitMin] = useState(0);
-  const [busy, setBusy] = useState(false);
   const setUi = useLive(s => s.setUi);
+  const [state, setState] = useState<AuthState | null>(null);
+  const [mode, setMode] = useState<'load' | 'user' | 'pass' | 'change'>('load');
+  const [pass, setPass] = useState('');
+  const [name, setName] = useState('');
+  const [pin, setPin] = useState('');
+  const [next, setNext] = useState('');
+  const [again, setAgain] = useState('');
+  const [err, setErr] = useState<Pick<AuthReply, 'code' | 'waitMin'> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    let on = true;
+    authState().then(s => { if (on) { setState(s); setMode(s?.accounts ? 'user' : 'pass'); } });
+    return () => { on = false; };
+  }, []);
+  useEffect(() => { if (mode !== 'load') form.current?.querySelector('input')?.focus(); }, [mode]);
+
+  const go = (m: typeof mode) => { setMode(m); setErr(null); };
+  const edit = (set: (v: string) => void) => (v: string) => { set(v); setErr(null); };
+  const ready = mode === 'pass' ? pass : mode === 'user' ? name.trim() && pin : mode === 'change' ? next && again : '';
   const submit = async () => {
-    if (!pass || busy) return;
+    if (!ready || busy) return;
+    if (mode === 'change' && next !== again) { setErr({ code: 'differ' }); return; }
     setBusy(true);
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20_000);
-    try {
-      const r = await fetch('/api/auth', { signal: controller.signal, method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ passcode: pass }), credentials: 'same-origin' });
-      if (r.ok && (await r.json()).ok === true) { setUi({ authRequired: false }); }
-      else if (r.status === 429) { const j = await r.json().catch(() => ({})); setWaitMin(Math.max(1, Math.ceil((j.retryAfterSec ?? 600) / 60))); setErr('wait'); }
-      else setErr(r.status === 401 || r.status === 403 ? 'bad' : 'net');
-    } catch { setErr('net'); } finally { clearTimeout(timeout); setBusy(false); }
+    const r = await authCall(mode === 'pass' ? { passcode: pass } : { user: name, pin, ...(mode === 'change' ? { newPin: next } : {}) });
+    setBusy(false);
+    if (r.ok) setUi({ authRequired: false });
+    else if (r.code === 'change') go('change');
+    else {
+      if (r.code === 'off') { setState(s => s && { ...s, accounts: true, passcode: false }); setMode('user'); }
+      setErr(r);
+    }
   };
   return (
     <ModalLayer labelledBy="auth-title">
-      <form className="drawer auth" onSubmit={e => { e.preventDefault(); submit(); }}>
-        <header className="drawer-h"><h2 id="auth-title">{t('auth.title')}</h2></header>
+      <form ref={form} className="drawer auth" aria-busy={mode === 'load' || busy} onSubmit={e => { e.preventDefault(); submit(); }}>
+        <header className="drawer-h"><h2 id="auth-title" tabIndex={-1} data-initial-focus={mode === 'load' ? '' : undefined}>{t('auth.title')}</h2></header>
         <div className="drawer-b">
-          <p className="small muted">{t('auth.hint')}</p>
-          <input type="password" data-initial-focus value={pass} onChange={e => { setPass(e.target.value); setErr(false); }} aria-label={t('auth.title')} placeholder={t('auth.ph')} autoComplete="current-password" />
-          {err && <p className="note warn" role="alert" data-auth-err={err}>{err === 'wait' ? t('auth.wait', { n: waitMin }) : err === 'net' ? t('auth.net') : t('auth.bad')}</p>}
-          <button className="btn mail-pri" type="submit" disabled={!pass || busy}>{t('auth.submit')}</button>
+          {mode === 'pass' && <>
+            <p className="small muted">{t('auth.hint')}</p>
+            <label className="pin-field"><span>{t('auth.ph')}</span>
+              <input type="password" value={pass} onChange={e => edit(setPass)(e.target.value)} autoComplete="current-password" /></label>
+          </>}
+          {mode === 'user' && <>
+            <p className="small muted">{t('auth.hintUser')}</p>
+            <NameInput label={t('auth.user')} value={name} onChange={edit(setName)} />
+            <PinInput label={t('auth.pin')} value={pin} onChange={edit(setPin)} />
+          </>}
+          {mode === 'change' && <>
+            <p>{t('auth.choose', { u: name.trim().toLowerCase() })}</p>
+            <PinInput fresh label={t('auth.newPin')} value={next} onChange={edit(setNext)} />
+            <PinInput fresh label={t('auth.again')} value={again} onChange={edit(setAgain)} />
+          </>}
+          {err && <p className="note warn" role="alert" data-auth-err={err.code}>{authError(t, err, mode === 'pass' ? 'auth.bad' : 'auth.e.bad')}</p>}
+          <button className="btn mail-pri" type="submit" disabled={!ready || busy}>{t('auth.submit')}</button>
+          {mode === 'user' && state?.passcode && <button className="btn btn-quiet auth-other" type="button" onClick={() => go('pass')}>{t('auth.usePass')}</button>}
+          {mode === 'pass' && state?.accounts && <button className="btn btn-quiet auth-other" type="button" onClick={() => go('user')}>{t('auth.useUser')}</button>}
         </div>
       </form>
     </ModalLayer>

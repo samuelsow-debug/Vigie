@@ -33,8 +33,8 @@ def check(browser, view, demo=False):
         nonlocal unlocked
         key = urlsplit(route.request.url).path.split('/')[-1]
         if key == 'auth':
-            unlocked = True
-            route.fulfill(json={'ok': True})
+            unlocked = unlocked or route.request.method == 'POST'
+            route.fulfill(json={'required': True, 'ok': unlocked})
         elif not unlocked:
             route.fulfill(status=401, json={'auth': True})
         else:
