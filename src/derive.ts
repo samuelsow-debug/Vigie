@@ -1,3 +1,4 @@
+import { restrictionTag } from './restriction';
 // Per-airport view model: joins weather, the selected arrival ATIS, runway geometry and NOTAMs.
 import { blocks, ilsImpacts, type IlsImpact } from '../shared/ils';
 import { procNotams, type ProcNotam } from '../shared/procNotam';
@@ -19,7 +20,7 @@ export interface StationWxView {
   recent: Array<{ raw: string; time: string; source: string }>; alternates: Array<{ kind: string; source: string; raw: string; time: string }>; errors: string[];
 }
 
-export type Attention = { code: 'IFR' | 'LIFR' | 'XW' | 'TW' | 'CLSD' | 'CFG' | 'STALE' | 'NOATIS' | 'GUST' | 'POSS_XW' | 'POSS_TW' | 'CAT23' | 'RVR1' | 'RVR2' | 'TS' | 'FZ' | 'NOTAM' | 'NONOTAM' | 'DATA' | 'ILS' | 'ADCLSD' | 'ADRESTR' | 'ADVERIFY' | 'SNOW' | 'LVP' | 'WXUNK'; level: 'info' | 'warn' | 'crit'; detail?: string };
+export type Attention = { code: 'IFR' | 'LIFR' | 'XW' | 'TW' | 'CLSD' | 'CFG' | 'STALE' | 'NOATIS' | 'GUST' | 'POSS_XW' | 'POSS_TW' | 'CAT23' | 'RVR1' | 'RVR2' | 'TS' | 'FZ' | 'NOTAM' | 'NONOTAM' | 'DATA' | 'ILS' | 'ADCLSD' | 'ADRESTR' | 'ADVERIFY' | 'SNOW' | 'LVP' | 'WXUNK'; level: 'info' | 'warn' | 'crit'; detail?: string; detailFr?: string; notamId?: string };
 
 export interface AirportView {
   icao: string;
@@ -183,8 +184,9 @@ export function buildAirportView(icao: string, opts: {
   const active = airportClosures.filter(n => isActiveAt(n, opts.now));
   if (active.some(n => n.scheduleParsed && !needsVerification(n))) attention.push({ code: 'ADCLSD', level: 'crit' });
   else if (active.length) attention.push({ code: 'ADVERIFY', level: 'warn' });
-  else if (notams.some(n => airportRestriction(n) === 'partial' && isActiveAt(n, opts.now)))
-    attention.push({ code: 'ADRESTR', level: 'warn' });
+  else for (const n of notams) {
+    if (airportRestriction(n) === 'partial' && isActiveAt(n, opts.now)) attention.push(restrictionTag(n));
+  }
   if (closuresNow.length) attention.push({ code: 'CLSD', level: !atisStale && closuresNow.some(n => n.scheduleParsed && !needsVerification(n) && n.subjects.some(s => s.startsWith('RWY') && s.slice(4).split('/').some(r => inUse.includes(r)))) ? 'crit' : 'warn', detail: closuresNow.flatMap(n => n.subjects.filter(s => s.startsWith('RWY'))).join(', ') });
   // the ILS (or glide path) of an arrival runway in use out now; CAT II/III taken away matters when it is in use or visibility is low
   const ilsNow = ils.filter(x => isActiveAt(x.notam, opts.now) && x.rwys.some(r => arr.includes(r)) && (blocks(x.effect) === 'ils' || ((x.effect === 'cat23' || x.effect === 'cat3') && (atis?.cat23.reported || cat === 'LIFR'))));

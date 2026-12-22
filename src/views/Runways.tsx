@@ -122,6 +122,17 @@ function SurfaceLine({ v }: { v: AirportView }) {
   );
 }
 
+function RestrictionButton({ a, icao, strip = false }: { a: AirportView['attention'][number]; icao: string; strip?: boolean }) {
+  const fr = usePersist(s => s.prefs.lang === 'fr');
+  const label = fr ? a.detailFr ?? a.detail : a.detail;
+  return <button type="button" className={strip ? 'att-chip warn rw-restriction' : 'tag tag-' + a.level + ' rw-restriction'}
+    data-restriction={a.notamId} aria-haspopup="dialog" title={`NOTAM ${a.notamId}`}
+    onClick={() => useLive.getState().setUi({ drawer: { kind: 'notam', id: a.notamId! } })}>
+    {strip && <b>{icao} </b>}<span>{label} <span aria-hidden="true">›</span></span>
+    <span className="sr"> NOTAM {a.notamId}</span>
+  </button>;
+}
+
 function SideInfo({ v }: { v: AirportView }) {
   const t = useT();
   const f = useFmt();
@@ -160,7 +171,9 @@ function SideInfo({ v }: { v: AirportView }) {
           {v.notamIssue.since ? t('rw.notamKept', { t: f.timeZ(v.notamIssue.since, v.tz) }) : t('rw.notamNone')}
         </span>
       )}
-      {tags.length > 0 && <span className="tags">{tags.map(a => <span key={a.code} className={`tag tag-${a.level}`} title={a.detail}>{t(`att.${a.code}`)}</span>)}</span>}
+      {tags.length > 0 && <span className="tags">{tags.map(a => a.code === 'ADRESTR' && a.notamId
+        ? <RestrictionButton key={a.notamId} a={a} icao={v.icao} />
+        : <span key={a.code} className={`tag tag-${a.level}`} title={a.detail}>{t(`att.${a.code}`)}</span>)}</span>}
     </div>
   );
 }
@@ -380,7 +393,8 @@ function AttentionStrip({ views }: { views: AirportView[] }) {
     document.getElementById(`rw-${icao}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
   const order = { crit: 0, warn: 1, info: 2 } as const;
-  const chip = ({ v, a }: (typeof items)[number]) => (
+  const chip = ({ v, a }: (typeof items)[number]) => a.code === 'ADRESTR' && a.notamId
+    ? <RestrictionButton key={v.icao + a.notamId} a={a} icao={v.icao} strip /> : (
     <button key={v.icao + a.code} className={`att-chip ${a.level}`} onClick={() => go(v.icao)} title={a.detail}>
       <b>{v.icao}</b> {t(`att.${a.code}`)}
     </button>
