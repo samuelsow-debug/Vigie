@@ -20,7 +20,7 @@ export function FieldProvider({ children }: { children: ReactNode }) {
   const locked = useLive(s => s.ui.authRequired);
   const demo = usePersist(s => s.prefs.demo);
   const solo = useLive(s => s.ui.airportFocus);
-  const regular = usePersist(s => ['ops','demand','wx'].includes(s.prefs.view));
+  const regular = usePersist(s => ['ops','demand','wx','overview'].includes(s.prefs.view));
   const active = regular || !!solo;
   const auto = usePersist(s => Boolean(s.prefs.refreshSec));
   const ids = usePersist(s => {

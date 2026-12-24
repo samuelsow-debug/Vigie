@@ -1,0 +1,23 @@
+:root {
+  --wind-calm: #b4bfc8;
+  --wind-light: #54dc9c;
+  --wind-moderate: #ffe166;
+  --wind-strong: #ff9e52;
+  --wind-very-strong: #ff737c;
+}
+:root[data-theme='light'] {
+  --wind-calm: #536271;
+  --wind-light: #087445;
+  --wind-moderate: #806500;
+  --wind-strong: #ad4900;
+  --wind-very-strong: #bd1738;
+}
+span.wind-reading, .wind-reading .wind-class {
+  display: inline;
+  font: inherit;
+  cursor: help;
+}
+.wind-reading .wind-class { color: inherit; font-size: .85em; }
+.ov-wind, .solo-wind { display: block; margin-top: 5px; font: 600 13px/1.4 var(--mono); }
+.ov-city:has(.ov-wind) { white-space: normal; overflow-wrap: anywhere; }
+.taftl .wind-track rect { stroke: none; fill-opacity: 1; cursor: help; }

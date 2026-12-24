@@ -1,3 +1,4 @@
+import { WindReading, WindTrack } from '../components/WindReading';
 // Airport weather: decoded list + selected-airport detail.
 // Detail = Current observations | TAF forecast (time slider, elements in force at the chosen time, decoded wind,
 // weather, cloud bases, visibility and ceiling). The original message is always on the same screen.
@@ -142,7 +143,7 @@ function WxCard({ v, on, onSelect }: { v: WxAirport; on: boolean; onSelect: () =
           <span className="wxc-grid">
             <span className="wxc-cell">
               <span className="k">{t('wx.wind')}</span>
-              <span className="v"><CurrentWind v={v}>{w && !w.missing ? (w.calm || w.speed === 0 ? t('xw.calm') : <><span className="wxc-wind-part">{w.variable || w.dir == null ? 'VRB' : windShort(w, v.ap, magnetic, lang).split(' ')[0]}</span> <span className="wxc-wind-part">{w.speed}{w.gust ? <em>G{w.gust}</em> : null}<small>kt</small></span></>) : '—'}</CurrentWind></span>
+              <span className="v"><CurrentWind v={v}><WindReading wind={w} text={windShort(w ?? null, v.ap, magnetic, lang)} lang={lang} /></CurrentWind></span>
             </span>
             <span className={`wxc-cell${drv('vis')}`}>
               <span className="k">{t('wx.visShort')}</span>
@@ -222,7 +223,7 @@ function WeatherRose({ v, w, caption, selected, source }: {
   return (
     <div className="cond-wind" data-wind-source={source}>
       <span className="eyebrow">{t('wx.wind')} · {caption}</span>
-      <span className="wind-big">{w && !w.missing ? (w.calm || w.speed === 0 ? t('xw.calm') : <>{w.variable || w.dir == null ? 'VRB' : `${windShort(w, v.ap, magnetic, lang).split(' ')[0]}`} {w.speed}{w.gust ? `G${w.gust}` : ''}<small>kt</small></>) : '—'}</span>
+      <span className="wind-big"><WindReading label wind={w} text={windShort(w, v.ap, magnetic, lang)} lang={lang} /></span>
       <span className="wind-sub">{windLong(w, v.ap, magnetic, lang)}</span>
       <RunwayWindDiagram ap={v.ap} wind={w} selected={rwySel} inUse={v.inUse} onSelect={setRwy} size={250} caption={caption} bare />
     </div>
@@ -304,7 +305,7 @@ function TafTimeline({ taf, tz, at, activeIdx, selIdx, onCursor, onSelect }: {
     if (hh === 0 && h > t0 && h < t1) midnights.push(h);
   }
   const rows = [{ label: t('wx.prevailing'), key: 'p' }, ...(tempo.length ? [{ label: 'TEMPO', key: 't' }] : []), ...(prob.length ? [{ label: 'PROB', key: 'b' }] : [])];
-  const TOP = 36, RH = 34, H = TOP + rows.length * RH + 6;
+  const TOP = 36, RH = 53, H = TOP + rows.length * RH + 6;
   const rowY = (k: string) => TOP + rows.findIndex(r => r.key === k) * RH;
   const now = Date.now();
   const dayLabel = (ms: number) => f.date(new Date(ms).toISOString(), tz, { weekday: 'short', day: 'numeric' });
@@ -330,6 +331,7 @@ function TafTimeline({ taf, tz, at, activeIdx, selIdx, onCursor, onSelect }: {
         ))}
         {midnights.map(h => <line key={'m' + h} className="tt-mid" x1={x(h)} x2={x(h)} y1={2} y2={H} />)}
         {rows.map(r => <text key={r.key} className="tt-rl" x={4} y={rowY(r.key) + 21}>{r.label}</text>)}
+        {rows.map(r => <text key={'wind-' + r.key} className="tt-rl" x={4} y={rowY(r.key) + 43}>{t('wx.wind')} / G</text>)}
         {taf.prevailing.map((s, i) => {
           const sf = Date.parse(s.from), st = Date.parse(s.to);
           const isAt = selIdx === s.groupIdx && sf <= at && at < st;
@@ -337,7 +339,8 @@ function TafTimeline({ taf, tz, at, activeIdx, selIdx, onCursor, onSelect }: {
             <g key={i} className={`tt-seg cat-${s.cat.cat ?? 'none'}${s.transition ? ' trans' : ''}${isAt ? ' at' : ''}`}
               onPointerDown={e => { e.stopPropagation(); onSelect(s.groupIdx, Math.max(sf, Math.min(at, st - 1))); }}>
               <title>{taf.groups[s.groupIdx]?.raw ?? ''}{'\n'}{s.cat.cat ?? ''}</title>
-              <rect style={s.transition ? { fill: `url(#${stripeId})` } : undefined} x={x(sf)} y={rowY('p') + 5} width={Math.max(2, x(st) - x(sf) - 1.5)} height={RH - 10} rx={4} />
+              <rect style={s.transition ? { fill: `url(#${stripeId})` } : undefined} x={x(sf)} y={rowY('p') + 5} width={Math.max(2, x(st) - x(sf) - 1.5)} height={24} rx={4} />
+              <WindTrack wind={s.cond.wind} lang={f.lang} x={x(sf)} y={rowY('p') + 33} width={x(st) - x(sf) - 1.5} />
               {x(st) - x(sf) > 38 && <text x={x(sf) + 6} y={rowY('p') + 21}>{s.transition ? 'BECMG' : s.cat.cat ?? '—'}</text>}
             </g>
           );
@@ -350,7 +353,8 @@ function TafTimeline({ taf, tz, at, activeIdx, selIdx, onCursor, onSelect }: {
             <g key={g.idx} className={`tt-ovl ${g.kind === 'PROB' ? 'prob' : 'tempo'} cat-${g.cat.cat ?? 'none'}${selIdx === g.idx && activeIdx.includes(g.idx) ? ' at' : ''}`}
               onPointerDown={e => { e.stopPropagation(); onSelect(g.idx, Math.max(gf, Math.min(at, gt - 1))); }}>
               <title>{g.raw}</title>
-              <rect x={x(gf)} y={rowY(k) + 6} width={wd} height={RH - 12} rx={4} />
+              <rect x={x(gf)} y={rowY(k) + 6} width={wd} height={22} rx={4} />
+              <WindTrack wind={g.stated.wind ?? null} lang={f.lang} x={x(gf)} y={rowY(k) + 33} width={wd} />
               {wd > 44 && <text x={x(gf) + 6} y={rowY(k) + 21}>{g.kind === 'PROB' ? `${g.prob}%${g.probTempo ? ' T' : ''} ` : ''}{g.cat.cat ?? ''}</text>}
             </g>
           );
@@ -693,7 +697,7 @@ function WxStack({ views, all }: { views: WxAirport[]; all: WxAirport[] }) {
             <button className="wxs-main" onClick={() => { setOpen(isOpen ? null : v.icao); if (!isOpen) setPref('selected', v.icao); }} aria-expanded={isOpen} title={t(isOpen ? 'wx.stackClose' : 'wx.stackOpen', { x: v.icao })}>
               <span className="wxs-ap"><b>{v.icao}</b><CatBadge cat={cat} partial={m?.cat.partial} small stale={v.metarStale} />{m?.type === 'SPECI' && <span className="tag tag-info">SPECI</span>}<span className="wxs-city">{v.ap?.city ?? ''}</span></span>
               <span className="wxs-obs" data-k={t('wx.stackObs')}>{m ? <Fresh stale={v.metarStale} label={<>{f.timeZ(m.time, v.tz)} <span className="age">{f.age(v.metarAge)}</span></>} /> : <span className="muted">{t('wx.noMetar')}</span>}</span>
-              <span className="wxs-c" data-k={t('wx.wind')}><CurrentWind v={v}>{m && w && !w.missing ? (w.calm || w.speed === 0 ? t('xw.calm') : <><span className="u">{w.variable || w.dir == null ? 'VRB' : windShort(w, v.ap, prefs.magnetic, lang).split(' ')[0]}</span> <span className="u">{w.speed}{w.gust ? <em>G{w.gust}</em> : null}<small>kt</small></span></>) : '—'}</CurrentWind></span>
+              <span className="wxs-c" data-k={t('wx.wind')}><CurrentWind v={v}><WindReading wind={w} text={windShort(w ?? null, v.ap, prefs.magnetic, lang)} lang={lang} /></CurrentWind></span>
               <span className={`wxs-c${drv('vis')}`} data-k={t('wx.visShort')}>{m ? <>{visShort(m, lang, false)}{visM && m.vis?.sm != null && !m.cavok && <small className="alt">{metresAfter(m.vis.sm, lang, true).trim()}</small>}</> : '—'}</span>
               <span className={`wxs-c${drv('ceiling')}`} data-k={t('wx.cigShort')}>{m ? (m.ceilingFt != null ? <>{new Intl.NumberFormat(lang === 'fr' ? 'fr-CA' : 'en-CA').format(m.ceilingFt)}<small>{lang === 'fr' ? 'pi' : 'ft'}</small></> : <span className="none">{t('wx.none')}</span>) : '—'}</span>
               <span className={`wxs-wx${sig ? ' sig' : ''}`} data-k={t('wx.stackWx')}>{wx || <span className="muted">—</span>}</span>

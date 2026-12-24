@@ -1,3 +1,4 @@
+import { WindReading } from './WindReading';
 // Full-viewport single-airport workspace. The usual page, scope and drafts stay in place.
 import { informationOnly } from '../airportPriority';
 import { useId, useState, type ReactNode } from 'react';
@@ -12,8 +13,7 @@ import { aarSpecOf, HUBS, useLive, usePersist } from '../store';
 import { CatBadge, Icon, ModalLayer, NavIcon, useFmt } from '../ui';
 import { IlsLine } from '../views/IlsPanel';
 import { Config, describe, Gaps, issueText } from '../views/Overview';
-import { roseEnd, weatherWind } from '../weatherWind';
-import { useAeroViewReports } from './FieldData';
+import { useAirportWind, WindImpact } from './AirportWind';
 import { FieldPanel } from './FieldPanel';
 import { Clock, FeedBanner } from './TopBar';
 import { TmiPanel } from './Tmi';
@@ -70,15 +70,12 @@ function WeatherSnapshot({ row, now }: { row: Summary; now: number }) {
   const m = v.metar;
   const f = useFmt(), t = useT();
   const { magnetic, visMetres } = usePersist(s => s.prefs);
-  const reports = useAeroViewReports();
-  const { atEnd } = weatherWind(v.ap, reports?.[v.icao] ?? null, Date.now(), m);
-  const end = roseEnd(null, old.includes('ATIS') ? [] : v.arr, old.includes('ATIS') ? [] : v.inUse, v.worstXw?.runway, v.ap, atEnd);
-  const wind = atEnd(end ?? '');
+  const { atEnd, obs: wind } = useAirportWind(v);
   const next = old.includes('TAF') ? null : tafNext(v.taf, now);
   const time = (s: string) => f.timeZ(s, v.tz);
   return <>
     <div className="solo-facts">
-      <div><span>{t('wx.wind')}</span><b>{windShort(wind.wind, v.ap, magnetic, f.lang)}</b></div>
+      <div><span>{t('wx.wind')}</span><b><WindReading label wind={wind.wind} text={windShort(wind.wind, v.ap, magnetic, f.lang)} lang={f.lang} /></b></div>
       <div><span>{t('wx.vis')}</span><b>{visShort(m, f.lang, visMetres)}</b></div>
       <div><span>{t('wx.ceiling')}</span><b>{m?.ceilingFt != null ? feet(m.ceilingFt, f.lang) :
         !m || m.cat.partial || m.clouds.some(l => ['BKN','OVC','VV'].includes(l.cover)) ? '—' : t('wx.none')}</b></div>
@@ -86,6 +83,7 @@ function WeatherSnapshot({ row, now }: { row: Summary; now: number }) {
     <div className="solo-source">{wind.wind && [wind.source === 'METAR' && m?.type === 'SPECI' ? m.type : wind.source, wind.station, wind.at && time(wind.at)].filter(Boolean).join(' · ')}
       {m?.wx.length ? <b>{m.wx.join(' ')}</b> : null}
     </div>
+    <WindImpact v={v} atEnd={atEnd} />
     <div className="solo-forecast">
       <span className="eyebrow">TAF · {t('ov.horizon')}</span>
       <div>{next?.seq.length ? next.seq.map(s => <span key={s.at}>

@@ -1,3 +1,5 @@
+import { windBand } from '../windScale';
+import { WindReading } from './WindReading';
 // Runway + wind graphic (true-north-up geometry from threshold coordinates) and crosswind comparison.
 import { useMemo, type ReactNode } from 'react';
 import type { Wind } from '../../shared/types';
@@ -320,11 +322,14 @@ export function RunwayWindDiagram({ ap, wind, selected, inUse, onSelect, size = 
   const C = size / 2, ringR = C - 18, plotR = ringR - 34;
   const toXY = (x: number, y: number) => [C + ((x - geom!.cx) / geom!.ext) * plotR, C + ((y - geom!.cy) / geom!.ext) * plotR];
   const polar = (deg: number, r: number) => [C + r * Math.sin(R(deg)), C - r * Math.cos(R(deg))];
+  const lang = usePersist(s => s.prefs.lang);
+  const mean = windBand(wind?.speed, lang);
+  const peak = windBand(wind?.gust, lang, true);
   const beam = (() => {
     if (!wind || wind.missing || wind.calm || wind.variable || wind.dir == null) return null;
     const half = wind.varFrom != null && wind.varTo != null ? Math.max(5, norm360(wind.varTo - wind.varFrom) / 2) : 5;
     const mid = wind.varFrom != null && wind.varTo != null ? norm360(wind.varFrom + norm360(wind.varTo - wind.varFrom) / 2) : wind.dir;
-    const len = Math.min(ringR - 6, 40 + wind.speed * 4);
+    const len = Math.min(ringR - (wind.gust ? 16 : 6), 40 + wind.speed * 4);
     const glen = wind.gust ? Math.min(ringR - 6, 40 + wind.gust * 4) : 0;
     const [ax, ay] = polar(mid - half, ringR);
     const [bx, by] = polar(mid + half, ringR);
@@ -345,11 +350,11 @@ export function RunwayWindDiagram({ ap, wind, selected, inUse, onSelect, size = 
         {magnetic && ap && (() => { const [x, y] = polar(varN, ringR + 2); const [x2, y2] = polar(varN, ringR - 12); const [tx, ty] = polar(varN, ringR - 21); /* magnetic north lies at true bearing = declination */ return <g className="magn"><line x1={x} y1={y} x2={x2} y2={y2} /><text x={tx} y={ty + 3.5} textAnchor="middle">M</text></g>; })()}
         {beam && (
           <g className="beam">
-            {beam.g && <polygon points={`${beam.a.join(',')} ${beam.b.join(',')} ${beam.g.join(',')}`} className="beam-gust" />}
-            <polygon points={`${beam.a.join(',')} ${beam.b.join(',')} ${beam.tip.join(',')}`} className="beam-core" />
+            {beam.g && <polygon points={`${beam.a.join(',')} ${beam.b.join(',')} ${beam.g.join(',')}`} className="beam-gust" style={{ fill: peak?.color, stroke: peak?.color }}><title>{peak?.title}</title></polygon>}
+            <polygon points={`${beam.a.join(',')} ${beam.b.join(',')} ${beam.tip.join(',')}`} className="beam-core" style={{ fill: mean?.color, stroke: mean?.color }}><title>{mean?.title}</title></polygon>
           </g>
         )}
-        {wind?.variable && <circle cx={C} cy={C} r={ringR - 5} className="vrb" />}
+        {wind?.variable && <circle cx={C} cy={C} r={ringR - 5} className="vrb" style={{ stroke: mean?.color }}><title>{mean?.title}</title></circle>}
         {geom && geom.rws.map(({ rw, ends }, i) => {
           if (ends.length < 2 || ends.some(p => p.x == null)) return null;
           const [x1, y1] = toXY(ends[0].x!, ends[0].y!), [x2, y2] = toXY(ends[1].x!, ends[1].y!);
@@ -382,10 +387,10 @@ export function RunwayWindDiagram({ ap, wind, selected, inUse, onSelect, size = 
           );
         })}
         {!geom && <text x={C} y={C} className="center-note">{t('xw.noGeom')}</text>}
-        {wind?.calm && <text x={C} y={C + 4} className="center-note strong">{t('xw.calm')}</text>}
+        {wind?.calm && <text x={C} y={C + 4} className="center-note strong" style={{ fill: mean?.color }}><title>{mean?.title}</title>{t('xw.calm')}</text>}
       </svg>
       {!bare && <figcaption>
-        <span className="windtxt">{windLabel(wind, ap, magnetic, t)}</span>
+        <span className="windtxt"><WindReading wind={wind} text={windLabel(wind, ap, magnetic, t)} lang={lang} /></span>
         <span className="muted">{magnetic ? t('xw.mag') : t('xw.true')}{caption ? ` · ${caption}` : ''}</span>
       </figcaption>}
     </figure>

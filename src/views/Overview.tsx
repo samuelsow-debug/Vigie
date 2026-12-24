@@ -1,3 +1,4 @@
+import { OverviewWind } from '../components/AirportWind';
 import { informationOnly } from '../airportPriority';
 import { AirportFocusButton } from '../components/AirportFocusButton';
 import { useMemo, useState, type ReactNode } from 'react';
@@ -109,7 +110,7 @@ function AirportCard({ row }: { row: Summary }) {
   const ratio = !bin || bin.cap == null || d.stale ? null : bin.cap ? Math.min(1, bin.total / bin.cap) : Number(bin.total > 0);
   return <button className={'ov-airport' + (row.critical ? ' urgent' : '')} data-hub={v.icao} onClick={() => inspect(v.icao)} aria-haspopup="dialog">
     <span className="ov-code"><b>{v.icao}</b>{row.critical && <span className="ov-critical" role="img" aria-label={t('ov.critical')} title={issueText(row, t)}>!</span>}<CatBadge cat={v.metar?.cat.cat} partial={v.metar?.cat.partial} stale={v.metarStale} />{old.includes('METAR') && <small className="ov-old-wx" title={t('ov.stale')}>METAR {f.age(v.metarAge)}</small>}<Icon.chevron /></span>
-    <span className="ov-city">{v.ap?.city ?? v.ap?.name} <TmiBadge icao={v.icao} /></span>
+    <span className="ov-city">{v.ap?.city ?? v.ap?.name} <TmiBadge icao={v.icao} /><OverviewWind v={v} /></span>
     <Config row={row} />
     {row.includeDemand && <><span className={'ov-demand' + (excess ? ' excess' : '')} data-old={d.stale || undefined} title={t('ov.trafficHint')}>
       <span>{t('ov.hour')}<b>{bin?.total ?? '—'}</b></span>
@@ -255,6 +256,7 @@ function Detail({ row, now, airports, index }: { row: Summary; now: number; airp
       <TmiPanel icao={v.icao} />
       <div className="ov-note"><Gaps row={row} /></div>
       <Config row={row} />
+      <OverviewWind v={v} />
       {issues && <div className={row.critical ? 'ov-critical' : informationOnly(v.icao) ? 'muted' : 'ov-note'}>{issues}</div>}
       {v.rsc.length > 0 && <div className="ov-rsc"><b>RSC</b>{v.rsc.map((r, i) =>
         <button key={i} onClick={() => showNotam(r.sourceId)}><b>{r.rwy}</b> {r.codes || r.desc}</button>)}</div>}
