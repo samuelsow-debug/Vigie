@@ -1,3 +1,5 @@
+import { authState } from './auth';
+import { flush } from './briefSync';
 import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { WebinarStatus } from './webinar/Webinar';
 import { ShiftProvider, ShiftPulse } from './shift/Provider';
@@ -90,6 +92,17 @@ export default function App() {
   const setUi = useLive(s => s.setUi);
   const views = useAirportViews();
   useJournal(views);
+  useEffect(()=>{
+    if(demo || ui.authRequired) return;
+    let active=true;
+    const resume=async()=>{
+      const auth=await authState();
+      if(active && auth?.ok && auth.user) await flush('user:'+auth.user.name);
+    };
+    void resume();
+    window.addEventListener('online',resume);
+    return ()=>{active=false;window.removeEventListener('online',resume);};
+  },[demo,ui.authRequired]);
   const solo = ui.airportFocus && !ui.authRequired ? views.find(v => v.icao === ui.airportFocus) : null;
   useEffect(() => {
     if (ui.airportFocus && !solo) setUi({ airportFocus: null });
