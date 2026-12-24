@@ -1,3 +1,4 @@
+import { WindReading } from './WindReading';
 import { useState, type ReactNode } from 'react';
 import { aidNames, arrivalWinds, fieldRows, rvrReading, trueWind, type FieldReport, type FieldWind } from '../../shared/airfield';
 import { rvrFtToM } from '../../shared/rvr';
@@ -26,6 +27,9 @@ function sample(icao:string, runways:string[]):FieldReport {
   };
 }
 function formatWind(w:FieldWind,icao:string,magnetic:boolean,lang:Lang) {
+  return <WindReading wind={{ speed:w.speedKt, gust:w.gustKt }} text={fieldText(w,icao,magnetic,lang)} lang={lang} />;
+}
+function fieldText(w:FieldWind,icao:string,magnetic:boolean,lang:Lang) {
   if (magnetic && w.reference==='M' && typeof w.from==='number' && w.speedKt>0)
     return String(w.from).padStart(3,'0')+'°M '+w.speedKt+' kt'+(w.gustKt?' G'+w.gustKt:'');
   const ap=getAirport(icao);
@@ -100,7 +104,7 @@ function FieldRow({row,v,icao,example,aeroView,weather}:{row:Row;v?:AirportView;
     <div className="af-windgroup">
       <div className="af-wind">
         <div className="af-label">{t('field.wind')}</div>
-        <strong>{windData ? formatWind(windData,icao,magnetic,lang) : windShort(fallback,v?.ap ?? null,magnetic,lang)}</strong>
+        <strong>{windData ? formatWind(windData,icao,magnetic,lang) : <WindReading wind={fallback} text={windShort(fallback,v?.ap ?? null,magnetic,lang)} lang={lang} />}</strong>
         {windData ? <small>{windData.station} · {stamp(windData.observedAt)}</small> :
           fallback && metar ? <small>METAR · {stamp(metar.time)}</small> : null}
         {windData?.reference==='unknown' && <small className="src-warn">{t('field.unknownRef')}</small>}
@@ -217,7 +221,7 @@ function AirportPanel({icao,v,runwayCard,weather=false}:FieldProps) {
       </div>}
       {!example && current && v?.metar && <div className="af-metar">
         <b>METAR · {f.timeZ(v.metar.time,tz)}</b>
-        <span>{windShort(v.metar.wind,v.ap,magnetic,lang)}</span>
+        <span><WindReading wind={v.metar.wind} text={windShort(v.metar.wind,v.ap,magnetic,lang)} lang={lang} /></span>
         <span>RVR · {v.metar.rvr.join(' ') || t('field.noRvr')}</span>
       </div>}
       {report && <p className="small muted">{t(aeroView?'field.runwayInfo':'field.interpret')}</p>}
