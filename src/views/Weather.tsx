@@ -223,7 +223,7 @@ function WeatherRose({ v, w, caption, selected, source }: {
   return (
     <div className="cond-wind" data-wind-source={source}>
       <span className="eyebrow">{t('wx.wind')} · {caption}</span>
-      <span className="wind-big"><WindReading label wind={w} text={windShort(w, v.ap, magnetic, lang)} lang={lang} /></span>
+      <span className="wind-big"><WindReading wind={w} text={windShort(w, v.ap, magnetic, lang)} lang={lang} /></span>
       <span className="wind-sub">{windLong(w, v.ap, magnetic, lang)}</span>
       <RunwayWindDiagram ap={v.ap} wind={w} selected={rwySel} inUse={v.inUse} onSelect={setRwy} size={250} caption={caption} bare />
     </div>

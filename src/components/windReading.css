@@ -12,12 +12,22 @@
   --wind-strong: #ad4900;
   --wind-very-strong: #bd1738;
 }
-span.wind-reading, .wind-reading .wind-class {
+span.wind-reading {
   display: inline;
+  white-space: nowrap;
+  color: inherit;
   font: inherit;
   cursor: help;
 }
-.wind-reading .wind-class { color: inherit; font-size: .85em; }
+.wind-reading .wind-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 50%;
+  vertical-align: middle;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 14%);
+}
 .ov-wind, .solo-wind { display: block; margin-top: 5px; font: 600 13px/1.4 var(--mono); }
 .ov-city:has(.ov-wind) { white-space: normal; overflow-wrap: anywhere; }
 .taftl .wind-track rect { stroke: none; fill-opacity: 1; cursor: help; }

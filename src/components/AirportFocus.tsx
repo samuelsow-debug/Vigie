@@ -75,7 +75,7 @@ function WeatherSnapshot({ row, now }: { row: Summary; now: number }) {
   const time = (s: string) => f.timeZ(s, v.tz);
   return <>
     <div className="solo-facts">
-      <div><span>{t('wx.wind')}</span><b><WindReading label wind={wind.wind} text={windShort(wind.wind, v.ap, magnetic, f.lang)} lang={f.lang} /></b></div>
+      <div><span>{t('wx.wind')}</span><b><WindReading wind={wind.wind} text={windShort(wind.wind, v.ap, magnetic, f.lang)} lang={f.lang} /></b></div>
       <div><span>{t('wx.vis')}</span><b>{visShort(m, f.lang, visMetres)}</b></div>
       <div><span>{t('wx.ceiling')}</span><b>{m?.ceilingFt != null ? feet(m.ceilingFt, f.lang) :
         !m || m.cat.partial || m.clouds.some(l => ['BKN','OVC','VV'].includes(l.cover)) ? '—' : t('wx.none')}</b></div>

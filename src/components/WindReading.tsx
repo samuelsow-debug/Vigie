@@ -5,17 +5,22 @@ import './windReading.css';
 type Reading = Pick<Wind, 'speed' | 'gust' | 'missing'>;
 
 // Retain the original direction, reference, units and variable sector.
-export function WindReading({ wind, text, lang, label }: {
-  wind?: Reading | null; text: string; lang: string; label?: boolean;
+export function WindReading({ wind, text, lang }: {
+  wind?: Reading | null; text: string; lang: string;
 }) {
   const mean = windBand(wind?.speed, lang);
-  if (!mean || wind?.missing) return <>—</>;
+  if (!wind || !mean || wind.missing) return <>—</>;
   const gust = wind?.gust ? windBand(wind.gust, lang, true) : null;
   const [start, peak, rest] = text.split(/(G\d+(?:\.\d+)?)/);
-  return <span className="wind-reading" style={{ color: mean.color }} title={mean.title}>
-    {start}{gust && peak && <span className="wind-reading" style={{ color: gust.color }} title={gust.title}>{peak}</span>}{rest}
-    {label && start.trim() !== mean.label && <span className="wind-class"> · {mean.label}</span>}
-  </span>;
+  const value = start.trim().toLowerCase() === mean.label.toLowerCase() ? wind.speed + ' kt' : start.trimEnd();
+  return <>
+    <span className="wind-reading" title={mean.title}>
+      <i className="wind-dot" style={{ backgroundColor: mean.color }} role="img" aria-label={mean.title} />{value}
+    </span>
+    {gust && peak && <> <span className="wind-reading" title={gust.title}>
+      <i className="wind-dot" style={{ backgroundColor: gust.color }} role="img" aria-label={gust.title} />{peak}{rest}
+    </span></>}
+  </>;
 }
 
 export function WindTrack({ wind, lang, x, y, width }: {
