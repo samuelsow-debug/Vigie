@@ -1,3 +1,4 @@
+import { YyzMode } from '../components/YyzMode';
 import { OverviewWind } from '../components/AirportWind';
 import { informationOnly } from '../airportPriority';
 import { AirportFocusButton } from '../components/AirportFocusButton';
@@ -64,6 +65,7 @@ export function Config({ row }: { row: Summary }) {
     <span className="ov-runways">
       <span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 17h16M2 5l2 5 12 4q4 0 1-3l-5-2-3-6H7l1 5z"/></svg>ARR</span><b>{v.arr.join('  ') || '—'}{v.atis?.arrInferred && <small title={t('rw.inferred')}> {t('ov.inferred')}</small>}</b>
       <span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 17h16M1 7l3 6 12-5q4-2 0-3l-5 2-6-4H3l4 6z"/></svg>DEP</span><b>{v.dep.join('  ') || '—'}</b>
+      {v.icao==='CYYZ' && <YyzMode compact />}
       {v.unknownRunways.length > 0 && <small>{t('att.DATA')}</small>}
     </span>
     <RunwayMark v={v} fresh={!old.includes('ATIS') && !v.unknownRunways.length} />

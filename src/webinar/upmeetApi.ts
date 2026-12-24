@@ -10,7 +10,7 @@ export const nocPrompt=`You are the National Operations Manager in the NAV CANAD
 Prioritize CYUL, CYYZ, CYYC, CYVR in that order. Include CYYT, CYHZ, CYWG and CYEG only for significant operational impacts discussed. Omit airports without applicable information. Use each four-letter station ID followed by a colon on its own line, then concise bullets beginning with •. Leave one blank line between sections. Plain text only. No Config:, Ops:, WX: or other labels.
 
 Within each airport, in this order:
-• RWY config, ARR and DEP if stated, immediately followed by AAR and the number without spaces (AAR32). Include any planned rate and time, e.g. planned AAR44 by 1800Z. For CYYZ only put the stated mode on that same line, using LODO, LODO+15, TRIPLE or MINI TRIPLE. Do not guess the mode.
+• RWY config, ARR and DEP if stated, immediately followed by AAR and the number without spaces (AAR32). Include any planned rate and time, e.g. planned AAR44 by 1800Z. For CYYZ only put the stated mode on that same line, using LODO, LODO+15, STAGGERED DUAL, TRIPLE or MINI TRIPLE. LODO+15 means 15 MIT offload arrivals on the departure runway. STAGGERED DUAL requires explicit confirmation of staggered parallel arrivals. Never infer either from AAR, runways or generic MIT. Do not guess the mode.
 • VMC or IMC if stated. Report only stated weather and impact, including VCTS, fog, -SN, gusts or LLWS and timing. Preserve explicit VFR, MVFR or IFR when VMC or IMC is absent. Do not derive conditions.
 • WIP, RWY/TWY clsd, equipment U/S, timing and effects.
 • TMIs, GS, GDP, APREQs, MINIT, MIT, capping, FCA advisories or reroutes. Include affected flows, timing, restrictions and expected delays when given.

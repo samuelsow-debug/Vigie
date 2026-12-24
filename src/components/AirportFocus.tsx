@@ -1,3 +1,4 @@
+import { YyzMode } from './YyzMode';
 import { WindReading } from './WindReading';
 // Full-viewport single-airport workspace. The usual page, scope and drafts stay in place.
 import { informationOnly } from '../airportPriority';
@@ -118,6 +119,7 @@ function Snapshot({ v, go }: { v: AirportView; go: Go }) {
     <div className="solo-grid">
       <Section label={t('ov.ops')} tab="ops" go={go} source={v.atis ? <span className={old.includes('ATIS') ? 'src-warn' : ''}>ATIS {v.atis.letter} {time(v.atis.broadcastTime)}</span> : t('rw.noAtis')}>
         <Config row={row}/>
+        {v.icao==='CYYZ' && <YyzMode />}
         <IlsLine v={v}/>
         {v.rsc.length > 0 && <div className="solo-rsc">RSC {v.rsc.map((r,i) => <button key={i} onClick={() => showNotice(r.sourceId)}>{r.rwy} {r.codes || r.desc}</button>)}</div>}
         <FieldPanel icao={v.icao} v={v} runwayCard/>

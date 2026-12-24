@@ -3,6 +3,9 @@
 // wind allows and the weather category, AADC demand, and the delay estimates. The manual's tables come from the
 // server (sealed, behind the passcode); the server adds the manual extracts only for the briefing.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { YyzMode } from '../components/YyzMode';
+import { useShift } from '../shift/Provider';
+import { runwayRow } from '../yyzMode';
 import { aiFailure, aiHeaders, aiName, useAIProvider } from '../ai';
 import { readBriefing } from '../aiReply';
 import type { AarSpec, DemandAirport } from '../../shared/aadc';
@@ -55,6 +58,9 @@ export function CapacityCheck({ icao, d, spec, v, now, tz, comparison, prefs, pa
 }) {
   const t = useT();
   const f = useFmt();
+  const { yyzMode, l } = useShift();
+  const toronto = icao==='CYYZ';
+  const declared = toronto && yyzMode?.source==='unit' ? yyzMode.mode : null;
   const atfm = useAtfm();
   const tmi = useTmi(icao, d?.control);
   const tiers = useTiers();
@@ -93,9 +99,9 @@ export function CapacityCheck({ icao, d, spec, v, now, tz, comparison, prefs, pa
   const update = activeUpdate(tiers?.update, icao, program?.start ?? hourStart);
   const exemptions = useProgramExemptions(icao, update, program?.start ?? hourStart, program?.end ?? hourStart + H);
   const catLabel = (c: CatKey | null) => (c ? t(`cc.cat.${c}`) : t('cc.unknownWx'));
-  const payload = useMemo(() => (res && v ? checkPayload(icao, res, v, closures.map(n => n.text), publishedTiers(tiers?.tiers[icao] ?? [], icao, update), catLabel, update, scopeError, tmi) : null),
+  const payload = useMemo(() => (res && v ? checkPayload(icao, res, v, closures.map(n => n.text), publishedTiers(tiers?.tiers[icao] ?? [], icao, update), catLabel, update, scopeError, tmi, declared) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [res, v, closures, tiers, icao, prefs.lang, update, scopeError, tmi]);
+    [res, v, closures, tiers, icao, prefs.lang, update, scopeError, tmi, declared]);
 
   if (comparison) return comparison(res?.hours ?? []);
   if (!atfm || !tiers) return <p className="empty">{t('loading')}</p>;
@@ -112,17 +118,24 @@ export function CapacityCheck({ icao, d, spec, v, now, tz, comparison, prefs, pa
   const hhmm = (ms: number) => (f.mode === 'utc' ? z(ms)! : f.time(new Date(ms).toISOString(), tz));
   return (
     <div className="cc">
+      {toronto && <YyzMode />}
       <div className="d-controls cc-controls">
         <label className="cc-cfg">
-          <span>{t('cc.config')}</span>
+          <span>{toronto ? l('ATFM rate reference','Référence de taux ATFM') : t('cc.config')}</span>
           <select value={rowId ?? ''} data-cc-row onChange={e => { const next = { ...prefs.capRow }; if (e.target.value) next[icao] = e.target.value; else delete next[icao]; patch({ capRow: next }); }}>
-            <option value="">{res.match.row ? t('cc.fromAtis', { x: rowLabel(res.match.row) }) : t('cc.fromWind')}</option>
+            <option value="">{res.match.row ? t('cc.fromAtis', { x: rowLabel(runwayRow(icao,res.match.row)) }) : t('cc.fromWind')}</option>
             {ap.rows.map(r => <option key={r.id} value={r.id}>{rowLabel(r)}</option>)}
           </select>
         </label>
         <Seg label={t('cc.hours')} small value={prefs.capHours} onChange={x => patch({ capHours: x })} options={[3, 6, 9, 12].map(n => ({ v: n as 3 | 6 | 9 | 12, label: `${n} h` }))} />
       </div>
-      <p className="cc-headline" data-cc-headline>{headline(res, t, hhmm, catLabel, affected)}</p>
+      {toronto && <details className="small muted">
+        <summary>{l('How the rate is selected','Sélection du taux ATFM')}</summary>
+        {l('Runways and AAR can match several ATFM rows. The reference sets the rate range only. Confirm the operating mode separately.',
+           'Les pistes et l’AAR peuvent correspondre à plusieurs lignes ATFM. La référence fixe uniquement la plage de taux. Confirmez le mode séparément.')}
+        {res.start.row && <div>ATFM · {rowLabel(res.start.row)}</div>}
+      </details>}
+      <p className="cc-headline" data-cc-headline>{headline(res, t, hhmm, catLabel, affected, icao)}</p>
       {programs.map(n => <p className="tm-hint" key={n.url}>
         <strong>{n.kind} #{n.number} · {t(`tm.${n.phase}`)} · {hhmm(Date.parse(n.start))}–{hhmm(Date.parse(n.until) - (n.kind === 'GDP' ? 60_000 : 0))}</strong>
         {' '}{n.kind === 'GS' ? t('tm.gsHint') : t('tm.gdpHint', { r: n.rates.join('/') })}
@@ -135,8 +148,8 @@ export function CapacityCheck({ icao, d, spec, v, now, tz, comparison, prefs, pa
       {(program || scopeError || (update && !distanceTrial(update) && !tiers.tiers[icao]?.length)) && <ScopeNotice icao={icao} update={update} data={exemptions}
         capacity={!!program} applied={[...new Set(scenarios.flatMap(g => g.individual ?? []))]} error={scopeError} incomplete={!tiers.tiers[icao]?.length && !distanceTrial(update)} />}
       {update && icao === 'CYYZ' && <ScopeComparison rows={scenarios} update={update} />}
-      {res.hours.some(h => h.plan == null) ? null : tmi.health === 'loading' ? <p className="small muted">{t('tm.loading')}</p> : <Briefing period={hhmm(hourStart) + '–' + hhmm(horizon - 60000) + (f.mode === 'utc' ? '' : ' ' + f.zone(new Date(hourStart).toISOString(), tz))} key={icao} icao={icao} lang={prefs.lang} payload={payload} cacheKey={`${icao}|${prefs.lang}|${hourStart}|${rowId ?? 'auto'}|${prefs.capHours}|${prefs.capWinter}|${prefs.demo}|${scopeError ? 'unavailable' : update?.id ?? ''}`} demo={prefs.demo} hhmm={hhmm} />}
-      <HourTable tmi={tmi} res={res} hhmm={hhmm} catLabel={catLabel} />
+      {res.hours.some(h => h.plan == null) ? null : tmi.health === 'loading' ? <p className="small muted">{t('tm.loading')}</p> : <Briefing period={hhmm(hourStart) + '–' + hhmm(horizon - 60000) + (f.mode === 'utc' ? '' : ' ' + f.zone(new Date(hourStart).toISOString(), tz))} key={icao+(declared ?? '')} icao={icao} lang={prefs.lang} payload={payload} cacheKey={`${icao}|${declared ?? ''}|${prefs.lang}|${hourStart}|${rowId ?? 'auto'}|${prefs.capHours}|${prefs.capWinter}|${prefs.demo}|${scopeError ? 'unavailable' : update?.id ?? ''}`} demo={prefs.demo} hhmm={hhmm} />}
+      <HourTable icao={icao} tmi={tmi} res={res} hhmm={hhmm} catLabel={catLabel} />
       {res.late.moved + res.late.dropped > 0 && <p className="small muted" data-cc-late>{t('cc.late', { a: res.late.moved, b: res.late.dropped })}</p>}
       <Disclosure summary={t('cc.about')}>
         <div className="small cc-about">
@@ -158,7 +171,7 @@ export function CapacityCheck({ icao, d, spec, v, now, tz, comparison, prefs, pa
 }
 
 /** Vigie's local interpretation stays available without an AI provider. */
-function headline(res: CheckResult, t: T, hhmm: (ms: number) => string, catLabel: (c: CatKey | null) => string, affected: boolean): string {
+function headline(res: CheckResult, t: T, hhmm: (ms: number) => string, catLabel: (c: CatKey | null) => string, affected: boolean, icao:string): string {
   const a = res.assessment;
   const gaps = res.hours.filter(h => h.plan == null);
   if (gaps.length) {
@@ -184,7 +197,7 @@ function headline(res: CheckResult, t: T, hhmm: (ms: number) => string, catLabel
   const ch = a.configChanges[0];
   if (ch) {
     const h = res.hours.find(x => x.start === ch.at);
-    parts.push(ch.to ? t('cc.h.change', { t: hhmm(ch.at), a: ch.from ? rowShort(ch.from) : '—', b: rowShort(ch.to), why: t(`cc.why.${ch.why}`) })
+    parts.push(ch.to ? t('cc.h.change', { t: hhmm(ch.at), a: ch.from ? rowShort(runwayRow(icao,ch.from)) : '—', b: rowShort(runwayRow(icao,ch.to)), why: t(`cc.why.${ch.why}`) })
       : t('cc.h.noConfig', { t: hhmm(ch.at), w: h?.wx.winds.map(windText).join(' / ') || '—' }));
   }
   const c = a.capped[0];
@@ -194,7 +207,7 @@ function headline(res: CheckResult, t: T, hhmm: (ms: number) => string, catLabel
   return parts.join(' ');
 }
 
-function HourTable({ res, hhmm, catLabel, tmi }: { tmi: TmiContext; res: CheckResult; hhmm: (ms: number) => string; catLabel: (c: CatKey | null) => string }) {
+function HourTable({ icao, res, hhmm, catLabel, tmi }: { icao:string; tmi: TmiContext; res: CheckResult; hhmm: (ms: number) => string; catLabel: (c: CatKey | null) => string }) {
   const t = useT();
   return (
     <div className="scroll">
@@ -204,14 +217,15 @@ function HourTable({ res, hhmm, catLabel, tmi }: { tmi: TmiContext; res: CheckRe
           <th className="num">{t('cc.fsm')}</th><th className="num">{t('cc.manual')}</th><th className="num">{t('cc.plan')}</th>
           <th className="num">{t('dc.demand')}</th><th className="num">±</th>
         </tr></thead>
-        <tbody>{res.hours.map(h => <HourRow tmi={tmi} key={h.start} h={h} res={res} hhmm={hhmm} catLabel={catLabel} />)}</tbody>
+        <tbody>{res.hours.map(h => <HourRow icao={icao} tmi={tmi} key={h.start} h={h} res={res} hhmm={hhmm} catLabel={catLabel} />)}</tbody>
       </table>
     </div>
   );
 }
 
-function HourRow({ h, res, hhmm, catLabel, tmi }: { tmi: TmiContext; h: HourCheck; res: CheckResult; hhmm: (ms: number) => string; catLabel: (c: CatKey | null) => string }) {
+function HourRow({ icao, h, res, hhmm, catLabel, tmi }: { icao:string; tmi: TmiContext; h: HourCheck; res: CheckResult; hhmm: (ms: number) => string; catLabel: (c: CatKey | null) => string }) {
   const t = useT();
+  const displayed = h.config && runwayRow(icao,h.config.row);
   const worst = h.rwys.reduce<HourCheck['rwys'][number] | null>((w, c) => (c.cross != null && (!w || c.cross / c.limit > (w.cross ?? 0) / w.limit) ? c : w), null);
   const q = res.assessment?.noTmi.byHour.find(x => x.start === h.start);
   const over = h.plan != null && h.over > 0;
@@ -232,10 +246,10 @@ function HourRow({ h, res, hhmm, catLabel, tmi }: { tmi: TmiContext; h: HourChec
         {h.rwys.filter(c => c.closedMin > 0 && !c.closed).map(c => <div className="src-warn" key={c.rwy}>{t('cc.shortClosure', { r: c.rwy, n: c.closedMin })}</div>)}
       </td>
       <td className="small">
-        {h.config
-          ? <span className={h.changedFrom ? 'cc-changed' : ''}>{h.changedFrom ? '↻ ' : ''}{rowShort(h.config.row)}{h.config.row.dep !== h.config.row.arr && <span className="muted"> · {t('cc.dep', { x: h.config.row.dep })}</span>}</span>
+        {displayed
+          ? <span className={h.changedFrom ? 'cc-changed' : ''}>{h.changedFrom ? '↻ ' : ''}{rowShort(displayed)}{displayed.dep !== displayed.arr && <span className="muted"> · {t('cc.dep', { x: displayed.dep })}</span>}</span>
           : <span className="src-warn">{t(h.wx.cat == null && !h.blockedBy.length ? 'cc.unknownWx' : 'cc.noConfig')}</span>}
-        {h.changedFrom && <div className="small muted">{t('cc.changedFrom', { x: rowShort(h.changedFrom), why: t(`cc.why.${h.why}`) })}</div>}
+        {h.changedFrom && <div className="small muted">{t('cc.changedFrom', { x: rowShort(runwayRow(icao,h.changedFrom)), why: t(`cc.why.${h.why}`) })}</div>}
         {h.blockedBy.length > 0 && !h.changedFrom && <div className="src-warn">{h.blockedBy.map(b => t(`cc.blk.${b}`)).join(', ')}</div>}
       </td>
       <td className="num" data-cc-rate={h.fsmFrom ?? 'none'}>{h.fsm ?? '—'}{h.fsm != null && (h.fsmFrom === 'own' || h.fsmFrom === 'default') && <div className="small src-warn">{t(`cc.from.${h.fsmFrom}`)}</div>}</td>
@@ -351,7 +365,7 @@ function Briefing({ icao, lang, payload, cacheKey:scope, demo, hhmm, period }: {
 }
 
 /** Compact live data and check. Only the server can add the manual extracts. */
-export function checkPayload(icao: string, res: CheckResult, v: AirportView, closures: string[], tiers: Array<{ name: string; scope: string }>, catLabel: (c: CatKey | null) => string, update?: GdpUpdate, scopeError = false, tmi?: TmiContext) {
+export function checkPayload(icao: string, res: CheckResult, v: AirportView, closures: string[], tiers: Array<{ name: string; scope: string }>, catLabel: (c: CatKey | null) => string, update?: GdpUpdate, scopeError = false, tmi?: TmiContext, declared:string|null=null) {
   const a = res.assessment;
   const program = a?.gdpByTier[0];
   return {
@@ -360,11 +374,12 @@ export function checkPayload(icao: string, res: CheckResult, v: AirportView, clo
     metar: v.metar?.raw ?? null, metarAgeMin: v.metarAge, taf: v.taf?.raw ?? null,
     rvr: v.rvr.map(r => r.raw), rsc: v.rsc.map(r => ({ rwy: r.rwy, codes: r.codes })), runwayClosureNotams: closures.slice(0, 8).map(s => s.slice(0, 240)),
     tiers: update ? tiers.map(({ name }) => ({ name })) : tiers,
-    configNow: { row: res.start.row ? rowLabel(res.start.row) : null, from: res.start.why, exactAtisMatch: res.match.exact, sameRunwaysAlso: res.match.alternates.map(rowLabel) },
+    ...(icao==='CYYZ' ? { operatingMode:declared, modeSource:declared ? 'Unit report entered manually' : 'Unconfirmed. Do not infer mode from runways or AAR.' } : {}),
+    configNow: { row: res.start.row ? rowLabel(runwayRow(icao,res.start.row)) : null, from: res.start.why, exactAtisMatch: res.match.exact, sameRunwaysAlso: res.match.alternates.map(r=>rowLabel(runwayRow(icao,r))) },
     hours: res.hours.map(h => ({
       hour: z(h.start), publishedPrograms: tmi?.health === 'ok' ? programsInHour(tmi, h.start) : undefined,
       weather: { from: h.wx.source, category: catLabel(h.wx.cat), risk: h.wx.risk ? `${h.wx.risk.label}${h.wx.risk.cat ? ` ${catLabel(h.wx.risk.cat)}` : ''}${h.wx.risk.wx.length ? ` ${h.wx.risk.wx.join(' ')}` : ''}` : null, wind: h.wx.winds.map(windText), wx: h.wx.wx, winterStorm: h.winter, adverse: h.adverse },
-      config: h.config ? rowLabel(h.config.row) : null, why: h.why, changedFrom: h.changedFrom ? rowLabel(h.changedFrom) : null, blockedBy: h.blockedBy,
+      config: h.config ? rowLabel(runwayRow(icao,h.config.row)) : null, why: h.why, changedFrom: h.changedFrom ? rowLabel(runwayRow(icao,h.changedFrom)) : null, blockedBy: h.blockedBy,
       runways: h.rwys.map(c => ({ rwy: c.rwy, surface: c.cond, crosswind: c.cross, xwLimit: c.limit, tailwind: c.tail, tailLimit: c.tailLimit, over: c.over || c.tailOver, tempoOver: c.risk, closed: c.closed, closedMinutes: c.closedMin, variableWindOver: c.vrbOver })),
       manual: h.config ? { range: range(h.config.lo, h.config.hi, h.config.open, h.config.upper), column: catLabel(h.config.col), fallbackFromVisual: h.config.fallback, winterStorm: h.config.winter?.label ?? null } : null,
       fsmAar: h.fsm, arrivalRateSource: h.fsmFrom, planAar: h.plan, planNote: h.planWhy, fsmBelowManual: h.belowManual,

@@ -1,3 +1,4 @@
+import { CYYZ_MODES } from '../../shared/mail';
 import { useRef, useState } from 'react';
 import type { DemandAirport } from '../../shared/aadc';
 import type { HourCheck } from '../../shared/capacity';
@@ -68,12 +69,13 @@ export function CptPlans({icao, now, d, hours = [], fetched, locked}:Props) {
   function field(r:Row,i:number,k:keyof Row) {
     const time = k==='fromZ' || k==='untilZ';
     const numeric = ['aar','dep','mrs','intervalSec','primary','secondary','dpd'].includes(k);
-    return <label key={k}>{labels[k]}<input value={r[k]} aria-label={labels[k]+' '+(i+1)}
+    return <label key={k}>{labels[k]}<input list={icao==='CYYZ' && k==='mode' ? 'yyz-cpt-modes' : undefined} value={r[k]} aria-label={labels[k]+' '+(i+1)}
       inputMode={time?'numeric':numeric?'decimal':'text'} maxLength={time?4:50} placeholder={time?'HHMM':'—'}
       onChange={e=>edit(i,k,e.target.value)} /></label>;
   }
   if (!ready) return <p role="status">{l('Waiting for a protected session.', 'En attente d’une session protégée.')}</p>;
   return <section className="cpt" aria-label={l('CPT comparison','Comparaison CPT')}>
+    {icao==='CYYZ' && <datalist id="yyz-cpt-modes">{CYYZ_MODES.map(m=><option key={m} value={m}/>)}</datalist>}
     <div className="cp-bar">
       <h3>{icao} · {l('Capacity plans','Plans de capacité')}</h3>
       <span className="cp-tag">{demo?'DEMO · ':''}CPT QA · {l('User input','Saisie utilisateur')}</span>

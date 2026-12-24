@@ -1,3 +1,4 @@
+import { modeAt } from '../yyzMode';
 import type { Sheet } from '../cpt';
 import { createContext, useContext, useState, useEffect, useRef, useMemo, type ReactNode } from 'react';
 import { useNationalTmi } from '../components/Tmi';
@@ -72,13 +73,20 @@ function useDesk(views: AirportView[]) {
     [volatile, warn] = useState(false);
   // CPT plans live in this tab only. Do not put them in the shared log or settings.
   const [cptSheets, setCptSheets] = useState<Record<string,Sheet>>({});
+  const yyz = views.find(v=>v.icao==='CYYZ');
+  const runways = [yyz?.arr, yyz?.dep].map(ids=>[...(ids ?? [])].sort().join('/')).join('>');
+  const [report, setReport] = useState<{mode:string; expires:number; runways:string}|null>(null);
+  const activeReport = report && report.expires>now && report.runways===runways ? report : null;
+  useEffect(()=>{ if (report && !activeReport) setReport(null); },[report,activeReport]);
+  const yyzMode = useMemo(()=>modeAt(now,cptSheets.CYYZ,activeReport?.mode ?? null),[now,cptSheets,activeReport]);
+  const setYyzMode = (mode:string)=>setReport(mode ? {mode,expires:Date.now()+HOUR,runways} : null);
   const [cptAirport, setCptAirport] = useState(() => {
     const p = new URLSearchParams(window.location.search), id = p.get('cpt') ?? '';
     return p.get('view') === 'demand' && HUBS.includes(id) ? id : '';
   });
   const [callDrafts, setCallDrafts] = useState<Record<string, { text: string; at: number }>>({});
   const [studies, setStudies] = useState<Record<string, Study>>({});
-  useEffect(() => { if (locked) { setCallDrafts({}); setCptSheets({}); setStudies({}); } }, [locked]);
+  useEffect(() => { if (locked) { setCallDrafts({}); setCptSheets({}); setReport(null); setStudies({}); } }, [locked]);
   const [callScope, selectCall] = useState<Morning | 'general' | 'webinar' | null>(() => {
     const requested = new URLSearchParams(window.location.search).get('brief');
     return requested === 'east' || requested === 'national' || requested === 'webinar' ? requested : null;
@@ -146,7 +154,7 @@ function useDesk(views: AirportView[]) {
       connect(null);
       edit(blank());
       set(book());
-      setCallDrafts({}); setCptSheets({});
+      setCallDrafts({}); setCptSheets({}); setReport(null);
       setStudies({});
       setWatchStart(null);
       open('now');
@@ -195,7 +203,7 @@ function useDesk(views: AirportView[]) {
         connect(null);
         edit(blank());
         set(book());
-        setCallDrafts({}); setCptSheets({});
+        setCallDrafts({}); setCptSheets({}); setReport(null);
         open('now');
         return;
       }
@@ -262,7 +270,7 @@ function useDesk(views: AirportView[]) {
   return {
     l,
     callDrafts, setCallDrafts, callScope, selectCall,
-    cptSheets, setCptSheets, cptAirport, setCptAirport,
+    cptSheets, setCptSheets, cptAirport, setCptAirport, yyzMode, setYyzMode,
     impact, impactHistory, studies, setStudies, impactHub, focusImpact,
     archive, watchStart, setWatchStart,
     openNextCall: () => {

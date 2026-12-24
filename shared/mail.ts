@@ -240,7 +240,7 @@ export function mailtoLink(to: string, cc: string, subject: string, body: string
 export const HUB_ORDER = ['CYUL', 'CYYZ', 'CYYC', 'CYVR'];
 /** added only when a significant operational impact was discussed */
 export const HUB_EXTRAS = ['CYYT', 'CYHZ', 'CYWG', 'CYEG'];
-export const CYYZ_MODES = ['LODO', 'LODO+15', 'TRIPLE', 'MINI TRIPLE'];
+export const CYYZ_MODES = ['LODO', 'LODO+15', 'STAGGERED DUAL', 'TRIPLE', 'MINI TRIPLE'];
 export const SESSIONS = ['East – Morning Operations', 'West – Morning Operations', 'Hub Operations', 'Strategic Planning Webinar'];
 /** The call an email most likely follows, from the local time of drafting (calls at 0745, 1045, 1500 and 1945 Ottawa). */
 export const sessionFor = (localMinutes: number) => SESSIONS[localMinutes < 600 ? 0 : localMinutes < 780 ? 1 : localMinutes < 1080 ? 2 : 3];

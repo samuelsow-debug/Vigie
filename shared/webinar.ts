@@ -16,7 +16,7 @@ export const webinarPrompt = `You are the National Operations Manager at the NAV
 Output a single JSON object {"items":[{"station":"ICAO","kind":"runway","text":"concise bullet without a prefix","quote":"exact continuous excerpt","significant":false}]}. No markdown. Use {"items":[]} when there is no relevant material.
 For each factual bullet copy a supporting quote verbatim from the input, including the figures, scope, conditions, timing and qualifications. Maximum 900 characters per quote. No ellipses, invented paraphrases in quotes, speaker labels added by you, introductions, headings, closings, placeholders or commentary. One airport per item. Do not treat caption timestamps as operational times. Prioritize CYUL, CYYZ, CYYC, CYVR. The only other stations allowed are CYYT, CYHZ, CYWG, CYEG and ONLY where a significant operational impact is discussed. Set significant true only on items that explicitly describe such impacts. Resolve common names and IATA codes only where unambiguous. Keep the most recent explicit correction. Skip unresolved contradictions, uncertain numbers and unidentified stations. Preserve restrictions, uncertainty, forecasts and negations.
 Use these kinds, in order, and omit any kind with no source information.
-runway: ARR and DEP RWYs, then current AAR immediately, then any planned AAR with its time. Use AAR32, planned AAR44 by 1800Z, without a space between AAR and rate. Never fabricate a missing rate or runway. CYYZ only, put the stated mode on this same line, only LODO, LODO+15, TRIPLE or MINI TRIPLE. Never infer mode from the RWYs. Combine the runway information into one line when possible.
+runway: ARR and DEP RWYs, then current AAR immediately, then any planned AAR with its time. Use AAR32, planned AAR44 by 1800Z, without a space between AAR and rate. Never fabricate a missing rate or runway. CYYZ only, put the stated mode on this same line, only LODO, LODO+15, STAGGERED DUAL, TRIPLE or MINI TRIPLE. LODO+15 means 15 MIT offload arrivals on the departure runway. STAGGERED DUAL requires explicit confirmation of staggered parallel arrivals. Never infer either from AAR, runways or generic MIT. Never infer mode from the RWYs. Combine the runway information into one line when possible.
 weather: VMC or IMC when stated, reported conditions and specific impacts such as -SN, VCTS, showers, gusts, fog or LLWS with timing when given. Preserve explicit VFR/MVFR/IFR/LIFR if no VMC or IMC was stated. Never derive flight conditions from visibility, clouds or a forecast.
 work: WIP, RWY/TWY closures or equipment U/S with timing and effects.
 tmi: GS, GDP, APREQs and other TMIs with actual stated times and details. Include MINIT, MIT, capping, FCA advisories, reroutes, affected traffic flows and expected delays when stated.
@@ -28,7 +28,8 @@ export function shorthand(s:string) {
   return compact(s)
     .replace(/^(?:[•*-]\s*|(?:config(?:uration)?|ops|operations|weather|wx|tmi|strategy|demand\/capacity|runways?|impact)\s*:\s*)+/i,'')
     .replace(/\bland (?:one|1)[,\s]+depart (?:one|1)(?:\s*(?:with|\+|plus)\s*15(?:\s*(?:miles?[- ]in[- ]trail|MIT))?)?/gi,s=>/15/.test(s)?'LODO+15':'LODO')
-    .replace(/\bLODO\s*(?:\+|plus)\s*15\b/gi,'LODO+15')
+    .replace(/\bLODO\s*(?:\+|plus)\s*(?:15|fifteen)\b/gi,'LODO+15')
+    .replace(/\bstaggered[- ]dual\b/gi,'STAGGERED DUAL')
     .replace(/\bmini[ -]?triple\b/gi,'MINI TRIPLE')
     .replace(/\bairport (?:acceptance|arrival) rate\b/gi,'AAR')
     .replace(/\bAAR\s*(?:of\s*|[:=]\s*)?(\d+)/gi,'AAR$1')
@@ -65,7 +66,7 @@ function supported(line:string,quote:string,kind:string,station:string,allUTC:bo
   if (!line || /[<>{}•]|(?:not (?:mentioned|provided|reported|stated|available)|no information|unknown|n\/a)\b/i.test(line) ||
       /\b(?:ops|config|wx|weather|tmi)\s*:/i.test(line) || /\b\d{1,2}:\d\d\b|\b\d{4}\b|\b\d+\s*(?:ET|EST|EDT|local)\b/i.test(line)) return false;
   if ([...line.matchAll(/\b(\d+)Z\b/g)].some(m=>!/^([01]\d|2[0-3])[0-5]\d$|^2400$/.test(m[1]))) return false;
-  if (/\b(?:LODO|TRIPLE)\b/.test(line) && (station!=='CYYZ' || kind!=='runway')) return false;
+  if (/\b(?:LODO|TRIPLE|STAGGERED DUAL)\b/.test(line) && (station!=='CYYZ' || kind!=='runway')) return false;
   if (/\bAAR(?!\d)/i.test(line) || (kind!=='runway' && /AAR\d/.test(line))) return false;
   const src = shorthand(quote);
   if (/\d{4}Z/.test(line) && (!allUTC && !/(?:\dZ\b|\bZ\b|\bUTC\b|\bzulu\b)/i.test(src) ||
@@ -78,9 +79,15 @@ function supported(line:string,quote:string,kind:string,station:string,allUTC:bo
   if (/\bMINI TRIPLE\b/.test(line) && !/\bMINI TRIPLE\b/.test(src)) return false;
   if (/\b(?:GS|GDP)\b/.test(line) && /(?:\bno\b|\bnot\b|\bwithout\b)\s+(?:a |any |planned )?(?:GS|GDP)\b/i.test(src) &&
       !/\b(?:no|not|without)\b/i.test(line)) return false;
-  if (/\bLODO\+15\b/i.test(line) && !/LODO\+15|LODO.*15\s*MIT/i.test(src)) return false;
+  const offloads = /\b(?:15|fifteen)\s*MIT\s+off[- ]?loads?\b/i.test(src);
+  if (/\b(?:LODO\+15|STAGGERED DUAL)\b/.test(line)) {
+    if (/\b(?:no|not|without|cancelled|suspended|negative|unable)\b/i.test(src)) return false;
+    if (line.includes('STAGGERED DUAL') && !src.includes('STAGGERED DUAL')) return false;
+    if (line.includes('LODO+15') && !src.includes('LODO+15') && !offloads) return false;
+  }
   for(const token of ['LODO','TRIPLE','GS','GDP','APREQ','VMC','IMC','VCTS','MINIT','MIT','FCA','FIR','LLWS']) {
     const re = new RegExp('\\b'+token+'s?\\b','i');
+    if (token==='LODO' && offloads && line.includes('LODO+15')) continue;
     if (re.test(line) && !re.test(src)) return false;
   }
   const numbers=figures(quote);
@@ -123,5 +130,5 @@ export function renderWebinar(raw:unknown,source:string):WebinarDraft {
   return {body:sections.join('\n\n'),evidence,withheld};
 }
 function rank(s:string) {
-  return /^(LODO|TRIPLE|MINI TRIPLE)/.test(s)?3:/^planned AAR/i.test(s)?2:/^AAR/.test(s)?1:0;
+  return /^(LODO|TRIPLE|MINI TRIPLE|STAGGERED DUAL)/.test(s)?3:/^planned AAR/i.test(s)?2:/^AAR/.test(s)?1:0;
 }
