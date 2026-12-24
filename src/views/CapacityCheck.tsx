@@ -6,6 +6,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElemen
 import { YyzMode } from '../components/YyzMode';
 import { useShift } from '../shift/Provider';
 import { runwayRow } from '../yyzMode';
+import { signature, windowText, type Snapshot } from '../savedBriefing';
+import { SavedStatus, useSavedBriefing } from '../components/SavedBriefing';
 import { aiFailure, aiHeaders, aiName, useAIProvider } from '../ai';
 import { readBriefing } from '../aiReply';
 import type { AarSpec, DemandAirport } from '../../shared/aadc';
@@ -13,7 +15,7 @@ import { closedMinutes, rowLabel, rowShort, runCheck, type AtfmData, type CatKey
 import { findEnd, getAirport } from '../airports';
 import { condFor, type AirportView } from '../derive';
 import { useT } from '../i18n';
-import { useLive, type Prefs } from '../store';
+import type { Prefs } from '../store';
 import { Disclosure, Icon, Seg, useFmt } from '../ui';
 import { activeUpdate, distanceTrial, publishedTiers, type GdpUpdate } from '../../shared/gdpPolicy';
 import { ScopeComparison, ScopeNotice, useProgramExemptions, useProgramLookup } from './GdpScope';
@@ -43,7 +45,6 @@ const z = (ms: number | null | undefined) => (ms == null ? null : `${new Date(ms
 const windText = (w: { dir: number | null; speed: number; gust: number | null; variable: boolean; calm: boolean } | null | undefined) =>
   !w ? '—' : w.calm ? 'CALM' : `${w.variable || w.dir == null ? 'VRB' : String(w.dir).padStart(3, '0')}${String(w.speed).padStart(2, '0')}${w.gust ? `G${w.gust}` : ''}KT`;
 const range = (lo: number, hi: number, open = false, upper = false) => `${upper ? '≤' : ''}${lo === hi ? lo : `${lo}–${hi}`}${open ? '+' : ''}`;
-const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 type T = (k: string, p?: Record<string, string | number>) => string;
 
 export function CapacityCheck({ icao, d, spec, v, now, tz, comparison, prefs, patch, focused }: {
@@ -104,13 +105,14 @@ export function CapacityCheck({ icao, d, spec, v, now, tz, comparison, prefs, pa
     [res, v, closures, tiers, icao, prefs.lang, update, scopeError, tmi, declared]);
 
   if (comparison) return comparison(res?.hours ?? []);
-  if (!atfm || !tiers) return <p className="empty">{t('loading')}</p>;
-  if (!atfm.configured || !data) return <p className="note warn">{t('cc.notConfigured')}{atfm.error ? ` (${atfm.error})` : ''}</p>;
-  if (!ap) return <p className="note">{focused
+  const retained = <SavedCapacity icao={icao} lang={prefs.lang} demo={prefs.demo}/>;
+  if (!atfm || !tiers) return <>{retained}<p className="empty">{t('loading')}</p></>;
+  if (!atfm.configured || !data) return <>{retained}<p className="note warn">{t('cc.notConfigured')}{atfm.error ? ` (${atfm.error})` : ''}</p></>;
+  if (!ap) return <>{retained}<p className="note">{focused
     ? (prefs.lang === 'fr' ? `Aucun tableau de taux ATFM disponible pour ${icao}.` : `No ATFM rate table is available for ${icao}.`)
-    : t('cc.noTable', { x: Object.keys(data.airports).sort().join(', ') })}</p>;
-  if (!v) return <p className="note">{t('cc.notMonitored', { x: icao })}</p>;
-  if (!res || !payload) return null;
+    : t('cc.noTable', { x: Object.keys(data.airports).sort().join(', ') })}</p></>;
+  if (!v) return <>{retained}<p className="note">{t('cc.notMonitored', { x: icao })}</p></>;
+  if (!res || !payload) return retained;
   const horizon = hourStart + H * prefs.capHours;
   const programs = tmi.notices.filter(n => inForce(n) && Date.parse(n.start) < horizon);
   const affected = tmi.conflict || programs.length > 0 || tmi.restrictions.some(r =>
@@ -148,7 +150,7 @@ export function CapacityCheck({ icao, d, spec, v, now, tz, comparison, prefs, pa
       {(program || scopeError || (update && !distanceTrial(update) && !tiers.tiers[icao]?.length)) && <ScopeNotice icao={icao} update={update} data={exemptions}
         capacity={!!program} applied={[...new Set(scenarios.flatMap(g => g.individual ?? []))]} error={scopeError} incomplete={!tiers.tiers[icao]?.length && !distanceTrial(update)} />}
       {update && icao === 'CYYZ' && <ScopeComparison rows={scenarios} update={update} />}
-      {res.hours.some(h => h.plan == null) ? null : tmi.health === 'loading' ? <p className="small muted">{t('tm.loading')}</p> : <Briefing period={hhmm(hourStart) + '–' + hhmm(horizon - 60000) + (f.mode === 'utc' ? '' : ' ' + f.zone(new Date(hourStart).toISOString(), tz))} key={icao+(declared ?? '')} icao={icao} lang={prefs.lang} payload={payload} cacheKey={`${icao}|${declared ?? ''}|${prefs.lang}|${hourStart}|${rowId ?? 'auto'}|${prefs.capHours}|${prefs.capWinter}|${prefs.demo}|${scopeError ? 'unavailable' : update?.id ?? ''}`} demo={prefs.demo} hhmm={hhmm} />}
+      {res.hours.some(h => h.plan == null) || tmi.health === 'loading' ? <>{retained}{tmi.health==='loading' && <p className="small muted">{t('tm.loading')}</p>}</> : <Briefing from={hourStart} to={horizon} period={hhmm(hourStart) + '–' + hhmm(horizon - 60000) + (f.mode === 'utc' ? '' : ' ' + f.zone(new Date(hourStart).toISOString(), tz))} key={icao} icao={icao} lang={prefs.lang} payload={payload} cacheKey={`${icao}|${declared ?? ''}|${prefs.lang}|${hourStart}|${rowId ?? 'auto'}|${prefs.capHours}|${prefs.capWinter}|${prefs.demo}|${scopeError ? 'unavailable' : update?.id ?? ''}`} demo={prefs.demo} hhmm={hhmm} />}
       <HourTable icao={icao} tmi={tmi} res={res} hhmm={hhmm} catLabel={catLabel} />
       {res.late.moved + res.late.dropped > 0 && <p className="small muted" data-cc-late>{t('cc.late', { a: res.late.moved, b: res.late.dropped })}</p>}
       <Disclosure summary={t('cc.about')}>
@@ -263,10 +265,6 @@ function HourRow({ icao, h, res, hhmm, catLabel, tmi }: { icao:string; tmi: TmiC
 
 // ---------------------------------------------------------------- On-demand briefing
 
-interface Brief { tmiSig: string; text: string; model: string; at: string; sig: string; done: boolean }
-const briefs = new Map<string, Brief>();
-useLive.subscribe((s,prev)=>{ if(s.ui.authRequired && !prev.ui.authRequired) briefs.clear(); });
-
 /** "## Title" lines as headings, "- " lines as bullets, the rest as paragraphs. */
 export function BriefText({ text }: { text: string }) {
   const blocks: ReactElement[] = [];
@@ -284,17 +282,31 @@ export function BriefText({ text }: { text: string }) {
   return <div className="cc-brief-text" data-cc-brief-text>{blocks}</div>;
 }
 
-function Briefing({ icao, lang, payload, cacheKey:scope, demo, hhmm, period }: { period: string; icao: string; lang: 'en' | 'fr'; payload: ReturnType<typeof checkPayload>; cacheKey: string; demo: boolean; hhmm: (ms: number) => string }) {
+export function SavedCapacity({icao,lang,demo}:{icao:string;lang:'en'|'fr';demo:boolean}) {
+  const store=useSavedBriefing('capacity',icao,demo);
+  const b=store.value;
+  if(!b && !store.issue) return null;
+  return <section className="cc-brief" data-saved-capacity>
+    <div className="raw-h"><h4>{icao} · {lang==='fr'?'Breffage enregistré':'Saved briefing'}</h4>
+      {b && <button className="btn btn-sm" data-cc-clear onClick={store.clear}>{lang==='fr'?'Effacer':'Clear'}</button>}
+    </div>
+    <SavedStatus store={store} fr={lang==='fr'} stale={false}/>
+    {b && <><p className="src-warn">{lang==='fr'?'Données actuelles non vérifiées.':'Current data unverified.'}</p><BriefText text={b.text}/></>}
+  </section>;
+}
+
+function Briefing({ icao, lang, payload, cacheKey:scope, demo, hhmm, period,from,to }: { from:number;to:number;period: string; icao: string; lang: 'en' | 'fr'; payload: ReturnType<typeof checkPayload>; cacheKey: string; demo: boolean; hhmm: (ms: number) => string }) {
   const t = useT();
   const provider = useAIProvider();
-  const cacheKey = provider+'|'+scope;
+  const store = useSavedBriefing('capacity',icao,demo);
+  const cacheKey = store.key;
   const body = useMemo(() => ({ ...payload, generatedAt: undefined }), [payload]);
   // Send fresh ages without invalidating the briefing every minute.
-  const sig = useMemo(() => hash(JSON.stringify({ ...body, metarAgeMin: undefined, atis: { ...body.atis, ageMin: undefined } })), [body]);
-  const tmiSig = JSON.stringify(body.canadianAdvisories ?? null);
-  const [storedBrief, setBrief] = useState<Brief | null>(() => briefs.get(cacheKey) ?? null);
-  const changed = !!storedBrief && storedBrief.tmiSig !== tmiSig;
-  const brief = changed ? null : storedBrief;
+  const sig = useMemo(() => signature([scope,{ ...body, metarAgeMin: undefined, atis: { ...body.atis, ageMin: undefined } }]), [body,scope]);
+  const tmiSig = signature(body.canadianAdvisories ?? null);
+  const [preview, setBrief] = useState<Snapshot|null>(null);
+  const brief = store.value ?? preview;
+  const changed = !!brief && brief.tmiSig !== tmiSig;
   const [st, setSt] = useState<{ loading: boolean; error?: string }>({ loading: false });
   const [copied, setCopied] = useState(false);
   const ctl = useRef<AbortController | null>(null);
@@ -313,50 +325,52 @@ function Briefing({ icao, lang, payload, cacheKey:scope, demo, hhmm, period }: {
         setSt({ loading: false, error: aiFailure(r.status,lang,provider) ?? t('ask.error') });
         return;
       }
-      const b: Brief = { tmiSig, text: '', model: r.headers.get('x-vigie-model') ?? '', at: r.headers.get('x-vigie-at') ?? new Date().toISOString(), sig: s, done: false };
+      const b: Snapshot = { from,to,provider,sources:[],tmiSig, text: '', model: r.headers.get('x-vigie-model') ?? '', at: r.headers.get('x-vigie-at') ?? new Date().toISOString(), sig: s, done: false };
       setBrief({ ...b });
       b.text = await readBriefing(r.body,ac.signal,text=>setBrief({ ...b,text }));
       ac.signal.throwIfAborted();
       b.done = true;
-      briefs.set(cacheKey, b);
-      setBrief({ ...b });
+      store.save(b);
+      setBrief(null);
       setSt({ loading: false });
     } catch {
       if (ac.signal.aborted) return;
-      setBrief(briefs.get(cacheKey) ?? null);
+      setBrief(null);
       setSt({ loading: false, error: t('ai.incomplete') });
     }
   };
   useLayoutEffect(() => {
-    setBrief(briefs.get(cacheKey) ?? null);
+    setBrief(null);
     setSt({ loading: false });
     setCopied(false);
     return () => ctl.current?.abort();
   }, [cacheKey]);
-  const stale = brief?.done && brief.sig !== sig;
-  const copyText = brief?.text.replace(/^## /gm, '') ?? '';
+  const stale = !!brief?.done && (brief.sig !== sig || brief.provider!==provider || changed);
+  const copyText = brief ? icao+' · '+windowText(brief)+'\n'+brief.text.replace(/^## /gm, '') : '';
   return (
     <>
     <AnalysisQuestions kind="assess" icao={icao} period={period} scope={scope} demo={demo} dataKey={sig}
-      reference={brief?.done && !stale && briefs.get(cacheKey)?.at === brief.at ? brief : null}
+      reference={brief?.done && !stale ? brief : null}
       prepare={async () => ({ icao, lang, check: body })} />
     <section className="cc-brief" data-cc-brief aria-busy={st.loading}>
       <div className="raw-h">
-        <h4>{t('cc.brief')} · {aiName(provider)}</h4>
+        <h4>{t('cc.brief')} · {aiName(brief?.provider ?? provider)}</h4>
         <span className="cc-brief-actions">
+          {store.value && <button className="btn btn-sm" data-cc-clear disabled={st.loading} onClick={store.clear}>{lang==='fr'?'Effacer':'Clear'}</button>}
           {brief?.done && <button className="btn btn-sm" data-cc-copy onClick={() => navigator.clipboard?.writeText(copyText).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => {})}><Icon.copy />{copied ? t('gdp.copied') : t('cc.copy')}</button>}
-          <button className={`btn btn-sm${st.loading ? ' spin' : ''}`} data-cc-ask disabled={st.loading} onClick={() => run(Boolean(brief))}><Icon.refresh />{brief ? t('cc.regenerate') : t('cc.generate')}</button>
+          <button className={`btn btn-sm${st.loading ? ' spin' : ''}`} data-cc-ask disabled={!cacheKey || st.loading} onClick={() => run(Boolean(brief))}><Icon.refresh />{brief ? t('cc.regenerate') : t('cc.generate')}</button>
         </span>
       </div>
+      <SavedStatus store={store} fr={lang==='fr'} stale={stale && !changed}/>
       {changed && !st.loading && <p className="src-warn">{t('tm.changed')}</p>}
-      {st.loading && !brief?.text && <p className="small muted cc-thinking">{t('cc.thinking')}</p>}
+      {st.loading && (!brief?.text || store.value) && <p className="small muted cc-thinking">{t('cc.thinking')}</p>}
       {!st.loading && !brief && !st.error && <p className="small muted">{demo && t('cc.demoNoAuto')+' '}{t('cc.requestAI',{provider:aiName(provider)})}</p>}
       {st.error && <p className="note warn" role="alert">{st.error}</p>}
       {brief?.text && <BriefText text={brief.text} />}
       {brief?.done && (
         <p className="small muted cc-brief-foot">
           {t('cc.by', { m: brief.model, t: hhmm(Date.parse(brief.at)) })}
-          {stale && <span className="src-warn"> · {t('cc.stale')}</span>}
+
         </p>
       )}
     </section>

@@ -1,6 +1,8 @@
 // Weather discussion by the selected provider, on request only.
 // The server gathers METAR/TAF, the GFA charts covering the period, AIRMET/SIGMET, PIREPs, upper winds and the ECCC
 // public forecast; the browser adds the ATIS and runways it knows. The answer streams in as plain text.
+import { signature, windowText, type Snapshot } from '../savedBriefing';
+import { SavedStatus, useSavedBriefing } from '../components/SavedBriefing';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { aiFailure, aiHeaders, aiName, useAIProvider } from '../ai';
 import { readBriefing } from '../aiReply';
@@ -18,10 +20,6 @@ import { AnalysisQuestions } from '../components/AnalysisQuestions';
 import { TimeField } from './TimeField';
 
 const H = 3600_000;
-interface Disc { text: string; model: string; at: string; sources: Array<{ k: string; label: string; ok: boolean; note?: string }>; done: boolean; cached: boolean }
-const discs = new Map<string, Disc>();
-useLive.subscribe((s,prev)=>{ if(s.ui.authRequired && !prev.ui.authRequired) discs.clear(); });
-
 /** The period for a preset: from the start of the current hour. */
 export function presetPeriod(preset: WxDiscPrefs['preset'], now: number, custom: { from: string; to: string }): [number, number] {
   const h0 = Math.floor(now / H) * H;
@@ -52,20 +50,25 @@ export function WxDiscussion({ v, views, now, focusIcao }: { v: AirportView; vie
   const tz = view?.tz ?? ap?.tz ?? 'UTC';
   const [from, to] = presetPeriod(p.preset, now, p);
   const scope = `${icao}|${from}|${to}|${lang}|${demo}`;
-  const key = provider+'|'+scope;
-  const [disc, setDisc] = useState<Disc | null>(() => discs.get(key) ?? null);
+  const store = useSavedBriefing('wx',icao,demo);
+  const key = store.key;
+  const sig = signature([scope,view?.metar?.raw,view?.taf?.raw,view?.atis?.raw,view?.atisStale,view?.metarStale,view?.tafExpired,view?.limits,view?.rsc,view?.arr,view?.dep]);
+  const [preview,setDisc] = useState<Snapshot|null>(null);
+  const disc = store.value ?? preview;
+  const stale = !!disc && (disc.sig!==sig || disc.provider!==provider || now>=disc.to);
   const [st, setSt] = useState<{ loading: boolean; error?: string }>({ loading: false });
   const [copied, setCopied] = useState(false);
   const [briefCopied, setBriefCopied] = useState(false);
   const ctl = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
-    setDisc(discs.get(key) ?? null); setSt({ loading:false }); setCopied(false); setBriefCopied(false);
+    setDisc(null); setSt({ loading:false }); setCopied(false); setBriefCopied(false);
     return () => ctl.current?.abort();
   }, [key]);
 
   const setPeriod = (a: number, b: number) => set({ preset: 'custom', from: new Date(a).toISOString(), to: new Date(b > a ? b : a + H).toISOString() });
   const z = (ms: number) => `${f.time(new Date(ms).toISOString(), tz)}`;
   const span = `${z(from)}–${z(to - 60_000)}${f.mode === 'utc' ? '' : ` ${f.zone(new Date(from).toISOString(), tz)}`}`;
+  const reportSpan = disc ? windowText(disc) : span;
   const hours = Math.round(((to - from) / H) * 10) / 10;
   const tooLong = to - from > 36 * H;
 
@@ -98,7 +101,7 @@ export function WxDiscussion({ v, views, now, focusIcao }: { v: AirportView; vie
     const ac = new AbortController();
     ctl.current = ac;
     setSt({ loading: true });
-    const k = key;
+
     try {
       const body = await prepare(ac.signal);
       const r = await fetch('/api/ocr?what=wxdisc', { method: 'POST', signal: ac.signal, headers: { 'content-type': 'application/json', ...aiHeaders(provider) }, body: JSON.stringify({ ...body, fresh }) });
@@ -107,19 +110,22 @@ export function WxDiscussion({ v, views, now, focusIcao }: { v: AirportView; vie
         setSt({ loading: false, error: aiFailure(r.status,lang,provider) ?? t(r.status===404?'ask.missing':'ask.error') });
         return;
       }
-      let sources: Disc['sources'] = [];
+      let sources: Snapshot['sources'] = [];
       try { sources = JSON.parse(decodeURIComponent(r.headers.get('x-vigie-sources') ?? '[]')); } catch { /* none */ }
-      const d: Disc = { text: '', model: r.headers.get('x-vigie-model') ?? '', at: r.headers.get('x-vigie-at') ?? new Date().toISOString(), sources, done: false, cached: r.headers.get('x-vigie-cached') === '1' };
+      if (!Array.isArray(sources)) sources=[];
+      sources=sources.filter(s=>s && typeof s.label==='string' && typeof s.ok==='boolean')
+        .map(({k,label,ok,note})=>({k,label,ok,note:typeof note==='string'?note:undefined}));
+      const d: Snapshot = { from,to,sig,provider,text: '', model: r.headers.get('x-vigie-model') ?? '', at: r.headers.get('x-vigie-at') ?? new Date().toISOString(), sources, done: false };
       setDisc({ ...d });
       d.text = await readBriefing(r.body,ac.signal,text=>setDisc({ ...d,text }));
       ac.signal.throwIfAborted();
       d.done = true;
-      discs.set(k, d);
-      setDisc({ ...d });
+      store.save(d);
+      setDisc(null);
       setSt({ loading: false });
     } catch {
       if (ac.signal.aborted) return;
-      setDisc(discs.get(k) ?? null);
+      setDisc(null);
       setSt({ loading: false, error: t('ai.incomplete') });
     }
   };
@@ -131,10 +137,10 @@ export function WxDiscussion({ v, views, now, focusIcao }: { v: AirportView; vie
   // what leaves the app keeps its origin: made by an AI, when, and from what
   const origin = disc ? t('wd.copyHead', { m: disc.model || 'AI', t: `${new Date(disc.at).toISOString().slice(0, 16).replace('T', ' ')}Z` }) : '';
   const madeFrom = disc?.sources.length ? `\n\n${t('wd.copySources', { x: disc.sources.filter(s => s.ok).map(s => s.label).join(', ') || '—' })}${disc.sources.some(s => !s.ok) ? ` · ${t('ov.missing')}: ${disc.sources.filter(s => !s.ok).map(s => s.label).join(', ')}` : ''}` : '';
-  const copyText = disc ? `${icao} — ${span}\n${origin}\n\n${disc.text.replace(/^## /gm, '')}${madeFrom}` : '';
+  const copyText = disc ? `${icao} — ${reportSpan}\n${origin}\n\n${disc.text.replace(/^## /gm, '')}${madeFrom}` : '';
   // the briefing, read aloud at the ops briefing: shown apart, in bold, with its own Copy button
   const parts = disc?.text ? splitBriefing(disc.text) : null;
-  const briefText = parts?.briefing ? `${icao} — ${span}\n${origin}\n\n${parts.briefing}${madeFrom}` : '';
+  const briefText = parts?.briefing ? `${icao} — ${reportSpan}\n${origin}\n\n${parts.briefing}${madeFrom}` : '';
 
   return (
     <section className="wd" data-wd aria-busy={st.loading}>
@@ -162,18 +168,20 @@ export function WxDiscussion({ v, views, now, focusIcao }: { v: AirportView; vie
 
       {!tooLong && <AnalysisQuestions kind="wxdisc" icao={icao} period={span} scope={scope} demo={demo}
         dataKey={JSON.stringify([view?.metar?.raw, view?.taf?.raw, view?.atis?.raw, view?.atisStale, view?.limits])}
-        reference={disc?.done && discs.get(key)?.at === disc.at && !demo ? disc : null}
+        reference={disc?.done && !stale && !demo ? disc : null}
         prepare={signal => prepare(signal, true)} />}
 
       <div className="raw-h">
-        <h4>{t('wd.title', { a: icao, p: span })} · {aiName(provider)}</h4>
+        <h4>{t('wd.title', { a: icao, p: reportSpan })} · {aiName(disc?.provider ?? provider)}</h4>
         <span className="cc-brief-actions">
+          {store.value && <button className="btn btn-sm" data-wd-clear disabled={st.loading} onClick={store.clear}>{lang==='fr'?'Effacer':'Clear'}</button>}
           {disc?.done && <button className="btn btn-sm" data-wd-copy onClick={() => navigator.clipboard?.writeText(copyText).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => {})}><Icon.copy />{copied ? t('gdp.copied') : t('cc.copy')}</button>}
-          <button className={`btn btn-sm${st.loading ? ' spin' : ''}`} data-wd-go disabled={st.loading || tooLong} onClick={() => run(Boolean(disc))}><Icon.refresh />{disc ? t('cc.regenerate') : t('wd.write')}</button>
+          <button className={`btn btn-sm${st.loading ? ' spin' : ''}`} data-wd-go disabled={!key || st.loading || tooLong} onClick={() => run(Boolean(disc))}><Icon.refresh />{disc ? t('cc.regenerate') : t('wd.write')}</button>
         </span>
       </div>
+      <SavedStatus store={store} fr={lang==='fr'} stale={stale}/>
       {!disc && !st.loading && !st.error && <p className="small muted">{t(demo ? 'wd.demo' : 'wd.how',{provider:aiName(provider)})}</p>}
-      {st.loading && !disc?.text && <p className="small muted cc-thinking">{t('wd.thinking')}</p>}
+      {st.loading && (!disc?.text || store.value) && <p className="small muted cc-thinking">{t('wd.thinking')}</p>}
       {st.error && <p className="note warn" role="alert">{st.error}</p>}
       {parts?.briefing != null && (
         <div className="wd-brief" data-wd-brief>

@@ -19,7 +19,7 @@ import { FieldPanel } from '../components/FieldPanel';
 import { TmiPanel, useTmi } from '../components/Tmi';
 import { CptPlans } from './CptPlans';
 import { useShift } from '../shift/Provider';
-import { CapacityCheck } from './CapacityCheck';
+import { CapacityCheck, SavedCapacity } from './CapacityCheck';
 import { AarPeriods, AarPeriodsToggle, AarSingle, useOwnRateLabel } from './AarRates';
 import { TimeField } from './TimeField';
 import { traffic } from '../overview';
@@ -419,6 +419,8 @@ export function DemandView({ views, focusIcao }: { views: AirportView[]; focusIc
       </>
     }>
       {comparison}
+      {prefs.demandMode==='check' && !covered.includes(focusIcao ?? prefs.demandSel) && !extra &&
+        <SavedCapacity icao={focusIcao ?? prefs.demandSel} lang={prefs.lang} demo={prefs.demo}/>}
       {feedState.error && <p className="note warn" role="alert">{feedState.error}</p>}
       {!focusIcao && editing && <DemandAirportsEditor shown={shown} coverage={feed?.coverage ?? null} uncovered={notCovered} onDone={() => setEditing(false)} />}
       {!shown.length && !editing && !extra && <p className="empty">{t('dc.noneShown')}</p>}
