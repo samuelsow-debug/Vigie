@@ -1,10 +1,15 @@
-// Hourly mean for HRRR, otherwise instantaneous surface rates, in liquid-equivalent mm/h. Never sum samples as accumulations.
-export const models = ['gfs','rdps','rap','hrrr'] as const;
+// Liquid-equivalent mm/h. Hourly means for HRRR and Open-Meteo, instantaneous elsewhere.
+const gridModels = ['gfs','rdps','rap','hrrr'] as const;
+export type GridModel = typeof gridModels[number];
+export const models = [...gridModels,'ecmwf','gdps','nbm'] as const;
 export type Model = typeof models[number];
-export interface Sample { at: number; rate: number; types: number[]; tempC?: number }
-export interface Forecast { model: Model; icao: string; run: number; samples: Sample[]; stale?: boolean }
+export function isHourlyFeed(m:Model): m is Exclude<Model,GridModel> {
+  return m==='ecmwf' || m==='gdps' || m==='nbm';
+}
+export interface Sample { at: number; rate: number; types: number[]; tempC?: number; snowCm?: number | null }
+export interface Forecast { model: Model; icao: string; run: number | null; retrieved?: number; samples: Sample[]; stale?: boolean }
 export const hour = 3600000;
-export function pivotal(model: Model, run: number, at: number) {
+export function pivotal(model: GridModel, run: number, at: number) {
   const rh = new Date(run).toISOString().replace(/\D/g,'').slice(0,10);
   const p = { gfs:'prateptype_cat-met', rdps:'prateptype-imp', rap:'ref1km_ptype', hrrr:'ref1km_ptype' }[model];
   return 'https://www.pivotalweather.com/model.php?' + new URLSearchParams({
@@ -13,7 +18,7 @@ export function pivotal(model: Model, run: number, at: number) {
 }
 
 // WMO GRIB2 table 4.201 for RDPS. NOAA fields are separate flags and can overlap.
-export function readPoint(csv: string, model: Model, run: number, lat: number, lon: number, typesCsv?: string, temperatureCsv?: string): Sample[] {
+export function readPoint(csv: string, model: GridModel, run: number, lat: number, lon: number, typesCsv?: string, temperatureCsv?: string): Sample[] {
   const temperatures = new Map<string,number>();
   if (temperatureCsv) {
     const [header,...rows] = temperatureCsv.trim().split(/\r?\n/);

@@ -1,12 +1,13 @@
+import { hourlyForecast } from './hourlyForecast';
 import { getAirport } from '../src/airports';
-import { hour, models, readPoint, type Model, type Forecast } from '../shared/modelForecast';
+import { hour, isHourlyFeed, models, type GridModel, readPoint, type Model, type Forecast } from '../shared/modelForecast';
 import { cached, fetchUpstream, json, wrap } from './http';
 
 const root = 'https://thredds.ucar.edu/thredds';
 const paths = { gfs:'NCEP/GFS/Global_0p25deg', rdps:'CMC/RDPS/NA_10km', rap:'NCEP/RAP/CONUS_13km', hrrr:'NCEP/HRRR/CONUS_2p5km' };
 const prefixes = { gfs:'GFS_Global_0p25deg', rdps:'CMC_RDPS_10km', rap:'RR_CONUS_13km', hrrr:'HRRR_CONUS_2p5km' };
 
-export function cycles(model: Model, xml: string, now: number) {
+export function cycles(model: GridModel, xml: string, now: number) {
   const re = new RegExp('/'+prefixes[model]+'_(\\d{4})(\\d{2})(\\d{2})_(\\d{2})00\\.grib2"', 'g');
   const dates = new Map<number,string>();
   for (const m of xml.matchAll(re)) {
@@ -17,6 +18,7 @@ export function cycles(model: Model, xml: string, now: number) {
 }
 
 async function forecast(model: Model, icao: string, lat: number, lon: number): Promise<Forecast> {
+  if (isHourlyFeed(model)) return hourlyForecast(model,icao,lat,lon);
   const path = '/grib/'+paths[model];
   const catalog = await cached('catalog:'+model, 600000, async () => {
     const r = await fetchUpstream(root+'/catalog'+path+'/catalog.xml',{timeoutMs:8000});

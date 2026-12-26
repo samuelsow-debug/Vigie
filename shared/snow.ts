@@ -1,7 +1,8 @@
-import { hour, type Model, type Sample } from './modelForecast';
+import { hour, isHourlyFeed, type Model, type Sample } from './modelForecast';
 
 // Screening assumptions for fresh snow. Mixed precipitation has no known snow fraction.
 export function snowfall(s: Sample) {
+  if (s.snowCm!==undefined) return s.snowCm===null ? null : {cm:s.snowCm,ratio:0};
   if (!s.rate) return { cm:0, ratio:0 };
   if (s.types.length!==1) return null;
   const type = s.types[0];
@@ -16,7 +17,7 @@ export function snowBand(cm:number) {
   return cm>=2 ? 'high' : cm>=1 ? 'medium' : 'low';
 }
 
-// Integrate linearly between instantaneous samples. HRRR already covers the
+// Integrate linearly between instantaneous samples. Each hourly mean already covers the
 // preceding hour. Reject partial windows, gaps and indeterminate snow fractions.
 export function accumulation(samples:Sample[], model:Model, start:number, hours:number) {
   const step = model==='gfs' ? 3 : 1;
@@ -28,7 +29,7 @@ export function accumulation(samples:Sample[], model:Model, start:number, hours:
     if (!b) return null;
     const right = snowfall(b);
     if (!right) return null;
-    if (model==='hrrr') total+=right.cm;
+    if (model==='hrrr' || isHourlyFeed(model)) total+=right.cm;
     else {
       const a = byTime.get(end-step*hour);
       const left = a && snowfall(a);
@@ -40,7 +41,7 @@ export function accumulation(samples:Sample[], model:Model, start:number, hours:
 }
 
 export function winterImpacts(rows:Sample[]) {
-  const has = (...codes:number[]) => rows.some(s=>s.rate>0 && s.types.some(t=>codes.includes(t)));
+  const has = (...codes:number[]) => rows.some(s=>(s.rate>0 || !!s.snowCm) && s.types.some(t=>codes.includes(t)));
   return {
     snow:has(5,6,7), ice:has(3,8,12), wet:has(6,7),
     peak:Math.max(0,...rows.map(s=>snowfall(s)?.cm??0)),
