@@ -1,3 +1,5 @@
+import { useModelPreload } from './modelData';
+import { UpdateNotice } from './UpdateNotice';
 import { authState } from './auth';
 import { flush } from './briefSync';
 import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
@@ -91,6 +93,7 @@ export default function App() {
   const ui = useLive(s => s.ui);
   const setUi = useLive(s => s.setUi);
   const views = useAirportViews();
+  useModelPreload(demo || ui.authRequired ? '' : views.map(v => v.icao).sort().join(','));
   useJournal(views);
   useEffect(()=>{
     if(demo || ui.authRequired) return;
@@ -170,6 +173,7 @@ export default function App() {
       onClick={e => { if (ui.menuOpen && (e.target as HTMLElement).classList.contains('shell')) setUi({ menuOpen: false }); }}>
       <Sidebar views={views} />
       <div className="workspace" inert={ui.menuOpen}>
+        <UpdateNotice />
         {demo && (
           <div className="demo-banner" role="alert">
             <span>{t('demo.banner')}</span>

@@ -338,3 +338,11 @@ python3 e2e/layout_sweep.py   # every page, both languages, eight widths: nothin
 node scripts/build-airports.mjs airports.csv runways.csv   # refresh airport/runway data from OurAirports
 ```
 Project layout: `shared/` (parsers and domain logic), `server/` (sources, cache, handlers), `api/` (generated Vercel functions), `src/` (UI), `tests/`, `e2e/`, `docs/`.
+
+### Airport weather models
+
+While Vigie is visible and online, it preloads GFS for monitored airports one at a time. Other models load on selection. A forecast stays fresh for 15 minutes. During a provider failure, Vigie labels the previous forecast and stops showing it after two hours or when it has no future samples. The open panel retries after 15 seconds (60 seconds for rate limits), backing off to five minutes.
+
+For reuse across server instances, connect a private Vercel Blob store using the existing `BLOB_STORE_ID` or `BLOB_READ_WRITE_TOKEN`. Forecast snapshots are stored under `vigie/models/v1/` by model and ICAO. If storage is unavailable, the server still fetches forecasts and keeps an in-memory cache.
+
+To run the tablet regression, build with `npm run build`, serve `dist` at `http://127.0.0.1:5371` and run `python3 e2e/weather_models.py` with Playwright and Chromium installed. The test simulates provider responses and a new deployment.

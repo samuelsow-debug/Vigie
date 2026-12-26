@@ -79,3 +79,16 @@ export function readPoint(csv: string, model: GridModel, run: number, lat: numbe
   }
   return [...result.values()].sort((a,b)=>a.at-b.at);
 }
+
+export const refreshMs = 15 * 60_000;
+export const maxAgeMs = 2 * hour;
+export type ForecastIssue = 'timeout' | 'limited' | 'unavailable' | 'incomplete' | 'network' | 'auth';
+export type ForecastSnapshot = Forecast & { fetchedAt: number; issue?: ForecastIssue };
+
+export function usableForecast(d: ForecastSnapshot | undefined, icao: string, model: Model, now: number) {
+  return d && d.icao === icao && d.model === model &&
+    Number.isFinite(isHourlyFeed(model) ? d.retrieved : d.run) &&
+    Number.isFinite(d.fetchedAt) && d.fetchedAt <= now + 60_000 && now - d.fetchedAt < maxAgeMs &&
+    Array.isArray(d.samples) && d.samples.some(s => s.at >= now && s.at < now + 168 * hour) &&
+    d.samples.every(s => Number.isFinite(s.at) && Number.isFinite(s.rate) && Array.isArray(s.types));
+}

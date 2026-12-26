@@ -1,3 +1,4 @@
+import { forecastIssue, modelSnapshot } from './modelCache';
 import { hourlyForecast } from './hourlyForecast';
 import { getAirport } from '../src/airports';
 import { hour, isHourlyFeed, models, type GridModel, readPoint, type Model, type Forecast } from '../shared/modelForecast';
@@ -26,11 +27,12 @@ async function forecast(model: Model, icao: string, lat: number, lon: number): P
     return r.text;
   });
   const now = Date.now();
+  let failure: unknown = Error('No usable model cycle');
   for (const [run,file] of cycles(model,catalog.value,now).slice(0,2)) {
     const base = root+'/ncss/grid'+path+'/'+file+'?var=';
     const point = '&latitude='+lat.toFixed(3)+'&longitude='+lon.toFixed(3);
     const read = async (vars:string) => (await fetchUpstream(base+vars+point+'&time=all&accept=csv',
-      {timeoutMs:model==='rdps'?38000:18000,accept:'text/csv'})).text;
+      {timeoutMs:model==='rdps'?32000:18000,accept:'text/csv'})).text;
     try {
       const temperature = read('Temperature_height_above_ground&vertCoord=2').catch(()=>undefined);
       const [csv,types] = model==='rdps'
@@ -41,9 +43,9 @@ async function forecast(model: Model, icao: string, lat: number, lon: number): P
         : [await read('Categorical_Freezing_Rain_surface,Categorical_Ice_Pellets_surface,Categorical_Rain_surface,Categorical_Snow_surface,Precipitation_rate_surface')];
       const samples = readPoint(csv,model,run,lat,lon,types,await temperature);
       if (samples.filter(s=>s.at>=now).length>=3) return {model,icao,run,samples};
-    } catch { /* The latest file can still be under construction. Never merge cycles. */ }
+    } catch (e) { failure = e; }
   }
-  throw Error('No usable model cycle');
+  throw failure;
 }
 
 export const handleModel = wrap(async (_req,url) => {
@@ -51,8 +53,9 @@ export const handleModel = wrap(async (_req,url) => {
   const ap = getAirport(url.searchParams.get('icao') ?? '');
   if (!ap || !models.includes(model)) return json({error:'Invalid model or airport'},{status:400});
   try {
-    const result = await cached('forecast:v2:'+model+':'+ap.icao, 15*60000,
-      () => forecast(model,ap.icao,ap.lat,ap.lon), { staleMaxMs: 2*hour });
-    return json({...result.value,stale:result.stale},{sMaxAge:result.stale?60:600,swr:0});
-  } catch { return json({error:'Forecast unavailable'},{status:503}); }
+    const result = await modelSnapshot(ap.icao, model, () => forecast(model,ap.icao,ap.lat,ap.lon));
+    return json(result);
+  } catch (e) {
+    return json({error:'Forecast unavailable', issue:forecastIssue(e)}, {status:503});
+  }
 });
