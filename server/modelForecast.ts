@@ -3,15 +3,15 @@ import { hour, models, readPoint, type Model, type Forecast } from '../shared/mo
 import { cached, fetchUpstream, json, wrap } from './http';
 
 const root = 'https://thredds.ucar.edu/thredds';
-const paths = { gfs:'NCEP/GFS/Global_0p25deg', rdps:'CMC/RDPS/NA_10km', rap:'NCEP/RAP/CONUS_13km' };
-const prefixes = { gfs:'GFS_Global_0p25deg', rdps:'CMC_RDPS_10km', rap:'RR_CONUS_13km' };
+const paths = { gfs:'NCEP/GFS/Global_0p25deg', rdps:'CMC/RDPS/NA_10km', rap:'NCEP/RAP/CONUS_13km', hrrr:'NCEP/HRRR/CONUS_2p5km' };
+const prefixes = { gfs:'GFS_Global_0p25deg', rdps:'CMC_RDPS_10km', rap:'RR_CONUS_13km', hrrr:'HRRR_CONUS_2p5km' };
 
 export function cycles(model: Model, xml: string, now: number) {
   const re = new RegExp('/'+prefixes[model]+'_(\\d{4})(\\d{2})(\\d{2})_(\\d{2})00\\.grib2"', 'g');
   const dates = new Map<number,string>();
   for (const m of xml.matchAll(re)) {
     const run = Date.parse(m[1]+'-'+m[2]+'-'+m[3]+'T'+m[4]+':00Z');
-    if (run<=now && now-run < (model==='rap'?8:24)*hour) dates.set(run,m[0].slice(1,-1));
+    if (run<=now && now-run < (model==='rap'||model==='hrrr'?8:24)*hour) dates.set(run,m[0].slice(1,-1));
   }
   return [...dates].sort(([a],[b])=>b-a);
 }
@@ -32,6 +32,9 @@ async function forecast(model: Model, icao: string, lat: number, lon: number): P
     try {
       const [csv,types] = model==='rdps'
         ? await Promise.all([read('Precipitation_rate_surface'),read('Precipitation_type_surface')])
+        : model==='hrrr'
+        ? await Promise.all([read('Total_precipitation_surface_1_Hour_Accumulation'),
+            read('Categorical_freezing_rain_surface,Categorical_ice_pellets_surface,Categorical_rain_surface,Categorical_snow_surface')])
         : [await read('Categorical_Freezing_Rain_surface,Categorical_Ice_Pellets_surface,Categorical_Rain_surface,Categorical_Snow_surface,Precipitation_rate_surface')];
       const samples = readPoint(csv,model,run,lat,lon,types);
       if (samples.filter(s=>s.at>=now).length>=3) return {model,icao,run,samples};

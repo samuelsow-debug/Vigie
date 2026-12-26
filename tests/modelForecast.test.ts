@@ -49,3 +49,12 @@ it('only requests a known model and airport, and caches repeated consultations',
   await get('CYUL','gfs');
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
+it('matches HRRR hourly amounts to flags at interval end across midnight',()=>{
+  const totals = fields+'Total_precipitation_surface_1_Hour_Accumulation[unit="kg.m-2"]\n'+first(23.5)+'1.25';
+  const flags = fields+'Categorical_snow_surface\n'+first(23)+'0\n'+first(24)+'1';
+  expect(readPoint(totals,'hrrr',run,45.5,-73.75,flags)).toEqual([{at:run+24*hour,rate:1.25,types:[5]}]);
+  expect(readPoint(totals,'hrrr',run,45.5,-73.75,flags.replaceAll('45.5','45.51'))).toEqual([]);
+  expect(()=>readPoint(csv,'hrrr',run,45.5,-73.75,flags)).toThrow();
+  expect(cycles('hrrr','/HRRR_CONUS_2p5km_20261226_0000.grib2"',run+hour)[0][0]).toBe(run);
+  expect(new URL(pivotal('hrrr',run,run+24*hour)).searchParams.get('fh')).toBe('24');
+});

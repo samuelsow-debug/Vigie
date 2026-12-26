@@ -1,12 +1,12 @@
-// Instantaneous surface rates, in liquid-equivalent mm/h. Never sum samples as accumulations.
-export const models = ['gfs','rdps','rap'] as const;
+// Hourly mean for HRRR, otherwise instantaneous surface rates, in liquid-equivalent mm/h. Never sum samples as accumulations.
+export const models = ['gfs','rdps','rap','hrrr'] as const;
 export type Model = typeof models[number];
 export interface Sample { at: number; rate: number; types: number[] }
 export interface Forecast { model: Model; icao: string; run: number; samples: Sample[]; stale?: boolean }
 export const hour = 3600000;
 export function pivotal(model: Model, run: number, at: number) {
   const rh = new Date(run).toISOString().replace(/\D/g,'').slice(0,10);
-  const p = { gfs:'prateptype_cat-met', rdps:'prateptype-imp', rap:'ref1km_ptype' }[model];
+  const p = { gfs:'prateptype_cat-met', rdps:'prateptype-imp', rap:'ref1km_ptype', hrrr:'ref1km_ptype' }[model];
   return 'https://www.pivotalweather.com/model.php?' + new URLSearchParams({
     m:model, rh, fh:String((at-run)/hour), p, r:model==='gfs'?'na':'conus',
   });
@@ -15,7 +15,21 @@ export function pivotal(model: Model, run: number, at: number) {
 // WMO GRIB2 table 4.201 for RDPS. NOAA fields are separate flags and can overlap.
 export function readPoint(csv: string, model: Model, run: number, lat: number, lon: number, typesCsv?: string): Sample[] {
   const byTime = new Map<string,string>();
-  if (typesCsv) {
+  // NCSS labels the 1-hour interval at its midpoint. Match the flags at
+  // the ending instant on the same grid cell, even across midnight.
+  const hourly = model==='hrrr';
+  const amounts = new Map<string,number>();
+  if (hourly) {
+    const [header,...rows] = csv.trim().split(/\r?\n/);
+    if (!header.endsWith('Total_precipitation_surface_1_Hour_Accumulation[unit="kg.m-2"]') || !typesCsv)
+      throw Error('Invalid HRRR accumulation');
+    for (const row of rows) {
+      const cells = row.split(',');
+      const end = Date.parse(cells[0])+hour/2;
+      if (cells[4]?.trim()) amounts.set([end,...cells.slice(1,4)].join(','),Number(cells[4]));
+    }
+    csv = typesCsv;
+  } else if (typesCsv) {
     const [header,...rows] = typesCsv.trim().split(/\r?\n/);
     if (!header.includes('Precipitation_type_surface') || !header.includes('4.201')) throw Error('Invalid type table');
     for (const row of rows) {
@@ -25,7 +39,7 @@ export function readPoint(csv: string, model: Model, run: number, lat: number, l
   }
   const [head, ...lines] = csv.trim().split(/\r?\n/);
   const keys = head.split(',').map(s => s.split('[')[0].toLowerCase());
-  if (!/precipitation_rate_surface\[unit="kg.m-2.s-1"\]/i.test(head)) throw Error('Unknown precipitation units');
+  if (!hourly && !/precipitation_rate_surface\[unit="kg.m-2.s-1"\]/i.test(head)) throw Error('Unknown precipitation units');
   const flags = ['rain','freezing_rain','snow','ice_pellets'];
   const result = new Map<number, Sample>();
   for (const line of lines) {
@@ -37,8 +51,9 @@ export function readPoint(csv: string, model: Model, run: number, lat: number, l
     const at = Date.parse(cells[keys.indexOf('time')]);
     if (!Number.isFinite(at) || at < run || (at-run)%hour !== 0 || at > run+186*hour) continue;
     const dy = value('latitude')-lat, dx = (value('longitude')-lon+540)%360-180;
-    if (!(Math.hypot(dy,dx*Math.cos(lat*Math.PI/180)) < 0.45)) continue;
-    const rate = value('precipitation_rate_surface')*3600;
+    if (!(Math.hypot(dy,dx*Math.cos(lat*Math.PI/180)) < (hourly?0.04:0.45))) continue;
+    const rate = hourly ? amounts.get([at,...cells.slice(1,4)].join(',')) ?? NaN
+      : value('precipitation_rate_surface')*3600;
     if (!Number.isFinite(rate) || rate < 0 || rate > 1000) continue;
     const kind = Number(byTime.get(cells.slice(0,4).join(',')));
     const types = model==='rdps' ? (Number.isInteger(kind) && kind>0 && kind<15 ? [kind] : [])

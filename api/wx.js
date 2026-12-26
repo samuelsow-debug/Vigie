@@ -11,11 +11,23 @@ var AIRPORT_META = DB.meta;
 var getAirport = (icao) => byIcao.get(icao) ?? null;
 
 // shared/modelForecast.ts
-var models = ["gfs", "rdps", "rap"];
+var models = ["gfs", "rdps", "rap", "hrrr"];
 var hour = 36e5;
 function readPoint(csv, model, run, lat, lon, typesCsv) {
   const byTime = /* @__PURE__ */ new Map();
-  if (typesCsv) {
+  const hourly = model === "hrrr";
+  const amounts = /* @__PURE__ */ new Map();
+  if (hourly) {
+    const [header, ...rows] = csv.trim().split(/\r?\n/);
+    if (!header.endsWith('Total_precipitation_surface_1_Hour_Accumulation[unit="kg.m-2"]') || !typesCsv)
+      throw Error("Invalid HRRR accumulation");
+    for (const row of rows) {
+      const cells = row.split(",");
+      const end = Date.parse(cells[0]) + hour / 2;
+      if (cells[4]?.trim()) amounts.set([end, ...cells.slice(1, 4)].join(","), Number(cells[4]));
+    }
+    csv = typesCsv;
+  } else if (typesCsv) {
     const [header, ...rows] = typesCsv.trim().split(/\r?\n/);
     if (!header.includes("Precipitation_type_surface") || !header.includes("4.201")) throw Error("Invalid type table");
     for (const row of rows) {
@@ -25,7 +37,7 @@ function readPoint(csv, model, run, lat, lon, typesCsv) {
   }
   const [head5, ...lines] = csv.trim().split(/\r?\n/);
   const keys = head5.split(",").map((s) => s.split("[")[0].toLowerCase());
-  if (!/precipitation_rate_surface\[unit="kg.m-2.s-1"\]/i.test(head5)) throw Error("Unknown precipitation units");
+  if (!hourly && !/precipitation_rate_surface\[unit="kg.m-2.s-1"\]/i.test(head5)) throw Error("Unknown precipitation units");
   const flags = ["rain", "freezing_rain", "snow", "ice_pellets"];
   const result = /* @__PURE__ */ new Map();
   for (const line of lines) {
@@ -37,8 +49,8 @@ function readPoint(csv, model, run, lat, lon, typesCsv) {
     const at = Date.parse(cells[keys.indexOf("time")]);
     if (!Number.isFinite(at) || at < run || (at - run) % hour !== 0 || at > run + 186 * hour) continue;
     const dy = value("latitude") - lat, dx = (value("longitude") - lon + 540) % 360 - 180;
-    if (!(Math.hypot(dy, dx * Math.cos(lat * Math.PI / 180)) < 0.45)) continue;
-    const rate = value("precipitation_rate_surface") * 3600;
+    if (!(Math.hypot(dy, dx * Math.cos(lat * Math.PI / 180)) < (hourly ? 0.04 : 0.45))) continue;
+    const rate = hourly ? amounts.get([at, ...cells.slice(1, 4)].join(",")) ?? NaN : value("precipitation_rate_surface") * 3600;
     if (!Number.isFinite(rate) || rate < 0 || rate > 1e3) continue;
     const kind = Number(byTime.get(cells.slice(0, 4).join(",")));
     const types = model === "rdps" ? Number.isInteger(kind) && kind > 0 && kind < 15 ? [kind] : [] : [1, 3, 5, 8].filter((_, i) => value("categorical_" + flags[i] + "_surface") === 1);
@@ -261,14 +273,14 @@ function wrap(handler) {
 
 // server/modelForecast.ts
 var root = "https://thredds.ucar.edu/thredds";
-var paths = { gfs: "NCEP/GFS/Global_0p25deg", rdps: "CMC/RDPS/NA_10km", rap: "NCEP/RAP/CONUS_13km" };
-var prefixes = { gfs: "GFS_Global_0p25deg", rdps: "CMC_RDPS_10km", rap: "RR_CONUS_13km" };
+var paths = { gfs: "NCEP/GFS/Global_0p25deg", rdps: "CMC/RDPS/NA_10km", rap: "NCEP/RAP/CONUS_13km", hrrr: "NCEP/HRRR/CONUS_2p5km" };
+var prefixes = { gfs: "GFS_Global_0p25deg", rdps: "CMC_RDPS_10km", rap: "RR_CONUS_13km", hrrr: "HRRR_CONUS_2p5km" };
 function cycles(model, xml2, now) {
   const re = new RegExp("/" + prefixes[model] + '_(\\d{4})(\\d{2})(\\d{2})_(\\d{2})00\\.grib2"', "g");
   const dates = /* @__PURE__ */ new Map();
   for (const m of xml2.matchAll(re)) {
     const run = Date.parse(m[1] + "-" + m[2] + "-" + m[3] + "T" + m[4] + ":00Z");
-    if (run <= now && now - run < (model === "rap" ? 8 : 24) * hour) dates.set(run, m[0].slice(1, -1));
+    if (run <= now && now - run < (model === "rap" || model === "hrrr" ? 8 : 24) * hour) dates.set(run, m[0].slice(1, -1));
   }
   return [...dates].sort(([a], [b]) => b - a);
 }
@@ -288,7 +300,10 @@ async function forecast(model, icao, lat, lon) {
       { timeoutMs: model === "rdps" ? 38e3 : 18e3, accept: "text/csv" }
     )).text;
     try {
-      const [csv, types] = model === "rdps" ? await Promise.all([read4("Precipitation_rate_surface"), read4("Precipitation_type_surface")]) : [await read4("Categorical_Freezing_Rain_surface,Categorical_Ice_Pellets_surface,Categorical_Rain_surface,Categorical_Snow_surface,Precipitation_rate_surface")];
+      const [csv, types] = model === "rdps" ? await Promise.all([read4("Precipitation_rate_surface"), read4("Precipitation_type_surface")]) : model === "hrrr" ? await Promise.all([
+        read4("Total_precipitation_surface_1_Hour_Accumulation"),
+        read4("Categorical_freezing_rain_surface,Categorical_ice_pellets_surface,Categorical_rain_surface,Categorical_snow_surface")
+      ]) : [await read4("Categorical_Freezing_Rain_surface,Categorical_Ice_Pellets_surface,Categorical_Rain_surface,Categorical_Snow_surface,Precipitation_rate_surface")];
       const samples = readPoint(csv, model, run, lat, lon, types);
       if (samples.filter((s) => s.at >= now).length >= 3) return { model, icao, run, samples };
     } catch {

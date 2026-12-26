@@ -69,7 +69,7 @@ export function ModelForecast({icao,tz,now}: {icao:string;tz:string;now:number})
     <div className="mf-options" role="group" aria-label={l('Forecast model','Modèle de prévision')}>
       {models.map(m=><button key={m} aria-pressed={m===model} onClick={()=>setModel(m)}>
         <b>{m.toUpperCase()}</b>
-        <small>{m==='gfs'?l('Global · 7 days','Mondial · 7 jours'):m==='rdps'?l('Canada · 84 h','Canada · 84 h'):l('Rapid · 13 km','Rapide · 13 km')}</small>
+        <small>{m==='gfs'?l('Global · 7 days','Mondial · 7 jours'):m==='rdps'?l('Canada · 84 h','Canada · 84 h'):m==='hrrr'?l('NWS · 3 km','NWS · 3 km'):l('Rapid · 13 km','Rapide · 13 km')}</small>
       </button>)}
     </div>
     {demo ? <p>{l('Switch off demo mode for model forecasts.','Désactivez le mode démo pour voir les prévisions des modèles.')}</p> : <>
@@ -80,6 +80,9 @@ export function ModelForecast({icao,tz,now}: {icao:string;tz:string;now:number})
       {data && last && <>
         <div className="small muted">{model==='rdps'?'ECCC':'NOAA'} · {model.toUpperCase()} · {l('Run','Cycle')} {new Date(data.run).toISOString().slice(0,13).replace('T',' ')}Z
           <br/>{l('Through','Jusqu’au')} {date.format(last.at)} · {time.format(last.at)}</div>
+        {model==='hrrr' && <p className="small muted">{l(
+          'Hourly average for the hour ending at the time shown. Precipitation type at the end of that hour. HRRR via Unidata on a 2.5 km grid.',
+          'Intensité moyenne sur l’heure qui se termine à l’heure affichée. Le type de précipitation est celui de fin d’heure. HRRR via Unidata sur une grille de 2,5 km.')}</p>}
         <div className="mf-days">{[...days].map(([k,list])=>{
           const peak = list.reduce((p,x)=>p.rate>=x.rate?p:x);
           return <button key={k} aria-pressed={selected===k} onClick={()=>setDay(k)}>
@@ -96,7 +99,7 @@ export function ModelForecast({icao,tz,now}: {icao:string;tz:string;now:number})
           </span><b className="mono">{fmt(s.rate)}</b><Icon.ext/>
         </a>)}
         <p className="small muted">{l('Tap a time for the Pivotal Weather map','Touchez une heure pour ouvrir la carte Pivotal Weather')}
-          {model==='rap'?l(' (simulated radar).',' (radar simulé).'):'.'} {model!=='gfs'&&l('The US map may omit parts of Canada.','La carte américaine peut exclure certaines régions du Canada.')}</p>
+          {model==='rap'||model==='hrrr'?l(' (simulated radar).',' (radar simulé).'):'.'} {model!=='gfs'&&l('The US map may omit parts of Canada.','La carte américaine peut exclure certaines régions du Canada.')}</p>
         <p className="small muted">{l('Nearest model grid point via Unidata. Peaks are sampled rates, not totals or snow depth. Check the TAF and official forecasts.',
           'Point de grille le plus proche via Unidata. Les maximums indiquent les intensités prévues aux heures affichées. Ils ne mesurent ni le cumul ni la hauteur de neige. Consultez le TAF et les prévisions officielles.')}</p>
       </>}
