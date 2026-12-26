@@ -33,7 +33,7 @@ async function asset(req) {
 }
 async function page(req) {
   try {
-    const res = await fetch(req);
+    const res = await fetch(req, { cache: 'no-cache' });
     if (res.ok && (res.headers.get('content-type') || '').includes('text/html')) await (await caches.open(CACHE)).put('/', res.clone()).catch(() => {});
     return res;
   } catch (e) {

@@ -1,6 +1,7 @@
+import { useModelData } from '../modelData';
 import { accumulation, snowBand, snowfall, winterImpacts } from '../../shared/snow';
 import { useEffect, useState } from 'react';
-import { hour, isHourlyFeed, models, pivotal, type Model, type Forecast, type Sample } from '../../shared/modelForecast';
+import { hour, isHourlyFeed, models, pivotal, type Model, type Sample } from '../../shared/modelForecast';
 import { Icon } from '../ui';
 import { usePersist } from '../store';
 import './modelForecast.css';
@@ -21,11 +22,8 @@ export function ModelForecast({icao,tz,now}: {icao:string;tz:string;now:number})
   const {lang,timeMode,demo} = usePersist(s=>s.prefs);
   const fr = lang==='fr', l = (en:string, french:string) => fr?french:en;
   const [model,setModel] = useState<Model>('gfs');
-  const [retry,setRetry] = useState(0);
+  const {data,loading,issue,refresh} = useModelData(icao,model,demo,now);
   const [day,setDay] = useState('');
-  const [answer,setAnswer] = useState<Forecast|null>(null);
-  const [error,setError] = useState(false);
-  const [loading,setLoading] = useState(true);
   const zone = timeMode==='utc'?'UTC':tz;
   const locale = fr?'fr-CA':'en-CA';
   const date = new Intl.DateTimeFormat(locale,{timeZone:zone,weekday:'short',day:'numeric',month:'short'});
@@ -34,23 +32,7 @@ export function ModelForecast({icao,tz,now}: {icao:string;tz:string;now:number})
   const fmt = (v:number) => v>0 && v<0.01 ? '<'+number.format(0.01) : number.format(v);
   const label = (s: Sample) => !s.rate && !s.snowCm ? l('Dry','Sec') : s.types.length
     ? s.types.map(x=>(kinds[x]??kinds[0])[fr?1:0]).join(' + ') : l('Precipitation','Précipitations');
-  useEffect(()=>{ setDay(''); setStartAt(undefined); setAnswer(null); },[icao,model,demo]);
-  useEffect(()=>{
-    if (demo) return;
-    const ctl = new AbortController();
-    setError(false); setLoading(true);
-    fetch('/api/wx?what=model&icao='+encodeURIComponent(icao)+'&model='+model,{signal:ctl.signal})
-      .then(async res=>{
-        if (!res.ok) throw Error();
-        const d:Forecast = await res.json();
-        if (d.model!==model || d.icao!==icao || !Array.isArray(d.samples) || !Number.isFinite(isHourlyFeed(model)?d.retrieved:d.run)) throw Error();
-        if (!ctl.signal.aborted) setAnswer(d);
-      }).catch(()=>{ if (!ctl.signal.aborted) setError(true); })
-      .finally(()=>{ if (!ctl.signal.aborted) setLoading(false); });
-    const timer = window.setTimeout(()=>setRetry(x=>x+1),30*60000);
-    return ()=>{ ctl.abort(); window.clearTimeout(timer); };
-  },[icao,model,retry,demo]);
-  const data = answer?.icao===icao && answer.model===model ? answer : null;
+  useEffect(()=>{ setDay(''); setStartAt(undefined); },[icao,model,demo]);
   const future = data?.samples.filter(s=>s.at>=now && s.at<now+168*hour) ?? [];
   const days = new Map<string,Sample[]>();
   for (const s of future) {
@@ -70,10 +52,20 @@ export function ModelForecast({icao,tz,now}: {icao:string;tz:string;now:number})
   const start = rows.find(s=>s.at===startAt)?.at ?? rows[0]?.at;
   const impact = winterImpacts(rows);
   const last = future.at(-1);
+  const provider = hourly ? 'Open-Meteo' : 'Unidata THREDDS';
+  const reason = {
+    auth:l('Sign in again.', 'Reconnectez-vous.'),
+    limited:l('Request limit reached.', 'Limite de requêtes atteinte.'),
+    timeout:l('Request timed out.', 'Délai dépassé.'),
+    network:l('Connection interrupted.', 'Connexion interrompue.'),
+    unavailable:l('Service unavailable.', 'Service indisponible.'),
+    incomplete:model==='nbm' ? l('Limited NBM coverage in Canada. Try GDPS or ECMWF.', 'Couverture NBM limitée au Canada. Essayez GDPS ou ECMWF.')
+      : l('No usable forecast for this airport.', 'Aucune prévision utilisable pour cet aéroport.'),
+  };
   const heading = l('Precipitation forecast','Prévisions de précipitations');
   return <section className="model-fc" aria-label={heading}>
     <div className="mf-top"><strong>{heading} · {icao}</strong>
-      <button className="btn btn-sm" disabled={demo||loading} onClick={()=>setRetry(x=>x+1)}>{l('Refresh','Actualiser')}</button>
+      <button className="btn btn-sm" disabled={demo||loading} onClick={refresh}>{l('Refresh','Actualiser')}</button>
     </div>
     <div className="mf-options" role="group" aria-label={l('Forecast model','Modèle de prévision')}>
       {models.map(m=><button key={m} aria-pressed={m===model} onClick={()=>setModel(m)}>
@@ -82,16 +74,17 @@ export function ModelForecast({icao,tz,now}: {icao:string;tz:string;now:number})
       </button>)}
     </div>
     {demo ? <p>{l('Switch off demo mode for model forecasts.','Désactivez le mode démo pour voir les prévisions des modèles.')}</p> : <>
-      {loading && <p role="status">{l('Loading model…','Chargement du modèle…')}</p>}
-      {!loading && (error || !last || data?.stale) && <p className="src-warn" role="status">{last
-        ? l('Refresh failed. Previous run shown.','Actualisation impossible. Cycle précédent affiché.')
-        : model==='nbm' ? l('NBM unavailable here. Coverage is limited in Canada. Try GDPS or ECMWF.','NBM indisponible ici. Couverture limitée au Canada. Essayez GDPS ou ECMWF.')
-        : l('No forecast available. Retry or choose another model.','Prévisions indisponibles. Réessayez ou changez de modèle.')}</p>}
+      {loading && <p role="status">{data ? l('Refreshing…','Actualisation…') : l('Loading model…','Chargement du modèle…')}</p>}
+      {(issue || data?.stale || (!loading && !last)) && <p className="src-warn" role="status">
+        {model.toUpperCase()} · {provider} · {reason[issue ?? data?.issue ?? 'incomplete']}{' '}
+        {last && l('Previous forecast shown. ', 'Prévision précédente affichée. ')}
+        {!loading && issue !== 'auth' && l('Retrying automatically.', 'Nouvelle tentative automatique.')}
+      </p>}
       {data && last && <>
         <div className="small muted">{hourly
           ? <>{model.toUpperCase()} · <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a> · {l('Retrieved','Consulté le')} {new Date(data.retrieved!).toISOString().slice(0,16).replace('T',' ')}Z</>
           : <>{model==='rdps'?'ECCC':'NOAA'} · {model.toUpperCase()} · {l('Run','Cycle')} {new Date(data.run!).toISOString().slice(0,13).replace('T',' ')}Z</>}
-          <br/>{l('Through','Jusqu’au')} {date.format(last.at)} · {time.format(last.at)}</div>
+          <br/>{l('Fetched','Récupéré')} {Math.max(0,Math.floor((now-data.fetchedAt)/60000))} min {l('ago','plus tôt')} · {l('Through','Jusqu’au')} {date.format(last.at)} · {time.format(last.at)}</div>
         {model==='hrrr' && <p className="small muted">{l(
           'Hourly average for the hour ending at the time shown. Precipitation type at the end of that hour. HRRR via Unidata on a 2.5 km grid.',
           'Intensité moyenne sur l’heure qui se termine à l’heure affichée. Le type de précipitation est celui de fin d’heure. HRRR via Unidata sur une grille de 2,5 km.')}</p>}
