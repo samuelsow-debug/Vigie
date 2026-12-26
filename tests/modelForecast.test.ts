@@ -47,7 +47,7 @@ it('only requests a known model and airport, and caches repeated consultations',
   const r=await get('CYUL','gfs');
   expect(await r.json()).toMatchObject({icao:'CYUL',run,model:'gfs',stale:false});
   await get('CYUL','gfs');
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenCalledTimes(3);
 });
 it('matches HRRR hourly amounts to flags at interval end across midnight',()=>{
   const totals = fields+'Total_precipitation_surface_1_Hour_Accumulation[unit="kg.m-2"]\n'+first(23.5)+'1.25';

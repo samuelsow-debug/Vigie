@@ -13,7 +13,18 @@ var getAirport = (icao) => byIcao.get(icao) ?? null;
 // shared/modelForecast.ts
 var models = ["gfs", "rdps", "rap", "hrrr"];
 var hour = 36e5;
-function readPoint(csv, model, run, lat, lon, typesCsv) {
+function readPoint(csv, model, run, lat, lon, typesCsv, temperatureCsv) {
+  const temperatures = /* @__PURE__ */ new Map();
+  if (temperatureCsv) {
+    const [header, ...rows] = temperatureCsv.trim().split(/\r?\n/);
+    if (header.endsWith('Temperature_height_above_ground[unit="K"]')) {
+      for (const row of rows) {
+        const cells = row.split(",");
+        const c = Number(cells[4]) - 273.15;
+        if (c >= -90 && c <= 60) temperatures.set(cells.slice(0, 4).join(","), Math.round(c * 10) / 10);
+      }
+    }
+  }
   const byTime = /* @__PURE__ */ new Map();
   const hourly = model === "hrrr";
   const amounts = /* @__PURE__ */ new Map();
@@ -54,7 +65,8 @@ function readPoint(csv, model, run, lat, lon, typesCsv) {
     if (!Number.isFinite(rate) || rate < 0 || rate > 1e3) continue;
     const kind = Number(byTime.get(cells.slice(0, 4).join(",")));
     const types = model === "rdps" ? Number.isInteger(kind) && kind > 0 && kind < 15 ? [kind] : [] : [1, 3, 5, 8].filter((_, i) => value("categorical_" + flags[i] + "_surface") === 1);
-    result.set(at, { at, rate, types });
+    const tempC = temperatures.get(cells.slice(0, 4).join(","));
+    result.set(at, { at, rate, types, tempC });
   }
   return [...result.values()].sort((a, b) => a.at - b.at);
 }
@@ -300,11 +312,12 @@ async function forecast(model, icao, lat, lon) {
       { timeoutMs: model === "rdps" ? 38e3 : 18e3, accept: "text/csv" }
     )).text;
     try {
+      const temperature = read4("Temperature_height_above_ground&vertCoord=2").catch(() => void 0);
       const [csv, types] = model === "rdps" ? await Promise.all([read4("Precipitation_rate_surface"), read4("Precipitation_type_surface")]) : model === "hrrr" ? await Promise.all([
         read4("Total_precipitation_surface_1_Hour_Accumulation"),
         read4("Categorical_freezing_rain_surface,Categorical_ice_pellets_surface,Categorical_rain_surface,Categorical_snow_surface")
       ]) : [await read4("Categorical_Freezing_Rain_surface,Categorical_Ice_Pellets_surface,Categorical_Rain_surface,Categorical_Snow_surface,Precipitation_rate_surface")];
-      const samples = readPoint(csv, model, run, lat, lon, types);
+      const samples = readPoint(csv, model, run, lat, lon, types, await temperature);
       if (samples.filter((s) => s.at >= now).length >= 3) return { model, icao, run, samples };
     } catch {
     }
@@ -317,7 +330,7 @@ var handleModel = wrap(async (_req, url) => {
   if (!ap || !models.includes(model)) return json({ error: "Invalid model or airport" }, { status: 400 });
   try {
     const result = await cached(
-      "forecast:" + model + ":" + ap.icao,
+      "forecast:v2:" + model + ":" + ap.icao,
       15 * 6e4,
       () => forecast(model, ap.icao, ap.lat, ap.lon),
       { staleMaxMs: 2 * hour }

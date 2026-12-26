@@ -1,7 +1,7 @@
 // Hourly mean for HRRR, otherwise instantaneous surface rates, in liquid-equivalent mm/h. Never sum samples as accumulations.
 export const models = ['gfs','rdps','rap','hrrr'] as const;
 export type Model = typeof models[number];
-export interface Sample { at: number; rate: number; types: number[] }
+export interface Sample { at: number; rate: number; types: number[]; tempC?: number }
 export interface Forecast { model: Model; icao: string; run: number; samples: Sample[]; stale?: boolean }
 export const hour = 3600000;
 export function pivotal(model: Model, run: number, at: number) {
@@ -13,7 +13,18 @@ export function pivotal(model: Model, run: number, at: number) {
 }
 
 // WMO GRIB2 table 4.201 for RDPS. NOAA fields are separate flags and can overlap.
-export function readPoint(csv: string, model: Model, run: number, lat: number, lon: number, typesCsv?: string): Sample[] {
+export function readPoint(csv: string, model: Model, run: number, lat: number, lon: number, typesCsv?: string, temperatureCsv?: string): Sample[] {
+  const temperatures = new Map<string,number>();
+  if (temperatureCsv) {
+    const [header,...rows] = temperatureCsv.trim().split(/\r?\n/);
+    if (header.endsWith('Temperature_height_above_ground[unit="K"]')) {
+      for (const row of rows) {
+        const cells = row.split(',');
+        const c = Number(cells[4])-273.15;
+        if (c>=-90 && c<=60) temperatures.set(cells.slice(0,4).join(','),Math.round(c*10)/10);
+      }
+    }
+  }
   const byTime = new Map<string,string>();
   // NCSS labels the 1-hour interval at its midpoint. Match the flags at
   // the ending instant on the same grid cell, even across midnight.
@@ -58,7 +69,8 @@ export function readPoint(csv: string, model: Model, run: number, lat: number, l
     const kind = Number(byTime.get(cells.slice(0,4).join(',')));
     const types = model==='rdps' ? (Number.isInteger(kind) && kind>0 && kind<15 ? [kind] : [])
       : [1,3,5,8].filter((_,i) => value('categorical_'+flags[i]+'_surface')===1);
-    result.set(at,{at,rate,types});
+    const tempC = temperatures.get(cells.slice(0,4).join(','));
+    result.set(at,{at,rate,types,tempC});
   }
   return [...result.values()].sort((a,b)=>a.at-b.at);
 }

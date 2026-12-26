@@ -30,13 +30,14 @@ async function forecast(model: Model, icao: string, lat: number, lon: number): P
     const read = async (vars:string) => (await fetchUpstream(base+vars+point+'&time=all&accept=csv',
       {timeoutMs:model==='rdps'?38000:18000,accept:'text/csv'})).text;
     try {
+      const temperature = read('Temperature_height_above_ground&vertCoord=2').catch(()=>undefined);
       const [csv,types] = model==='rdps'
         ? await Promise.all([read('Precipitation_rate_surface'),read('Precipitation_type_surface')])
         : model==='hrrr'
         ? await Promise.all([read('Total_precipitation_surface_1_Hour_Accumulation'),
             read('Categorical_freezing_rain_surface,Categorical_ice_pellets_surface,Categorical_rain_surface,Categorical_snow_surface')])
         : [await read('Categorical_Freezing_Rain_surface,Categorical_Ice_Pellets_surface,Categorical_Rain_surface,Categorical_Snow_surface,Precipitation_rate_surface')];
-      const samples = readPoint(csv,model,run,lat,lon,types);
+      const samples = readPoint(csv,model,run,lat,lon,types,await temperature);
       if (samples.filter(s=>s.at>=now).length>=3) return {model,icao,run,samples};
     } catch { /* The latest file can still be under construction. Never merge cycles. */ }
   }
@@ -48,7 +49,7 @@ export const handleModel = wrap(async (_req,url) => {
   const ap = getAirport(url.searchParams.get('icao') ?? '');
   if (!ap || !models.includes(model)) return json({error:'Invalid model or airport'},{status:400});
   try {
-    const result = await cached('forecast:'+model+':'+ap.icao, 15*60000,
+    const result = await cached('forecast:v2:'+model+':'+ap.icao, 15*60000,
       () => forecast(model,ap.icao,ap.lat,ap.lon), { staleMaxMs: 2*hour });
     return json({...result.value,stale:result.stale},{sMaxAge:result.stale?60:600,swr:0});
   } catch { return json({error:'Forecast unavailable'},{status:503}); }
