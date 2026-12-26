@@ -107,7 +107,7 @@ export interface Prefs {
   sectionOrder: Section[];
   hiddenSections: Section[];
   /** weather detail tab */
-  wxTab: 'metar' | 'taf' | 'disc';
+  wxTab: 'metar' | 'taf' | 'disc' | 'models';
   /** weather discussion by Claude: period preset (or custom times) and another airport than the selected one */
   wxDisc: WxDiscPrefs;
   /** NOTAM timeline airport groups collapsed by the user */

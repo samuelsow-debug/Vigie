@@ -1,0 +1,52 @@
+import { getAirport } from '../src/airports';
+import { hour, models, readPoint, type Model, type Forecast } from '../shared/modelForecast';
+import { cached, fetchUpstream, json, wrap } from './http';
+
+const root = 'https://thredds.ucar.edu/thredds';
+const paths = { gfs:'NCEP/GFS/Global_0p25deg', rdps:'CMC/RDPS/NA_10km', rap:'NCEP/RAP/CONUS_13km' };
+const prefixes = { gfs:'GFS_Global_0p25deg', rdps:'CMC_RDPS_10km', rap:'RR_CONUS_13km' };
+
+export function cycles(model: Model, xml: string, now: number) {
+  const re = new RegExp('/'+prefixes[model]+'_(\\d{4})(\\d{2})(\\d{2})_(\\d{2})00\\.grib2"', 'g');
+  const dates = new Map<number,string>();
+  for (const m of xml.matchAll(re)) {
+    const run = Date.parse(m[1]+'-'+m[2]+'-'+m[3]+'T'+m[4]+':00Z');
+    if (run<=now && now-run < (model==='rap'?8:24)*hour) dates.set(run,m[0].slice(1,-1));
+  }
+  return [...dates].sort(([a],[b])=>b-a);
+}
+
+async function forecast(model: Model, icao: string, lat: number, lon: number): Promise<Forecast> {
+  const path = '/grib/'+paths[model];
+  const catalog = await cached('catalog:'+model, 600000, async () => {
+    const r = await fetchUpstream(root+'/catalog'+path+'/catalog.xml',{timeoutMs:8000});
+    if (!cycles(model,r.text,Date.now()).length) throw Error('No recent cycle');
+    return r.text;
+  });
+  const now = Date.now();
+  for (const [run,file] of cycles(model,catalog.value,now).slice(0,2)) {
+    const base = root+'/ncss/grid'+path+'/'+file+'?var=';
+    const point = '&latitude='+lat.toFixed(3)+'&longitude='+lon.toFixed(3);
+    const read = async (vars:string) => (await fetchUpstream(base+vars+point+'&time=all&accept=csv',
+      {timeoutMs:model==='rdps'?38000:18000,accept:'text/csv'})).text;
+    try {
+      const [csv,types] = model==='rdps'
+        ? await Promise.all([read('Precipitation_rate_surface'),read('Precipitation_type_surface')])
+        : [await read('Categorical_Freezing_Rain_surface,Categorical_Ice_Pellets_surface,Categorical_Rain_surface,Categorical_Snow_surface,Precipitation_rate_surface')];
+      const samples = readPoint(csv,model,run,lat,lon,types);
+      if (samples.filter(s=>s.at>=now).length>=3) return {model,icao,run,samples};
+    } catch { /* The latest file can still be under construction. Never merge cycles. */ }
+  }
+  throw Error('No usable model cycle');
+}
+
+export const handleModel = wrap(async (_req,url) => {
+  const model = url.searchParams.get('model') as Model;
+  const ap = getAirport(url.searchParams.get('icao') ?? '');
+  if (!ap || !models.includes(model)) return json({error:'Invalid model or airport'},{status:400});
+  try {
+    const result = await cached('forecast:'+model+':'+ap.icao, 15*60000,
+      () => forecast(model,ap.icao,ap.lat,ap.lon), { staleMaxMs: 2*hour });
+    return json({...result.value,stale:result.stale},{sMaxAge:result.stale?60:600,swr:0});
+  } catch { return json({error:'Forecast unavailable'},{status:503}); }
+});

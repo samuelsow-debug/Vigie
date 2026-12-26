@@ -1,4 +1,5 @@
 import { WindReading, WindTrack } from '../components/WindReading';
+import { ModelForecast } from './ModelForecast';
 // Airport weather: decoded list + selected-airport detail.
 // Detail = Current observations | TAF forecast (time slider, elements in force at the chosen time, decoded wind,
 // weather, cloud bases, visibility and ceiling). The original message is always on the same screen.
@@ -561,11 +562,13 @@ function WxDetail({ v, views, onBack, focusIcao, initialGroup }: {
         <button role="tab" aria-selected={tab === 'metar'} className={tab === 'metar' ? 'on' : ''} onClick={() => chooseTab('metar')}>{observed.source === 'AeroView' ? 'AeroView' : t('wx.tabMetar')}</button>
         <button role="tab" aria-selected={tab === 'taf'} className={tab === 'taf' ? 'on' : ''} onClick={() => chooseTab('taf')}>{t('wx.tabTaf')}</button>
         <button role="tab" aria-selected={tab === 'disc'} className={tab === 'disc' ? 'on' : ''} onClick={() => chooseTab('disc')}>{t('wx.tabDisc')}</button>
+        <button role="tab" aria-selected={tab === 'models'} className={tab === 'models' ? 'on' : ''} onClick={() => chooseTab('models')}>{lang === 'fr' ? 'Modèles' : 'Models'}</button>
       </div>
 
+      {tab === 'models' && <ModelForecast icao={v.icao} tz={v.tz} now={now} />}
       {tab === 'metar' && <FieldPanel icao={v.icao} v={v} weather />}
 
-      {(tab !== 'taf' || tafWind) && <>
+      {tab !== 'models' && (tab !== 'taf' || tafWind) && <>
         <div>
           <button className={`xw-bar st-${xw.status}`} aria-expanded={xwOpen} onClick={() => focusIcao ? setLocalOpen(!xwOpen) : toggle(`wxw:${v.icao}`)}>
             <XwSummary assess={xw.assess} rw={xw.worst} tail={xw.tail} allEnds={!v.windsInUse} obsLabel={tafLabel ?? (crossSource.at ? label(crossSource) : undefined)} />
@@ -602,7 +605,7 @@ function WxDetail({ v, views, onBack, focusIcao, initialGroup }: {
       )}
       {tab === 'taf' && (taf ? <TafPanel v={v} cursor={cursor} onCursor={moveCursor} /> : <p className="empty">{t('wx.noTaf')}</p>)}
       {tab === 'disc' && <WxDiscussion v={v} views={views} now={now} focusIcao={focusIcao} />}
-      {(tab !== 'taf' || tafWind) &&
+      {tab !== 'models' && (tab !== 'taf' || tafWind) &&
         <Disclosure key={simple ? 'simple' : 'full'} className="v2-rec" open={!simple} summary={t('v2.runwayAnalysis')}>
           <RwyRec v={v} pick={pick} atEnd={!tafWind && v.hasSensors ? v.atEnd : undefined} wind={tafWind ? wind : pickSource.wind}
             caption={tafLabel ?? ((v.hasSensors && pick.best ? pick.best.id + ' · ' : '') + label(pickSource))}
@@ -610,7 +613,7 @@ function WxDetail({ v, views, onBack, focusIcao, initialGroup }: {
             staleAge={!tafWind && m && v.metarStale && pickSource.source === 'METAR' ? f.age(v.metarAge) : null} />
         </Disclosure>
       }
-      <p className="small muted">{t('wx.catNote')}</p>
+      {tab !== 'models' && <p className="small muted">{t('wx.catNote')}</p>}
     </div>
   );
 }
