@@ -1,3 +1,4 @@
+import { expandTimes, type WmsInfo } from './wmsTimes';
 // Map: observed radar vs model forecast on one compact time slider; airspace/charts; KML/KMZ with folder tree.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import L from 'leaflet';
@@ -45,20 +46,6 @@ import { drawTracks, parsePasted, trackKey, TracksPanel, useTrackText, visibleSe
 const GEOMET = 'https://geo.weather.gc.ca/geomet';
 const ESRI_FAA = 'https://tiles.arcgis.com/tiles/ssFJjBXIUyZDrSYZ/arcgis/rest/services';
 const WPC = 'https://mapservices.weather.noaa.gov/vector/rest/services/outlooks/natl_fcst_wx_chart/MapServer/export';
-
-interface Dim { start: string; end: string; step: string; default: string | null }
-interface WmsInfo { layer: string; time?: Dim | null; error?: string }
-
-function expandTimes(d: Dim | null | undefined): number[] {
-  if (!d) return [];
-  const m = /^PT(?:(\d+)H)?(?:(\d+)M)?$/.exec(d.step);
-  const stepMs = m ? ((Number(m[1] ?? 0) * 60) + Number(m[2] ?? 0)) * 60000 : 0;
-  const a = Date.parse(d.start), b = Date.parse(d.end);
-  if (!stepMs || isNaN(a) || isNaN(b)) return [];
-  const out: number[] = [];
-  for (let x = a; x <= b && out.length < 400; x += stepMs) out.push(x);
-  return out;
-}
 
 // ---------------------------------------------------------------- KML storage
 type KNode = { id: string; name: string; kind: 'folder' | 'feature'; children?: KNode[]; feature?: GeoJSON.Feature };

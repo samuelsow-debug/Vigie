@@ -32,5 +32,6 @@ it.each([['ecmwf','ecmwf_ifs025'],['gdps','gem_global'],['nbm','ncep_nbm_conus']
   vi.stubGlobal('fetch',fetcher);
   const result=await hourlyForecast(model,'CYOW',45.32,-75.67);
   expect(new URL(fetcher.mock.calls[0][0]).searchParams.get('models')).toBe(source);
+  expect(new URL(fetcher.mock.calls[0][0]).searchParams.get('forecast_days')).toBe('16');
   expect(result).toMatchObject({model,run:null,retrieved:start});
 });

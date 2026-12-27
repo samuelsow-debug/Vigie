@@ -265,7 +265,7 @@ function readPoint(csv, model, run, lat, lon, typesCsv, temperatureCsv) {
       return cell ? Number(cell) : NaN;
     };
     const at = Date.parse(cells[keys.indexOf("time")]);
-    if (!Number.isFinite(at) || at < run || (at - run) % hour !== 0 || at > run + 186 * hour) continue;
+    if (!Number.isFinite(at) || at < run || (at - run) % hour !== 0 || at > run + (model === "gfs" ? 384 : 186) * hour) continue;
     const dy = value("latitude") - lat, dx = (value("longitude") - lon + 540) % 360 - 180;
     if (!(Math.hypot(dy, dx * Math.cos(lat * Math.PI / 180)) < (hourly ? 0.04 : 0.45))) continue;
     const rate = hourly ? amounts.get([at, ...cells.slice(1, 4)].join(",")) ?? NaN : value("precipitation_rate_surface") * 3600;
@@ -316,7 +316,7 @@ async function hourlyForecast(model, icao, lat, lon) {
     longitude: String(lon),
     models: sources[model],
     hourly: "temperature_2m,precipitation,snowfall,weather_code",
-    forecast_days: "8"
+    forecast_days: "16"
   }).toString();
   if (key2) url.searchParams.set("apikey", key2);
   const response = await fetchUpstream(url.href, { timeoutMs: 12e3, accept: "application/json" });
@@ -383,7 +383,7 @@ var handleModel = wrap(async (_req, url) => {
   if (!ap || !models.includes(model)) return json({ error: "Invalid model or airport" }, { status: 400 });
   try {
     const result = await cached(
-      "forecast:v2:" + model + ":" + ap.icao,
+      "forecast:v3:" + model + ":" + ap.icao,
       15 * 6e4,
       () => forecast(model, ap.icao, ap.lat, ap.lon),
       { staleMaxMs: 2 * hour }

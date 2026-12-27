@@ -51,7 +51,7 @@ export const handleModel = wrap(async (_req,url) => {
   const ap = getAirport(url.searchParams.get('icao') ?? '');
   if (!ap || !models.includes(model)) return json({error:'Invalid model or airport'},{status:400});
   try {
-    const result = await cached('forecast:v2:'+model+':'+ap.icao, 15*60000,
+    const result = await cached('forecast:v3:'+model+':'+ap.icao, 15*60000,
       () => forecast(model,ap.icao,ap.lat,ap.lon), { staleMaxMs: 2*hour });
     return json({...result.value,stale:result.stale},{sMaxAge:result.stale?60:600,swr:0});
   } catch { return json({error:'Forecast unavailable'},{status:503}); }

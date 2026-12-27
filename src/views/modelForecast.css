@@ -32,3 +32,11 @@ a.mf-row > :last-child { color:var(--accent); }
   .mf-row { gap:5px; font-size:12px; }
 }
 div.mf-row { grid-template-columns:auto 1fr auto; }
+.mf-map { min-width:0; }
+.mf-canvas { height:clamp(280px,42vh,460px); isolation:isolate; border-radius:8px; }
+.mf-map input[type=range] { width:100%; min-width:0; margin:0; accent-color:var(--accent); cursor:pointer; height:28px; }
+.mf-key { display:flex; flex-wrap:wrap; gap:6px 12px; font-size:12px; }
+.mf-key i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:4px; }
+.mf-pin { display:grid; place-items:center; height:100%; border-radius:6px; font:bold 13px monospace; color:#081828; box-shadow:0 1px 4px #000a; border:1px solid #071828; }
+.mf-pin.active { outline:2px solid white; outline-offset:1px; }
+.mf-pin.missing { color:white; border-style:dashed; }

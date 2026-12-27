@@ -65,7 +65,7 @@ export function readPoint(csv: string, model: GridModel, run: number, lat: numbe
       return cell ? Number(cell) : NaN;
     };
     const at = Date.parse(cells[keys.indexOf('time')]);
-    if (!Number.isFinite(at) || at < run || (at-run)%hour !== 0 || at > run+186*hour) continue;
+    if (!Number.isFinite(at) || at < run || (at-run)%hour !== 0 || at > run+(model==='gfs'?384:186)*hour) continue;
     const dy = value('latitude')-lat, dx = (value('longitude')-lon+540)%360-180;
     if (!(Math.hypot(dy,dx*Math.cos(lat*Math.PI/180)) < (hourly?0.04:0.45))) continue;
     const rate = hourly ? amounts.get([at,...cells.slice(1,4)].join(',')) ?? NaN

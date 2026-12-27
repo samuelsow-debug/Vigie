@@ -41,7 +41,7 @@ export async function hourlyForecast(model:keyof typeof sources,icao:string,lat:
   const key=env('VIGIE_OPEN_METEO_KEY')?.trim();
   const url=new URL('https://'+(key?'customer-api':'api')+'.open-meteo.com/v1/forecast');
   url.search=new URLSearchParams({latitude:String(lat),longitude:String(lon),models:sources[model],
-    hourly:'temperature_2m,precipitation,snowfall,weather_code',forecast_days:'8'}).toString();
+    hourly:'temperature_2m,precipitation,snowfall,weather_code',forecast_days:'16'}).toString();
   if (key) url.searchParams.set('apikey',key);
   const response=await fetchUpstream(url.href,{timeoutMs:12000,accept:'application/json'});
   const samples=parseHourly(response.text,lat,lon);

@@ -1,9 +1,11 @@
 import { accumulation, snowBand, snowfall, winterImpacts } from '../../shared/snow';
-import { useEffect, useState } from 'react';
-import { hour, isHourlyFeed, models, pivotal, type Model, type Forecast, type Sample } from '../../shared/modelForecast';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { isHourlyFeed, models, pivotal, type Model, type Forecast, type Sample } from '../../shared/modelForecast';
 import { Icon } from '../ui';
 import { usePersist } from '../store';
 import './modelForecast.css';
+
+const ForecastMap = lazy(() => import('./ForecastMap'));
 
 const kinds = [
   ['Unknown','Indéterminé'], ['Rain','Pluie'], ['Thunderstorm','Orage'], ['Freezing rain','Pluie verglaçante'],
@@ -22,6 +24,7 @@ export function ModelForecast({icao,tz,now}: {icao:string;tz:string;now:number})
   const fr = lang==='fr', l = (en:string, french:string) => fr?french:en;
   const [model,setModel] = useState<Model>('gfs');
   const [retry,setRetry] = useState(0);
+  const [showMap,setShowMap] = useState(false);
   const [day,setDay] = useState('');
   const [answer,setAnswer] = useState<Forecast|null>(null);
   const [error,setError] = useState(false);
@@ -51,7 +54,7 @@ export function ModelForecast({icao,tz,now}: {icao:string;tz:string;now:number})
     return ()=>{ ctl.abort(); window.clearTimeout(timer); };
   },[icao,model,retry,demo]);
   const data = answer?.icao===icao && answer.model===model ? answer : null;
-  const future = data?.samples.filter(s=>s.at>=now && s.at<now+168*hour) ?? [];
+  const future = data?.samples.filter(s=>s.at>=now) ?? [];
   const days = new Map<string,Sample[]>();
   for (const s of future) {
     const k = date.format(s.at);
@@ -62,7 +65,7 @@ export function ModelForecast({icao,tz,now}: {icao:string;tz:string;now:number})
   const rows = days.get(selected)??[];
   const hourly = isHourlyFeed(model);
   const subtitle = {
-    gfs:l('Global · 7 days','Mondial · 7 jours'),rdps:'Canada · 84 h',rap:l('Rapid · 13 km','Rapide · 13 km'),
+    gfs:l('Global · ≤16 days','Mondial · ≤16 jours'),rdps:'Canada · 84 h',rap:l('Rapid · 13 km','Rapide · 13 km'),
     hrrr:'NWS · 3 km',ecmwf:'IFS · 0.25°',gdps:'GEM · Canada',nbm:l('US blend','Synthèse US'),
   };
   const max = Math.max(1,...future.map(s=>s.rate));
@@ -92,6 +95,13 @@ export function ModelForecast({icao,tz,now}: {icao:string;tz:string;now:number})
           ? <>{model.toUpperCase()} · <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a> · {l('Retrieved','Consulté le')} {new Date(data.retrieved!).toISOString().slice(0,16).replace('T',' ')}Z</>
           : <>{model==='rdps'?'ECCC':'NOAA'} · {model.toUpperCase()} · {l('Run','Cycle')} {new Date(data.run!).toISOString().slice(0,13).replace('T',' ')}Z</>}
           <br/>{l('Through','Jusqu’au')} {date.format(last.at)} · {time.format(last.at)}</div>
+        <button className="btn" aria-expanded={showMap} onClick={()=>setShowMap(!showMap)}>
+          {showMap ? l('Hide weather map','Masquer la carte météo') : l('Weather map & timeline','Carte météo et chronologie')}
+        </button>
+        {showMap && <Suspense fallback={<p>{l('Loading map…','Chargement de la carte…')}</p>}>
+          <ForecastMap key={icao+model} data={data} future={future} date={date} time={time}
+            label={label} fmt={fmt} l={l}/>
+        </Suspense>}
         {model==='hrrr' && <p className="small muted">{l(
           'Hourly average for the hour ending at the time shown. Precipitation type at the end of that hour. HRRR via Unidata on a 2.5 km grid.',
           'Intensité moyenne sur l’heure qui se termine à l’heure affichée. Le type de précipitation est celui de fin d’heure. HRRR via Unidata sur une grille de 2,5 km.')}</p>}

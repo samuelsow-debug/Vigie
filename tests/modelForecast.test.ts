@@ -58,3 +58,8 @@ it('matches HRRR hourly amounts to flags at interval end across midnight',()=>{
   expect(cycles('hrrr','/HRRR_CONUS_2p5km_20261226_0000.grib2"',run+hour)[0][0]).toBe(run);
   expect(new URL(pivotal('hrrr',run,run+24*hour)).searchParams.get('fh')).toBe('24');
 });
+
+it('keeps GFS through hour 384 without filling gaps or exceeding the cycle horizon',()=>{
+  const tail = fields+rate+'\n'+[189,381,384,387].map(h=>first(h)+'0.0001').join('\n');
+  expect(readPoint(tail,'gfs',run,45.47,-73.74).map(s=>(s.at-run)/hour)).toEqual([189,381,384]);
+});
