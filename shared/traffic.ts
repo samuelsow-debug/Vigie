@@ -2,6 +2,8 @@
 
 import { acidNorm } from './etaLog';
 
+export const CANADA_BOX = '41,84,-142,-52';
+
 export interface TrafficAc {
   /** ICAO 24-bit address (hex) */ h: string;
   /** callsign */ c: string | null;
@@ -15,6 +17,7 @@ export interface TrafficAc {
   /** emergency status other than "none" */ em: string | null;
   lat: number;
   lon: number;
+  /** National snapshot observation time in milliseconds UTC. */ observedAt?: number;
   /** seconds since the position was received */ age: number | null;
   /** the altitude is geometric (GPS): no barometric altitude was received */ ag?: true;
   /** the aircraft reports itself as a rotorcraft (emitter category A7) */ hl?: true;
@@ -24,7 +27,7 @@ export interface TrafficAc {
 export interface TrafficResult {
   configured: boolean;
   fetchedAt: string | null;
-  area: { lat: number; lon: number; r: number; box?: string; openSky?: boolean; openSkyStatus?: number; openSkyFailure?: 'timeout' | 'network' | 'invalid'; publicAdsb?: boolean; regions?: { lat: number; lon: number; r: number }[] };
+  area: { lat: number; lon: number; r: number; box?: string; canada?: boolean; requestedRegions?: number; openSky?: boolean; openSkyStatus?: number; openSkyFailure?: 'timeout' | 'network' | 'invalid'; publicAdsb?: boolean; regions?: { lat: number; lon: number; r: number }[] };
   ac: TrafficAc[];
   total: number;
   /** more aircraft than Vigie keeps: some are missing */
@@ -95,7 +98,7 @@ export function trafficTooltip(x: TrafficAc, t: T, lang: 'en' | 'fr'): string {
     `<b>${esc(x.c ?? x.h.toUpperCase())}</b>${x.r || x.t ? ` <span class="muted">${esc([x.r, x.t].filter(Boolean).join(' · '))}</span>` : ''}`,
     `${altLabel(x.a, lang)}${x.ag ? ` (${t('tf.geom')})` : ''}${vr}`,
     [x.gs != null ? `${Math.round(x.gs)} kt` : null, x.trk != null ? `${t('tf.track')} ${String(Math.round(x.trk) % 360).padStart(3, '0')}°T` : null].filter(Boolean).join(' · '),
-    [x.sq ? `${t('tf.squawk')} ${esc(x.sq)}` : null, srcLabel(x.src), x.age != null ? t('tf.ago', { s: Math.round(x.age) }) : null].filter(Boolean).join(' · '),
+    [x.sq ? `${t('tf.squawk')} ${esc(x.sq)}` : null, srcLabel(x.src), x.observedAt != null ? new Date(x.observedAt).toISOString().slice(11, 19) + 'Z' : x.age != null ? t('tf.ago', { s: Math.round(x.age) }) : null].filter(Boolean).join(' · '),
   ];
   const pr = priorityOf(x);
   if (pr) lines.push(`<b>${t(`tf.pr.${pr}`)}</b>`);

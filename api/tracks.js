@@ -7,6 +7,7 @@ var WATCH_GAP_MS = 20 * 6e4;
 var SAME_FLIGHT_MS = 3 * 36e5;
 
 // shared/traffic.ts
+var CANADA_BOX = "41,84,-142,-52";
 var FR24_CREDITS_FULL = 8;
 var FR24_CREDITS_EMPTY = 1;
 function fr24Query(callsign, reg) {
@@ -8657,16 +8658,64 @@ function regionalPoints(lat, lon, box) {
   }
   return points;
 }
-async function regionalTraffic(lat, lon, box) {
-  const points = regionalPoints(lat, lon, box);
-  const deadline = Date.now() + 4e3;
+var canadaPoints = [
+  [45, -82.25],
+  [46, -75],
+  [46.5, -63.75],
+  [49, -55.5],
+  [49.5, -71.75],
+  [49.75, -89.75],
+  [50.25, -81],
+  [51.25, -114.75],
+  [51.5, -123],
+  [51.75, -98.75],
+  [52, -107],
+  [52.5, -68],
+  [52.75, -60.75],
+  [54, -88],
+  [55, -127.5],
+  [55, -75.75],
+  [56.5, -116.25],
+  [56.75, -96.75],
+  [57.25, -66.25],
+  [57.5, -105.5],
+  [59.5, -132.5],
+  [59.5, -87.5],
+  [60.25, -74.5],
+  [61, -123],
+  [62.5, -111.5],
+  [63, -135.25],
+  [63, -98.25],
+  [64.75, -83.75],
+  [65, -67.75],
+  [66.75, -121.75],
+  [67.75, -133.75],
+  [67.75, -106.5],
+  [68.5, -91.75],
+  [69.75, -75.75],
+  [72.25, -115],
+  [74.25, -84.5],
+  [74.5, -95.75],
+  [77.5, -109.75],
+  [80.5, -79.5]
+].map(([lat, lon]) => ({ lat, lon, r: 250 }));
+async function regionalTraffic(lat, lon, box, batch = 0) {
+  const canada = batch > 0;
+  const points = canada ? canadaPoints.slice((batch - 1) * 13, batch * 13) : regionalPoints(lat, lon, box);
+  const deadline = Date.now() + (canada ? 16e3 : 4e3);
+  let nextStart = Date.now();
   const replies = await mapLimit(points, 3, async (p) => {
+    if (canada && retryUntil <= Date.now()) {
+      const wait = Math.max(0, nextStart - Date.now());
+      nextStart = Date.now() + wait + 450;
+      if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+    }
     if (Date.now() > deadline || retryUntil > Date.now()) return null;
     return requestTraffic(p.lat, p.lon, p.r, true);
   });
   const results = replies.filter((v) => v != null);
   const usable2 = results.filter((v) => v.fetchedAt && !v.error && !v.stale);
-  const area = { lat, lon, r: 0, box, regions: usable2.map((v) => v.area) };
+  const area = { lat, lon, r: 0, box, ...canada ? { canada, requestedRegions: canadaPoints.length } : {}, regions: usable2.map((v) => v.area) };
   const retryAt3 = retryUntil > Date.now() ? new Date(retryUntil).toISOString() : void 0;
   if (!usable2.length) {
     return {
@@ -8687,7 +8736,7 @@ async function regionalTraffic(lat, lon, box) {
     for (const ac of v.ac) {
       if (ac.lat < south || ac.lat > north || (west <= east ? ac.lon < west || ac.lon > east : ac.lon < west && ac.lon > east)) continue;
       const at = fetched - (ac.age ?? 0) * 1e3;
-      if (at > (byHex.get(ac.h)?.at ?? -Infinity)) byHex.set(ac.h, { ac, at });
+      if (at > (byHex.get(ac.h)?.at ?? -Infinity)) byHex.set(ac.h, { ac: canada ? { ...ac, observedAt: at } : ac, at });
     }
   }
   const remaining = usable2.flatMap((v) => v.quotaLeft == null ? [] : [v.quotaLeft]);
@@ -8702,14 +8751,23 @@ async function regionalTraffic(lat, lon, box) {
     truncated: usable2.some((v) => v.truncated) || void 0
   };
 }
-async function traffic(lat, lon, r, bounds) {
+async function traffic(lat, lon, r, bounds, batch = 0) {
+  if ([1, 2, 3].includes(batch)) {
+    const snapshot = await cached("traffic:canada:" + batch, 55e3, () => batch === 1 ? wideTraffic(60, -97, CANADA_BOX, true) : regionalTraffic(60, -97, CANADA_BOX, batch), { staleMaxMs: 0 });
+    return snapshot.value;
+  }
   const box = bounds && trafficBox(bounds);
   if (!box) return requestTraffic(lat, lon, r);
+  return wideTraffic(lat, lon, box, false);
+}
+async function wideTraffic(lat, lon, box, canada) {
   try {
-    return await openSkyTraffic(lat, lon, box);
+    const result = await openSkyTraffic(lat, lon, box);
+    if (canada) result.area.canada = true;
+    return result;
   } catch (e) {
     console.warn("[traffic] OpenSky unavailable, using regional coverage", e instanceof Error ? e.message : "request failed");
-    const fallback = await regionalTraffic(lat, lon, box);
+    const fallback = await regionalTraffic(lat, lon, box, canada ? 1 : 0);
     if (e instanceof OpenSkyUnavailable) {
       fallback.area.openSkyStatus = e.status;
       fallback.area.openSkyFailure = e.reason;
@@ -9609,7 +9667,7 @@ var handleTracks = wrap(async (_req, url) => {
     const raw = url.searchParams.get("box");
     const box = raw == null ? void 0 : trafficBox(raw);
     if (box === null) return errorJson("Invalid traffic bounds");
-    const result = await traffic(lat, lon, r2, box);
+    const result = await traffic(lat, lon, r2, box, Number(url.searchParams.get("canada")));
     if (box && result.ac.length > 1e3 && /\bgzip\b/.test(_req.headers.get("accept-encoding") ?? "")) {
       return new Response(new Uint8Array(gzipSync(JSON.stringify(result), { level: 1 })), {
         headers: {
