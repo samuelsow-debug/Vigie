@@ -1,4 +1,4 @@
-// OpenSky REST state vectors. No Vigie or ADSB.lol credentials leave this module.
+// OpenSky REST state vectors. No Vigie credentials leave this module.
 // https://openskynetwork.github.io/opensky-api/rest.html
 import { cached } from './http';
 import type { TrafficAc, TrafficResult } from '../shared/traffic';

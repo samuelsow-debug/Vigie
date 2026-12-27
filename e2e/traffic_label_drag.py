@@ -14,7 +14,7 @@ tracks = [
     {'h': 'abc001', 'c': 'TEST01', 'a': 5000, 'lat': 45.61, 'lon': -73.36, 'gs': 220,
      'trk': 90, 'src': 'adsb_icao', 'age': 1},
     {'h': 'abc002', 'c': 'TEST02', 'a': 5000, 'lat': 45.33, 'lon': -74.12, 'gs': 230,
-     'trk': 280, 'src': 'NC-AirSit', 'destination': 'CYUL'},
+     'trk': 280, 'src': 'adsb_icao', 'destination': 'CYUL'},
 ]
 
 
@@ -22,12 +22,10 @@ def api(route):
     query = parse_qs(urlparse(route.request.url).query)
     key = query.get('what', [''])[0]
     now = route.request.frame.page.evaluate('Date.now()')
-    if key == 'airsit':
-        body = {'status': 'ok', 'snapshot': {'observed': now, 'aircraft': [dict(tracks[1], observed=now)]}}
-    elif key == 'traffic':
+    if key == 'traffic':
         body = {'configured': True, 'fetchedAt': datetime.fromtimestamp(now / 1000, timezone.utc).isoformat(),
                 'area': {k: float(query[k][0]) for k in ('lat', 'lon', 'r')},
-                'source': 'adsb.lol', 'ac': [tracks[0]], 'total': 1}
+                'source': 'adsb.fi', 'ac': tracks, 'total': len(tracks)}
     else:
         body = {'ok': True, 'version': 'test', 'airports': {}, 'stations': {}, 'perSite': {},
                 'sources': [], 'notams': [], 'layers': []}
@@ -77,11 +75,11 @@ with sync_playwright() as p:
     seed = {'version': 2, 'state': {
         'prefs': {'view': 'map', 'selected': 'CYUL', 'lang': 'en', 'sidebar': False, 'demo': False},
         'layerPrefs': {'view': VIEW, 'base': 'aviation', 'panel': False,
-                       'on': {'traffic': True, 'airsit': True}, 'traffic': {'trail': 0}}}}
+                       'on': {'traffic': True}, 'traffic': {'trail': 0}}}}
     page.add_init_script("localStorage.setItem('vigie.v1'," + json.dumps(json.dumps(seed)) + ")")
     page.goto(BASE + '/', wait_until='networkidle')
     page.evaluate('document.fonts.ready')
-    markers = [page.locator('.ac:not(.ac-airsit)'), page.locator('.ac-airsit')]
+    markers = [page.locator('.ac').nth(i) for i in range(2)]
     page.locator('[data-tags-edit]').tap()
     page.locator('[data-tags-none]').tap()
     expect(page.locator('.ac-l')).to_have_count(0)

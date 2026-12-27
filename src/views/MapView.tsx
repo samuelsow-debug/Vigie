@@ -27,11 +27,8 @@ import { demoTracks } from '../fixtures';
 import type { Track, TrackSet } from '../../shared/tracks';
 import { aviationBase } from './MapBase';
 import { boundaryLabel, edgeLabelLayer, type Labelled } from './firLabels';
-import { AIRSIT_URL, FLTPLAN_URL, adsbExchangeUrl, fr24Url, skyVectorUrl } from '../extLinks';
+import { FLTPLAN_URL, adsbExchangeUrl, fr24Url, skyVectorUrl } from '../extLinks';
 import { ProcPanel, type ProcFeed } from './ProcPanel';
-import { AirSitWebsite } from './AirSitWebsite';
-import { AirSitBadge, AirSitPanel, useAirSit, useAirSitMarkers } from './AirSit';
-import { partitionTraffic } from '../../shared/airsit';
 import { useAdsbExchange } from './useAdsbExchange';
 import { createTrafficLayer, departureBlue, useTraffic } from './MapTraffic';
 import { departureRoles } from './departures';
@@ -39,8 +36,8 @@ import { useTrafficTags } from './useTrafficTags';
 import { watchTrafficLabels } from './trafficLabels';
 import { openAircraftCard } from './Fr24Card';
 import { ALL_MONITORED, useRoles } from './TrafficFlow';
-import { esc, TRACE_MAX, TrailStore, demoPast, roleAirport, roleOf, showFilter, traceCandidates, type TraceResult, type TrafficAc } from '../../shared/traffic';
-import { DEFAULT_TRAIL, FlightAwareArrivals, TrafficPanel, type TrailPre } from './TrafficPanel';
+import { esc, TrailStore, demoPast, roleAirport, roleOf, showFilter, type TrafficAc } from '../../shared/traffic';
+import { DEFAULT_TRAIL, FlightAwareArrivals, TrafficPanel } from './TrafficPanel';
 import { drawTracks, parsePasted, trackKey, TracksPanel, useTrackText, visibleSets, type DirFilter, type TracksFeed } from './MapTracks';
 
 const GEOMET = 'https://geo.weather.gc.ca/geomet';
@@ -182,7 +179,6 @@ const LAYERS: Array<{ key: string; group: Grp; timed?: 'obs' | 'fcst'; src?: boo
   { key: 'adm', group: 'ops', src: true },
   { key: 'procs', group: 'ops', src: true },
   { key: 'bedposts', group: 'ops' },
-  { key: 'airsit', group: 'live' },
   { key: 'traffic', group: 'live', src: true },
   { key: 'nat', group: 'live', src: true },
   { key: 'artcc', group: 'charts', src: true },
@@ -194,7 +190,7 @@ const LAYERS: Array<{ key: string; group: Grp; timed?: 'obs' | 'fcst'; src?: boo
 ];
 const layerText = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const layerTerms: Record<string, string> = {
-  traffic: 'adsb adsb.lol adsb.fi opensky', procs: 'sid star approach', runways: 'rwy', nav: 'waypoints fixes vor ndb',
+  traffic: 'adsb adsb.fi opensky', procs: 'sid star approach', runways: 'rwy', nav: 'waypoints fixes vor ndb',
   airports: 'metar flight category', radar: 'rain', radarSnow: 'snow', model: 'HRDPS', pressure: 'mslp',
 };
 const GROUPS: Grp[] = ['wx', 'ops', 'live', 'charts'];
@@ -280,21 +276,9 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
     document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', escape); };
   }, [extOpen]);
-  const siteId = focusIcao ? 'focus-airsit-website' : 'airsit-website';
   const [canadaRequest, setCanadaRequest] = useState(0);
   const canadaTraffic = canadaRequest > 0 && !demo && !!lp.on.traffic;
   useEffect(() => { if (!lp.on.traffic || demo) setCanadaRequest(0); }, [lp.on.traffic, demo]);
-  const [website, setWebsite] = useState(() => !focusIcao && !demo && new URLSearchParams(location.search).get('view') === 'airsit');
-  const [directSite, setDirectSite] = useState(false);
-  const [wide, setWide] = useState(false);
-  const webButton = useRef<HTMLButtonElement>(null);
-  const closeWebsite = () => {
-    setWebsite(false);
-    setDirectSite(false);
-    setWide(false);
-    webButton.current?.focus();
-  };
-  useEffect(() => { if (demo) { setDirectSite(false); setWebsite(false); setWide(false); } }, [demo]);
   const baseTiles = useRef<L.TileLayer | null>(null);
   const aviLayer = useRef<L.LayerGroup | null>(null);
   const [mapReady, setMapReady] = useState(false);
@@ -695,10 +679,9 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
     g.addTo(m);
     layers.current.__pr = g;
   }, [views, lp.on.procs, procs, procOpts.all, procOpts.stars, procOpts.iaps, procOpts.sids, procOpts.sidAcft, procOffKey, lang]); // eslint-disable-line react-hooks/exhaustive-deps
-  // live traffic (adsb.lol through the server, or invented demo aircraft)
+  // live traffic (adsb.fi through the server, or invented demo aircraft)
   const selected = usePersist(s => focusIcao ?? s.prefs.selected);
   const background = useLive(s => !focusIcao && !!s.ui.airportFocus);
-  const air = useAirSit(!background && Boolean(lp.on.airsit), demo, selected);
   const showCanada = () => {
     if (!canadaTraffic) {
       setLayerPrefs({ on: { ...lp.on, traffic: true }, follow: false, panel: false });
@@ -712,13 +695,11 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   const snapshot = canadaTraffic ? undefined : exchange.snapshot;
   const feed = snapshot ?? community;
   const openSky = !snapshot && !demo && !!community.area?.openSky;
-  const displayed = useMemo(() => partitionTraffic(feed.ac, air.shown), [feed.ac, air.shown]);
   useEffect(() => {
     if (map.current?.getContainer().querySelector('.fr24-pop')) map.current.closePopup();
   }, [snapshot]);
-  const { tags, controls: tagControls } = useTrafficTags(!!(lp.on.traffic || lp.on.airsit) && !background, zoom, lang);
-  useAirSitMarkers(map, mapReady, Boolean(lp.on.airsit), displayed.air, selected, t, lang, demo, tags);
-  const tf = { ...feed, ac: displayed.adsb };
+  const { tags, controls: tagControls } = useTrafficTags(!!lp.on.traffic && !background, zoom, lang);
+  const tf = feed;
   const tfAlt = lp.traffic?.alt ?? 'all', tfGround = lp.traffic?.ground ?? false;
   const tfFlow = lp.traffic?.flow ?? 'all';
   const apChoices = views.map(v => v.icao);
@@ -763,58 +744,22 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   }, [limit?.lat, limit?.lon, limit?.r, mapReady, lang]); // eslint-disable-line react-hooks/exhaustive-deps
   const trafficLayer = useRef<ReturnType<typeof createTrafficLayer> | null>(null);
   useEffect(() => () => { trafficLayer.current?.clear(); trafficLayer.current = null; }, []);
-  const tfTrail = snapshot || tf.area?.requestedRegions ? 0 : lp.traffic?.trail ?? DEFAULT_TRAIL;
-  useEffect(() => { if (!lp.on.traffic) trails.current.clear(); }, [lp.on.traffic]);
-  useEffect(() => { if (!snapshot && !tf.area?.requestedRegions && tf.fetchedAt && tf.ac.length) trails.current.add(tf.ac, tf.fetchedAt); }, [tf.fetchedAt, snapshot]); // eslint-disable-line react-hooks/exhaustive-deps
-  // past trails at opening (1.46.1): the coloured aircraft (emergencies, arrivals, departures) get their recent trace
-  // from adsb.lol once — at most 25 per opening, layer switch or airport change; the server shares each for 2 min.
-  // Demonstration aircraft get their invented past at once. The others build up from the refreshes.
+  const tfTrail = snapshot ? 0 : lp.traffic?.trail ?? DEFAULT_TRAIL;
+  // Store actual observations in memory only. A rolling batch can change
+  // without changing the oldest timestamp displayed by the map.
+  useEffect(() => { trails.current.clear(); }, [demo, lp.on.traffic]);
+  useEffect(() => {
+    if (lp.on.traffic && !snapshot && !tf.stale && tf.fetchedAt && tf.ac.length)
+      trails.current.add(tf.ac, tf.area?.requestedRegions ? Date.now() : tf.fetchedAt);
+  }, [lp.on.traffic, snapshot, tf.ac, tf.fetchedAt, tf.stale, tf.area?.requestedRegions]);
   const [trailTick, setTrailTick] = useState(0);
-  const [trailPre, setTrailPre] = useState<TrailPre | null>(null);
-  const preAsked = useRef(new Set<string>());
-  const preGen = useRef(0);
   const tfEvery = lp.traffic?.every ?? 30;
-  useEffect(() => { preGen.current++; preAsked.current = new Set(); setTrailPre(null); }, [lp.on.traffic, tfAp, demo]);
   useEffect(() => {
     if (!lp.on.traffic || !demo || !tfTrail) return;
     const now = Date.now();
     for (const [h, pts] of demoPast(now, tfEvery * 1000)) trails.current.seed(h, pts, now);
     setTrailTick(x => x + 1);
   }, [lp.on.traffic, demo, tfTrail > 0]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (canadaTraffic || openSky || community.area?.canada || community.area?.publicAdsb || !lp.on.traffic || demo || !tfTrail || !(known.arr || known.dep) || tf.stale || !tf.ac.length) return;
-    const room = TRACE_MAX - preAsked.current.size;
-    if (room <= 0) return;
-    const a = tfAp !== ALL_MONITORED ? getAirport(tfAp) : null;
-    const c = map.current?.getCenter();
-    const ref = a ? { lat: a.lat, lon: a.lon } : c ? { lat: c.lat, lon: c.lng } : { lat: tf.ac[0].lat, lon: tf.ac[0].lon };
-    // Broadening the default display must not broaden paid or quota-limited lookups.
-    // New departure matches use the local trail. Existing confirmed flights keep
-    // the prior lookup scope unless the user explicitly chose all airports.
-    const traceAp = tfAp === ALL_MONITORED && lp.traffic?.ap !== ALL_MONITORED
-      ? (apChoices.includes('CYYZ') ? 'CYYZ' : apChoices[0]) : null;
-    const hexes = traceCandidates(tf.ac, x => {
-      if (roleSets.probable.has(x.h) || roleSets.faa.has(x.h)) return null;
-      const r = roleOf(x, known);
-      return r && traceAp && roleAirport(x, known[r]) !== traceAp ? null : r;
-    }, preAsked.current, ref, room);
-    if (!hexes.length) return;
-    hexes.forEach(h => preAsked.current.add(h));
-    const gen = preGen.current;
-    const zero: TrailPre = { n: 0, asked: 0, none: 0, loading: false };
-    setTrailPre(p => ({ ...(p ?? zero), loading: true }));
-    fetch(`/api/tracks?what=trace&hex=${hexes.join(',')}`)
-      .then(r => (r.ok ? r.json() as Promise<TraceResult> : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then(j => {
-        if (gen !== preGen.current) return;
-        const now = Date.now();
-        for (const x of j.traces) trails.current.seed(x.h, x.pts.map(([t, lat, lon]) => ({ t, lat, lon })), now);
-        for (const h of j.skipped) preAsked.current.delete(h); // the server's per-minute guard: try again later
-        setTrailPre(p => ({ n: (p?.n ?? 0) + j.traces.length, asked: (p?.asked ?? 0) + j.asked, none: (p?.none ?? 0) + j.none.length, loading: false, error: j.error, retryAt: j.retryAt, configured: j.configured }));
-        setTrailTick(x => x + 1);
-      })
-      .catch(e => { if (gen === preGen.current) setTrailPre(p => ({ ...(p ?? zero), loading: false, error: e instanceof Error ? e.message : String(e) })); });
-  }, [canadaTraffic, openSky, community.area?.canada, community.area?.publicAdsb, tf.fetchedAt, tf.stale, known, lp.on.traffic, demo, tfTrail > 0, tfAp, lp.traffic?.ap]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const m = map.current;
     if (!m) return;
@@ -843,8 +788,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
     if (!m || !lp.on.traffic) return;
     const a = snapshot ? 'Traffic: ADS-B Exchange' : openSky
       ? 'Traffic: <a href="https://opensky-network.org/" target="_blank" rel="noopener">The OpenSky Network</a>'
-      : canadaTraffic ? 'Traffic: <a href="https://adsb.fi/" target="_blank" rel="noopener">adsb.fi</a>'
-      : 'Traffic: <a href="https://www.adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL)';
+      : 'Traffic: <a href="https://adsb.fi/" target="_blank" rel="noopener">adsb.fi</a>';
     m.attributionControl.addAttribution(a);
     return () => { m.attributionControl.removeAttribution(a); };
   }, [lp.on.traffic, mapReady, snapshot, openSky, canadaTraffic]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -908,7 +852,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   useEffect(() => {
     if (!jump || !mapReady) return;
     const ap = getAirport(jump);
-    if (ap) map.current?.setView([ap.lat, ap.lon], demo && lp.on.airsit && window.innerWidth < 640 ? 8 : 9, { animate: false });
+    if (ap) map.current?.setView([ap.lat, ap.lon], 9, { animate: false });
     useLive.getState().setUi({ focusAirport: null });
   }, [jump, mapReady]);
   const prevSel = useRef(selected);
@@ -1069,11 +1013,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   const extra = (key: string) => {
     if (key === 'runways') return <p className="muted small bp-panel">{t('map.rw.note', { n: 10, m: 15 })}</p>;
     if (key === 'procs') return <ProcPanel procs={procs} views={views} prefs={lp.proc ?? {}} set={proc => setLayerPrefs({ proc })} t={t} />;
-    if (key === 'airsit') return <AirSitPanel layer={air} count={displayed.air.length} t={t}
-      openWebsite={demo || website ? undefined : () => { setPanelOpen(false); setWebsite(true); webButton.current?.focus(); }}
-      adsb={!!lp.on.traffic} enableAdsb={() => setLayer('traffic', true)}
-      focus={() => { const ap = getAirport(selected); if (ap) map.current?.setView([ap.lat, ap.lon], demo && window.innerWidth < 640 ? 8 : 9); }} />;
-    if (key === 'traffic') return <TrafficPanel onCanada={focusIcao || canadaTraffic ? undefined : showCanada} lang={lang} exchange={!!snapshot} st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: roles, ap: tfAp, fixed: !!focusIcao, choices: apChoices, shown: tfList, demo, counts: roleCounts, coloured }} pre={trailPre} />;
+    if (key === 'traffic') return <TrafficPanel onCanada={focusIcao || canadaTraffic ? undefined : showCanada} lang={lang} exchange={!!snapshot} st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: roles, ap: tfAp, fixed: !!focusIcao, choices: apChoices, shown: tfList, demo, counts: roleCounts, coloured }} />;
     if (key === 'adm') {
       const shown = views.filter(v => admData[v.icao]);
       return (
@@ -1133,24 +1073,13 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   };
   const chosen = Object.entries(presets).find(([, keys]) => keys.length === nOn() && keys.every(k => lp.on[k]))?.[0];
   return (
-    <Panel id={focusIcao ? 'focus-map' : 'map'} title={t('nav.map')} className={`mappanel${website && !demo ? ' with-site' : ''}${wide ? ' site-wide' : ''}`} actions={<>
-      {!demo && <button type="button" className="btn btn-sm as-launch" data-site-toggle ref={webButton}
-        aria-expanded={website} aria-controls={website ? siteId : undefined} title={t(website ? 'site.close' : 'site.toggle')}
-        onClick={() => {
-          if (website) return closeWebsite();
-          setDirectSite(true);
-          setWebsite(true);
-        }}>
-        <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-          <rect x="1.5" y="2.5" width="15" height="13" rx="2" /><path d="M9 3v12" />
-        </svg>NC-AirSit
-      </button>}
+    <Panel id={focusIcao ? 'focus-map' : 'map'} title={t('nav.map')} className="mappanel" actions={<>
       <select className="v2-select" data-presets aria-label={t('v2.presets')} value="" onChange={e => preset(e.target.value)}>
         <option value="" disabled>{chosen ? t(`v2.map.${chosen}`) : t('v2.presets')}</option>
         {Object.keys(presets).map(k => <option key={k} value={k}>{t(`v2.map.${k}`)}</option>)}
       </select>
       {before && <button className="btn btn-sm" data-undo-preset onClick={() => preset('undo')}><Icon.back />{t('side.undo')}</button>}
-      <button className={`btn${panelOpen ? '' : ' btn-quiet'}`} data-layers-btn onClick={() => { if (wide) setWide(false); setPanelOpen(wide || !panelOpen); }} aria-expanded={panelOpen}>{t('map.layers')}{totalOn > 0 && <span className="lp-badge">{totalOn}</span>}</button></>}>
+      <button className={`btn${panelOpen ? '' : ' btn-quiet'}`} data-layers-btn onClick={() => { setPanelOpen(!panelOpen); }} aria-expanded={panelOpen}>{t('map.layers')}{totalOn > 0 && <span className="lp-badge">{totalOn}</span>}</button></>}>
       <div className={`mapwrap${panelOpen ? ' lp-open' : ''}`} style={{ '--traffic-dep': departureColor, '--traffic-dep-ui': departureBlue(dark) } as React.CSSProperties}
         onDragOver={e => { if (Array.from(e.dataTransfer.types).includes('Files')) { e.preventDefault(); setDragging(true); } }}
         onDragLeave={e => { if (e.currentTarget === e.target || !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setDragging(false); }} onDrop={onDrop}>
@@ -1182,12 +1111,8 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
             <button className="btn btn-sm map-tool" data-ext-btn aria-expanded={extOpen} onClick={() => setExtOpen(!extOpen)}>{t('map.ext')} ▾</button>
             {extOpen && (
               <nav className="map-ext-menu" aria-label={t('map.ext')} onClick={() => setExtOpen(false)}>
-                <a href="https://adsb.lol/" target="_blank" rel="noopener noreferrer" data-ext="adsblol"
-                  onClick={e => openExt(e, (a, b, z) => `https://adsb.lol/?lat=${a.toFixed(3)}&lon=${b.toFixed(3)}&zoom=${z}`)}>
-                  {lang === 'fr' ? 'Monde entier' : 'Worldwide'} · adsb.lol ↗</a>
                 <a href="https://globe.adsbexchange.com/" target="_blank" rel="noopener noreferrer" data-ext="adsbx"
                   title={t('map.ext.adsbxArea')} onClick={e => openExt(e, adsbExchangeUrl)}>{t('map.ext.adsbx')} <span aria-hidden="true">↗</span></a>
-                <a href={AIRSIT_URL} target="_blank" rel="noopener noreferrer" data-ext="airsit" title={t('map.ext.airsit')} aria-label={t('map.ext.airsit')}>NC-AirSit <span aria-hidden="true">↗</span></a>
                 <a href="https://skyvector.com/" target="_blank" rel="noopener noreferrer" data-ext="sv-hi" title={t('map.ext.svHi')} onClick={e => openExt(e, (a, b, z) => skyVectorUrl(a, b, z, 'hi'))}>SkyVector Hi</a>
                 <a href="https://skyvector.com/" target="_blank" rel="noopener noreferrer" data-ext="sv-lo" title={t('map.ext.svLo')} onClick={e => openExt(e, (a, b, z) => skyVectorUrl(a, b, z, 'lo'))}>SkyVector Lo</a>
                 <a href="https://www.flightradar24.com/" target="_blank" rel="noopener noreferrer" data-ext="fr24" title={t('map.ext.fr24')} onClick={e => openExt(e, fr24Url)}>Flightradar24</a>
@@ -1209,15 +1134,6 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
           </button>}
           {tagControls}
           {!canadaTraffic && exchange.controls}
-          {lp.on.airsit && <AirSitBadge layer={air} count={displayed.air.length} t={t} open={() => {
-            resetFilter();
-            setLayerPrefs({ panel: true, lpOpen: { ...lp.lpOpen, live: true } });
-            requestAnimationFrame(() => {
-              const panel = box.current?.parentElement?.querySelector('.lp-body');
-              const target = panel?.querySelector('[data-layer="airsit"]');
-              if (panel && target) panel.scrollTop += target.getBoundingClientRect().top - panel.getBoundingClientRect().top - 6;
-            });
-          }} />}
           {openSky && !tf.stale && tf.state === 'ok' && (
             <span className="tf-map-warning" role="status" style={{ color: 'inherit', borderColor: 'currentColor' }}>
               OpenSky · {lang === 'fr' ? 'Actualisation' : 'Refresh'} 60 s
@@ -1225,12 +1141,12 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
           )}
           {canadaTraffic && tf.area?.requestedRegions && !tf.stale && tf.fetchedAt != null && (
             <span className="tf-map-warning" role="status">
-              {complete ? (lang === 'fr' ? 'Instantané Canada' : 'Canada snapshot') : lang === 'fr' ? 'Couverture partielle' : 'Partial coverage'} · {tf.area.adsbFi ? 'adsb.fi' : 'adsb.lol'} · {tf.area.regions?.length ?? 0}/{tf.area.requestedRegions} · {lang === "fr" ? "depuis" : "from"} {new Date(tf.fetchedAt).toISOString().slice(11, 19)}Z
+              {complete ? (lang === 'fr' ? 'Instantané Canada' : 'Canada snapshot') : lang === 'fr' ? 'Couverture partielle' : 'Partial coverage'} · adsb.fi · {tf.area.regions?.length ?? 0}/{tf.area.requestedRegions} · {lang === "fr" ? "depuis" : "from"} {new Date(tf.fetchedAt).toISOString().slice(11, 19)}Z
             </span>
           )}
           {!canadaTraffic && regions && !tf.stale && tf.state === 'ok' && (
             <span className="tf-map-warning" role="status">
-              {lang === 'fr' ? 'adsb.lol · Couverture partielle' : 'adsb.lol · Partial coverage'} · {regions.length} × 250 NM · 60 s
+              {lang === 'fr' ? 'adsb.fi · Couverture partielle' : 'adsb.fi · Partial coverage'} · {regions.length} × 250 NM · 60 s
             </span>
           )}
           {lp.on.traffic && !demo && (tf.stale || tf.state === 'error' || tf.state === 'quota') && (
@@ -1367,7 +1283,6 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
         )}
         {cur?.k === 'fcst' && (lp.on.radar || lp.on.radarSnow) && <p className="map-note">{t('map.radarRange')}</p>}
       </div>
-      {website && !demo && <AirSitWebsite id={siteId} direct={directSite} map={mapReady?map.current:null} base={baseTiles.current} site={selected} wide={wide} toggle={() => setWide(!wide)} close={closeWebsite} />}
     </Panel>
   );
 }

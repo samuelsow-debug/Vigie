@@ -134,7 +134,7 @@ function layout(map: L.Map, previous: WeakMap<HTMLElement, Offset>, drag: Return
   const targets: Target[] = [];
   const hidden: HTMLElement[] = [];
 
-  // Finish all DOM reads before the first write. Measure real fonts, including AirSit padding.
+  // Finish all DOM reads before the first write. Measure real fonts.
   const wrap = host.closest('.mapwrap') ?? host;
   for (const el of wrap.querySelectorAll('.leaflet-control, .map-tools, .layerpanel, .timebar, .ap-label')) {
     const r = el.getBoundingClientRect();

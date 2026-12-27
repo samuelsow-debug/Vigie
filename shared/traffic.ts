@@ -27,12 +27,12 @@ export interface TrafficAc {
 export interface TrafficResult {
   configured: boolean;
   fetchedAt: string | null;
-  area: { lat: number; lon: number; r: number; box?: string; canada?: boolean; adsbFi?: boolean; requestedRegions?: number; openSky?: boolean; openSkyStatus?: number; openSkyFailure?: 'timeout' | 'network' | 'invalid'; publicAdsb?: boolean; regions?: { lat: number; lon: number; r: number }[] };
+  area: { lat: number; lon: number; r: number; box?: string; canada?: boolean; adsbFi?: boolean; requestedRegions?: number; openSky?: boolean; openSkyStatus?: number; openSkyFailure?: 'timeout' | 'network' | 'invalid'; regions?: { lat: number; lon: number; r: number }[] };
   ac: TrafficAc[];
   total: number;
   /** more aircraft than Vigie keeps: some are missing */
   truncated?: boolean;
-  /** Remaining OpenSky credits or requests reported by adsb.lol for its applicable rate-limit window. */
+  /** Remaining OpenSky credits. */
   quotaLeft?: number | null;
   /** quota reached: no request before this time */
   retryAt?: string;
@@ -320,7 +320,8 @@ export class TrailStore {
   add(list: TrafficAc[], fetchedAt: number): void {
     for (const x of list) {
       if (!Number.isFinite(x.lat) || !Number.isFinite(x.lon)) continue;
-      const t = fetchedAt - Math.max(0, x.age ?? 0) * 1000;
+      const t = x.observedAt ?? fetchedAt - Math.max(0, x.age ?? 0) * 1000;
+      if (!Number.isFinite(t)) continue;
       const k = x.h.toLowerCase(), a = this.m.get(k) ?? [];
       const last = a[a.length - 1];
       if (last && t <= last.t) continue; // same report again, or older
@@ -336,7 +337,7 @@ export class TrailStore {
       if (keep.length) this.m.set(k, keep.slice(-120)); else this.m.delete(k);
     }
   }
-  /** merge a past trail (adsb.lol recent trace, or the invented demo past) with what this map has seen */
+  /** merge a past trail (demonstration only) with what this map has seen */
   seed(hex: string, past: TrailPt[], now: number): void {
     const k = hex.toLowerCase();
     const all = [...past, ...(this.m.get(k) ?? [])].filter(p => Number.isFinite(p.t) && Number.isFinite(p.lat) && Number.isFinite(p.lon)).sort((a, b) => a.t - b.t);
@@ -354,17 +355,21 @@ export class TrailStore {
  * The trail to draw over the last `windowMs`, ending at the aircraft's current position, in pieces split where the
  * feed lost the aircraft for more than 3 minutes.
  */
-export function trailPieces(pts: TrailPt[], windowMs: number, now: number, current?: { lat: number; lon: number }): TrailPt[][] {
-  const inWin = pts.filter(p => now - p.t <= windowMs);
+export function trailPieces(pts: TrailPt[], windowMs: number, now: number, current?: { lat: number; lon: number; observedAt?: number }): TrailPt[][] {
+  // A nationwide sweep revisits an aircraft roughly every four minutes.
+  // End its history at the actual observation, never at the display clock.
+  const end = current?.observedAt ?? now;
+  const gap = current?.observedAt != null ? 5 * 60_000 : TRAIL_GAP_MS;
+  const inWin = pts.filter(p => p.t <= end && end - p.t <= windowMs);
   const out: TrailPt[][] = [];
   let cur: TrailPt[] = [];
   const flush = () => { if (cur.length >= 2) out.push(cur); cur = []; };
   for (const p of inWin) {
-    if (cur.length && p.t - cur[cur.length - 1].t > TRAIL_GAP_MS) flush();
+    if (cur.length && p.t - cur[cur.length - 1].t > gap) flush();
     cur.push(p);
   }
   const last = cur[cur.length - 1];
-  if (current && last && (last.lat !== current.lat || last.lon !== current.lon)) cur.push({ t: now, lat: current.lat, lon: current.lon });
+  if (current && current.observedAt == null && last && now - last.t <= gap && (last.lat !== current.lat || last.lon !== current.lon)) cur.push({ t: now, lat: current.lat, lon: current.lon });
   flush();
   return out;
 }
@@ -380,66 +385,6 @@ export function fadeThirds(piece: TrailPt[], windowMs: number, now: number): Arr
     else out.push({ band: b, ll: [[piece[i - 1].lat, piece[i - 1].lon], seg] });
   }
   return out;
-}
-
-// ---------------------------------------------------------------- past trails at opening (1.46.1)
-
-/** At most this many aircraft get their past trail from adsb.lol when the map opens (1 request each). */
-export const TRACE_MAX = 25;
-/** points of a past trail kept at least this far apart */
-export const TRACE_STEP_MS = 8_000;
-
-export interface TraceResult {
-  configured: boolean;
-  /** past trail of each aircraft asked: [time ms, lat, lon] over the last 10 minutes, oldest first */
-  traces: Array<{ h: string; pts: Array<[number, number, number]> }>;
-  /** aircraft adsb.lol has no recent trace for (404) */
-  none: string[];
-  /** upstream requests made for this answer (the others came from the 2-minute shared copy) */
-  asked: number;
-  /** aircraft not asked: over the per-minute guard of the server */
-  skipped: string[];
-  quotaLeft?: number | null;
-  retryAt?: string;
-  error?: string;
-  source: string;
-}
-
-/**
- * readsb trace (adsb.lol /1/trace/recent/{hex}) → trail points over the last `keepMs`, oldest first.
- * Entries are [seconds after timestamp, lat, lon, altitude, gs, track, flags, …]; flags & 2 marks the start of a new
- * leg (a landing then a take-off), so only the current leg is kept. Points are thinned to one every 8 s.
- */
-export function traceToTrail(j: unknown, now: number, keepMs = TRAIL_KEEP_MS): TrailPt[] {
-  const o = j && typeof j === 'object' ? (j as { timestamp?: unknown; trace?: unknown }) : null;
-  const ts = typeof o?.timestamp === 'number' && Number.isFinite(o.timestamp) ? o.timestamp : null;
-  if (ts == null || !Array.isArray(o?.trace)) return [];
-  let pts: TrailPt[] = [];
-  for (const e of o.trace as unknown[]) {
-    if (!Array.isArray(e)) continue;
-    const [dt, lat, lon, , , , flags] = e as [unknown, unknown, unknown, unknown, unknown, unknown, unknown];
-    if (typeof dt !== 'number' || typeof lat !== 'number' || typeof lon !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
-    if (typeof flags === 'number' && (flags & 2)) pts = []; // a new leg starts here
-    pts.push({ t: Math.round((ts + dt) * 1000), lat: Math.round(lat * 1e5) / 1e5, lon: Math.round(lon * 1e5) / 1e5 });
-  }
-  const recent = pts.filter(p => now - p.t <= keepMs && p.t <= now + 60_000);
-  const out: TrailPt[] = [];
-  recent.forEach((p, i) => { const l = out[out.length - 1]; if (!l || p.t - l.t >= TRACE_STEP_MS || i === recent.length - 1) out.push(p); });
-  return out;
-}
-
-/**
- * Which aircraft get a past trail at opening: emergencies, then arrivals, then departures (coloured ones only),
- * airborne, not already asked, nearest the reference point first, up to `max`.
- */
-export function traceCandidates(list: TrafficAc[], role: (x: TrafficAc) => Role | null, asked: Set<string>, ref: { lat: number; lon: number }, max: number): string[] {
-  const rank = (x: TrafficAc) => (emergencyOf(x) ? 0 : role(x) === 'arr' ? 1 : role(x) === 'dep' ? 2 : 9);
-  const d2 = (x: TrafficAc) => (x.lat - ref.lat) ** 2 + ((x.lon - ref.lon) * Math.cos((ref.lat * Math.PI) / 180)) ** 2;
-  return list
-    .filter(x => x.a !== 'gnd' && rank(x) < 9 && /^[0-9a-f]{6}$/.test(x.h) && !asked.has(x.h))
-    .sort((a, b) => rank(a) - rank(b) || d2(a) - d2(b))
-    .slice(0, Math.max(0, max))
-    .map(x => x.h);
 }
 
 /** The invented past of the demonstration aircraft (their circles, one point a refresh back 10 minutes). */

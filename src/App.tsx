@@ -9,7 +9,7 @@ import { TmiProvider } from './components/Tmi';
 import { useLiveData } from './api';
 import { useAirportViews } from './derive';
 import { useT } from './i18n';
-import { airSitTrial, HUBS, useLive, usePersist, useStorageIssue } from './store';
+import { HUBS, useLive, usePersist, useStorageIssue } from './store';
 import { sectionForKey } from './sections';
 import { installTouchTips } from './touchTips';
 import { Sidebar } from './components/Sidebar';
@@ -114,9 +114,6 @@ export default function App() {
     const cpt = new URLSearchParams(window.location.search).get('cpt') ?? '';
     if (route === 'demand' && HUBS.includes(cpt)) patch({ view: route, demandSel: cpt });
     else if (route === 'shift' || route === 'notams' || route === 'demand') patch({ view: route });
-    if (!airSitTrial && new URLSearchParams(window.location.search).get('view') === 'airsit') {
-      patch({ view: 'map' });
-    }
   }, [patch]);
   useEffect(() => { document.title = `Vigie — ${title}`; }, [title]);
   useEffect(() => {
@@ -173,7 +170,7 @@ export default function App() {
         {demo && (
           <div className="demo-banner" role="alert">
             <span>{t('demo.banner')}</span>
-            <button className="btn btn-sm" onClick={() => airSitTrial ? window.location.replace(window.location.pathname) : patch({ demo: false })}>{t('demo.exit')}</button>
+            <button className="btn btn-sm" onClick={() => patch({ demo: false })}>{t('demo.exit')}</button>
           </div>
         )}
         <TopBar />

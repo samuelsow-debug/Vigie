@@ -1,5 +1,5 @@
 """Map: live traffic layer. Demo mode draws invented aircraft (callsigns DEMO…); live mode is checked with the
-server answer mocked in the browser (never the real adsb.lol). Usage: python3 e2e/map_traffic.py [base_url]"""
+server answer mocked in the browser (never the real adsb.fi). Usage: python3 e2e/map_traffic.py [base_url]"""
 import json, os, shutil, sys, time
 from datetime import datetime, timezone
 from urllib.parse import urlparse, parse_qs
@@ -11,7 +11,7 @@ res = []
 def check(name, cond, detail=''):
     res.append((name, bool(cond))); print(('PASS' if cond else 'FAIL'), name, ('— ' + str(detail)) if detail else '')
 
-LIVE = {'configured': True, 'fetchedAt': '2026-12-04T01:19:55Z', 'area': {'lat': 43.75, 'lon': -79.5, 'r': 175}, 'total': 3, 'quotaLeft': 812, 'source': 'adsb.lol',
+LIVE = {'configured': True, 'fetchedAt': '2026-12-04T01:19:55Z', 'area': {'lat': 43.75, 'lon': -79.5, 'r': 175}, 'total': 3, 'quotaLeft': 812, 'source': 'adsb.fi',
         'ac': [{'h': 'aaaaa1', 'c': 'TEST01', 'r': 'C-TEST', 't': 'B38M', 'a': 34000, 'gs': 450, 'trk': 270, 'vr': 0, 'sq': '2345', 'em': None, 'lat': 43.8, 'lon': -79.4, 'age': 1, 'src': 'adsb_icao'},
                {'h': 'aaaaa2', 'c': 'TEST02', 'r': None, 't': 'DH8D', 'a': 7000, 'gs': 210, 'trk': 60, 'vr': -800, 'sq': '4321', 'em': None, 'lat': 43.6, 'lon': -79.8, 'age': 4, 'src': 'mlat'},
                {'h': 'aaaaa3', 'c': 'TEST03', 'r': None, 't': None, 'a': 'gnd', 'gs': 5, 'trk': 150, 'vr': None, 'sq': None, 'em': None, 'lat': 43.68, 'lon': -79.62, 'age': 2, 'src': 'adsb_icao'}]}
@@ -30,7 +30,7 @@ with sync_playwright() as p:
     b = p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or shutil.which('google-chrome') or shutil.which('chromium'), args=['--no-sandbox'])
     errs = []
 
-    def new_page(on, demo=True, lang='en', traffic=None, answer=None, zoom=8, hits=None, frozen=True, fr24=None, dem_hits=None, clock=None, tr_hits=None, tr_answer=None):
+    def new_page(on, demo=True, lang='en', traffic=None, answer=None, zoom=8, hits=None, frozen=True, fr24=None, dem_hits=None, clock=None):
         ctx = b.new_context(viewport={'width': 1440, 'height': 1000})
         ctx.route('**/*', lambda r: r.continue_() if r.request.url.startswith(BASE + '/') else r.fulfill(status=204, body=''))
         page = ctx.new_page()
@@ -68,12 +68,6 @@ with sync_playwright() as p:
             if fr24 is not None: fr24.append(route.request.url)
             route.fulfill(status=200, content_type='application/json', body=json.dumps(FR24_DEP))
         page.route('**/api/tracks?what=fr24ap**', frap)
-        def trc(route):  # past trails (adsb.lol recent traces) — always mocked, never the real adsb.lol
-            hx = parse_qs(urlparse(route.request.url).query).get('hex', [''])[0].split(',')
-            if tr_hits is not None: tr_hits.append(hx)
-            body = tr_answer(hx) if tr_answer else {'configured': True, 'traces': [], 'none': hx, 'asked': 0, 'skipped': [], 'source': 'test'}
-            route.fulfill(status=200, content_type='application/json', body=json.dumps(body))
-        page.route('**/api/tracks?what=trace**', trc)
         def dem(route):
             ids = parse_qs(urlparse(route.request.url).query).get('ids', [''])[0]
             if dem_hits is not None: dem_hits.append(ids)
@@ -107,8 +101,8 @@ with sync_playwright() as p:
     a = ids(page)
     check('Demo: invented aircraft only (DEMO callsigns), airborne ones shown, ground hidden by default', len(a) == 10 and all(x.startswith('DEMO') for x in a) and 'DEMO301' not in a, a)
     check('Panel says demo, counts shown/received, names the source and its limits',
-          'Demo aircraft (invented' in page.locator('.tf-panel').inner_text() and '10 aircraft shown (12 received)' in page.locator('.tf-panel').inner_text() and 'Not ATC surveillance' in page.locator('.tf-panel').inner_text())
-    check('Map credits adsb.lol (ODbL)', 'adsb.lol' in page.locator('.leaflet-control-attribution').inner_text() and 'ODbL' in page.locator('.leaflet-control-attribution').inner_text())
+          'Demo aircraft (invented' in page.locator('.tf-panel').inner_text() and '10 aircraft shown (12 received)' in page.locator('.tf-panel').inner_text() and 'Not for navigation' in page.locator('.tf-panel').inner_text())
+    check('Map credits adsb.fi', 'adsb.fi' in page.locator('.leaflet-control-attribution').inner_text())
     # This CYUL aircraft is outside the Toronto map. Its label is formatted but not displayed.
     lbl = page.locator('.ac:has(i[data-ac="DEMO203"]) .ac-l')
     check('Off-screen label retains callsign and altitude in hundreds (FL330 → 330)',
@@ -285,14 +279,13 @@ with sync_playwright() as p:
         for (let i = 0; i < d.length; i += 4) { if (d[i+3] < 20) continue;
           for (const k of ['arr','dep']) { const w = want[k]; if (Math.abs(d[i]-w[0]) < 14 && Math.abs(d[i+1]-w[1]) < 14 && Math.abs(d[i+2]-w[2]) < 14) n[k]++; } } }
       return n; }"""
-    trh = []
-    ctx, page = new_page({'traffic': True}, clock='2026-12-04T01:20:00Z', traffic={'every': 30}, tr_hits=trh)
+    ctx, page = new_page({'traffic': True}, clock='2026-12-04T01:20:00Z', traffic={'every': 30})
     page.locator('[data-trail-note]').wait_for(state='attached')
     page.locator('.ac i[data-ac="DEMO104"]').wait_for(state='attached')
     t0 = page.evaluate(TRAIL_JS)
     note = page.locator('[data-trail-note]').inner_text() if page.locator('[data-trail-note]').count() else ''
     check('Demo: trail 5 min by default, said to be invented', 'Last 5 min' in note and 'invented past' in note, note)
-    check('Demo: trails already there when the map opens (amber arrivals, blue departures), nothing asked', t0['arr'] > 40 and t0['dep'] > 40 and trh == [], (t0, trh))
+    check('Demo: trails already there when the map opens (amber arrivals, blue departures), nothing asked', t0['arr'] > 40 and t0['dep'] > 40, t0)
     page.screenshot(path='/tmp/traffic-trails-open.png')
     # Change maps without reloading aircraft. The legend, plane and existing trail must switch together.
     for base, rgb, rim in [('Light', [0,100,217], 'rgb(255, 255, 255)'), ('Aviation', [72,191,255], 'rgb(5, 25, 47)')]:
@@ -320,53 +313,11 @@ with sync_playwright() as p:
     check('Layer off then on (demo): the invented past is drawn again at once', t4['arr'] > 40 and t4['dep'] > 40, t4)
     ctx.close()
 
-    # live: past trails of the coloured aircraft from adsb.lol recent traces (server answer mocked)
-    T_END = 1796347190000  # 2026-12-04T01:19:50Z
-    def past(h, lat0, lon0, lat1, lon1):
-        return {'h': h, 'pts': [[T_END - (13 - i) * 20_000, round(lat0 + (lat1 - lat0) * i / 13, 5), round(lon0 + (lon1 - lon0) * i / 13, 5)] for i in range(14)]}
-    def tr_ans(hx):
-        known = {'aaaaa1': past('aaaaa1', 43.55, -80.1, 43.8, -79.4), 'aaaaa2': past('aaaaa2', 43.62, -79.62, 43.6, -79.8)}
-        return {'configured': True, 'traces': [known[h] for h in hx if h in known], 'none': [h for h in hx if h not in known], 'asked': len(hx), 'skipped': [], 'quotaLeft': 700, 'source': 'test'}
-    trh, fr = [], []
-    ctx, page = new_page({'traffic': True}, demo=False, fr24=fr, tr_hits=trh, tr_answer=tr_ans, traffic={'flow': 'all', 'ap': 'CYYZ'})
-    page.locator('.ac i[data-ac="TEST01"]').wait_for(state='attached')
-    page.wait_for_function('() => (' + TRAIL_JS + ')().arr > 40', polling=250, timeout=15000)
-    t0 = page.evaluate(TRAIL_JS)
-    check('Live: one request at opening, for the coloured aircraft only (the FAA arrival; not the unknown or the ground one)', trh == [['aaaaa1']], trh)
-    check('Live: its past trail is there at once, in amber', t0['arr'] > 40 and t0['dep'] == 0, t0)
-    pre = page.locator('[data-trail-pre]').inner_text() if page.locator('[data-trail-pre]').count() else ''
-    check('Panel: past trails filled in and the adsb.lol requests they cost', 'Past trails filled in for 1 coloured aircraft · 1 adsb.lol requests' in pre, pre)
-    note = page.locator('[data-trail-note]').inner_text()
-    check('Note says who gets a past trail, its cost and the cap', '1 request each, at most 25 per opening' in note and 'build up' in note, note)
-    page.locator('.tf-flow button:has-text("Arr + Dep")').click(); page.wait_for_timeout(300)
-    page.locator('[data-flow-fr24="out"]').click(); page.wait_for_timeout(1000)
-    t1 = page.evaluate(TRAIL_JS)
-    check('Departures found: their past trail is asked once more (only the new one) and drawn in blue', trh == [['aaaaa1'], ['aaaaa2']] and t1['dep'] > 40, (trh, t1))
-    page.locator('[data-flow-ap]').select_option('CYQM'); page.wait_for_timeout(600)
-    page.locator('[data-flow-ap]').select_option('CYYZ'); page.wait_for_timeout(1200)
-    check('Choosing an airport again starts a new opening (asked again; the server shares each trace for 2 min)', len(trh) >= 3 and sorted(trh[2]) == ['aaaaa1', 'aaaaa2'], trh)
-    ctx.close()
-    trh = []
-    ctx, page = new_page({'traffic': True}, demo=False, tr_hits=trh, tr_answer=tr_ans, traffic={'flow': 'all', 'ap': 'CYYZ', 'trail': 0})
-    page.wait_for_timeout(800)
-    check('Trail Off: no past trail asked', trh == [] and page.locator('[data-trail-pre]').count() == 0, trh)
-    ctx.close()
-    ctx, page = new_page({'traffic': True}, demo=False, tr_answer=lambda hx: {'configured': True, 'traces': [], 'none': [], 'asked': 0, 'skipped': [], 'retryAt': '2026-12-05T00:00:00Z', 'source': 'test'}, traffic={'flow': 'all', 'ap': 'CYYZ'})
-    page.wait_for_timeout(800)
-    pre = page.locator('[data-trail-pre]').inner_text() if page.locator('[data-trail-pre]').count() else ''
-    check('Quota reached: the panel says no past trails until the reset', 'quota reached: no past trails until 00:00Z' in pre, pre)
-    ctx.close()
-    ctx, page = new_page({'traffic': True}, demo=False, lang='fr', tr_answer=tr_ans, traffic={'flow': 'all', 'ap': 'CYYZ'})
-    page.wait_for_timeout(800)
-    pre = page.locator('[data-trail-pre]').inner_text() if page.locator('[data-trail-pre]').count() else ''
-    check('French: traces passées ajoutées, requêtes adsb.lol', 'Traces passées ajoutées pour 1 aéronefs en couleur · 1 requêtes adsb.lol' in pre, pre)
-    ctx.close()
-
     ctx, page = new_page({'traffic': True}, demo=False, answer={**LIVE, 'ac': [], 'fetchedAt': None, 'retryAt': '2026-12-05T00:00:00Z'})
     check('Rate limit reached: says so with the next try time, draws nothing', 'rate limit reached' in page.locator('.tf-panel').inner_text() and '00:00Z' in page.locator('.tf-panel').inner_text() and page.locator('.ac i').count() == 0, page.locator('.tf-status').inner_text())
     ctx.close()
-    ctx, page = new_page({'traffic': True}, demo=False, answer={**LIVE, 'ac': [], 'configured': False, 'fetchedAt': None, 'error': 'adsb.lol: HTTP 503'})
-    check('Source failure: the error in words, no aircraft, and a note when no key is set', 'Traffic refresh unavailable: adsb.lol: HTTP 503' in page.locator('.tf-panel').inner_text() and 'VIGIE_ADSB_KEY' in page.locator('.tf-panel').inner_text() and page.locator('.ac i').count() == 0)
+    ctx, page = new_page({'traffic': True}, demo=False, answer={**LIVE, 'ac': [], 'configured': False, 'fetchedAt': None, 'error': 'adsb.fi: HTTP 503'})
+    check('Source failure is reported without invented aircraft', 'HTTP 503' in page.locator('.tf-panel').inner_text() and page.locator('.ac i').count() == 0)
     ctx.close()
 
     # ---------------------------------------------------------------- off, French
@@ -376,7 +327,7 @@ with sync_playwright() as p:
     tt = tip(page, 'i[data-ac="DEMO106"]')
     check('French hover (route, transpondeur, urgence)', 'route' in tt and 'transpondeur 7700' in tt and '7700 — urgence' in tt, tt.replace('\n', ' | '))
     layer_box(page, 'traffic').uncheck(); time.sleep(.5)
-    check('Layer off: no aircraft, no credit line', page.locator('.ac i').count() == 0 and 'adsb.lol' not in page.locator('.leaflet-control-attribution').inner_text())
+    check('Layer off: no aircraft, no credit line', page.locator('.ac i').count() == 0 and 'adsb.fi' not in page.locator('.leaflet-control-attribution').inner_text())
     ctx.close()
 
     check('No page errors', not errs, errs[:3])

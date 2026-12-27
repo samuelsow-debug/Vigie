@@ -1,4 +1,4 @@
-// Live traffic layer: polling (server proxy to adsb.lol, or invented demo aircraft) and drawing.
+// Live traffic layer: polling (server proxy to adsb.fi, or invented demo aircraft) and drawing.
 // Polls only while the layer is on and the page is visible; a map move asks again only when the view leaves the area
 // already fetched. Positions are community ADS-B / MLAT, not ATC surveillance.
 import L from 'leaflet';
@@ -144,7 +144,7 @@ export function startTrafficPolling(o: {
     const a = o.area();
     if (a.canada && nextBatchAt > Date.now()) { schedule(); return; }
     nextBatchAt = 0;
-    // ADSB.lol quota must not block switching to the independent wide feed.
+    // adsb.fi quota must not block switching to the independent wide feed.
     if (a.box) retryAt = 0;
     if (retryAt > Date.now()) { if (current.capped !== limited(a)) emit({ ...current, capped: limited(a) }); schedule(); return; }
     if (o.demo) {
@@ -161,10 +161,10 @@ export function startTrafficPolling(o: {
     active = request;
     if (current.state === 'idle') emit({ ...current, state: 'loading', capped: false });
     try {
-      const answer = fetch(`/api/tracks?what=traffic&lat=${a.lat.toFixed(3)}&lon=${a.lon.toFixed(3)}&r=${a.r}${a.canada ? '&personal=1&canada=' + batch : ''}${a.box ? `&box=${a.box}` : ''}`, { signal: controller.signal })
+      const answer = fetch(`/api/tracks?what=traffic&lat=${a.lat.toFixed(3)}&lon=${a.lon.toFixed(3)}&r=${a.r}${a.canada ? '&canada=' + batch : ''}${a.box ? `&box=${a.box}` : ''}`, { signal: controller.signal })
         .then(async r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json() as Promise<TrafficResult>; });
       const timeout = new Promise<never>((_, reject) => {
-        request.timeout = setTimeout(() => { controller.abort(); reject(new Error('Traffic request timed out')); }, a.canada ? 55_000 : a.box ? 21_000 : TRAFFIC_REQUEST_TIMEOUT_MS);
+        request.timeout = setTimeout(() => { controller.abort(); reject(new Error('Traffic request timed out')); }, a.canada ? 55_000 : a.box ? 55_000 : TRAFFIC_REQUEST_TIMEOUT_MS);
       });
       const j = await Promise.race([answer, timeout]);
       // Includes slow body parsing, and fetch implementations that finish despite an abort.
@@ -174,7 +174,7 @@ export function startTrafficPolling(o: {
       if (at != null && at > Date.now() + 10_000) throw new Error('Traffic snapshot time is in the future');
       const nextRetryAt = validTime(j.retryAt) ?? 0;
       if (at == null && (j.ac.length || (!j.error && nextRetryAt <= Date.now()))) throw new Error('Traffic response has no snapshot time');
-      // Regional ADSB.lol cooldown is enforced server-side. Keep polling
+      // Regional adsb.fi cooldown is enforced server-side. Keep polling
       // OpenSky on its own schedule even if the backup has exhausted its quota.
       retryAt = nextRetryAt;
       if (a.canada && j.area?.requestedRegions) {
@@ -185,7 +185,7 @@ export function startTrafficPolling(o: {
         // repeated quota failures even when Retry-After is short.
         quotaFailures = throttled ? Math.min(6, quotaFailures + 1) : 0;
         if (throttled) retryAt = Math.max(retryAt, Date.now() + 60_000 * 2 ** (quotaFailures - 1));
-        const delay = j.area.adsbFi ? 50_000 : batch === 3 ? 100_000 : 60_000;
+        const delay = 50_000;
         nextBatchAt = Math.max(Date.now() + delay, retryAt);
         if (!throttled) batch = batch % 3 + 1;
         const prior = current.area?.requestedRegions ? current.area : undefined;
@@ -282,7 +282,6 @@ const FADE = [0.25, 0.5, 0.9] as const;
 export interface DrawOpts {
   tags?: TrafficTags;
   probable?: ReadonlySet<string>;
-  airSit?: { centerLng: number };
   alt: 'all' | 'high' | 'low'; ground: boolean;
   /** Retained positions are visibly different from a fresh source snapshot. */
   stale?: boolean;
@@ -321,9 +320,9 @@ export function createTrafficLayer(map?: L.Map): {
       const arrow = probable ? ' ↑?' : role === 'arr' ? ' ↓' : role === 'dep' ? ' ↑' : '';
       const label = `${x.c ?? x.h.toUpperCase()} ${altHundreds(x.a)}${arrow}`.trim();
       const roleCls = probable ? ' ac-dep ac-probable' : o.role && !em ? ` ac-${role ?? 'oth'}` : '';
-      const className = `ac${o.airSit ? ' ac-airsit' + (x.lon < o.airSit.centerLng ? ' as-left' : '') : ''} ac-${band}${roleCls}${em ? ' ac-em' : ''}${x.src === 'mlat' ? ' ac-mlat' : ''}${o.stale ? ' ac-stale' : ''}`;
+      const className = `ac ac-${band}${roleCls}${em ? ' ac-em' : ''}${x.src === 'mlat' ? ' ac-mlat' : ''}${o.stale ? ' ac-stale' : ''}`;
       const tag = o.tags && !o.tags.visible(x.h) ? '' : `<span class="ac-l">${esc(label)}</span>`;
-      const html = `<i data-ac="${esc(x.c ?? x.h)}"${role ? ` data-role="${role}"` : ''} style="transform:rotate(${Math.round(x.trk ?? 0)}deg)">${o.airSit && x.trk == null ? '<b class="as-dot"></b>' : PLANE}</i>${tag}`;
+      const html = `<i data-ac="${esc(x.c ?? x.h)}"${role ? ` data-role="${role}"` : ''} style="transform:rotate(${Math.round(x.trk ?? 0)}deg)">${PLANE}</i>${tag}`;
       const note = o.roleNote?.(x);
       const tooltip = trafficTooltip(x, t, lang) + (note ? `<br><b class="ac-role-t ac-role-${role}">${esc(note)}</b>` : '')
         + (o.stale ? `<br><b class="ac-stale-t">${esc(t('tf.staleTip'))}</b>` : '');
@@ -352,7 +351,7 @@ export function createTrafficLayer(map?: L.Map): {
           : o.role ? ROLE_COL[role ?? 'oth'] : ROLE_COL.plain;
         let n = 0;
         for (const piece of trailPieces(o.trail.store.get(x.h), o.trail.windowMs, o.trail.now, x)) {
-          for (const f of fadeThirds(piece, o.trail.windowMs, o.trail.now)) {
+          for (const f of fadeThirds(piece, o.trail.windowMs, x.observedAt ?? o.trail.now)) {
             const key = `${x.h}:${n++}`;
             presentPaths.add(key);
             const style = { color: col, weight: role ? 2.6 : 1.8, opacity: FADE[f.band] * (o.role && !role ? 0.7 : 1) * (o.stale ? 0.65 : 1) };

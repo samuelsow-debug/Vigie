@@ -29,8 +29,7 @@ import { webinarEmail } from './webinar';
 import { parseInquiry } from '../shared/inquiry';
 import { periodError } from '../shared/wxdisc';
 import type { AtfmData } from '../shared/capacity';
-import { traces, traffic, trafficBox } from './traffic';
-import { TRACE_MAX } from '../shared/traffic';
+import { traffic, trafficBox } from './traffic';
 import { fr24Airport, fr24Lookup } from './fr24';
 import type { AtisBulletin, Metar, Notam, RscReport, SourceStatus, Taf } from '../shared/types';
 import { cached, env, errorJson, handleAuth, json, mapLimit, parseIds, status, VERSION, wrap, unprotected } from './http';
@@ -576,7 +575,7 @@ export const handleTracks = wrap(async (_req, url) => {
     const raw = url.searchParams.get('box');
     const box = raw == null ? undefined : trafficBox(raw);
     if (box === null) return errorJson('Invalid traffic bounds');
-    const result = await traffic(lat, lon, r, box, Number(url.searchParams.get('canada')), url.searchParams.get('personal') === '1');
+    const result = await traffic(lat, lon, r, box, Number(url.searchParams.get('canada')));
     // World views can exceed the function response limit as plain JSON.
     if (box && result.ac.length > 1000 && /\bgzip\b/.test(_req.headers.get('accept-encoding') ?? '')) {
       return new Response(new Uint8Array(gzipSync(JSON.stringify(result), { level: 1 })), {
@@ -585,12 +584,6 @@ export const handleTracks = wrap(async (_req, url) => {
       });
     }
     return json(result);
-  }
-  // past trails of up to 25 coloured aircraft when the map opens (adsb.lol recent traces): /api/tracks?what=trace&hex=a,b,c
-  if (url.searchParams.get('what') === 'trace') {
-    const hex = (url.searchParams.get('hex') ?? '').split(',').filter(Boolean);
-    if (!hex.length || hex.length > TRACE_MAX || !hex.every(h => /^[0-9a-fA-F]{6}$/.test(h))) return errorJson(`hex: 1 to ${TRACE_MAX} ICAO addresses (6 hex digits), comma-separated`);
-    return json(await traces(hex)); // private: behind the passcode, never cached by the CDN
   }
   // Flightradar24: one aircraft, on request (paid credits): /api/tracks?what=fr24&cs=&reg=
   if (url.searchParams.get('what')?.startsWith('fr24') && unprotected()) return errorJson('Protected session required', 403);
@@ -639,7 +632,7 @@ export const handleHealth = wrap(async (_req, url) => {
   if (arincUrl && !/\{icao\}/i.test(arincUrl)) warnings.push('ARINC_DATIS_URL has no {icao} placeholder: every airport would receive the same station — replace the station code with {icao}');
   // probe nothing upstream here; just report configuration
   const probe = await cached('health:boot', 3600_000, async () => new Date().toISOString());
-  return json({ version: VERSION, now: new Date().toISOString(), instanceStarted: probe.value, auth, atis, traffic: { adsbKey: Boolean(env('VIGIE_ADSB_KEY')), fr24Key: Boolean(env('VIGIE_FR24_KEY')) }, warnings });
+  return json({ version: VERSION, now: new Date().toISOString(), instanceStarted: probe.value, auth, atis, traffic: { local: 'adsb.fi', nationwide: 'OpenSky', fr24Key: Boolean(env('VIGIE_FR24_KEY')) }, warnings });
 });
 
 export const handleAuthRoute = async (req: Request) => {

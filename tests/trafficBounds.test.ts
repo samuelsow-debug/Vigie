@@ -32,7 +32,7 @@ describe('live map traffic bounds', () => {
 it('does not invent a 250 NM circle when the first wide request fails', async () => {
   const area = view(40, 60, -120, -65);
   const states: TrafficState[] = [];
-  vi.stubGlobal('fetch', async () => Response.json({ ac: [], fetchedAt: null, error: 'adsb.lol: HTTP 401',
+  vi.stubGlobal('fetch', async () => Response.json({ ac: [], fetchedAt: null, error: 'adsb.fi: HTTP 401',
     area: { ...area, regions: [], openSkyStatus: 403 } }));
   const poll = startTrafficPolling({ area: () => area, visible: () => true, everySec: 30, demo: false,
     onState: state => states.push(state) });
@@ -60,19 +60,19 @@ it('rotates Canadian batches without refetching on pan and expires them separate
     await vi.advanceTimersByTimeAsync(500);
     poll.move();
     poll.visibility();
-    await vi.advanceTimersByTimeAsync(121000);
+    await vi.advanceTimersByTimeAsync(101000);
     expect(requests.map(url => new URL(url, 'https://example.org').searchParams.get('canada'))).toEqual(['1', '2', '3']);
     expect(states.at(-1)?.ac).toHaveLength(4);
     expect(states.at(-1)?.ac[0].lat).toBe(3);
     expect(states.at(-1)?.area?.regions).toHaveLength(3);
     expect(states.at(-1)?.scanning).toBe(false);
-    await vi.advanceTimersByTimeAsync(100000);
+    await vi.advanceTimersByTimeAsync(50000);
     expect(requests[3]).toContain('canada=1');
     expect(states.at(-1)?.ac.map(x => x.h)).toEqual(['abcdef', 'c00002', 'c00003']);
     expect(states.at(-1)?.area?.regions).toHaveLength(3);
     visible = false;
     poll.visibility();
-    await vi.advanceTimersByTimeAsync(150000);
+    await vi.advanceTimersByTimeAsync(210000);
     expect(requests).toHaveLength(4);
     expect(states.at(-1)?.ac.map(x => x.h)).toEqual(['abcdef', 'c00003']);
     await vi.advanceTimersByTimeAsync(160000);
@@ -115,13 +115,12 @@ it('automatically recovers from a failed Canada request and respects the provide
   } finally { poll.stop(); vi.unstubAllGlobals(); vi.useRealTimers(); }
 });
 
-it('keeps personal Canada traffic updating for 24 hours with no adsb.lol requests when OpenSky is down', async () => {
+it('keeps personal Canada traffic updating for 24 hours with only adsb.fi point requests when OpenSky is down', async () => {
   const { traffic, _resetTraffic } = await import('../server/traffic');
   vi.useFakeTimers();
   _resetTraffic();
   vi.stubEnv('BLOB_STORE_ID', '');
   vi.stubEnv('BLOB_READ_WRITE_TOKEN', '');
-  vi.stubEnv('VIGIE_ADSB_KEY', 'local-only');
   const area = { ...view(41, 84, -142, -52), canada: true };
   let lastStart = 0, minInterval = Infinity, upstream = 0, unexpected = 0, full = 0, expired = 0;
   const batches = [0, 0, 0];
@@ -130,7 +129,7 @@ it('keeps personal Canada traffic updating for 24 hours with no adsb.lol request
     if (url.pathname === '/api/tracks') {
       const batch = Number(url.searchParams.get('canada'));
       batches[batch - 1]++;
-      return Response.json(await traffic(60, -97, 250, area.box, batch, url.searchParams.get('personal') === '1'));
+      return Response.json(await traffic(60, -97, 250, area.box, batch));
     }
     if (url.hostname === 'opensky-network.org') return new Response(null, { status: 403 });
     if (url.hostname !== 'opendata.adsb.fi' || new Headers(init?.headers).has('x-api-key')) unexpected++;
