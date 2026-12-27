@@ -203,6 +203,23 @@ describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
     await get('/api/tracks?what=traffic&lat=34&lon=13&r=75');
     expect(calls.map(c => c.key)).toEqual([null, 'KEY']);
   });
+  it('identifies production connect timeouts and backs off across different views', async () => {
+    reply = () => {
+      if (calls.at(-1)?.url.includes('opensky-network.org')) {
+        throw new TypeError('fetch failed', { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } });
+      }
+      return Response.json({ ac: [{ hex: 'abc123', lat: 51, lon: -97 }] });
+    };
+    const path = '/api/tracks?what=traffic&lat=50&lon=-97&r=250&box=';
+    for (const box of ['42,70,-140,-52', '41,84,-142,-52']) {
+      const r = await get(path + box);
+      expect(r.body.area.openSkyFailure).toBe('timeout');
+      expect(r.body.area.openSky).toBeUndefined();
+      expect(r.body.area.regions.length).toBeGreaterThan(0);
+      expect(r.body.ac).toContainEqual(expect.objectContaining({ h: 'abc123', lat: 51, lon: -97 }));
+    }
+    expect(calls.filter(c => c.url.includes('opensky-network.org'))).toHaveLength(1);
+  });
   it('shares one upstream call for 15 s between nearby requests', async () => {
     await get('/api/tracks?what=traffic&lat=50.01&lon=-100.01&r=90');
     await get('/api/tracks?what=traffic&lat=49.99&lon=-99.99&r=80');

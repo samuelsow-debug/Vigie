@@ -36,7 +36,7 @@ export function FlightAwareArrivals({ t, focusIcao }: { t: T; focusIcao?: string
   );
 }
 
-export function TrafficPanel({ lang, exchange, st, prefs, set, t, now, flow: fl, pre }: { lang?: 'en' | 'fr'; exchange?: boolean; st: TrafficState; prefs: TrafficPrefs; set: (p: TrafficPrefs) => void; t: T; now: number; flow?: FlowProps; pre?: TrailPre | null }) {
+export function TrafficPanel({ onCanada, lang, exchange, st, prefs, set, t, now, flow: fl, pre }: { onCanada?: () => void; lang?: 'en' | 'fr'; exchange?: boolean; st: TrafficState; prefs: TrafficPrefs; set: (p: TrafficPrefs) => void; t: T; now: number; flow?: FlowProps; pre?: TrailPre | null }) {
   const openSky = !exchange && !st.demo && !!st.area?.openSky;
   const wide = !exchange && !st.demo && !!st.area?.box;
   const alt = prefs.alt ?? 'all', ground = prefs.ground ?? false, every = wide ? 60 : prefs.every ?? 30;
@@ -70,9 +70,14 @@ export function TrafficPanel({ lang, exchange, st, prefs, set, t, now, flow: fl,
       <label className="lyr tf-gnd"><input type="checkbox" checked={ground} onChange={e => set({ ...prefs, ground: e.target.checked })} /><span>{t('tf.ground')}</span></label>
       {!exchange && <>
       {wide && !openSky && <p className="src-warn">
-        {lang === 'fr' ? 'OpenSky indisponible' : 'OpenSky unavailable'}{st.area?.openSkyStatus ? ` (HTTP ${st.area.openSkyStatus})` : ''}.
+        {st.area?.openSkyFailure === 'timeout'
+          ? (lang === 'fr' ? 'Délai de connexion à OpenSky dépassé' : 'OpenSky connection timed out')
+          : (lang === 'fr' ? 'OpenSky indisponible' : 'OpenSky unavailable')}{st.area?.openSkyStatus ? ` (HTTP ${st.area.openSkyStatus})` : ''}.
         {!!st.area?.regions?.length && (lang === 'fr' ? ' Couverture régionale adsb.lol.' : ' Regional coverage from adsb.lol.')}
       </p>}
+      {wide && !openSky && onCanada && <button type="button" className="btn btn-sm" aria-haspopup="dialog" onClick={onCanada}>
+        {lang === 'fr' ? 'Trafic Canada' : 'Canada traffic'} · adsb.lol
+      </button>}
       <div className="tf-every"><span className="muted">{t('tf.every')}</span>
         {wide ? <span>60 s</span> : <Seg label={t('tf.every')} value={every} onChange={v => set({ ...prefs, every: v })} options={[{ v: 15, label: '15 s' }, { v: 30, label: '30 s' }, { v: 60, label: '60 s' }]} />}
       </div>

@@ -1,3 +1,4 @@
+import { CanadaTraffic } from './CanadaTraffic';
 import { expandTimes, type WmsInfo } from './wmsTimes';
 // Map: observed radar vs model forecast on one compact time slider; airspace/charts; KML/KMZ with folder tree.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -281,6 +282,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
     return () => { document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', escape); };
   }, [extOpen]);
   const siteId = focusIcao ? 'focus-airsit-website' : 'airsit-website';
+  const [canadaTraffic, setCanadaTraffic] = useState(false);
   const [website, setWebsite] = useState(() => !focusIcao && !demo && new URLSearchParams(location.search).get('view') === 'airsit');
   const [directSite, setDirectSite] = useState(false);
   const [wide, setWide] = useState(false);
@@ -696,7 +698,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   const selected = usePersist(s => focusIcao ?? s.prefs.selected);
   const background = useLive(s => !focusIcao && !!s.ui.airportFocus);
   const air = useAirSit(!background && Boolean(lp.on.airsit), demo, selected);
-  const community = useTraffic(map, mapReady, !background && Boolean(lp.on.traffic), demo, lp.traffic?.every ?? 30);
+  const community = useTraffic(map, mapReady, !canadaTraffic && !background && Boolean(lp.on.traffic), demo, lp.traffic?.every ?? 30);
   const { snapshot, controls: exchangeControls } = useAdsbExchange(map, mapReady && !background && !!lp.on.traffic && !demo, lang);
   const feed = snapshot ?? community;
   const openSky = !snapshot && !demo && !!community.area?.openSky;
@@ -1059,7 +1061,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
       openWebsite={demo || website ? undefined : () => { setPanelOpen(false); setWebsite(true); webButton.current?.focus(); }}
       adsb={!!lp.on.traffic} enableAdsb={() => setLayer('traffic', true)}
       focus={() => { const ap = getAirport(selected); if (ap) map.current?.setView([ap.lat, ap.lon], demo && window.innerWidth < 640 ? 8 : 9); }} />;
-    if (key === 'traffic') return <TrafficPanel lang={lang} exchange={!!snapshot} st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: roles, ap: tfAp, fixed: !!focusIcao, choices: apChoices, shown: tfList, demo, counts: roleCounts, coloured }} pre={trailPre} />;
+    if (key === 'traffic') return <TrafficPanel onCanada={() => setCanadaTraffic(true)} lang={lang} exchange={!!snapshot} st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: roles, ap: tfAp, fixed: !!focusIcao, choices: apChoices, shown: tfList, demo, counts: roleCounts, coloured }} pre={trailPre} />;
     if (key === 'adm') {
       const shown = views.filter(v => admData[v.icao]);
       return (
@@ -1148,6 +1150,8 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
               title={(lang === 'fr' ? 'Recentrer sur ' : 'Recenter on ') + focusIcao}>{focusIcao}</button>
           ) : <>
             <button className="btn btn-sm map-tool" data-home onClick={() => map.current?.flyTo([52, -92], 4, { duration: 0.5 })} title={t('map.resetView')}>{t('map.home')}</button>
+            {!demo && <button type="button" className="btn btn-sm map-tool" aria-haspopup="dialog"
+              onClick={() => setCanadaTraffic(true)}>{lang === 'fr' ? 'Trafic Canada' : 'Canada traffic'}</button>}
             <button className={`btn btn-sm map-tool${lp.follow ? ' on' : ''}`} data-follow aria-pressed={Boolean(lp.follow)} onClick={() => {
               setLayerPrefs({ follow: !lp.follow });
               if (!lp.follow && selected) useLive.getState().setUi({ focusAirport: selected });
@@ -1337,6 +1341,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
         )}
         {cur?.k === 'fcst' && (lp.on.radar || lp.on.radarSnow) && <p className="map-note">{t('map.radarRange')}</p>}
       </div>
+      {canadaTraffic && !demo && <CanadaTraffic lang={lang} close={() => setCanadaTraffic(false)} />}
       {website && !demo && <AirSitWebsite id={siteId} direct={directSite} map={mapReady?map.current:null} base={baseTiles.current} site={selected} wide={wide} toggle={() => setWide(!wide)} close={closeWebsite} />}
     </Panel>
   );
