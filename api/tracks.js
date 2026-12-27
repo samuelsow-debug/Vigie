@@ -8439,13 +8439,15 @@ function parseInquiry(input) {
 
 // server/opensky.ts
 var retryAt = 0;
-var lastStatus;
+var lastFailure;
 var OpenSkyUnavailable = class extends Error {
-  constructor(status2) {
-    super(status2 ? "OpenSky HTTP " + status2 : "OpenSky unavailable");
+  constructor(status2, reason) {
+    super(status2 ? "OpenSky HTTP " + status2 : "OpenSky " + reason);
     this.status = status2;
+    this.reason = reason;
   }
   status;
+  reason;
 };
 var finite = (n) => typeof n === "number" && Number.isFinite(n);
 var scaled = (value, factor) => finite(value) ? Math.round(value * factor) : null;
@@ -8485,20 +8487,32 @@ function parseStates(body) {
 async function states(south, north, west, east) {
   const query = `lamin=${south}&lamax=${north}&lomin=${west}&lomax=${east}`;
   const result = await cached("opensky:" + query, 55e3, async () => {
-    if (Date.now() < retryAt) throw new OpenSkyUnavailable(lastStatus);
-    const response = await fetch("https://opensky-network.org/api/states/all?" + query, {
-      signal: AbortSignal.timeout(6500),
-      headers: { accept: "application/json", "user-agent": "Vigie traffic map" }
-    });
-    if (!response.ok) {
-      const seconds = Number(response.headers.get("x-rate-limit-retry-after-seconds") ?? response.headers.get("retry-after"));
-      const pause = response.status === 429 ? Number.isFinite(seconds) && seconds > 0 ? seconds : 900 : response.status === 403 ? 900 : 60;
-      retryAt = Math.max(retryAt, Date.now() + pause * 1e3);
-      lastStatus = response.status;
-      throw new OpenSkyUnavailable(response.status);
+    if (Date.now() < retryAt && lastFailure) throw lastFailure;
+    const signal = AbortSignal.timeout(6500);
+    try {
+      const response = await fetch("https://opensky-network.org/api/states/all?" + query, {
+        signal,
+        headers: { accept: "application/json", "user-agent": "Vigie traffic map" }
+      });
+      if (!response.ok) {
+        const seconds = Number(response.headers.get("x-rate-limit-retry-after-seconds") ?? response.headers.get("retry-after"));
+        const pause = response.status === 429 ? Number.isFinite(seconds) && seconds > 0 ? seconds : 900 : response.status === 403 ? 900 : 60;
+        retryAt = Math.max(retryAt, Date.now() + pause * 1e3);
+        lastFailure = new OpenSkyUnavailable(response.status);
+        throw lastFailure;
+      }
+      const credits = response.headers.get("x-rate-limit-remaining");
+      return { ...parseStates(await response.json()), credits: credits && Number.isFinite(+credits) ? +credits : null };
+    } catch (e) {
+      if (e instanceof OpenSkyUnavailable) throw e;
+      const code2 = e?.cause?.code;
+      const reason = signal.aborted || code2 === "UND_ERR_CONNECT_TIMEOUT" || code2 === "ETIMEDOUT" ? "timeout" : e instanceof TypeError ? "network" : "invalid";
+      if (Date.now() >= retryAt) {
+        retryAt = Date.now() + (reason === "invalid" ? 6e4 : 3e5);
+        lastFailure = new OpenSkyUnavailable(void 0, reason);
+      }
+      throw lastFailure ?? new OpenSkyUnavailable(void 0, reason);
     }
-    const credits = response.headers.get("x-rate-limit-remaining");
-    return { ...parseStates(await response.json()), credits: credits && Number.isFinite(+credits) ? +credits : null };
   }, { staleMaxMs: 0 });
   if (result.stale) throw new Error("Stale OpenSky response");
   return result.value;
@@ -8696,7 +8710,10 @@ async function traffic(lat, lon, r, bounds) {
   } catch (e) {
     console.warn("[traffic] OpenSky unavailable, using regional coverage", e instanceof Error ? e.message : "request failed");
     const fallback = await regionalTraffic(lat, lon, box);
-    if (e instanceof OpenSkyUnavailable) fallback.area.openSkyStatus = e.status;
+    if (e instanceof OpenSkyUnavailable) {
+      fallback.area.openSkyStatus = e.status;
+      fallback.area.openSkyFailure = e.reason;
+    }
     return fallback;
   }
 }

@@ -24,7 +24,7 @@ export interface TrafficAc {
 export interface TrafficResult {
   configured: boolean;
   fetchedAt: string | null;
-  area: { lat: number; lon: number; r: number; box?: string; openSky?: boolean; openSkyStatus?: number; publicAdsb?: boolean; regions?: { lat: number; lon: number; r: number }[] };
+  area: { lat: number; lon: number; r: number; box?: string; openSky?: boolean; openSkyStatus?: number; openSkyFailure?: 'timeout' | 'network' | 'invalid'; publicAdsb?: boolean; regions?: { lat: number; lon: number; r: number }[] };
   ac: TrafficAc[];
   total: number;
   /** more aircraft than Vigie keeps: some are missing */

@@ -164,7 +164,10 @@ export async function traffic(lat: number, lon: number, r: number, bounds?: stri
   catch (e) {
     console.warn('[traffic] OpenSky unavailable, using regional coverage', e instanceof Error ? e.message : 'request failed');
     const fallback = await regionalTraffic(lat, lon, box);
-    if (e instanceof OpenSkyUnavailable) fallback.area.openSkyStatus = e.status;
+    if (e instanceof OpenSkyUnavailable) {
+      fallback.area.openSkyStatus = e.status;
+      fallback.area.openSkyFailure = e.reason;
+    }
     return fallback;
   }
 }
