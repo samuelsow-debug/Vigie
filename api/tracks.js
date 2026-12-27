@@ -8532,14 +8532,100 @@ function trafficBox(raw) {
 }
 var BoxAccessDenied = class extends Error {
 };
+var hubs2 = [
+  [44.5, -77],
+  [49.25, -123],
+  [52, -114],
+  [49.75, -97.25],
+  [45, -63.5],
+  [47.5, -52.75],
+  [52, -106.5]
+];
+var retryBoxAt = 0;
+function regionalPoints(lat, lon, box) {
+  const [south, north, west, east] = box.split(",").map(Number);
+  const width = east >= west ? east - west : east + 360 - west;
+  const points = [];
+  function add(y, x) {
+    if (points.length >= 8 || y < south || y > north || (x - west + 360) % 360 > width) return;
+    const p = trafficArea(y, (x + 540) % 360 - 180, 250);
+    if (!points.some((q) => distNm(q.lat, q.lon, p.lat, p.lon) < 220)) points.push(p);
+  }
+  add(lat, lon);
+  for (const [y, x] of hubs2) add(y, x);
+  const mid = (south + north) / 2;
+  const dx = Math.min(width / 2, 6 / Math.max(0.1, Math.cos(mid * Math.PI / 180)));
+  const dy = Math.min((north - south) / 2, 5.25);
+  for (const [i, j] of [[0, 0], [-1, 0], [1, 0], [-0.5, 1], [0.5, -1], [0.5, 1], [-0.5, -1], [0, 1], [0, -1]]) {
+    add(mid + j * dy, west + width / 2 + i * dx);
+  }
+  return points;
+}
+async function regionalTraffic(lat, lon, box) {
+  const points = regionalPoints(lat, lon, box);
+  const deadline = Date.now() + 4e3;
+  const replies = await mapLimit(points, 3, async (p) => {
+    if (Date.now() > deadline || retryUntil > Date.now()) return null;
+    return requestTraffic(p.lat, p.lon, p.r, void 0, true);
+  });
+  const results = replies.filter((v) => v != null);
+  const usable2 = results.filter((v) => v.fetchedAt && !v.error && !v.stale);
+  const area = { lat, lon, r: 0, box, regions: usable2.map((v) => v.area) };
+  const retryAt2 = retryUntil > Date.now() ? new Date(retryUntil).toISOString() : void 0;
+  if (!usable2.length) {
+    return {
+      configured: !!env("VIGIE_ADSB_KEY"),
+      area,
+      fetchedAt: null,
+      ac: [],
+      total: 0,
+      retryAt: retryAt2,
+      error: results[0]?.error ?? "adsb.lol: no regions available",
+      source: "adsb.lol (ODbL 1.0)"
+    };
+  }
+  const byHex = /* @__PURE__ */ new Map();
+  const [south, north, west, east] = box.split(",").map(Number);
+  for (const v of usable2) {
+    const fetched = Date.parse(v.fetchedAt);
+    for (const ac of v.ac) {
+      if (ac.lat < south || ac.lat > north || (west <= east ? ac.lon < west || ac.lon > east : ac.lon < west && ac.lon > east)) continue;
+      const at = fetched - (ac.age ?? 0) * 1e3;
+      if (at > (byHex.get(ac.h)?.at ?? -Infinity)) byHex.set(ac.h, { ac, at });
+    }
+  }
+  const remaining = usable2.flatMap((v) => v.quotaLeft == null ? [] : [v.quotaLeft]);
+  return {
+    ...usable2[0],
+    area,
+    ac: Array.from(byHex.values(), (v) => v.ac),
+    total: byHex.size,
+    fetchedAt: new Date(Math.min(...usable2.map((v) => Date.parse(v.fetchedAt)))).toISOString(),
+    quotaLeft: remaining.length ? Math.min(...remaining) : null,
+    retryAt: retryAt2,
+    truncated: usable2.some((v) => v.truncated) || void 0
+  };
+}
 async function traffic(lat, lon, r, bounds) {
+  const box = bounds && trafficBox(bounds);
+  if (!box) return requestTraffic(lat, lon, r);
+  if (env("VIGIE_ADSB_KEY") && Date.now() >= retryBoxAt) {
+    try {
+      return await requestTraffic(lat, lon, r, box);
+    } catch (e) {
+      if (!(e instanceof BoxAccessDenied)) throw e;
+      retryBoxAt = Date.now() + 30 * 6e4;
+    }
+  }
+  return regionalTraffic(lat, lon, box);
+}
+async function requestTraffic(lat, lon, r, box, regional = false) {
   const key = env("VIGIE_ADSB_KEY");
-  const box = key && bounds ? trafficBox(bounds) : null;
   const area = box ? { lat, lon, r: 0, box } : trafficArea(lat, lon, r);
   const cacheKey2 = box ? `traffic:box:${box}` : `traffic:${area.lat}:${area.lon}:${area.r}`;
   const source = "adsb.lol \u2014 community ADS-B / MLAT (ODbL 1.0); not ATC surveillance";
   try {
-    const res = await cached(cacheKey2, TRAFFIC_TTL_MS, async () => {
+    const res = await cached(regional ? `regional:${cacheKey2}` : cacheKey2, regional ? 55e3 : TRAFFIC_TTL_MS, async () => {
       if (Date.now() < retryUntil) throw new QuotaError(retryUntil);
       const url = box ? `https://re-api.adsb.lol/?box=${box}` : `${ADSB_BASE}/v2/point/${area.lat}/${area.lon}/${area.r}`;
       const t0 = Date.now();
@@ -8572,7 +8658,7 @@ async function traffic(lat, lon, r, bounds) {
     if (Date.now() - at >= 12e4) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: res.error ?? "adsb.lol: the snapshot is out of date", source, ...quota };
     return { configured: Boolean(key), fetchedAt: new Date(at).toISOString(), area, ac: res.value.ac, total: res.value.total, ...res.value.truncated ? { truncated: true } : {}, quotaLeft: res.value.quotaLeft, stale: res.stale || limited || void 0, error: res.error, source, ...quota };
   } catch (e) {
-    if (e instanceof BoxAccessDenied) return traffic(lat, lon, r);
+    if (e instanceof BoxAccessDenied) throw e;
     if (e instanceof QuotaError) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(e.until).toISOString(), source };
     return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: e instanceof Error ? e.message : String(e), source };
   }

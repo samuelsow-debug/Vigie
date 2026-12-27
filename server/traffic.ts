@@ -94,14 +94,88 @@ export function trafficBox(raw: string): string | null {
 
 class BoxAccessDenied extends Error {}
 
+// Keep the set small and stable across pans so nearby users share upstream calls.
+const hubs = [
+  [44.5, -77], [49.25, -123], [52, -114], [49.75, -97.25],
+  [45, -63.5], [47.5, -52.75], [52, -106.5],
+];
+let retryBoxAt = 0;
+
+export function regionalPoints(lat: number, lon: number, box: string) {
+  const [south, north, west, east] = box.split(',').map(Number);
+  const width = east >= west ? east - west : east + 360 - west;
+  const points: { lat: number; lon: number; r: number }[] = [];
+  function add(y: number, x: number) {
+    if (points.length >= 8 || y < south || y > north || (x - west + 360) % 360 > width) return;
+    const p = trafficArea(y, ((x + 540) % 360) - 180, 250);
+    if (!points.some(q => distNm(q.lat, q.lon, p.lat, p.lon) < 220)) points.push(p);
+  }
+  add(lat, lon);
+  for (const [y, x] of hubs) add(y, x);
+  // Fill remaining slots around the visible centre, including views outside Canada.
+  const mid = (south + north) / 2;
+  const dx = Math.min(width / 2, 6 / Math.max(0.1, Math.cos(mid * Math.PI / 180)));
+  const dy = Math.min((north - south) / 2, 5.25);
+  for (const [i, j] of [[0,0], [-1,0], [1,0], [-0.5,1], [0.5,-1], [0.5,1], [-0.5,-1], [0,1], [0,-1]]) {
+    add(mid + j * dy, west + width / 2 + i * dx);
+  }
+  return points;
+}
+
+async function regionalTraffic(lat: number, lon: number, box: string): Promise<TrafficResult> {
+  const points = regionalPoints(lat, lon, box);
+  const deadline = Date.now() + 4000;
+  const replies = await mapLimit(points, 3, async p => {
+    if (Date.now() > deadline || retryUntil > Date.now()) return null;
+    return requestTraffic(p.lat, p.lon, p.r, undefined, true);
+  });
+  const results = replies.filter((v): v is TrafficResult => v != null);
+  const usable = results.filter(v => v.fetchedAt && !v.error && !v.stale);
+  const area = { lat, lon, r: 0, box, regions: usable.map(v => v.area) };
+  const retryAt = retryUntil > Date.now() ? new Date(retryUntil).toISOString() : undefined;
+  if (!usable.length) {
+    return { configured: !!env('VIGIE_ADSB_KEY'), area, fetchedAt: null, ac: [], total: 0, retryAt,
+      error: results[0]?.error ?? 'adsb.lol: no regions available', source: 'adsb.lol (ODbL 1.0)' };
+  }
+  // Overlaps may report an aircraft twice. Prefer the newest observation.
+  const byHex = new Map<string, { ac: TrafficAc; at: number }>();
+  const [south, north, west, east] = box.split(',').map(Number);
+  for (const v of usable) {
+    const fetched = Date.parse(v.fetchedAt!);
+    for (const ac of v.ac) {
+      if (ac.lat < south || ac.lat > north ||
+          (west <= east ? ac.lon < west || ac.lon > east : ac.lon < west && ac.lon > east)) continue;
+      const at = fetched - (ac.age ?? 0) * 1000;
+      if (at > (byHex.get(ac.h)?.at ?? -Infinity)) byHex.set(ac.h, { ac, at });
+    }
+  }
+  const remaining = usable.flatMap(v => v.quotaLeft == null ? [] : [v.quotaLeft]);
+  return { ...usable[0], area, ac: Array.from(byHex.values(), v => v.ac), total: byHex.size,
+    fetchedAt: new Date(Math.min(...usable.map(v => Date.parse(v.fetchedAt!)))).toISOString(),
+    quotaLeft: remaining.length ? Math.min(...remaining) : null, retryAt,
+    truncated: usable.some(v => v.truncated) || undefined };
+}
+
 export async function traffic(lat: number, lon: number, r: number, bounds?: string): Promise<TrafficResult> {
+  const box = bounds && trafficBox(bounds);
+  if (!box) return requestTraffic(lat, lon, r);
+  if (env('VIGIE_ADSB_KEY') && Date.now() >= retryBoxAt) {
+    try { return await requestTraffic(lat, lon, r, box); }
+    catch (e) {
+      if (!(e instanceof BoxAccessDenied)) throw e;
+      retryBoxAt = Date.now() + 30 * 60_000;
+    }
+  }
+  return regionalTraffic(lat, lon, box);
+}
+
+async function requestTraffic(lat: number, lon: number, r: number, box?: string, regional = false): Promise<TrafficResult> {
   const key = env('VIGIE_ADSB_KEY');
-  const box = key && bounds ? trafficBox(bounds) : null;
   const area = box ? { lat, lon, r: 0, box } : trafficArea(lat, lon, r);
   const cacheKey = box ? `traffic:box:${box}` : `traffic:${area.lat}:${area.lon}:${area.r}`;
   const source = 'adsb.lol — community ADS-B / MLAT (ODbL 1.0); not ATC surveillance';
   try {
-    const res = await cached(cacheKey, TRAFFIC_TTL_MS, async () => {
+    const res = await cached(regional ? `regional:${cacheKey}` : cacheKey, regional ? 55_000 : TRAFFIC_TTL_MS, async () => {
       // Check inside the loader so a cooldown cannot bypass the bounded last-good cache.
       if (Date.now() < retryUntil) throw new QuotaError(retryUntil);
       const url = box ? `https://re-api.adsb.lol/?box=${box}` : `${ADSB_BASE}/v2/point/${area.lat}/${area.lon}/${area.r}`;
@@ -136,7 +210,7 @@ export async function traffic(lat: number, lon: number, r: number, bounds?: stri
     if (Date.now() - at >= 120_000) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: res.error ?? 'adsb.lol: the snapshot is out of date', source, ...quota };
     return { configured: Boolean(key), fetchedAt: new Date(at).toISOString(), area, ac: res.value.ac, total: res.value.total, ...(res.value.truncated ? { truncated: true } : {}), quotaLeft: res.value.quotaLeft, stale: res.stale || limited || undefined, error: res.error, source, ...quota };
   } catch (e) {
-    if (e instanceof BoxAccessDenied) return traffic(lat, lon, r);
+    if (e instanceof BoxAccessDenied) throw e;
     if (e instanceof QuotaError) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(e.until).toISOString(), source };
     return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: e instanceof Error ? e.message : String(e), source };
   }
@@ -207,4 +281,4 @@ export async function traces(hexes: string[]): Promise<TraceResult> {
 class SkipError extends Error { constructor() { super('per-minute guard'); } }
 
 /** for tests */
-export const _resetTraffic = () => { retryUntil = 0; traceCalls = []; };
+export const _resetTraffic = () => { retryUntil = 0; retryBoxAt = 0; traceCalls = []; };

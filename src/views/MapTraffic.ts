@@ -89,7 +89,7 @@ export function startTrafficPolling(o: {
   }
   function schedule() {
     clearTimeout(timer);
-    if (!stopped && o.visible()) timer = setTimeout(refresh, retryAt > Date.now() ? Math.min(retryAt - Date.now(), 15 * 60_000) : everyMs);
+    if (!stopped && o.visible()) timer = setTimeout(refresh, retryAt > Date.now() ? Math.min(retryAt - Date.now(), 15 * 60_000) : current.area?.regions ? Math.max(60_000, everyMs) : everyMs);
   }
   function failed(error: string | undefined, area: TrafficArea, result?: TrafficResult) {
     // A timestamped empty cache is a valid last-good snapshot. A null-time error answer is not.

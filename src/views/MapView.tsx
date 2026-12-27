@@ -727,7 +727,17 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
     for (const x of tf.ac) { const r = roleOf(x, roleSets); if (r) c[r]++; }
     return c;
   }, [tf.ac, roleSets]);
-  // The source gives at most 250 NM around a point: on a wider view, show where the answer stops.
+  // Only draw regions that actually returned a fresh position list.
+  const regions = lp.on.traffic && !snapshot && !demo ? community.area?.regions : undefined;
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !mapReady || !regions) return;
+    const centre = m.getCenter().lng;
+    const outlines = L.layerGroup(regions.map(p => L.circle([p.lat, p.lon + 360 * Math.round((centre - p.lon) / 360)], {
+      radius: p.r * 1852, className: 'tf-limit', fill: false, weight: 1, dashArray: '5 6', interactive: false,
+    }))).addTo(m);
+    return () => { outlines.remove(); };
+  }, [regions, mapReady]);
   const limit = lp.on.traffic && feed.capped && !feed.demo && feed.area && feed.fetchedAt != null ? feed.area : null;
   useEffect(() => {
     const m = map.current;
@@ -1144,6 +1154,9 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
             <button className="btn btn-sm map-tool" data-ext-btn aria-expanded={extOpen} onClick={() => setExtOpen(!extOpen)}>{t('map.ext')} ▾</button>
             {extOpen && (
               <nav className="map-ext-menu" aria-label={t('map.ext')} onClick={() => setExtOpen(false)}>
+                <a href="https://adsb.lol/" target="_blank" rel="noopener noreferrer" data-ext="adsblol"
+                  onClick={e => openExt(e, (a, b, z) => `https://adsb.lol/?lat=${a.toFixed(3)}&lon=${b.toFixed(3)}&zoom=${z}`)}>
+                  {lang === 'fr' ? 'Monde entier' : 'Worldwide'} · adsb.lol ↗</a>
                 <a href="https://globe.adsbexchange.com/" target="_blank" rel="noopener noreferrer" data-ext="adsbx"
                   title={t('map.ext.adsbxArea')} onClick={e => openExt(e, adsbExchangeUrl)}>{t('map.ext.adsbx')} <span aria-hidden="true">↗</span></a>
                 <a href={AIRSIT_URL} target="_blank" rel="noopener noreferrer" data-ext="airsit" title={t('map.ext.airsit')} aria-label={t('map.ext.airsit')}>NC-AirSit <span aria-hidden="true">↗</span></a>
@@ -1177,6 +1190,11 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
               if (panel && target) panel.scrollTop += target.getBoundingClientRect().top - panel.getBoundingClientRect().top - 6;
             });
           }} />}
+          {regions && !tf.stale && tf.state === 'ok' && (
+            <span className="tf-map-warning" role="status">
+              {lang === 'fr' ? 'ADS-B · Couverture partielle' : 'ADS-B · Partial coverage'} · {regions.length} × 250 NM · 60 s
+            </span>
+          )}
           {lp.on.traffic && !demo && (tf.stale || tf.state === 'error' || tf.state === 'quota') && (
             <span className="tf-map-warning" role="status">
               {tf.ac.length && tf.fetchedAt != null

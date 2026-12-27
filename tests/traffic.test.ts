@@ -117,12 +117,41 @@ describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
     await get(path + '-10,10,170,-170');
     expect(calls.map(c => c.url)).toEqual(['https://re-api.adsb.lol/?box=-10,10,170,-170']);
   });
-  it('reports the actual local footprint if the key cannot use re-api', async () => {
+  it('combines regional results after re-api denial, reuses the cache and deduplicates overlaps', async () => {
     process.env.VIGIE_ADSB_KEY = 'TESTKEY';
-    reply = () => calls.length === 1 ? new Response(null, { status: 403 }) : Response.json({ ac: [] });
+    reply = () => calls.length === 1 ? new Response(null, { status: 403 }) : Response.json({ ac: [
+      { hex: 'abc123', lat: 45, lon: -76, seen_pos: 1 },
+      { hex: 'abc123', lat: 45, lon: -77, seen_pos: 30 },
+      { hex: 'fff000', lat: 45, lon: -130 },
+    ] });
     const r = await get('/api/tracks?what=traffic&lat=40&lon=-90&r=250&box=10,70,-120,-60');
-    expect(r.body.area).toEqual({ lat: 40, lon: -90, r: 250 });
+    expect(r.body.area.regions.length).toBeGreaterThan(1);
+    expect(r.body.area.regions.length).toBeLessThanOrEqual(8);
+    expect(r.body.ac).toMatchObject([{ h: 'abc123', lon: -76 }]);
+    const count = calls.length;
+    await get('/api/tracks?what=traffic&lat=40&lon=-90&r=250&box=10,70,-120,-60');
+    expect(calls).toHaveLength(count);
     expect(calls[1].url).toContain('/v2/point/');
+  });
+  it('keeps distant traffic on both sides of the date line and omits failed regions', async () => {
+    reply = () => calls.length === 1 ? new Response(null, { status: 503 }) : Response.json({ ac: [
+      { hex: 'aaaaaa', lat: 0, lon: 174 }, { hex: 'bbbbbb', lat: 0, lon: -174 },
+      { hex: 'cccccc', lat: 0, lon: 0 },
+    ] });
+    const r = await get('/api/tracks?what=traffic&lat=0&lon=180&r=250&box=-10,10,170,-170');
+    expect(r.body.area.regions.length).toBe(calls.length - 1);
+    expect(r.body.ac.map((x: TrafficAc) => x.h)).toEqual(['aaaaaa', 'bbbbbb']);
+  });
+  it('stops scheduling regions during a provider cooldown', async () => {
+    reply = () => new Response(null, { status: 429, headers: { 'retry-after': '120' } });
+    const path = '/api/tracks?what=traffic&lat=-30&lon=120&r=250&box=-45,-15,100,140';
+    const r = await get(path);
+    expect(r.body.retryAt).toBeTruthy();
+    expect(r.body.fetchedAt).toBeNull();
+    const count = calls.length;
+    expect(count).toBeLessThanOrEqual(3);
+    await get(path);
+    expect(calls).toHaveLength(count);
   });
   it('shares one upstream call for 15 s between nearby requests', async () => {
     await get('/api/tracks?what=traffic&lat=50.01&lon=-100.01&r=90');
