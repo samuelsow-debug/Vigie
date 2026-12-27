@@ -65,7 +65,8 @@ def check(browser,width):
         return params['bbox']
     local = visible_frame(3)
     expect(panel.locator('.mf-fronts')).to_contain_text('Valid')
-    expect(panel.locator('.leaflet-overlay-pane path')).to_have_count(2)
+    expect(panel.locator('.mf-front-layer path[transform]').first).to_be_visible()
+    expect(panel.locator('.mf-fronts .mf-key svg')).to_have_count(4)
     panel.get_by_role('checkbox',name='Surface fronts',exact=False).click()
     expect(panel.locator('.leaflet-overlay-pane path')).to_have_count(0)
     panel.get_by_role('checkbox',name='Surface fronts',exact=False).click()

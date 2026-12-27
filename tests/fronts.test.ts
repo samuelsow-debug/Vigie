@@ -31,3 +31,26 @@ it('shows only nearby published positions without extrapolating past the last ch
   expect(nearestChart(charts,start+7*hour)).toBeUndefined();
   expect(nearestChart([],start)).toBeUndefined();
 });
+
+import { colors, frontSymbols, triangle, semicircle } from '../src/views/frontSymbols';
+
+it('points triangles and semicircles to the left of the ordered WPC line',()=>{
+  const points=[{x:0,y:10},{x:0,y:10},{x:72,y:10},{x:72,y:82}];
+  for (const type of ['COLD','WARM'] as const) {
+    const {marks}=frontSymbols(type,points,100,100);
+    expect(marks.map(m=>m.angle)).toEqual([0,0,90,90]);
+    expect(marks.every(m=>m.path===(type==='COLD'?triangle:semicircle))).toBe(true);
+  }
+});
+it('alternates stationary sides and colours, keeping occluded symbols purple on one side',()=>{
+  const points=[{x:-28,y:10},{x:84,y:10}];
+  const stationary=frontSymbols('STNRY',points,100,100);
+  expect(stationary.step).toBe(28);
+  expect(stationary.marks.map(m=>[m.angle,m.color,m.path])).toEqual([
+    [0,colors.COLD,triangle],[180,colors.WARM,semicircle],
+    [0,colors.COLD,triangle],[180,colors.WARM,semicircle],
+  ]);
+  const {marks}=frontSymbols('OCFNT',points,100,100);
+  expect(marks.every(m=>m.angle===0 && m.color===colors.OCFNT)).toBe(true);
+  expect(marks.map(m=>m.path)).toEqual([triangle,semicircle,triangle,semicircle]);
+});
