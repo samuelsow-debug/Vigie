@@ -1165,11 +1165,13 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
               onClick={canadaTraffic ? () => setCanadaRequest(0) : showCanada}>
               {canadaTraffic ? (lang === 'fr' ? 'Retour au trafic local' : 'Back to local traffic') : (lang === 'fr' ? 'Trafic Canada' : 'Canada traffic')}
             </button>}
-            {canadaTraffic && !openSky && <button type="button" className="btn btn-sm map-tool" onClick={showCanada}
-              disabled={tf.state === 'loading' || tf.scanning || (tf.retryAt ?? 0) > tfNow}>
-              {tf.state === 'loading' || tf.scanning ? (lang === 'fr' ? 'Canada · Chargement (~2 min)…' : 'Canada · Loading (~2 min)…')
-                : (lang === 'fr' ? 'Actualiser Canada' : 'Refresh Canada')}
-            </button>}
+            {canadaTraffic && !openSky && <span className="tf-map-warning" role="status">
+              {(tf.retryAt ?? 0) > tfNow
+                ? (lang === 'fr' ? 'Reprise à ' : 'Resuming at ') + new Date(tf.retryAt!).toISOString().slice(11, 19) + 'Z'
+                : tf.state === 'loading' || tf.scanning
+                  ? (lang === 'fr' ? 'Canada · Chargement automatique…' : 'Canada · Loading automatically…')
+                  : (lang === 'fr' ? 'Canada · Actualisation automatique' : 'Canada · Auto-refresh')}
+            </span>}
             <button className={`btn btn-sm map-tool${lp.follow ? ' on' : ''}`} data-follow aria-pressed={Boolean(lp.follow)} onClick={() => {
               setLayerPrefs({ follow: !lp.follow });
               if (!lp.follow && selected) useLive.getState().setUi({ focusAirport: selected });
