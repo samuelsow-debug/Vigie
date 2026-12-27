@@ -149,6 +149,23 @@ describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
       }
     } finally { vi.useRealTimers(); }
   });
+  it('isolates a personal feed cooldown from local adsb.lol traffic and credentials', async () => {
+    process.env.VIGIE_ADSB_KEY = 'LOCALONLY';
+    vi.stubEnv('BLOB_STORE_ID', '');
+    vi.stubEnv('BLOB_READ_WRITE_TOKEN', '');
+    try {
+      reply = () => new Response(null, { status: 429, headers: { 'Retry-After': '300' } });
+      const first = await get('/api/tracks?what=traffic&personal=1&canada=2');
+      expect(first.body.area.adsbFi).toBe(true);
+      expect(Date.parse(first.body.retryAt)).toBeGreaterThan(Date.now() + 295000);
+      await get('/api/tracks?what=traffic&personal=1&canada=3');
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatchObject({ key: null, url: expect.stringContaining('https://opendata.adsb.fi/') });
+      reply = () => Response.json({ ac: [] });
+      await get('/api/tracks?what=traffic&lat=46.5&lon=-72.5&r=75');
+      expect(calls[1]).toMatchObject({ key: 'LOCALONLY', url: expect.stringContaining('https://api.adsb.lol/') });
+    } finally { vi.unstubAllEnvs(); }
+  });
   it('combines regional results after OpenSky denial, reuses the cache and deduplicates overlaps', async () => {
     process.env.VIGIE_ADSB_KEY = 'TESTKEY';
     reply = () => calls.length === 1 ? new Response(null, { status: 403 }) : Response.json({ ac: [

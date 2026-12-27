@@ -4,6 +4,7 @@
 // The key (VIGIE_ADSB_KEY) stays on the server. Areas are snapped to a grid and cached 15 s per server instance.
 // After a 429 nothing is sent until Retry-After permits it; a recent last-good snapshot remains available as stale.
 // Not ATC surveillance: aircraft that do not broadcast, or that no volunteer receiver hears, are missing.
+import { BlobNotFoundError, head, put } from '@vercel/blob';
 import { openSkyTraffic, resetOpenSky, OpenSkyUnavailable } from './opensky';
 import { cached, env, mapLimit } from './http';
 import { distNm } from '../shared/navdata';
@@ -139,14 +140,72 @@ const canadaPoints = [
   [74.5, -95.75], [77.5, -109.75], [80.5, -79.5],
 ].map(([lat, lon]) => ({ lat, lon, r: 250 }));
 
-async function regionalTraffic(lat: number, lon: number, box: string, batch = 0): Promise<TrafficResult> {
+// adsb.fi public v3 points, personal use only. No credentials, no adsb.lol
+// retries. Coordinate the 1 request/second limit across simultaneous batches.
+const fiSource = 'adsb.fi · https://adsb.fi/ · personal non-commercial use only';
+let fiBusyUntil = 0;
+let fiRetryUntil = 0;
+async function reserveFiBatch() {
+  if (Date.now() < Math.max(fiBusyUntil, fiRetryUntil)) return false;
+  fiBusyUntil = Date.now() + 45_000;
+  if (!env('BLOB_STORE_ID') && !env('BLOB_READ_WRITE_TOKEN')) return true;
+  // The shared store holds only the lease, never aircraft or map data.
+  const path = 'vigie/traffic/fi-lease.json';
+  const meta = await head(path).catch(e => {
+    if (e instanceof BlobNotFoundError) return null;
+    throw e;
+  });
+  if (meta && Date.now() - meta.uploadedAt.getTime() < 45_000) return false;
+  await put(path, '{}', { access: 'private', addRandomSuffix: false,
+    ...(meta ? { ifMatch: meta.etag } : { allowOverwrite: false }) });
+  return true;
+}
+
+async function fiPoints(points: typeof canadaPoints): Promise<TrafficResult[]> {
+  const replies: TrafficResult[] = [];
+  if (!await reserveFiBatch()) return replies;
+  const deadline = Date.now() + 35_000;
+  let next = 0;
+  for (const area of points) {
+    const delay = next - Date.now();
+    if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
+    if (Date.now() >= deadline) break;
+    try {
+      const response = await fetch('https://opendata.adsb.fi/api/v3/lat/' + area.lat + '/lon/' + area.lon + '/dist/250', {
+        headers: { accept: 'application/json', 'user-agent': 'Vigie personal map (vigieaero.ca)' },
+        signal: AbortSignal.timeout(4500), redirect: 'error',
+      });
+      if (!response.ok) {
+        fiRetryUntil = Math.max(rateLimitUntil(response), Date.now() + (response.status === 403 ? 900_000 : 60_000));
+        throw new Error('adsb.fi HTTP ' + response.status);
+      }
+      const data = await response.json();
+      if (!Array.isArray(data?.ac) || data.error || (data.msg && data.msg !== 'No error') ||
+          !Number.isFinite(data.now) || Date.now() - data.now >= 60_000 || data.now > Date.now() + 10_000)
+        throw new Error('Invalid or expired adsb.fi response');
+      replies.push({ ...normalizeAdsb(data), configured: true, area, source: fiSource,
+        fetchedAt: new Date(data.now).toISOString() });
+    } catch (e) {
+      console.warn('[traffic] adsb.fi', e instanceof Error ? e.message : 'request failed');
+      replies.push({ configured: true, area, source: fiSource, fetchedAt: null, ac: [], total: 0,
+        error: fiRetryUntil ? 'adsb.fi temporarily unavailable' : 'adsb.fi request failed' });
+      if (fiRetryUntil > Date.now()) break;
+    } finally {
+      // Pace from completion so network jitter cannot bunch consecutive arrivals.
+      next = Date.now() + 1550;
+    }
+  }
+  return replies;
+}
+
+async function regionalTraffic(lat: number, lon: number, box: string, batch = 0, personal = false): Promise<TrafficResult> {
   const canada = batch > 0;
   const points = canada ? canadaPoints.slice((batch - 1) * 13, batch * 13) : regionalPoints(lat, lon, box);
   const deadline = Date.now() + (canada ? 16_000 : 4000);
   // Pace starts even when responses are fast. A burst trips the public
   // provider's short-term limiter well before the daily budget runs out.
   let nextStart = Date.now();
-  const replies = await mapLimit(points, 3, async p => {
+  const replies = personal ? await fiPoints(points) : await mapLimit(points, 3, async p => {
     if (canada && retryUntil <= Date.now()) {
       const wait = Math.max(0, nextStart - Date.now());
       nextStart = Date.now() + wait + 450;
@@ -157,9 +216,12 @@ async function regionalTraffic(lat: number, lon: number, box: string, batch = 0)
   });
   const results = replies.filter((v): v is TrafficResult => v != null);
   const usable = results.filter(v => v.fetchedAt && !v.error && !v.stale);
-  const area = { lat, lon, r: 0, box, ...(canada ? { canada, requestedRegions: canadaPoints.length } : {}), regions: usable.map(v => v.area) };
-  const retryAt = retryUntil > Date.now() ? new Date(retryUntil).toISOString() : undefined;
+  const area = { lat, lon, r: 0, box, ...(personal ? { adsbFi: true } : {}), ...(canada ? { canada, requestedRegions: canadaPoints.length } : {}), regions: usable.map(v => v.area) };
+  const cooldown = personal ? Math.max(fiRetryUntil, results.length ? 0 : fiBusyUntil) : retryUntil;
+  const retryAt = cooldown > Date.now() ? new Date(cooldown).toISOString() : undefined;
   if (!usable.length) {
+    if (personal) return { configured: true, area, fetchedAt: null, ac: [], total: 0, retryAt,
+      error: results[0]?.error ?? 'adsb.fi busy', source: fiSource };
     return { configured: !!env('VIGIE_ADSB_KEY'), area, fetchedAt: null, ac: [], total: 0, retryAt,
       error: results[0]?.error ?? 'adsb.lol: no regions available', source: 'adsb.lol (ODbL 1.0)' };
   }
@@ -182,12 +244,12 @@ async function regionalTraffic(lat: number, lon: number, box: string, batch = 0)
     truncated: usable.some(v => v.truncated) || undefined };
 }
 
-export async function traffic(lat: number, lon: number, r: number, bounds?: string, batch = 0): Promise<TrafficResult> {
+export async function traffic(lat: number, lon: number, r: number, bounds?: string, batch = 0, personal = false): Promise<TrafficResult> {
   if ([1, 2, 3].includes(batch)) {
     // One fixed, shared request regardless of the caller's map position.
-    const snapshot = await cached('traffic:canada:' + batch, 55_000, () => batch === 1
-      ? wideTraffic(60, -97, CANADA_BOX, true)
-      : regionalTraffic(60, -97, CANADA_BOX, batch), { staleMaxMs: 0 });
+    const snapshot = await cached((personal ? 'traffic:fi:' : 'traffic:canada:') + batch, 55_000, () => batch === 1
+      ? wideTraffic(60, -97, CANADA_BOX, true, personal)
+      : regionalTraffic(60, -97, CANADA_BOX, batch, personal), { staleMaxMs: 0 });
     return snapshot.value;
   }
   const box = bounds && trafficBox(bounds);
@@ -195,7 +257,7 @@ export async function traffic(lat: number, lon: number, r: number, bounds?: stri
   return wideTraffic(lat, lon, box, false);
 }
 
-async function wideTraffic(lat: number, lon: number, box: string, canada: boolean): Promise<TrafficResult> {
+async function wideTraffic(lat: number, lon: number, box: string, canada: boolean, personal = false): Promise<TrafficResult> {
   try {
     const result = await openSkyTraffic(lat, lon, box);
     if (canada) result.area.canada = true;
@@ -203,7 +265,7 @@ async function wideTraffic(lat: number, lon: number, box: string, canada: boolea
   }
   catch (e) {
     console.warn('[traffic] OpenSky unavailable, using regional coverage', e instanceof Error ? e.message : 'request failed');
-    const fallback = await regionalTraffic(lat, lon, box, canada ? 1 : 0);
+    const fallback = await regionalTraffic(lat, lon, box, canada ? 1 : 0, personal);
     if (e instanceof OpenSkyUnavailable) {
       fallback.area.openSkyStatus = e.status;
       fallback.area.openSkyFailure = e.reason;
@@ -339,4 +401,4 @@ export async function traces(hexes: string[]): Promise<TraceResult> {
 class SkipError extends Error { constructor() { super('per-minute guard'); } }
 
 /** for tests */
-export const _resetTraffic = () => { retryUntil = 0; keyRejectedUntil = 0; resetOpenSky(); traceCalls = []; };
+export const _resetTraffic = () => { fiBusyUntil = fiRetryUntil = 0; retryUntil = 0; keyRejectedUntil = 0; resetOpenSky(); traceCalls = []; };

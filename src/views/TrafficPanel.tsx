@@ -38,6 +38,7 @@ export function FlightAwareArrivals({ t, focusIcao }: { t: T; focusIcao?: string
 
 export function TrafficPanel({ onCanada, lang, exchange, st, prefs, set, t, now, flow: fl, pre }: { onCanada?: () => void; lang?: 'en' | 'fr'; exchange?: boolean; st: TrafficState; prefs: TrafficPrefs; set: (p: TrafficPrefs) => void; t: T; now: number; flow?: FlowProps; pre?: TrailPre | null }) {
   const openSky = !exchange && !st.demo && !!st.area?.openSky;
+  const fi = !exchange && !st.demo && !!st.area?.adsbFi;
   const wide = !exchange && !st.demo && !!st.area?.box;
   const alt = prefs.alt ?? 'all', ground = prefs.ground ?? false, every = wide ? 60 : prefs.every ?? 30;
   const flow = prefs.flow ?? 'all';
@@ -52,7 +53,7 @@ export function TrafficPanel({ onCanada, lang, exchange, st, prefs, set, t, now,
   return (
     <div className="bp-panel small tf-panel" data-state={st.state} data-stale={st.stale || undefined}>
       <p className="tf-status">
-        {!st.demo && <strong>{exchange ? "ADS-B Exchange · 50 NM" : openSky ? "OpenSky" : "adsb.lol"} · </strong>}
+        {!st.demo && <strong>{exchange ? "ADS-B Exchange · 50 NM" : openSky ? "OpenSky" : fi ? "adsb.fi" : "adsb.lol"} · </strong>}
         {st.state === 'loading' && t('tf.loading')}
         {st.state !== 'idle' && st.fetchedAt != null && <>{t('tf.count', { n: shown, all: st.ac.length })} · {t('tf.updated', { s: ago ?? 0 })}{st.quotaLeft != null && <> · <span data-quota>{openSky ? `${st.quotaLeft} ${lang === 'fr' ? 'crédits' : 'credits'}` : t('tf.left', { n: st.quotaLeft })}</span></>}</>}
         {st.state === 'quota' && st.retryAt && <span className="src-warn"> {t('tf.quota', { t: hhmm(st.retryAt) })}</span>}
@@ -73,10 +74,10 @@ export function TrafficPanel({ onCanada, lang, exchange, st, prefs, set, t, now,
         {st.area?.openSkyFailure === 'timeout'
           ? (lang === 'fr' ? 'Délai de connexion à OpenSky dépassé' : 'OpenSky connection timed out')
           : (lang === 'fr' ? 'OpenSky indisponible' : 'OpenSky unavailable')}{st.area?.openSkyStatus ? ` (HTTP ${st.area.openSkyStatus})` : ''}.
-        {!!st.area?.regions?.length && (lang === 'fr' ? ' Couverture régionale adsb.lol.' : ' Regional coverage from adsb.lol.')}
+        {!fi && !!st.area?.regions?.length && (lang === 'fr' ? ' Couverture régionale adsb.lol.' : ' Regional coverage from adsb.lol.')}
       </p>}
       {wide && !openSky && onCanada && <button type="button" className="btn btn-sm" onClick={onCanada}>
-        {lang === 'fr' ? 'Trafic Canada' : 'Canada traffic'} · adsb.lol
+        {lang === 'fr' ? 'Trafic Canada · Usage personnel uniquement' : 'Canada traffic · Personal use only'}
       </button>}
       <div className="tf-every"><span className="muted">{t('tf.every')}</span>
         {st.area?.canada && !openSky ? <span>Auto · ~4 min</span> : wide ? <span>60 s</span> : <Seg label={t('tf.every')} value={every} onChange={v => set({ ...prefs, every: v })} options={[{ v: 15, label: '15 s' }, { v: 30, label: '30 s' }, { v: 60, label: '60 s' }]} />}
@@ -103,7 +104,8 @@ export function TrafficPanel({ onCanada, lang, exchange, st, prefs, set, t, now,
       )}
       <p className="muted">{t('tf.dragLabel')}</p>
       {openSky && <p className="muted">The OpenSky Network · {lang === 'fr' ? 'Données communautaires. Ne pas utiliser pour la navigation.' : 'Community data. For situational awareness only.'}</p>}
-      {!exchange && !openSky && <p className="muted">{t('tf.source')}</p>}
+      {fi && <p className="muted"><a href="https://adsb.fi/" target="_blank" rel="noopener noreferrer">adsb.fi</a> · {lang === 'fr' ? 'Usage personnel non commercial uniquement. Ne pas utiliser pour la navigation.' : 'Personal, non-commercial use only. Do not use for navigation.'}</p>}
+      {!exchange && !openSky && !fi && <p className="muted">{t('tf.source')}</p>}
       <p className="muted tf-fr24">{t('tf.fr24.hint')}</p>
     </div>
   );

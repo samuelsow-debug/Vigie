@@ -161,10 +161,10 @@ export function startTrafficPolling(o: {
     active = request;
     if (current.state === 'idle') emit({ ...current, state: 'loading', capped: false });
     try {
-      const answer = fetch(`/api/tracks?what=traffic&lat=${a.lat.toFixed(3)}&lon=${a.lon.toFixed(3)}&r=${a.r}${a.canada ? '&canada=' + batch : ''}${a.box ? `&box=${a.box}` : ''}`, { signal: controller.signal })
+      const answer = fetch(`/api/tracks?what=traffic&lat=${a.lat.toFixed(3)}&lon=${a.lon.toFixed(3)}&r=${a.r}${a.canada ? '&personal=1&canada=' + batch : ''}${a.box ? `&box=${a.box}` : ''}`, { signal: controller.signal })
         .then(async r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json() as Promise<TrafficResult>; });
       const timeout = new Promise<never>((_, reject) => {
-        request.timeout = setTimeout(() => { controller.abort(); reject(new Error('Traffic request timed out')); }, a.canada ? 37_000 : a.box ? 21_000 : TRAFFIC_REQUEST_TIMEOUT_MS);
+        request.timeout = setTimeout(() => { controller.abort(); reject(new Error('Traffic request timed out')); }, a.canada ? 55_000 : a.box ? 21_000 : TRAFFIC_REQUEST_TIMEOUT_MS);
       });
       const j = await Promise.race([answer, timeout]);
       // Includes slow body parsing, and fetch implementations that finish despite an abort.
@@ -185,7 +185,7 @@ export function startTrafficPolling(o: {
         // repeated quota failures even when Retry-After is short.
         quotaFailures = throttled ? Math.min(6, quotaFailures + 1) : 0;
         if (throttled) retryAt = Math.max(retryAt, Date.now() + 60_000 * 2 ** (quotaFailures - 1));
-        const delay = batch === 3 ? 100_000 : 60_000;
+        const delay = j.area.adsbFi ? 50_000 : batch === 3 ? 100_000 : 60_000;
         nextBatchAt = Math.max(Date.now() + delay, retryAt);
         if (!throttled) batch = batch % 3 + 1;
         const prior = current.area?.requestedRegions ? current.area : undefined;

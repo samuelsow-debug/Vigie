@@ -36,7 +36,7 @@
       "maxDuration": 120
     },
     "api/tracks.js": {
-      "maxDuration": 45
+      "maxDuration": 60
     },
     "api/*.js": {
       "maxDuration": 30
