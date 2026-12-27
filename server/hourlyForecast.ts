@@ -1,7 +1,7 @@
 import { env, fetchUpstream } from './http';
 import { hour, type Forecast, type Sample } from '../shared/modelForecast';
 
-const sources = {ecmwf:'ecmwf_ifs025', gdps:'gem_global', nbm:'ncep_nbm_conus'};
+const sources = {gfs:'gfs_global',rdps:'gem_regional',hrrr:'gfs_hrrr',ecmwf:'ecmwf_ifs025', gdps:'gem_global', nbm:'ncep_nbm_conus'};
 
 // Convert Open-Meteo WMO interpretation codes to Vigie's precipitation classes.
 function classes(code:number|null, snow:number|null) {

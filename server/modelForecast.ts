@@ -16,6 +16,20 @@ export function cycles(model: GridModel, xml: string, now: number) {
 
 async function forecast(model: Model, icao: string, lat: number, lon: number): Promise<Forecast> {
   if (isHourlyFeed(model)) return hourlyForecast(model,icao,lat,lon);
+  const grid = gridForecast(model,icao,lat,lon);
+  if (model==='rap') return grid; // No equivalent hourly feed.
+
+  // Give the run-specific grid a head start. A slow grid can still win
+  // if the hourly service is unavailable. Never mix sources or models.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const delay = new Promise<null>(resolve => { timer=setTimeout(()=>resolve(null),10000); });
+  const early = await Promise.race([grid.catch(()=>null),delay]);
+  clearTimeout(timer);
+  if (early) return early;
+  return Promise.any([grid,hourlyForecast(model,icao,lat,lon)]);
+}
+
+async function gridForecast(model: GridModel, icao: string, lat: number, lon: number): Promise<Forecast> {
   const path = '/grib/'+paths[model];
   const catalog = await cached('catalog:'+model, 600000, async () => {
     const r = await fetchUpstream(root+'/catalog'+path+'/catalog.xml',{timeoutMs:8000});

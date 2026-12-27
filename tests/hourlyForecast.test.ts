@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { handleModel } from '../server/modelForecast';
 import { hourlyForecast, parseHourly } from '../server/hourlyForecast';
 import { accumulation, snowfall, winterImpacts } from '../shared/snow';
 import { hour } from '../shared/modelForecast';
@@ -34,4 +35,42 @@ it.each([['ecmwf','ecmwf_ifs025'],['gdps','gem_global'],['nbm','ncep_nbm_conus']
   expect(new URL(fetcher.mock.calls[0][0]).searchParams.get('models')).toBe(source);
   expect(new URL(fetcher.mock.calls[0][0]).searchParams.get('forecast_days')).toBe('16');
   expect(result).toMatchObject({model,run:null,retrieved:start});
+});
+
+it.each([['gfs','gfs_global'],['rdps','gem_regional'],['hrrr','gfs_hrrr']] as const)(
+  'keeps %s and sums hourly snow when the grid is down',async(model,source)=>{
+    vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(start);
+    vi.stubEnv('VIGIE_PASSCODE','');
+    const fetcher=vi.fn(async(url:string)=>{
+      if(url.includes('thredds')) throw Error('catalog unavailable');
+      expect(new URL(url).searchParams.get('models')).toBe(source);
+      return new Response(JSON.stringify(data));
+    });
+    vi.stubGlobal('fetch',fetcher);
+    const r=await handleModel(new Request('https://example.org/api/wx?what=model&icao=CYOW&model='+model));
+    expect(r.status).toBe(200);
+    const result=await r.json();
+    expect(result).toMatchObject({model,icao:'CYOW',run:null,retrieved:start,stale:false});
+    expect(accumulation(result.samples,model,start,3)).toBeCloseTo(2.58);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  }
+);
+
+it('uses the same-model backup after ten seconds of a slow GFS catalog',async()=>{
+  vi.useFakeTimers();vi.setSystemTime(start);
+  vi.stubEnv('VIGIE_PASSCODE','');
+  const fetcher=vi.fn(async(url:string)=>{
+    if(url.includes('thredds')) {
+      await new Promise(resolve=>setTimeout(resolve,15000));
+      throw Error('timeout');
+    }
+    return new Response(JSON.stringify({...data,latitude:44.88,longitude:-63.51}));
+  });
+  vi.stubGlobal('fetch',fetcher);
+  const response=handleModel(new Request('https://example.org/api/wx?what=model&icao=CYHZ&model=gfs'));
+  await vi.advanceTimersByTimeAsync(9999);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await (await response).json()).toMatchObject({icao:'CYHZ',model:'gfs',run:null,retrieved:start+10000});
+  await vi.advanceTimersByTimeAsync(5000);
 });
