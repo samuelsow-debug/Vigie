@@ -41,3 +41,32 @@ it('does not invent a 250 NM circle when the first wide request fails', async ()
     expect(states.at(-1)).toMatchObject({ capped: false, area: { box: area.box, openSkyStatus: 403 } });
   } finally { poll.stop(); vi.unstubAllGlobals(); }
 });
+
+it('merges Canadian batches without refetching on pan and expires the snapshot', async () => {
+  vi.useFakeTimers();
+  const area = { ...view(41, 84, -142, -52), canada: true };
+  const states: TrafficState[] = [];
+  const requests: string[] = [];
+  vi.stubGlobal('fetch', async (url: string) => {
+    requests.push(url);
+    const n = requests.length;
+    return Response.json({ area: { ...area, requestedRegions: 3, regions: [{ lat: n, lon: -97, r: 250 }] },
+      fetchedAt: new Date().toISOString(), ac: [{ h: 'abcdef', lat: n }, { h: 'c0000' + n }] });
+  });
+  const poll = startTrafficPolling({ area: () => area, visible: () => true, everySec: 30, demo: false,
+    onState: state => states.push(state) });
+  try {
+    await vi.advanceTimersByTimeAsync(500);
+    poll.move();
+    poll.visibility();
+    await vi.advanceTimersByTimeAsync(121000);
+    expect(requests.map(url => new URL(url, 'https://example.org').searchParams.get('canada'))).toEqual(['1', '2', '3']);
+    expect(states.at(-1)?.ac).toHaveLength(4);
+    expect(states.at(-1)?.ac[0].lat).toBe(3);
+    expect(states.at(-1)?.area?.regions).toHaveLength(3);
+    expect(states.at(-1)?.scanning).toBe(false);
+    await vi.advanceTimersByTimeAsync(180000);
+    expect(states.at(-1)).toMatchObject({ stale: true, ac: [] });
+    expect(requests).toHaveLength(3);
+  } finally { poll.stop(); vi.unstubAllGlobals(); vi.useRealTimers(); }
+});

@@ -75,11 +75,11 @@ export function TrafficPanel({ onCanada, lang, exchange, st, prefs, set, t, now,
           : (lang === 'fr' ? 'OpenSky indisponible' : 'OpenSky unavailable')}{st.area?.openSkyStatus ? ` (HTTP ${st.area.openSkyStatus})` : ''}.
         {!!st.area?.regions?.length && (lang === 'fr' ? ' Couverture régionale adsb.lol.' : ' Regional coverage from adsb.lol.')}
       </p>}
-      {wide && !openSky && onCanada && <button type="button" className="btn btn-sm" aria-haspopup="dialog" onClick={onCanada}>
+      {wide && !openSky && onCanada && <button type="button" className="btn btn-sm" onClick={onCanada}>
         {lang === 'fr' ? 'Trafic Canada' : 'Canada traffic'} · adsb.lol
       </button>}
       <div className="tf-every"><span className="muted">{t('tf.every')}</span>
-        {wide ? <span>60 s</span> : <Seg label={t('tf.every')} value={every} onChange={v => set({ ...prefs, every: v })} options={[{ v: 15, label: '15 s' }, { v: 30, label: '30 s' }, { v: 60, label: '60 s' }]} />}
+        {st.area?.canada && !openSky ? <span>{lang === 'fr' ? 'Sur demande' : 'On demand'}</span> : wide ? <span>60 s</span> : <Seg label={t('tf.every')} value={every} onChange={v => set({ ...prefs, every: v })} options={[{ v: 15, label: '15 s' }, { v: 30, label: '30 s' }, { v: 60, label: '60 s' }]} />}
       </div>
       <div className="tf-trail"><span className="muted">{t('tf.trail')}</span>
         <Seg label={t('tf.trail')} value={trail} onChange={v => set({ ...prefs, trail: v })} options={([0, 2, 5, 10] as const).map(v => ({ v, label: v ? `${v} min` : t('tf.trail.off') }))} />

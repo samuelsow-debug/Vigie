@@ -7,7 +7,7 @@
 import { openSkyTraffic, resetOpenSky, OpenSkyUnavailable } from './opensky';
 import { cached, env, mapLimit } from './http';
 import { distNm } from '../shared/navdata';
-import { TRACE_MAX, traceToTrail, type TraceResult, type TrafficAc, type TrafficResult } from '../shared/traffic';
+import { CANADA_BOX, TRACE_MAX, traceToTrail, type TraceResult, type TrafficAc, type TrafficResult } from '../shared/traffic';
 
 export const ADSB_BASE = 'https://api.adsb.lol';
 export const TRAFFIC_TTL_MS = 15_000;
@@ -123,16 +123,41 @@ export function regionalPoints(lat: number, lon: number, box: string) {
   return points;
 }
 
-async function regionalTraffic(lat: number, lon: number, box: string): Promise<TrafficResult> {
-  const points = regionalPoints(lat, lon, box);
-  const deadline = Date.now() + 4000;
+// Quarter-degree centres fitted to Natural Earth 1:50m Canadian land and
+// islands (sampled maximum distance 235 NM), plus central Hudson Bay.
+// Start in the south in case a provider cooldown interrupts the sweep.
+const canadaPoints = [
+  [45, -82.25], [46, -75], [46.5, -63.75], [49, -55.5],
+  [49.5, -71.75], [49.75, -89.75], [50.25, -81], [51.25, -114.75],
+  [51.5, -123], [51.75, -98.75], [52, -107], [52.5, -68],
+  [52.75, -60.75], [54, -88], [55, -127.5], [55, -75.75],
+  [56.5, -116.25], [56.75, -96.75], [57.25, -66.25], [57.5, -105.5],
+  [59.5, -132.5], [59.5, -87.5], [60.25, -74.5], [61, -123],
+  [62.5, -111.5], [63, -135.25], [63, -98.25], [64.75, -83.75],
+  [65, -67.75], [66.75, -121.75], [67.75, -133.75], [67.75, -106.5],
+  [68.5, -91.75], [69.75, -75.75], [72.25, -115], [74.25, -84.5],
+  [74.5, -95.75], [77.5, -109.75], [80.5, -79.5],
+].map(([lat, lon]) => ({ lat, lon, r: 250 }));
+
+async function regionalTraffic(lat: number, lon: number, box: string, batch = 0): Promise<TrafficResult> {
+  const canada = batch > 0;
+  const points = canada ? canadaPoints.slice((batch - 1) * 13, batch * 13) : regionalPoints(lat, lon, box);
+  const deadline = Date.now() + (canada ? 16_000 : 4000);
+  // Pace starts even when responses are fast. A burst trips the public
+  // provider's short-term limiter well before the daily budget runs out.
+  let nextStart = Date.now();
   const replies = await mapLimit(points, 3, async p => {
+    if (canada && retryUntil <= Date.now()) {
+      const wait = Math.max(0, nextStart - Date.now());
+      nextStart = Date.now() + wait + 450;
+      if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+    }
     if (Date.now() > deadline || retryUntil > Date.now()) return null;
     return requestTraffic(p.lat, p.lon, p.r, true);
   });
   const results = replies.filter((v): v is TrafficResult => v != null);
   const usable = results.filter(v => v.fetchedAt && !v.error && !v.stale);
-  const area = { lat, lon, r: 0, box, regions: usable.map(v => v.area) };
+  const area = { lat, lon, r: 0, box, ...(canada ? { canada, requestedRegions: canadaPoints.length } : {}), regions: usable.map(v => v.area) };
   const retryAt = retryUntil > Date.now() ? new Date(retryUntil).toISOString() : undefined;
   if (!usable.length) {
     return { configured: !!env('VIGIE_ADSB_KEY'), area, fetchedAt: null, ac: [], total: 0, retryAt,
@@ -147,7 +172,7 @@ async function regionalTraffic(lat: number, lon: number, box: string): Promise<T
       if (ac.lat < south || ac.lat > north ||
           (west <= east ? ac.lon < west || ac.lon > east : ac.lon < west && ac.lon > east)) continue;
       const at = fetched - (ac.age ?? 0) * 1000;
-      if (at > (byHex.get(ac.h)?.at ?? -Infinity)) byHex.set(ac.h, { ac, at });
+      if (at > (byHex.get(ac.h)?.at ?? -Infinity)) byHex.set(ac.h, { ac: canada ? { ...ac, observedAt: at } : ac, at });
     }
   }
   const remaining = usable.flatMap(v => v.quotaLeft == null ? [] : [v.quotaLeft]);
@@ -157,13 +182,28 @@ async function regionalTraffic(lat: number, lon: number, box: string): Promise<T
     truncated: usable.some(v => v.truncated) || undefined };
 }
 
-export async function traffic(lat: number, lon: number, r: number, bounds?: string): Promise<TrafficResult> {
+export async function traffic(lat: number, lon: number, r: number, bounds?: string, batch = 0): Promise<TrafficResult> {
+  if ([1, 2, 3].includes(batch)) {
+    // One fixed, shared request regardless of the caller's map position.
+    const snapshot = await cached('traffic:canada:' + batch, 55_000, () => batch === 1
+      ? wideTraffic(60, -97, CANADA_BOX, true)
+      : regionalTraffic(60, -97, CANADA_BOX, batch), { staleMaxMs: 0 });
+    return snapshot.value;
+  }
   const box = bounds && trafficBox(bounds);
   if (!box) return requestTraffic(lat, lon, r);
-  try { return await openSkyTraffic(lat, lon, box); }
+  return wideTraffic(lat, lon, box, false);
+}
+
+async function wideTraffic(lat: number, lon: number, box: string, canada: boolean): Promise<TrafficResult> {
+  try {
+    const result = await openSkyTraffic(lat, lon, box);
+    if (canada) result.area.canada = true;
+    return result;
+  }
   catch (e) {
     console.warn('[traffic] OpenSky unavailable, using regional coverage', e instanceof Error ? e.message : 'request failed');
-    const fallback = await regionalTraffic(lat, lon, box);
+    const fallback = await regionalTraffic(lat, lon, box, canada ? 1 : 0);
     if (e instanceof OpenSkyUnavailable) {
       fallback.area.openSkyStatus = e.status;
       fallback.area.openSkyFailure = e.reason;

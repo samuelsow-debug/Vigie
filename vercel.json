@@ -35,6 +35,9 @@
     "api/ocr.js": {
       "maxDuration": 120
     },
+    "api/tracks.js": {
+      "maxDuration": 45
+    },
     "api/*.js": {
       "maxDuration": 30
     }

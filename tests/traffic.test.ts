@@ -128,6 +128,27 @@ describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
       'https://opensky-network.org/api/states/all?lamin=-10&lamax=10&lomin=-180&lomax=-170',
     ]);
   });
+  it('covers Canadian coasts, central Canada and the Arctic in bounded batches when OpenSky fails', async () => {
+    await import('../server/handlers');
+    vi.useFakeTimers();
+    try {
+      reply = () => calls.length === 1 ? new Response(null, { status: 403 }) : Response.json({ ac: [] });
+      const points: { lat: number; lon: number }[] = [];
+      for (const batch of [1, 2, 3]) {
+        const pending = get('/api/tracks?what=traffic&canada=' + batch);
+        await vi.advanceTimersByTimeAsync(60000);
+        const { body } = await pending;
+        expect(body.area).toMatchObject({ canada: true, requestedRegions: 39, box: '41,84,-142,-52' });
+        expect(body.area.regions).toHaveLength(13);
+        points.push(...body.area.regions);
+      }
+      expect(calls).toHaveLength(40);
+      const { distNm } = await import('../shared/navdata');
+      for (const [lat, lon] of [[49, -123], [49, -97], [45, -73], [47.6, -52.7], [64, -139], [62.5, -114], [63.7, -68.5], [82.5, -62.3]]) {
+        expect(points.some(p => distNm(lat, lon, p.lat, p.lon) < 250)).toBe(true);
+      }
+    } finally { vi.useRealTimers(); }
+  });
   it('combines regional results after OpenSky denial, reuses the cache and deduplicates overlaps', async () => {
     process.env.VIGIE_ADSB_KEY = 'TESTKEY';
     reply = () => calls.length === 1 ? new Response(null, { status: 403 }) : Response.json({ ac: [
