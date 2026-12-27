@@ -3,7 +3,7 @@
 //  - arrivals: the FAA AADC arrival list Vigie already loads for every monitored airport (Demand page, GDP, ETA log;
 //    every 5 min, 2 min on the Demand page), matched by callsign — no extra request, for one airport or all of them;
 //  - departures (and arrivals where the FAA list does not cover the airport): one Flightradar24 query on request,
-//    one airport at a time (paid credits; capped), matched by ICAO hex or callsign; the free adsb.lol feed then keeps
+//    one airport at a time (paid credits; capped), matched by ICAO hex or callsign; the free adsb.fi feed then keeps
 //    those aircraft moving. Answers already fetched this session are reused at no cost.
 // Demonstration mode uses invented roles and asks nobody.
 import { useCallback, useEffect, useState } from 'react';

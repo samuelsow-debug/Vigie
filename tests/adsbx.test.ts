@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { sessionToken } from '../server/http';
-import { handleTracks } from '../server/airsit';
+import { handleTracks } from '../server/trafficRoute';
 
 const url = 'https://preview.example/api/tracks?what=adsbx&lat=45.47&lon=-73.74';
 const upstream = vi.fn();

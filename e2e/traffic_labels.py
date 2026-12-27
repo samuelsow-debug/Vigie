@@ -1,4 +1,4 @@
-"""Check mixed AirSit and ADS-B label layout with synthetic traffic on a tablet."""
+"""Check ADS-B label layout with synthetic traffic on a tablet."""
 import json
 import os
 import sys
@@ -26,12 +26,8 @@ def api(route):
     query = parse_qs(urlparse(route.request.url).query)
     key = query.get('what', [''])[0]
     now = datetime.fromtimestamp(route.request.frame.page.evaluate('Date.now()') / 1000, timezone.utc)
-    if key == 'airsit':
-        ms = int(now.timestamp() * 1000)
-        air = [dict(tracks[i], src='NC-AirSit', observed=ms, destination='CYUL') for i in (1, 3, 5)]
-        body = {'status': 'ok', 'snapshot': {'observed': ms, 'aircraft': air}}
-    elif key == 'traffic':
-        body = {'configured': True, 'fetchedAt': now.isoformat(), 'source': 'adsb.lol',
+    if key == 'traffic':
+        body = {'configured': True, 'fetchedAt': now.isoformat(), 'source': 'adsb.fi',
                 'area': {k: float(query[k][0]) for k in ('lat', 'lon', 'r')},
                 'ac': tracks, 'total': len(tracks)}
     else:
@@ -42,7 +38,6 @@ def api(route):
 
 def check_layout(page, name, crowded=False, spread=False):
     expect(page.locator('.ac')).to_have_count(len(tracks))
-    expect(page.locator('.ac-airsit')).to_have_count(3)
     page.evaluate("async () => { await document.fonts.ready; await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); }")
     result = page.locator('.ac').evaluate_all("""markers => {
       const boxes = markers.map(m => m.getBoundingClientRect());
@@ -92,7 +87,7 @@ with sync_playwright() as p:
     seed = {'version': 2, 'state': {
         'prefs': {'view': 'map', 'selected': 'CYUL', 'lang': 'en', 'sidebar': False, 'demo': False},
         'layerPrefs': {'view': VIEW, 'base': 'aviation', 'panel': False,
-                       'on': {'traffic': True, 'airsit': True}, 'traffic': {'trail': 0}}}}
+                       'on': {'traffic': True}, 'traffic': {'trail': 0}}}}
     page.add_init_script("localStorage.setItem('vigie.v1'," + json.dumps(json.dumps(seed)) + ")")
     page.goto(BASE + '/', wait_until='networkidle')
     check_layout(page, 'Portrait')

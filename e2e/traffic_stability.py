@@ -64,13 +64,13 @@ def snapshot(route, page, state):
          'lat': 43.68, 'lon': -79.62, 'a': 'gnd', 'gs': 5, 'trk': 180,
          'vr': None, 'sq': None, 'em': None, 'age': 2, 'src': 'adsb_icao'},
     ]
-    result = {'configured': True, 'source': 'adsb.lol', 'area': area,
+    result = {'configured': True, 'source': 'adsb.fi', 'area': area,
               'fetchedAt': stamp, 'ac': ac, 'total': len(ac), 'quotaLeft': 812}
     if state['mode'] == 'error':
-        result.update(ac=[], total=0, fetchedAt=None, error='adsb.lol: HTTP 503')
+        result.update(ac=[], total=0, fetchedAt=None, error='adsb.fi: HTTP 503')
     elif state['mode'] == 'quota':
         until = datetime.fromtimestamp((now + 600_000) / 1000, timezone.utc).isoformat()
-        result.update(ac=[], total=0, fetchedAt=None, retryAt=until, error='adsb.lol rate limit')
+        result.update(ac=[], total=0, fetchedAt=None, retryAt=until, error='adsb.fi rate limit')
     elif state['mode'] == 'empty':
         result.update(ac=[], total=0)
     elif state['mode'] == 'malformed-empty':

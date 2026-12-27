@@ -1015,11 +1015,11 @@ function parseNotam(rawText, opts) {
   const raw = rawText.replace(/\r/g, "");
   const { en, fr } = splitBilingual(raw);
   const body = stripParens(en);
-  const head4 = /^([A-Z]\d{3,4}\/\d{2})\s+NOTAM([NRC])(?:\s+([A-Z]\d{3,4}\/\d{2}))?/.exec(body);
-  if (!head4) return null;
-  const id = head4[1];
-  const kind = head4[2];
-  const ref = head4[3];
+  const head5 = /^([A-Z]\d{3,4}\/\d{2})\s+NOTAM([NRC])(?:\s+([A-Z]\d{3,4}\/\d{2}))?/.exec(body);
+  if (!head5) return null;
+  const id = head5[1];
+  const kind = head5[2];
+  const ref = head5[3];
   let fir = null, qcode = null, scope = null;
   const q = /Q\)\s*([A-Z]{4})\/Q([A-Z]{4,5})\/([A-Z]*)\/([A-Z]*)\/([A-Z]*)\/(\d{3})\/(\d{3})\/(\S*)/.exec(body);
   if (q) {
@@ -7339,11 +7339,11 @@ async function awcAround(lat, lon, nm, force = false) {
   const dLat = nm / 60, dLon = nm / 60 / Math.max(0.2, Math.cos(lat * Math.PI / 180));
   const bbox = [lat - dLat, lon - dLon, lat + dLat, lon + dLon].map((x) => x.toFixed(2)).join(",");
   return cached(`awc:around:${bbox}`, 5 * 6e4, async () => {
-    const get4 = async (kind) => {
+    const get5 = async (kind) => {
       const r = await fetchUpstream(`https://aviationweather.gov/api/data/${kind}?bbox=${bbox}&format=json`, { accept: "application/json", timeoutMs: 8e3 });
       return r.text.trim() ? JSON.parse(r.text) : [];
     };
-    const [m, t] = await Promise.all([get4("metar"), get4("taf").catch(() => [])]);
+    const [m, t] = await Promise.all([get5("metar"), get5("taf").catch(() => [])]);
     const latest = /* @__PURE__ */ new Map();
     for (const x of m) {
       if (!x.icaoId || !x.rawOb) continue;
@@ -7356,11 +7356,11 @@ async function awcAround(lat, lon, nm, force = false) {
 }
 async function awcWarnings(force = false) {
   return cached("awc:warnings", 5 * 6e4, async () => {
-    const get4 = async (path3) => {
+    const get5 = async (path3) => {
       const r = await fetchUpstream(`https://aviationweather.gov/api/data/${path3}?format=json`, { accept: "application/json" });
       return r.text.trim() ? JSON.parse(r.text) : [];
     };
-    const [intl, us] = await Promise.all([get4("isigmet"), get4("airsigmet").catch(() => [])]);
+    const [intl, us] = await Promise.all([get5("isigmet"), get5("airsigmet").catch(() => [])]);
     const conv = (x, raw) => ({
       raw: String(raw ?? "").trim(),
       from: Number(x.validTimeFrom) * 1e3,
@@ -8344,7 +8344,109 @@ function parseInquiry(input) {
   return { question: q.question.trim(), history, demo: q.demo, ...ref ? { reference: { text: ref.text, at: ref.at } } : {} };
 }
 
+// server/traffic.ts
+import { BlobNotFoundError as BlobNotFoundError3, head as head3, get as get3, put as put3 } from "@vercel/blob";
+
+// server/opensky.ts
+var retryAt = 0;
+var lastFailure;
+var OpenSkyUnavailable = class extends Error {
+  constructor(status2, reason) {
+    super(status2 ? "OpenSky HTTP " + status2 : "OpenSky " + reason);
+    this.status = status2;
+    this.reason = reason;
+  }
+  status;
+  reason;
+};
+var finite = (n) => typeof n === "number" && Number.isFinite(n);
+var scaled = (value, factor) => finite(value) ? Math.round(value * factor) : null;
+var sources = ["adsb_icao", "other", "mlat", "flarm"];
+function parseStates(body) {
+  const data = body;
+  if (!data || !finite(data.time) || !(Array.isArray(data.states) || data.states === null))
+    throw new Error("Invalid OpenSky response");
+  const at = data.time * 1e3;
+  if (Date.now() - at >= 6e4 || at > Date.now() + 1e4) throw new Error("Old OpenSky response");
+  const ac = [];
+  for (const row of data.states ?? []) {
+    if (!Array.isArray(row)) continue;
+    const [hex, call, , positionTime, , lon, lat, baro, ground, speed, track, climb, , geometric, squawk, , source] = row;
+    if (typeof hex !== "string" || !/^[0-9a-f]{6}$/i.test(hex) || !finite(lat) || Math.abs(lat) > 90 || !finite(lon) || Math.abs(lon) > 180 || !finite(positionTime) || data.time - positionTime > 60 || positionTime > data.time + 10) continue;
+    const geom = !ground && !finite(baro) && finite(geometric);
+    ac.push({
+      h: hex.toLowerCase(),
+      c: typeof call === "string" ? call.trim() || null : null,
+      t: null,
+      r: null,
+      lat,
+      lon,
+      a: ground ? "gnd" : scaled(geom ? geometric : baro, 1 / 0.3048),
+      ...geom ? { ag: true } : {},
+      gs: scaled(speed, 3600 / 1852),
+      trk: finite(track) ? track : null,
+      vr: scaled(climb, 60 / 0.3048),
+      sq: typeof squawk === "string" ? squawk : null,
+      em: null,
+      age: Math.max(0, data.time - positionTime),
+      src: sources[source] ?? "other"
+    });
+  }
+  return { at, ac };
+}
+async function states(south, north, west, east) {
+  const query = `lamin=${south}&lamax=${north}&lomin=${west}&lomax=${east}`;
+  const result = await cached("opensky:" + query, 55e3, async () => {
+    if (Date.now() < retryAt && lastFailure) throw lastFailure;
+    const signal = AbortSignal.timeout(6500);
+    try {
+      const response = await fetch("https://opensky-network.org/api/states/all?" + query, {
+        signal,
+        headers: { accept: "application/json", "user-agent": "Vigie traffic map" }
+      });
+      if (!response.ok) {
+        const seconds = Number(response.headers.get("x-rate-limit-retry-after-seconds") ?? response.headers.get("retry-after"));
+        const pause = response.status === 429 ? Number.isFinite(seconds) && seconds > 0 ? seconds : 900 : response.status === 403 ? 900 : 60;
+        retryAt = Math.max(retryAt, Date.now() + pause * 1e3);
+        lastFailure = new OpenSkyUnavailable(response.status);
+        throw lastFailure;
+      }
+      const credits = response.headers.get("x-rate-limit-remaining");
+      return { ...parseStates(await response.json()), credits: credits && Number.isFinite(+credits) ? +credits : null };
+    } catch (e) {
+      if (e instanceof OpenSkyUnavailable) throw e;
+      const code = e?.cause?.code;
+      const reason = signal.aborted || code === "UND_ERR_CONNECT_TIMEOUT" || code === "ETIMEDOUT" ? "timeout" : e instanceof TypeError ? "network" : "invalid";
+      if (Date.now() >= retryAt) {
+        retryAt = Date.now() + (reason === "invalid" ? 6e4 : 3e5);
+        lastFailure = new OpenSkyUnavailable(void 0, reason);
+      }
+      throw lastFailure ?? new OpenSkyUnavailable(void 0, reason);
+    }
+  }, { staleMaxMs: 0 });
+  if (result.stale) throw new Error("Stale OpenSky response");
+  return result.value;
+}
+async function openSkyTraffic(lat, lon, box) {
+  const [south, north, west, east] = box.split(",").map(Number);
+  const spans = west <= east ? [[west, east]] : [[west, 180], [-180, east]];
+  const parts = await Promise.all(spans.filter(([a, b]) => a < b).map(([a, b]) => states(south, north, a, b)));
+  if (!parts.length) throw new Error("Empty longitude range");
+  const ac = parts.length === 1 ? parts[0].ac : [...new Map(parts.flatMap((p) => p.ac.map((x) => [x.h, x]))).values()];
+  const credits = parts.flatMap((p) => p.credits == null ? [] : [p.credits]);
+  return {
+    area: { lat, lon, r: 0, box, openSky: true },
+    ac,
+    total: ac.length,
+    fetchedAt: new Date(Math.min(...parts.map((p) => p.at))).toISOString(),
+    quotaLeft: credits.length ? Math.min(...credits) : null,
+    configured: true,
+    source: "The OpenSky Network \xB7 https://opensky-network.org/"
+  };
+}
+
 // shared/traffic.ts
+var CANADA_BOX = "41,84,-142,-52";
 var FR24_CREDITS_FULL = 8;
 var FR24_CREDITS_EMPTY = 1;
 function fr24Query(callsign, reg) {
@@ -8358,31 +8460,8 @@ var FR24_CREDITS_LIGHT = 6;
 var FR24_AIRPORT_LIMIT = 50;
 var TRAIL_KEEP_MS = 10 * 6e4;
 var TRAIL_GAP_MS = 3 * 6e4;
-var TRACE_MAX = 25;
-var TRACE_STEP_MS = 8e3;
-function traceToTrail(j, now, keepMs = TRAIL_KEEP_MS) {
-  const o = j && typeof j === "object" ? j : null;
-  const ts = typeof o?.timestamp === "number" && Number.isFinite(o.timestamp) ? o.timestamp : null;
-  if (ts == null || !Array.isArray(o?.trace)) return [];
-  let pts = [];
-  for (const e of o.trace) {
-    if (!Array.isArray(e)) continue;
-    const [dt, lat, lon, , , , flags] = e;
-    if (typeof dt !== "number" || typeof lat !== "number" || typeof lon !== "number" || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
-    if (typeof flags === "number" && flags & 2) pts = [];
-    pts.push({ t: Math.round((ts + dt) * 1e3), lat: Math.round(lat * 1e5) / 1e5, lon: Math.round(lon * 1e5) / 1e5 });
-  }
-  const recent2 = pts.filter((p) => now - p.t <= keepMs && p.t <= now + 6e4);
-  const out = [];
-  recent2.forEach((p, i) => {
-    const l = out[out.length - 1];
-    if (!l || p.t - l.t >= TRACE_STEP_MS || i === recent2.length - 1) out.push(p);
-  });
-  return out;
-}
 
 // server/traffic.ts
-var ADSB_BASE = "https://api.adsb.lol";
 var TRAFFIC_TTL_MS = 15e3;
 var MAX_AC = 1500;
 var num2 = (v) => typeof v === "number" && Number.isFinite(v) ? v : null;
@@ -8391,11 +8470,7 @@ var aircraftList = (j) => {
   const list = j && typeof j === "object" ? j.ac ?? j.aircraft : null;
   return Array.isArray(list) ? list : null;
 };
-var remainingQuota = (resp) => {
-  const value = resp.headers.get("x-ratelimit-remaining"), n = Number(value);
-  return value != null && value.trim() !== "" && Number.isFinite(n) && n >= 0 ? n : null;
-};
-function normalizeAdsb(j) {
+function normalizeAdsb(j, limit = MAX_AC) {
   const list = aircraftList(j);
   if (!list) return { ac: [], total: 0 };
   const out = [];
@@ -8411,7 +8486,7 @@ function normalizeAdsb(j) {
       vehicles++;
       continue;
     }
-    if (out.length >= MAX_AC) {
+    if (out.length >= limit) {
       truncated = true;
       break;
     }
@@ -8445,14 +8520,6 @@ function trafficArea(lat, lon, r) {
   const padded = r + distNm(lat, lon, centre.lat, centre.lon);
   return { ...centre, r: Math.max(25, Math.min(250, Math.ceil(padded / 25) * 25)) };
 }
-var retryUntil = 0;
-var QuotaError = class extends Error {
-  constructor(until) {
-    super("adsb.lol rate limit reached");
-    this.until = until;
-  }
-  until;
-};
 function rateLimitUntil(resp) {
   const now = Date.now(), value = resp.headers.get("retry-after")?.trim();
   if (value) {
@@ -8466,120 +8533,247 @@ function rateLimitUntil(resp) {
   }
   return now + 6e4;
 }
-async function traffic(lat, lon, r) {
-  const key = env("VIGIE_ADSB_KEY");
-  const area = trafficArea(lat, lon, r);
-  const source = "adsb.lol \u2014 community ADS-B / MLAT (ODbL 1.0); not ATC surveillance";
-  try {
-    const res = await cached(`traffic:${area.lat}:${area.lon}:${area.r}`, TRAFFIC_TTL_MS, async () => {
-      if (Date.now() < retryUntil) throw new QuotaError(retryUntil);
-      const url = `${ADSB_BASE}/v2/point/${area.lat}/${area.lon}/${area.r}`;
-      const t0 = Date.now();
-      let resp;
-      try {
-        resp = await fetch(url, { headers: { accept: "application/json", "user-agent": "Vigie (personal ops dashboard)", ...key ? { "x-api-key": key } : {} }, signal: AbortSignal.timeout(8e3) });
-      } catch (e) {
-        throw new Error(e instanceof Error && e.name === "TimeoutError" ? "adsb.lol: timeout after 8 s" : `adsb.lol: ${e instanceof Error ? e.message : String(e)}`);
-      }
-      if (resp.status === 429) {
-        retryUntil = Math.max(retryUntil, rateLimitUntil(resp));
-        console.log(`[traffic] adsb.lol 429 \u2014 rate limited, next try ${new Date(retryUntil).toISOString()}`);
-        throw new QuotaError(retryUntil);
-      }
-      if (!resp.ok) throw new Error(`adsb.lol: HTTP ${resp.status}`);
-      const body = await resp.json();
-      const status2 = body;
-      const message2 = str(status2?.msg)?.toLowerCase();
-      if (!aircraftList(body) || status2?.error || message2 && message2 !== "no error") throw new Error("adsb.lol: invalid aircraft response");
-      const now = num2(body.now), taken = now == null ? null : now < 1e12 ? now * 1e3 : now;
-      if (taken != null && (Date.now() - taken >= 6e4 || taken > Date.now() + 1e4)) throw new Error("adsb.lol: the snapshot is out of date");
-      const n = normalizeAdsb(body), left = remainingQuota(resp);
-      console.log(`[traffic] adsb.lol ${resp.status} ${n.ac.length}/${n.total} aircraft r=${area.r} ${Date.now() - t0} ms key=${key ? "yes" : "no"} left=${left ?? "?"}`);
-      return { ...n, quotaLeft: left, taken };
-    }, { staleMaxMs: 12e4 });
-    const limited = retryUntil > Date.now();
-    const quota = limited ? { retryAt: new Date(retryUntil).toISOString() } : {};
-    const at = Math.min(res.fetchedAt, res.value.taken ?? res.fetchedAt);
-    if (Date.now() - at >= 12e4) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: res.error ?? "adsb.lol: the snapshot is out of date", source, ...quota };
-    return { configured: Boolean(key), fetchedAt: new Date(at).toISOString(), area, ac: res.value.ac, total: res.value.total, ...res.value.truncated ? { truncated: true } : {}, quotaLeft: res.value.quotaLeft, stale: res.stale || limited || void 0, error: res.error, source, ...quota };
-  } catch (e) {
-    if (e instanceof QuotaError) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(e.until).toISOString(), source };
-    return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: e instanceof Error ? e.message : String(e), source };
-  }
+function trafficBox(raw) {
+  const parts = raw.split(",");
+  if (parts.length !== 4 || parts.some((p) => !p.trim())) return null;
+  const values = parts.map(Number);
+  const [south, north, west, east] = values;
+  if (!values.every(Number.isFinite) || south < -90 || north > 90 || south >= north || Math.abs(west) > 180 || Math.abs(east) > 180 || west === east) return null;
+  return values.join(",");
 }
-var TRACE_TTL_MS = 12e4;
-var TRACE_PER_MIN = 60;
-var traceCalls = [];
-async function traces(hexes) {
-  const key = env("VIGIE_ADSB_KEY");
-  const source = "adsb.lol recent traces (ODbL 1.0); not ATC surveillance";
-  const list = [...new Set(hexes.map((h) => h.toLowerCase()).filter((h) => /^[0-9a-f]{6}$/.test(h)))].slice(0, TRACE_MAX);
-  const base = { configured: Boolean(key), traces: [], none: [], asked: 0, skipped: [], source };
-  if (Date.now() < retryUntil) return { ...base, retryAt: new Date(retryUntil).toISOString() };
-  let left = null, quota = false, err;
-  const results = await mapLimit(list, 5, async (h) => {
-    if (quota) return null;
-    try {
-      const r = await cached(`trace:${h}`, TRACE_TTL_MS, async () => {
-        const now = Date.now();
-        if (now < retryUntil) throw new QuotaError(retryUntil);
-        traceCalls = traceCalls.filter((t) => now - t < 6e4);
-        if (traceCalls.length >= TRACE_PER_MIN) throw new SkipError();
-        traceCalls.push(now);
-        let resp;
-        try {
-          resp = await fetch(`${ADSB_BASE}/1/trace/recent/${h}`, { headers: { accept: "application/json", "user-agent": "Vigie (personal ops dashboard)", ...key ? { "x-api-key": key } : {} }, signal: AbortSignal.timeout(8e3) });
-        } catch (e) {
-          throw new Error(e instanceof Error && e.name === "TimeoutError" ? "adsb.lol: timeout after 8 s" : `adsb.lol: ${e instanceof Error ? e.message : String(e)}`);
-        }
-        const l = remainingQuota(resp);
-        if (l != null) left = left == null ? l : Math.min(left, l);
-        if (resp.status === 429) {
-          retryUntil = Math.max(retryUntil, rateLimitUntil(resp));
-          console.log(`[trace] adsb.lol 429 \u2014 rate limited, next try ${new Date(retryUntil).toISOString()}`);
-          throw new QuotaError(retryUntil);
-        }
-        if (resp.status === 404) return { pts: null, upstream: true };
-        if (!resp.ok) throw new Error(`adsb.lol: HTTP ${resp.status}`);
-        const pts = traceToTrail(await resp.json(), Date.now()).map((p) => [p.t, p.lat, p.lon]);
-        return { pts, upstream: true };
-      }, { staleMaxMs: 0 });
-      return { h, pts: r.value.pts, fresh: !r.cached };
-    } catch (e) {
-      if (e instanceof QuotaError) {
-        quota = true;
-        return null;
-      }
-      if (e instanceof SkipError) return { h, skip: true };
-      err = e instanceof Error ? e.message : String(e);
-      return null;
-    }
+var hubs2 = [
+  [44.5, -77],
+  [49.25, -123],
+  [52, -114],
+  [49.75, -97.25],
+  [45, -63.5],
+  [47.5, -52.75],
+  [52, -106.5]
+];
+function regionalPoints(lat, lon, box) {
+  const [south, north, west, east] = box.split(",").map(Number);
+  const width = east >= west ? east - west : east + 360 - west;
+  const points = [];
+  function add(y, x) {
+    if (points.length >= 8 || y < south || y > north || (x - west + 360) % 360 > width) return;
+    const p = trafficArea(y, (x + 540) % 360 - 180, 250);
+    if (!points.some((q) => distNm(q.lat, q.lon, p.lat, p.lon) < 220)) points.push(p);
+  }
+  add(lat, lon);
+  for (const [y, x] of hubs2) add(y, x);
+  const mid = (south + north) / 2;
+  const dx = Math.min(width / 2, 6 / Math.max(0.1, Math.cos(mid * Math.PI / 180)));
+  const dy = Math.min((north - south) / 2, 5.25);
+  for (const [i, j] of [[0, 0], [-1, 0], [1, 0], [-0.5, 1], [0.5, -1], [0.5, 1], [-0.5, -1], [0, 1], [0, -1]]) {
+    add(mid + j * dy, west + width / 2 + i * dx);
+  }
+  return points;
+}
+var canadaPoints = [
+  [45, -82.25],
+  [46, -75],
+  [46.5, -63.75],
+  [49, -55.5],
+  [49.5, -71.75],
+  [49.75, -89.75],
+  [50.25, -81],
+  [51.25, -114.75],
+  [51.5, -123],
+  [51.75, -98.75],
+  [52, -107],
+  [52.5, -68],
+  [52.75, -60.75],
+  [54, -88],
+  [55, -127.5],
+  [55, -75.75],
+  [56.5, -116.25],
+  [56.75, -96.75],
+  [57.25, -66.25],
+  [57.5, -105.5],
+  [59.5, -132.5],
+  [59.5, -87.5],
+  [60.25, -74.5],
+  [61, -123],
+  [62.5, -111.5],
+  [63, -135.25],
+  [63, -98.25],
+  [64.75, -83.75],
+  [65, -67.75],
+  [66.75, -121.75],
+  [67.75, -133.75],
+  [67.75, -106.5],
+  [68.5, -91.75],
+  [69.75, -75.75],
+  [72.25, -115],
+  [74.25, -84.5],
+  [74.5, -95.75],
+  [77.5, -109.75],
+  [80.5, -79.5]
+].map(([lat, lon]) => ({ lat, lon, r: 250 }));
+var fiSource = "adsb.fi \xB7 https://adsb.fi/ \xB7 personal non-commercial use only";
+var fiBusyUntil = 0;
+var fiRetryUntil = 0;
+async function reserveFiBatch(single) {
+  if (Date.now() < Math.max(fiBusyUntil, fiRetryUntil)) return false;
+  const duration = single ? 7e3 : 45e3;
+  fiBusyUntil = Date.now() + duration;
+  if (!env("BLOB_STORE_ID") && !env("BLOB_READ_WRITE_TOKEN")) return true;
+  const path3 = "vigie/traffic/fi-lease.json";
+  const meta = await head3(path3).catch((e) => {
+    if (e instanceof BlobNotFoundError3) return null;
+    throw e;
   });
-  const out = { ...base };
-  for (const r of results) {
-    if (!r) continue;
-    if ("skip" in r) {
-      out.skipped.push(r.h);
-      continue;
+  if (meta && Date.now() - meta.uploadedAt.getTime() < 45e3) {
+    const lease = await get3(path3, { access: "private", useCache: false });
+    if (!lease || lease.statusCode !== 200) return false;
+    const { duration: previous } = await new Response(lease.stream).json();
+    const until = meta.uploadedAt.getTime() + (previous === 7e3 ? 7e3 : 45e3);
+    if (Date.now() < until) {
+      fiBusyUntil = until;
+      return false;
     }
-    if (r.fresh) out.asked++;
-    if (r.pts && r.pts.length >= 2) out.traces.push({ h: r.h, pts: r.pts });
-    else out.none.push(r.h);
   }
-  if (left != null) out.quotaLeft = left;
-  if (quota || retryUntil > Date.now()) out.retryAt = new Date(retryUntil).toISOString();
-  if (err) out.error = err;
-  console.log(`[trace] ${list.length} asked, ${out.asked} upstream, ${out.traces.length} trails, ${out.none.length} none, ${out.skipped.length} skipped key=${key ? "yes" : "no"} left=${left ?? "?"}${err ? ` error=${err}` : ""}`);
-  return out;
+  await put3(path3, JSON.stringify({ duration }), {
+    access: "private",
+    addRandomSuffix: false,
+    ...meta ? { ifMatch: meta.etag } : { allowOverwrite: false }
+  });
+  return true;
 }
-var SkipError = class extends Error {
-  constructor() {
-    super("per-minute guard");
+async function fiPoints(points) {
+  const replies = [];
+  try {
+    if (!await reserveFiBatch(points.length === 1)) return replies;
+  } catch {
+    return replies;
   }
-};
+  const deadline = Date.now() + 35e3;
+  let next = 0;
+  for (const area of points) {
+    const delay = next - Date.now();
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+    if (Date.now() >= deadline) break;
+    try {
+      const response = await fetch("https://opendata.adsb.fi/api/v3/lat/" + area.lat + "/lon/" + area.lon + "/dist/" + area.r, {
+        headers: { accept: "application/json", "user-agent": "Vigie personal map (vigieaero.ca)" },
+        signal: AbortSignal.timeout(4500),
+        redirect: "error"
+      });
+      if (!response.ok) {
+        fiRetryUntil = Math.max(rateLimitUntil(response), Date.now() + (response.status === 403 ? 9e5 : 6e4));
+        throw new Error("adsb.fi HTTP " + response.status);
+      }
+      const data = await response.json();
+      if (!Array.isArray(data?.ac) || data.error || data.msg && data.msg !== "No error" || !Number.isFinite(data.now) || Date.now() - data.now >= 6e4 || data.now > Date.now() + 1e4)
+        throw new Error("Invalid or expired adsb.fi response");
+      replies.push({
+        ...normalizeAdsb(data),
+        configured: true,
+        area,
+        source: fiSource,
+        fetchedAt: new Date(data.now).toISOString()
+      });
+    } catch (e) {
+      console.warn("[traffic] adsb.fi", e instanceof Error ? e.message : "request failed");
+      replies.push({
+        configured: true,
+        area,
+        source: fiSource,
+        fetchedAt: null,
+        ac: [],
+        total: 0,
+        error: e instanceof Error && e.message.startsWith("adsb.fi HTTP") ? e.message : "adsb.fi request failed"
+      });
+      if (fiRetryUntil > Date.now()) break;
+    } finally {
+      next = Date.now() + 1550;
+    }
+  }
+  return replies;
+}
+async function regionalTraffic(lat, lon, box, batch = 0) {
+  const canada = batch > 0;
+  const points = canada ? canadaPoints.slice((batch - 1) * 13, batch * 13) : regionalPoints(lat, lon, box);
+  const results = await fiPoints(points);
+  const usable2 = results.filter((v) => v.fetchedAt && !v.error && !v.stale);
+  const area = { lat, lon, r: 0, box, adsbFi: true, ...canada ? { canada, requestedRegions: canadaPoints.length } : {}, regions: usable2.map((v) => v.area) };
+  const cooldown = Math.max(fiRetryUntil, results.length ? 0 : fiBusyUntil);
+  const retryAt2 = cooldown > Date.now() ? new Date(cooldown).toISOString() : void 0;
+  if (!usable2.length) {
+    return {
+      configured: true,
+      area,
+      fetchedAt: null,
+      ac: [],
+      total: 0,
+      retryAt: retryAt2,
+      error: results[0]?.error ?? "adsb.fi busy",
+      source: fiSource
+    };
+  }
+  const byHex = /* @__PURE__ */ new Map();
+  const [south, north, west, east] = box.split(",").map(Number);
+  for (const v of usable2) {
+    const fetched = Date.parse(v.fetchedAt);
+    for (const ac of v.ac) {
+      if (ac.lat < south || ac.lat > north || (west <= east ? ac.lon < west || ac.lon > east : ac.lon < west && ac.lon > east)) continue;
+      const at = fetched - (ac.age ?? 0) * 1e3;
+      if (at > (byHex.get(ac.h)?.at ?? -Infinity)) byHex.set(ac.h, { ac: canada ? { ...ac, observedAt: at } : ac, at });
+    }
+  }
+  const remaining = usable2.flatMap((v) => v.quotaLeft == null ? [] : [v.quotaLeft]);
+  return {
+    ...usable2[0],
+    area,
+    ac: Array.from(byHex.values(), (v) => v.ac),
+    total: byHex.size,
+    fetchedAt: new Date(Math.min(...usable2.map((v) => Date.parse(v.fetchedAt)))).toISOString(),
+    quotaLeft: remaining.length ? Math.min(...remaining) : null,
+    retryAt: retryAt2,
+    truncated: usable2.some((v) => v.truncated) || void 0
+  };
+}
+async function traffic(lat, lon, r, bounds, batch = 0) {
+  if ([1, 2, 3].includes(batch)) {
+    const snapshot = await cached("traffic:fi:" + batch, 55e3, () => batch === 1 ? wideTraffic(60, -97, CANADA_BOX, true) : regionalTraffic(60, -97, CANADA_BOX, batch), { staleMaxMs: 0 });
+    return snapshot.value;
+  }
+  const box = bounds && trafficBox(bounds);
+  if (!box) {
+    const point = trafficArea(lat, lon, r);
+    const area = { ...point, adsbFi: true };
+    const result2 = await cached("fi:local:" + [point.lat, point.lon, point.r].join(","), TRAFFIC_TTL_MS, async () => {
+      const [reply] = await fiPoints([point]);
+      const until = Math.max(fiRetryUntil, reply ? 0 : fiBusyUntil);
+      return {
+        ...reply ?? { configured: true, source: fiSource, ac: [], total: 0, fetchedAt: null, error: "adsb.fi busy" },
+        area,
+        retryAt: until > Date.now() ? new Date(until).toISOString() : void 0
+      };
+    });
+    return result2.value;
+  }
+  const result = await cached("fi:wide:" + [lat, lon, box].join(":"), 55e3, () => wideTraffic(lat, lon, box, false));
+  return result.value;
+}
+async function wideTraffic(lat, lon, box, canada) {
+  try {
+    const result = await openSkyTraffic(lat, lon, box);
+    if (canada) result.area.canada = true;
+    return result;
+  } catch (e) {
+    console.warn("[traffic] OpenSky unavailable, using regional coverage", e instanceof Error ? e.message : "request failed");
+    const fallback = await regionalTraffic(lat, lon, box, canada ? 1 : 0);
+    if (e instanceof OpenSkyUnavailable) {
+      fallback.area.openSkyStatus = e.status;
+      fallback.area.openSkyFailure = e.reason;
+    }
+    return fallback;
+  }
+}
 
 // server/fr24Budget.ts
-import { BlobNotFoundError as BlobNotFoundError3, BlobPreconditionFailedError as BlobPreconditionFailedError3, get as get3, head as head3, put as put3 } from "@vercel/blob";
+import { BlobNotFoundError as BlobNotFoundError4, BlobPreconditionFailedError as BlobPreconditionFailedError3, get as get4, head as head4, put as put4 } from "@vercel/blob";
 var path2 = "vigie/fr24/credits-v1.json";
 var FR24_DAILY_DEFAULT = 3e3;
 var fr24DailyLimit = () => {
@@ -8590,12 +8784,12 @@ var today2 = () => (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
 var memory2 = { day: "", used: 0 };
 var rolled = (s) => s.day === today2() ? s : { day: today2(), used: 0 };
 async function readShared() {
-  const meta = await head3(path2).catch((e) => {
-    if (e instanceof BlobNotFoundError3) return null;
+  const meta = await head4(path2).catch((e) => {
+    if (e instanceof BlobNotFoundError4) return null;
     throw e;
   });
   if (!meta) return { state: rolled({ day: "", used: 0 }), etag: null };
-  const file2 = await get3(path2, { access: "private", useCache: false });
+  const file2 = await get4(path2, { access: "private", useCache: false });
   if (!file2 || file2.statusCode !== 200) throw new Error("unreadable");
   const s = JSON.parse(await new Response(file2.stream).text());
   if (typeof s?.day !== "string" || !Number.isSafeInteger(s.used) || s.used < 0) throw new Error("unreadable");
@@ -8617,7 +8811,7 @@ async function change(delta, day) {
       const { state, etag } = await readShared();
       if (state.day !== day) throw new Error(unavailable2);
       if (delta > 0 && state.used + delta > limit) return false;
-      await put3(path2, JSON.stringify({ day, used: Math.max(0, state.used + delta) }), {
+      await put4(path2, JSON.stringify({ day, used: Math.max(0, state.used + delta) }), {
         access: "private",
         addRandomSuffix: false,
         contentType: "application/json",
@@ -8897,8 +9091,8 @@ var handleNotam = wrap(async (_req, url) => {
 var makeAtis = (readDisplay) => wrap(async (_req, url) => {
   const ids = parseIds(url);
   if (!ids.length) return errorJson("ids required");
-  const { stations: stations2, sources, generatedAt, licensed } = await collectAtis(ids, url, readDisplay);
-  return json({ generatedAt, stations: stations2, sources }, licensed ? {} : { sMaxAge: 30, swr: 30 });
+  const { stations: stations2, sources: sources2, generatedAt, licensed } = await collectAtis(ids, url, readDisplay);
+  return json({ generatedAt, stations: stations2, sources: sources2 }, licensed ? {} : { sMaxAge: 30, swr: 30 });
 });
 async function collectAtis(ids, url, readDisplay) {
   const force = url.searchParams.get("fresh") === "1";
@@ -8945,9 +9139,9 @@ async function collectAtis(ids, url, readDisplay) {
   const tasks = [];
   for (const id of ids) for (const s of parallel) tasks.push([id, s]);
   await Promise.all([serialRun, aeroRun(), mapLimit(tasks, 5, ([id, s]) => runOne(id, s))]);
-  const sources = ATIS_SOURCES.map((s) => ({ source: s, configured: configured(s), requested: requested.includes(s) }));
+  const sources2 = ATIS_SOURCES.map((s) => ({ source: s, configured: configured(s), requested: requested.includes(s) }));
   const licensed = enabled.some((s) => s === "arinc" || s === "aeroview");
-  return { generatedAt: now.toISOString(), stations: stations2, sources, licensed };
+  return { generatedAt: now.toISOString(), stations: stations2, sources: sources2, licensed };
 }
 var handleAtis = makeAtis();
 var handleOutlook = wrap(async (_req, url) => {
@@ -8956,21 +9150,21 @@ var handleOutlook = wrap(async (_req, url) => {
   const force = url.searchParams.get("fresh") === "1";
   const wx = await buildWx(ids, force);
   const city = {};
-  const sources = [];
+  const sources2 = [];
   await mapLimit(ids, 4, async (id) => {
     city[id] = { en: null, fr: null, errors: [] };
     await Promise.all(["en", "fr"].map(async (lang) => {
       try {
         const r = await ecccCity(id, lang, force);
         city[id][lang] = { ...r.value, fetchedAt: new Date(r.fetchedAt).toISOString(), stale: r.stale };
-        if (lang === "en") sources.push(status(`eccc-${id}`, r, { url: r.value.url }));
+        if (lang === "en") sources2.push(status(`eccc-${id}`, r, { url: r.value.url }));
       } catch (e) {
         city[id].errors.push(`${lang}: ${errMsg2(e)}`);
-        if (lang === "en") sources.push({ source: `eccc-${id}`, ok: false, error: errMsg2(e) });
+        if (lang === "en") sources2.push({ source: `eccc-${id}`, ok: false, error: errMsg2(e) });
       }
     }));
   });
-  return json({ generatedAt: (/* @__PURE__ */ new Date()).toISOString(), wx: wx.stations, city, sources: [...wx.sources, ...sources] }, { sMaxAge: 120, swr: 300 });
+  return json({ generatedAt: (/* @__PURE__ */ new Date()).toISOString(), wx: wx.stations, city, sources: [...wx.sources, ...sources2] }, { sMaxAge: 120, swr: 300 });
 });
 var handleDemand = wrap(async (_req, url) => {
   if (url.searchParams.get("what") === "advisories") {
@@ -9243,12 +9437,12 @@ async function assess(req) {
   const lang = body.lang === "fr" ? "fr" : "en";
   const now = Date.now();
   const ck = cacheKey([provider, icao, lang, model, effort, body.check]);
-  const head4 = (m, at2, cached2) => ({ "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", "x-vigie-provider": provider, "x-vigie-model": m, "x-vigie-at": at2, "x-vigie-cached": cached2 ? "1" : "0" });
+  const head5 = (m, at2, cached2) => ({ "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", "x-vigie-provider": provider, "x-vigie-model": m, "x-vigie-at": at2, "x-vigie-cached": cached2 ? "1" : "0" });
   for (const [k, v] of assessCache) if (v.exp < now) assessCache.delete(k);
   const hit = !inquiry && assessCache.get(ck);
   if (hit && !body.fresh) {
     console.log(`[assess] ${icao} cache ${model}`);
-    return new Response(hit.text, { headers: head4(hit.model, hit.at, true) });
+    return new Response(hit.text, { headers: head5(hit.model, hit.at, true) });
   }
   while (assessLog.length && now - assessLog[0] > 6e4) assessLog.shift();
   if (assessLog.length >= ASSESS_PER_MIN) return json({ configured: true, error: `Too many requests: at most ${ASSESS_PER_MIN} per minute.` }, { status: 429 });
@@ -9273,7 +9467,7 @@ ${JSON.stringify(body.check)}`;
     if (d.text && !d.error && d.stop === "end_turn") assessCache.set(ck, { text: d.text, model, at, exp: Date.now() + 15 * 6e4 });
   }).catch(() => {
   });
-  return new Response(r.stream, { headers: head4(model, at, false) });
+  return new Response(r.stream, { headers: head5(model, at, false) });
 }
 var WXD_PER_MIN = 6;
 var wxdLog = [];
@@ -9303,14 +9497,14 @@ async function wxDiscussion(req) {
   const lang = body.lang === "fr" ? "fr" : "en";
   const g = await gatherWx({ icao, from, to, now, body, buildWx: (ids) => buildWx(ids) });
   if (!g.notes.some((n) => (n.k === "metar" || n.k === "taf") && n.ok)) return json({ configured: true, error: `No METAR or TAF found for ${icao}.`, sources: g.notes }, { status: 404 });
-  const sources = encodeURIComponent(JSON.stringify(g.notes));
+  const sources2 = encodeURIComponent(JSON.stringify(g.notes));
   const ck = cacheKey([provider, icao, lang, model, effort, from, to, g.text.replace(/^Now: .*$/m, ""), g.blocks.filter((b) => b.type === "text")]);
-  const head4 = (m, at2, cachedHit, src) => ({ "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", "x-vigie-provider": provider, "x-vigie-model": m, "x-vigie-at": at2, "x-vigie-cached": cachedHit ? "1" : "0", "x-vigie-sources": src });
+  const head5 = (m, at2, cachedHit, src) => ({ "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", "x-vigie-provider": provider, "x-vigie-model": m, "x-vigie-at": at2, "x-vigie-cached": cachedHit ? "1" : "0", "x-vigie-sources": src });
   for (const [k, v] of wxdCache) if (v.exp < now) wxdCache.delete(k);
   const hit = !inquiry && wxdCache.get(ck);
   if (hit && !body.fresh) {
     console.log(`[wxdisc] ${icao} cache ${model}`);
-    return new Response(hit.text, { headers: head4(hit.model, hit.at, true, hit.sources) });
+    return new Response(hit.text, { headers: head5(hit.model, hit.at, true, hit.sources) });
   }
   while (wxdLog.length && now - wxdLog[0] > 6e4) wxdLog.shift();
   if (wxdLog.length >= WXD_PER_MIN) return json({ configured: true, error: `Too many requests: at most ${WXD_PER_MIN} per minute.` }, { status: 429 });
@@ -9323,10 +9517,10 @@ ${g.text}` }, ...g.blocks];
   const at = new Date(now).toISOString();
   r.done.then((d) => {
     console.log(`[wxdisc] ${icao} 200 ${model} charts=${g.blocks.filter((b) => b.type === "image").length} stop=${d.stop ?? "-"} chars=${d.text.length}${d.error ? ` error=${d.error}` : ""} ${Math.round((Date.now() - now) / 1e3)}s`);
-    if (d.text && !d.error && d.stop === "end_turn") wxdCache.set(ck, { text: d.text, model, at, sources, exp: Date.now() + 15 * 6e4 });
+    if (d.text && !d.error && d.stop === "end_turn") wxdCache.set(ck, { text: d.text, model, at, sources: sources2, exp: Date.now() + 15 * 6e4 });
   }).catch(() => {
   });
-  return new Response(r.stream, { headers: head4(model, at, false, sources) });
+  return new Response(r.stream, { headers: head5(model, at, false, sources2) });
 }
 function bedposts() {
   const raw = env("VIGIE_BEDPOST_POS");
@@ -9341,12 +9535,22 @@ var handleTracks = wrap(async (_req, url) => {
   if (url.searchParams.get("what") === "traffic") {
     const lat = Number(url.searchParams.get("lat")), lon = Number(url.searchParams.get("lon")), r2 = Number(url.searchParams.get("r") ?? 100);
     if (![lat, lon, r2].every(Number.isFinite) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return errorJson("lat, lon and r (NM) are required");
-    return json(await traffic(lat, lon, r2));
-  }
-  if (url.searchParams.get("what") === "trace") {
-    const hex = (url.searchParams.get("hex") ?? "").split(",").filter(Boolean);
-    if (!hex.length || hex.length > TRACE_MAX || !hex.every((h) => /^[0-9a-fA-F]{6}$/.test(h))) return errorJson(`hex: 1 to ${TRACE_MAX} ICAO addresses (6 hex digits), comma-separated`);
-    return json(await traces(hex));
+    const raw = url.searchParams.get("box");
+    const box = raw == null ? void 0 : trafficBox(raw);
+    if (box === null) return errorJson("Invalid traffic bounds");
+    const result = await traffic(lat, lon, r2, box, Number(url.searchParams.get("canada")));
+    if (box && result.ac.length > 1e3 && /\bgzip\b/.test(_req.headers.get("accept-encoding") ?? "")) {
+      return new Response(new Uint8Array(gzipSync(JSON.stringify(result), { level: 1 })), {
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "content-encoding": "gzip",
+          "cache-control": "private, no-store",
+          "x-content-type-options": "nosniff",
+          vary: "accept-encoding"
+        }
+      });
+    }
+    return json(result);
   }
   if (url.searchParams.get("what")?.startsWith("fr24") && unprotected()) return errorJson("Protected session required", 403);
   if (url.searchParams.get("what") === "fr24") {
@@ -9395,7 +9599,7 @@ var handleHealth = wrap(async (_req, url) => {
   const arincUrl = env("ARINC_DATIS_URL");
   if (arincUrl && !/\{icao\}/i.test(arincUrl)) warnings.push("ARINC_DATIS_URL has no {icao} placeholder: every airport would receive the same station \u2014 replace the station code with {icao}");
   const probe = await cached("health:boot", 36e5, async () => (/* @__PURE__ */ new Date()).toISOString());
-  return json({ version: VERSION, now: (/* @__PURE__ */ new Date()).toISOString(), instanceStarted: probe.value, auth, atis, traffic: { adsbKey: Boolean(env("VIGIE_ADSB_KEY")), fr24Key: Boolean(env("VIGIE_FR24_KEY")) }, warnings });
+  return json({ version: VERSION, now: (/* @__PURE__ */ new Date()).toISOString(), instanceStarted: probe.value, auth, atis, traffic: { local: "adsb.fi", nationwide: "OpenSky", fr24Key: Boolean(env("VIGIE_FR24_KEY")) }, warnings });
 });
 
 // server/entries/airspace.ts

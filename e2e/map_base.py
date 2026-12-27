@@ -1,5 +1,5 @@
 """Map base layers and outside viewers: the ForeFlight-style "Aviation" dark base map (Natural Earth vectors) and the
-NC-AirSit / SkyVector / FR24 / FltPlan buttons. Live mode with every outside request mocked (no external site is contacted).
+SkyVector / FR24 / FltPlan buttons. Live mode with every outside request mocked (no external site is contacted).
 Usage: python3 e2e/map_base.py [base_url]"""
 import io, json, math, re, sys, time
 from PIL import Image
@@ -89,19 +89,6 @@ with sync_playwright() as p:
     check('Zooming stays responsive', time.time() - t0 < 3 and not errs, round(time.time() - t0, 2))
     page.screenshot(path='/tmp/map-aviation.png')
 
-    # NC-AirSit uses a fixed workspace link, with no Vigie or map context.
-    v = lp(page)['view']
-    page.locator('[data-ext-btn]').click()
-    airsit = page.locator('[data-ext=airsit]')
-    check('NC-AirSit explains sign-in before leaving the map', 'Sign in through NC-SPACES' in airsit.get_attribute('aria-label'))
-    with ctx.expect_page() as popup:
-        airsit.click()
-    tab = popup.value
-    tab.wait_for_load_state()
-    check('NC-AirSit gets only its workspace URL, no opener or referrer',
-          tab.url == 'https://spaces.navcanada.ca/workspace/airsit' and tab.evaluate("window.opener === null && document.referrer === ''"))
-    tab.close()
-    check('Vigie map remains open at the same position', page.locator('.mapbox').is_visible() and lp(page)['view'] == v)
 
     # Position-aware viewers carry the current centre and zoom.
     with ctx.expect_page() as np_:
@@ -142,8 +129,6 @@ with sync_playwright() as p:
     check('Light theme: the aviation base is still navy / black', close(land, (36, 62, 84)), land)
     fr = page.locator('.base-seg').inner_text().replace('\n', ' ')
     check('French labels', 'Clair' in fr and 'Sombre' in fr and 'OUVRIR DANS' in page.locator('.map-ext').inner_text().upper() and 'Suivre' in page.locator('.map-tools').inner_text(), fr)
-    page.locator('[data-ext-btn]').click()
-    check('French NC-AirSit sign-in hint', 'Connectez-vous sur NC-SPACES' in page.locator('[data-ext=airsit]').get_attribute('title'))
     check('No page errors (light / French)', not errs, errs[:3])
     ctx.close()
 
@@ -153,8 +138,8 @@ with sync_playwright() as p:
     bar, mapb = page.locator('.map-tools').bounding_box(), page.locator('.mapbox').bounding_box()
     check('Phone: the map tools fit inside the map', bar and mapb and bar['x'] + bar['width'] <= mapb['x'] + mapb['width'] + 1, (bar, mapb))
     page.locator('[data-ext-btn]').click()
-    link = page.locator('[data-ext=airsit]').bounding_box()
-    check('Phone: NC-AirSit fits inside the map', link and mapb['x'] <= link['x'] and link['x'] + link['width'] <= mapb['x'] + mapb['width'] + 1)
+    link = page.locator('[data-ext=sv-hi]').bounding_box()
+    check('Phone: SkyVector fits inside the map', link and mapb['x'] <= link['x'] and link['x'] + link['width'] <= mapb['x'] + mapb['width'] + 1)
     page.locator('[data-ext-btn]').click()
     page.locator('[data-layers-btn]').click(); time.sleep(0.4)
     lpb = page.locator('.layerpanel').bounding_box()

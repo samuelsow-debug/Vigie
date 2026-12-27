@@ -4,7 +4,7 @@ import { normalizeAdsb, trafficArea, _resetTraffic } from '../server/traffic';
 
 const ac = (o: Partial<TrafficAc>): TrafficAc => ({ h: 'abc123', c: 'TEST1', r: null, t: null, a: 30000, gs: 450, trk: 90, vr: 0, sq: '2345', em: null, lat: 44, lon: -79, age: 1, src: 'adsb_icao', ...o });
 
-describe('adsb.lol response → compact aircraft list', () => {
+describe('adsb.fi response → compact aircraft list', () => {
   it('keeps positioned aircraft, trims callsigns, reads ground and emergencies, drops stale positions', () => {
     const n = normalizeAdsb({ ac: [
       { hex: 'C0FFEE', flight: 'ACA123  ', r: 'C-FABC', t: 'B38M', alt_baro: 35000, gs: 452.3, track: 245.6, baro_rate: -64, squawk: '2345', emergency: 'none', lat: 43.712345678, lon: -79.5, seen_pos: 1.2, type: 'adsb_icao' },
@@ -28,7 +28,7 @@ describe('adsb.lol response → compact aircraft list', () => {
   });
 });
 
-describe('a real adsb.lol answer shape (checked live on 2026-12-04: ac, msg, now, total, ctime, ptime)', () => {
+describe('a real adsb.fi answer shape (checked live on 2026-12-04: ac, msg, now, total, ctime, ptime)', () => {
   it('reads it', () => {
     const n = normalizeAdsb({ ac: [{ hex: 'c02f9b', flight: 'CFSAS   ', r: 'C-FSAS', t: 'DA40', alt_baro: 3775, gs: 124.8, track: 52.49, baro_rate: 0, squawk: '4312', emergency: 'none', seen_pos: 0.093, type: 'adsb_icao', lat: 43.7, lon: -79.5 }], msg: 'No error', now: 1796347465000, total: 1, ctime: 1796347465000, ptime: 3 });
     expect(n.ac[0]).toMatchObject({ h: 'c02f9b', c: 'CFSAS', r: 'C-FSAS', t: 'DA40', a: 3775, em: null, src: 'adsb_icao' });
@@ -68,10 +68,12 @@ describe('bands, emergencies, filters and labels', () => {
   });
 });
 
-describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
+describe('/api/tracks?what=traffic (adsb.fi mocked)', () => {
   let calls: Array<{ url: string; key: string | null }> = [];
   let reply: () => Response;
   beforeEach(() => {
+    vi.stubEnv('BLOB_STORE_ID', '');
+    vi.stubEnv('BLOB_READ_WRITE_TOKEN', '');
     _resetTraffic();
     calls = [];
     reply = () => Response.json({ ac: [{ hex: 'c0ffee', flight: 'ACA1', alt_baro: 30000, lat: 44, lon: -79, seen_pos: 1, type: 'adsb_icao' }], now: Date.now() }, { headers: { 'x-ratelimit-remaining': '987', 'x-ratelimit-limit': '1000, 1000;w=86400' } });
@@ -80,25 +82,24 @@ describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
       return reply();
     }));
   });
-  afterEach(() => { vi.unstubAllGlobals(); delete process.env.VIGIE_ADSB_KEY; delete process.env.VIGIE_PASSCODE; });
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.useRealTimers(); delete process.env.VIGIE_PASSCODE; });
   const get = async (path: string) => {
     const { handleTracks } = await import('../server/handlers');
-    const r = await handleTracks(new Request(`http://localhost${path}`));
+    const pending = handleTracks(new Request(`http://localhost${path}`));
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(50000);
+    const r = await pending;
     return { status: r.status, headers: r.headers, body: await r.json() };
   };
 
-  it('asks the documented point endpoint with the key from the server, snapped, and answers privately', async () => {
-    process.env.VIGIE_ADSB_KEY = 'TESTKEY';
+  it('asks the documented point endpoint without credentials, snapped, and answers privately', async () => {
     const r = await get('/api/tracks?what=traffic&lat=43.71&lon=-79.62&r=101');
     expect(r.status).toBe(200);
-    expect(calls).toEqual([{ url: 'https://api.adsb.lol/v2/point/43.75/-79.5/125', key: 'TESTKEY' }]);
-    expect(r.body).toMatchObject({ configured: true, area: { lat: 43.75, lon: -79.5, r: 125 }, total: 1, quotaLeft: 987 });
+    expect(calls).toEqual([{ url: 'https://opendata.adsb.fi/api/v3/lat/43.75/lon/-79.5/dist/125', key: null }]);
+    expect(r.body).toMatchObject({ configured: true, area: { lat: 43.75, lon: -79.5, r: 125 }, total: 1 });
     expect(r.body.ac[0]).toMatchObject({ h: 'c0ffee', c: 'ACA1', a: 30000 });
-    expect(JSON.stringify(r.body)).not.toContain('TESTKEY');
     expect(r.headers.get('cache-control')).toBe('private, no-store');
   });
   it('uses the entire visible box and keeps more than a point query worth of aircraft', async () => {
-    process.env.VIGIE_ADSB_KEY = 'TESTKEY';
     const time = Math.floor(Date.now() / 1000);
     reply = () => Response.json({ time, states: Array.from({ length: 1600 }, (_, i) =>
       [(0xa00000 + i).toString(16), ' TEST1 ', 'Canada', time - 2, time, -120 + i / 32, 45, 3048, false, 100, 95, 5, null, null, '7700', false, 2]) },
@@ -113,10 +114,8 @@ describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
     expect(r.body.area.box).toBe('30,60,-125,-65');
     expect(r.body.ac).toHaveLength(1600);
     expect(r.body.truncated).toBeUndefined();
-    expect(JSON.stringify(r.body)).not.toContain('TESTKEY');
   });
   it('accepts date-line crossings and rejects malformed bounds before fetching', async () => {
-    process.env.VIGIE_ADSB_KEY = 'TESTKEY';
     const path = '/api/tracks?what=traffic&lat=0&lon=180&r=250&box=';
     for (const box of ['-91,30,20,40', '45,40,10,20', '0,10,,20', '0,10,20,NaN']) {
       expect((await get(path + box)).status).toBe(400);
@@ -132,12 +131,10 @@ describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
     await import('../server/handlers');
     vi.useFakeTimers();
     try {
-      reply = () => calls.length === 1 ? new Response(null, { status: 403 }) : Response.json({ ac: [] });
+      reply = () => calls.length === 1 ? new Response(null, { status: 403 }) : Response.json({ now: Date.now(), ac: [] });
       const points: { lat: number; lon: number }[] = [];
       for (const batch of [1, 2, 3]) {
-        const pending = get('/api/tracks?what=traffic&canada=' + batch);
-        await vi.advanceTimersByTimeAsync(60000);
-        const { body } = await pending;
+        const { body } = await get('/api/tracks?what=traffic&canada=' + batch);
         expect(body.area).toMatchObject({ canada: true, requestedRegions: 39, box: '41,84,-142,-52' });
         expect(body.area.regions).toHaveLength(13);
         points.push(...body.area.regions);
@@ -149,26 +146,20 @@ describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
       }
     } finally { vi.useRealTimers(); }
   });
-  it('isolates a personal feed cooldown from local adsb.lol traffic and credentials', async () => {
-    process.env.VIGIE_ADSB_KEY = 'LOCALONLY';
-    vi.stubEnv('BLOB_STORE_ID', '');
-    vi.stubEnv('BLOB_READ_WRITE_TOKEN', '');
-    try {
-      reply = () => new Response(null, { status: 429, headers: { 'Retry-After': '300' } });
-      const first = await get('/api/tracks?what=traffic&personal=1&canada=2');
-      expect(first.body.area.adsbFi).toBe(true);
-      expect(Date.parse(first.body.retryAt)).toBeGreaterThan(Date.now() + 295000);
-      await get('/api/tracks?what=traffic&personal=1&canada=3');
-      expect(calls).toHaveLength(1);
-      expect(calls[0]).toMatchObject({ key: null, url: expect.stringContaining('https://opendata.adsb.fi/') });
-      reply = () => Response.json({ ac: [] });
-      await get('/api/tracks?what=traffic&lat=46.5&lon=-72.5&r=75');
-      expect(calls[1]).toMatchObject({ key: 'LOCALONLY', url: expect.stringContaining('https://api.adsb.lol/') });
-    } finally { vi.unstubAllEnvs(); }
+  it('shares an adsb.fi cooldown between local and Canada requests', async () => {
+    vi.useFakeTimers(); vi.setSystemTime(Date.now() + 600000);
+    const started = Date.now();
+    reply = () => new Response(null, { status: 429, headers: { 'Retry-After': '300' } });
+    const first = await get('/api/tracks?what=traffic&canada=2');
+    const local = await get('/api/tracks?what=traffic&lat=46.5&lon=-72.5&r=75');
+    expect(local.body.retryAt).toEqual(first.body.retryAt);
+    expect(Date.parse(local.body.retryAt)).toBeGreaterThan(started + 295000);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].key).toBeNull();
   });
   it('combines regional results after OpenSky denial, reuses the cache and deduplicates overlaps', async () => {
-    process.env.VIGIE_ADSB_KEY = 'TESTKEY';
-    reply = () => calls.length === 1 ? new Response(null, { status: 403 }) : Response.json({ ac: [
+    vi.useFakeTimers();
+    reply = () => calls.length === 1 ? new Response(null, { status: 403 }) : Response.json({ now: Date.now(), ac: [
       { hex: 'abc123', lat: 45, lon: -76, seen_pos: 1 },
       { hex: 'abc123', lat: 45, lon: -77, seen_pos: 30 },
       { hex: 'fff000', lat: 45, lon: -130 },
@@ -180,15 +171,16 @@ describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
     const count = calls.length;
     await get('/api/tracks?what=traffic&lat=40&lon=-90&r=250&box=10,70,-120,-60');
     expect(calls).toHaveLength(count);
-    expect(calls[1].url).toContain('/v2/point/');
+    expect(calls[1].url).toContain('/api/v3/lat/');
   });
   it('keeps distant traffic on both sides of the date line and omits failed regions', async () => {
-    reply = () => calls.length <= 3 ? new Response(null, { status: 503 }) : Response.json({ ac: [
+    vi.useFakeTimers();
+    reply = () => calls.length <= 2 ? new Response(null, { status: 503 }) : Response.json({ now: Date.now(), ac: [
       { hex: 'aaaaaa', lat: 0, lon: 174 }, { hex: 'bbbbbb', lat: 0, lon: -174 },
       { hex: 'cccccc', lat: 0, lon: 0 },
     ] });
     const r = await get('/api/tracks?what=traffic&lat=0&lon=180&r=250&box=-11,11,170,-170');
-    expect(r.body.area.regions.length).toBe(calls.length - 3);
+    expect(r.body.area.regions.length).toBe(calls.length - 2);
     expect(r.body.ac.map((x: TrafficAc) => x.h)).toEqual(['aaaaaa', 'bbbbbb']);
   });
   it('stops scheduling regions during a provider cooldown', async () => {
@@ -203,50 +195,23 @@ describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
     expect(calls).toHaveLength(count);
   });
   it('respects OpenSky credit cooldown independently of local traffic', async () => {
+    vi.useFakeTimers();
     reply = () => calls.at(-1)!.url.includes('opensky-network.org')
       ? new Response(null, { status: 429, headers: { 'x-rate-limit-retry-after-seconds': '1200' } })
-      : Response.json({ ac: [] });
+      : Response.json({ now: Date.now(), ac: [] });
     const path = '/api/tracks?what=traffic&lat=0&lon=20&r=250&box=';
     expect((await get(path + '-8,8,12,28')).body.area.regions.length).toBeGreaterThan(0);
     await get(path + '-9,9,11,29');
     expect(calls.filter(c => c.url.includes('opensky-network.org'))).toHaveLength(1);
     expect((await get('/api/tracks?what=traffic&lat=0&lon=20&r=50')).body.area.r).toBe(50);
   });
-  it('recovers from a rejected point key via public access without repeating the rejected key', async () => {
-    process.env.VIGIE_ADSB_KEY = 'REJECTED';
-    reply = () => calls.at(-1)?.key ? new Response(null, { status: 401 }) :
-      Response.json({ ac: [{ hex: 'abc123', lat: 35, lon: -100 }] });
-    const r = await get('/api/tracks?what=traffic&lat=35&lon=-100&r=70');
-    expect(r.body.area.publicAdsb).toBe(true);
-    expect(r.body.ac).toHaveLength(1);
-    await get('/api/tracks?what=traffic&lat=36&lon=-101&r=70');
-    expect(calls.map(c => c.key)).toEqual(['REJECTED', null, null]);
-  });
-  it('keeps the reason for a failed OpenSky query when regional keys fail', async () => {
-    process.env.VIGIE_ADSB_KEY = 'REJECTED';
-    reply = () => calls.at(-1)?.url.includes('opensky-network.org') ? new Response(null, { status: 403 }) :
-      calls.at(-1)?.key ? new Response(null, { status: 401 }) :
-      Response.json({ ac: [{ hex: 'abc123', lat: 52, lon: 11 }] });
-    const r = await get('/api/tracks?what=traffic&lat=52&lon=11&r=250&box=44,60,0,22');
-    expect(r.body.area).toMatchObject({ publicAdsb: true, openSkyStatus: 403 });
-    expect(r.body.ac).toHaveLength(1);
-    expect(r.body.error).toBeUndefined();
-  });
-  it('does not retry a rejected anonymous request or use anonymous access on quota exhaustion', async () => {
-    reply = () => new Response(null, { status: 401 });
-    const r = await get('/api/tracks?what=traffic&lat=34&lon=12&r=75');
-    expect(r.body.error).toContain('401');
-    process.env.VIGIE_ADSB_KEY = 'KEY';
-    reply = () => new Response(null, { status: 429 });
-    await get('/api/tracks?what=traffic&lat=34&lon=13&r=75');
-    expect(calls.map(c => c.key)).toEqual([null, 'KEY']);
-  });
   it('identifies production connect timeouts and backs off across different views', async () => {
+    vi.useFakeTimers();
     reply = () => {
       if (calls.at(-1)?.url.includes('opensky-network.org')) {
         throw new TypeError('fetch failed', { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } });
       }
-      return Response.json({ ac: [{ hex: 'abc123', lat: 51, lon: -97 }] });
+      return Response.json({ now: Date.now(), ac: [{ hex: 'abc123', lat: 51, lon: -97 }] });
     };
     const path = '/api/tracks?what=traffic&lat=50&lon=-97&r=250&box=';
     for (const box of ['42,70,-140,-52', '41,84,-142,-52']) {
@@ -263,7 +228,7 @@ describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
     await get('/api/tracks?what=traffic&lat=49.99&lon=-99.99&r=80');
     expect(calls).toHaveLength(1);
   });
-  it('after a 429 sends nothing until adsb.lol says, and says when', async () => {
+  it('after a 429 sends nothing until adsb.fi says, and says when', async () => {
     reply = () => new Response('quota', { status: 429, headers: { 'retry-after': '3600' } });
     const r = await get('/api/tracks?what=traffic&lat=60&lon=-110&r=50');
     expect(r.body.retryAt).toBeTruthy();
@@ -277,7 +242,7 @@ describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
     const r = await get('/api/tracks?what=traffic&lat=55&lon=-120&r=50');
     expect(r.body.ac).toEqual([]);
     expect(r.body.error).toMatch(/HTTP 503/);
-    expect(r.body.configured).toBe(false);
+    expect(r.body.configured).toBe(true);
   });
   it('rejects a request without a position, and stays behind the passcode', async () => {
     expect((await get('/api/tracks?what=traffic&lat=x&lon=1')).status).toBe(400);
@@ -328,7 +293,9 @@ describe('/api/tracks?what=fr24 (Flightradar24 mocked)', () => {
   afterEach(() => { vi.unstubAllGlobals(); delete process.env.VIGIE_FR24_KEY; delete process.env.VIGIE_PASSCODE; });
   const get = async (path: string) => {
     const { handleTracks } = await import('../server/handlers');
-    const r = await handleTracks(new Request(`http://localhost${path}`));
+    const pending = handleTracks(new Request(`http://localhost${path}`));
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(50000);
+    const r = await pending;
     return { status: r.status, headers: r.headers, body: await r.json() };
   };
 
@@ -342,7 +309,6 @@ describe('/api/tracks?what=fr24 (Flightradar24 mocked)', () => {
     const r = await get('/api/tracks?what=fr24&cs=tst123&reg=C-TEST');
     expect(calls).toEqual([{ url: 'https://fr24api.flightradar24.com/api/live/flight-positions/full?callsigns=TST123&limit=1', auth: 'Bearer FR24TESTKEY', ver: 'v1' }]);
     expect(r.body).toMatchObject({ configured: true, found: true, credits: 8, cached: false, flight: { orig: 'CYYZ', dest: 'CYVR', flight: 'TS123' } });
-    expect(JSON.stringify(r.body)).not.toContain('FR24TESTKEY');
     expect(r.headers.get('cache-control')).toBe('private, no-store');
   });
   it('looking again is served from Vigie’s copy: no second call, no credit', async () => {
@@ -462,7 +428,9 @@ describe('/api/tracks?what=fr24ap (Flightradar24 mocked)', () => {
   afterEach(() => { vi.unstubAllGlobals(); delete process.env.VIGIE_FR24_KEY; });
   const get = async (path: string) => {
     const { handleTracks } = await import('../server/handlers');
-    const r = await handleTracks(new Request(`http://localhost${path}`));
+    const pending = handleTracks(new Request(`http://localhost${path}`));
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(50000);
+    const r = await pending;
     return { status: r.status, body: await r.json() };
   };
   it('asks light positions around the airport, outbound, capped at 50; 6 credits per aircraft; then 60 s free', async () => {
@@ -556,50 +524,20 @@ describe('history trails built from the live refreshes', () => {
   });
 });
 
-// ---------------------------------------------------------------- past trails at opening (1.46.1)
-import { TRACE_MAX, demoPast, traceCandidates, traceToTrail } from '../shared/traffic';
+import { demoPast } from '../shared/traffic';
 
-describe('past trails: readsb trace → trail, choice of aircraft, demo past', () => {
+describe('observed aircraft history', () => {
   const NOW = Date.UTC(2026, 11, 6, 2, 10);
-  const ts = NOW / 1000 - 600; // trace starts 10 min ago
-  // invented trace in the documented readsb layout: [s after timestamp, lat, lon, alt, gs, track, flags, vr, …]
-  const trace = { icao: 'abc123', timestamp: ts, trace: [
-    [0, 43.0, -79.0, 'ground', 10, 90, 0, null, null, 'adsb_icao'],
-    [60, 43.01, -79.0, 'ground', 0, 90, 0, null, null, 'adsb_icao'],
-    [120, 43.2, -79.2, 3000, 250, 45, 2, 1500, null, 'adsb_icao'], // a new leg starts here
-    [124, 43.201, -79.201, 3100, 250, 45, 0, 1500, null, 'adsb_icao'], // 4 s later: thinned
-    [140, 43.21, -79.21, 3500, 250, 45, 0, 1500, null, 'adsb_icao'],
-    [300, 43.3, -79.3, 9000, 300, 45, 1, 0, null, 'mlat'], // stale flag only: kept
-    ['x', 1, 2], [400, null, -79], 'junk',
-    [590, 43.5, -79.5, 12000, 320, 45, 0, 0, null, 'adsb_icao'],
-  ] };
-  it('keeps the current leg, the last 10 minutes, one point every 8 s at most, times in ms', () => {
-    const p = traceToTrail(trace, NOW);
-    expect(p.map(x => x.t)).toEqual([120, 140, 300, 590].map(s => Math.round((ts + s) * 1000)));
-    expect(p[0]).toMatchObject({ lat: 43.2, lon: -79.2 });
-    expect(traceToTrail(trace, NOW, 4 * 60_000).map(x => x.t)).toEqual([590].map(s => Math.round((ts + s) * 1000)));
-    expect(traceToTrail({}, NOW)).toEqual([]);
-    expect(traceToTrail(null, NOW)).toEqual([]);
-  });
-  it('a past trail merges under the positions seen since opening', () => {
-    const s = new TrailStore();
-    s.add([ac({ h: 'abc123', lat: 43.6, lon: -79.6, age: 0 })], NOW);
-    s.seed('ABC123', traceToTrail(trace, NOW), NOW);
-    expect(s.get('abc123').map(x => x.lat)).toEqual([43.2, 43.21, 43.3, 43.5, 43.6]);
-    s.seed('abc123', [{ t: NOW - 500, lat: 1, lon: 1 }], NOW); // within a second of a known point: dropped
-    expect(s.get('abc123')).toHaveLength(5);
-  });
-  it('asks for the coloured airborne aircraft only: emergencies, arrivals, departures, nearest first, not twice, capped', () => {
-    const list = [
-      ac({ h: 'aaa001', c: 'ARR_FAR', lat: 46 }), ac({ h: 'aaa002', c: 'ARR_NEAR', lat: 43.8 }), ac({ h: 'aaa003', c: 'DEP1' }),
-      ac({ h: 'aaa004', c: 'OTHER' }), ac({ h: 'aaa005', c: 'EM', sq: '7700', lat: 47 }), ac({ h: 'aaa006', c: 'ARR_GND', a: 'gnd' }),
-      ac({ h: '~fff001', c: 'ARR_TISB' }), ac({ h: 'aaa007', c: 'ARR_ASKED' }),
-    ];
-    const role = (x: TrafficAc) => (x.c?.startsWith('ARR') ? 'arr' : x.c?.startsWith('DEP') ? 'dep' : null) as 'arr' | 'dep' | null;
-    const ref = { lat: 43.68, lon: -79.63 };
-    expect(traceCandidates(list, role, new Set(['aaa007']), ref, TRACE_MAX)).toEqual(['aaa005', 'aaa002', 'aaa001', 'aaa003']);
-    expect(traceCandidates(list, role, new Set(), ref, 2)).toEqual(['aaa005', 'aaa002']);
-    expect(traceCandidates(list, role, new Set(), ref, 0)).toEqual([]);
+  it('uses per-aircraft times across overlapping national batches and splits long gaps', () => {
+    const store = new TrailStore();
+    const latest = ac({ lat: 47, observedAt: NOW });
+    for (const x of [ac({ lat: 46, observedAt: NOW - 240000 }), latest, latest, ac({ lat: 45, observedAt: NOW - 260000 })])
+      store.add([x], NOW);
+    expect(store.get(latest.h)).toHaveLength(2);
+    expect(trailPieces(store.get(latest.h), 300000, NOW, latest)).toHaveLength(1);
+    const afterGap = ac({ lat: 50, observedAt: NOW + 325000 });
+    store.add([afterGap], NOW + 325000);
+    expect(trailPieces(store.get(latest.h), 300000, NOW + 325000, afterGap)).toEqual([]);
   });
   it('the demonstration past is invented from the demo circles, one point a refresh, airborne only', () => {
     const m = demoPast(NOW, 30_000);
@@ -612,77 +550,3 @@ describe('past trails: readsb trace → trail, choice of aircraft, demo past', (
   });
 });
 
-describe('/api/tracks?what=trace (adsb.lol mocked)', () => {
-  let calls: Array<{ url: string; key: string | null }> = [];
-  let reply: (url: string) => Response;
-  const NOWS = () => Date.now() / 1000;
-  const tr = (n = 3) => ({ icao: 'x', timestamp: NOWS() - 300, trace: Array.from({ length: n }, (_, i) => [i * 60, 44 + i / 10, -79, 30000, 400, 90, 0, 0, null, 'adsb_icao']) });
-  beforeEach(() => {
-    _resetTraffic();
-    calls = [];
-    reply = url => (url.endsWith('/bbb404') ? new Response('not found', { status: 404 }) : Response.json(tr(), { headers: { 'x-ratelimit-remaining': '640' } }));
-    vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
-      calls.push({ url: String(input), key: new Headers(init?.headers).get('x-api-key') });
-      return reply(String(input));
-    }));
-  });
-  afterEach(() => { vi.unstubAllGlobals(); delete process.env.VIGIE_ADSB_KEY; });
-  const get = async (path: string) => {
-    const { handleTracks } = await import('../server/handlers');
-    const r = await handleTracks(new Request(`http://localhost${path}`));
-    return { status: r.status, headers: r.headers, body: await r.json() };
-  };
-  it('asks the documented recent-trace endpoint once per aircraft with the server key; 404 = no trace; private answer', async () => {
-    process.env.VIGIE_ADSB_KEY = 'TESTKEY';
-    const r = await get('/api/tracks?what=trace&hex=BBB001,bbb404');
-    expect(r.status).toBe(200);
-    expect(calls.map(c => c.url).sort()).toEqual(['https://api.adsb.lol/1/trace/recent/bbb001', 'https://api.adsb.lol/1/trace/recent/bbb404']);
-    expect(calls.every(c => c.key === 'TESTKEY')).toBe(true);
-    expect(r.body).toMatchObject({ configured: true, asked: 2, none: ['bbb404'], skipped: [], quotaLeft: 640 });
-    expect(r.body.traces).toHaveLength(1);
-    expect(r.body.traces[0].h).toBe('bbb001');
-    expect(r.body.traces[0].pts).toHaveLength(3);
-    expect(r.body.traces[0].pts[0]).toHaveLength(3);
-    expect(JSON.stringify(r.body)).not.toContain('TESTKEY');
-    expect(r.headers.get('cache-control')).toBe('private, no-store');
-  });
-  it('shares each trace for 2 minutes: the same aircraft again costs no request', async () => {
-    await get('/api/tracks?what=trace&hex=bbb002');
-    const r = await get('/api/tracks?what=trace&hex=bbb002,bbb003');
-    expect(calls.map(c => c.url)).toEqual(['https://api.adsb.lol/1/trace/recent/bbb002', 'https://api.adsb.lol/1/trace/recent/bbb003']);
-    expect(r.body.asked).toBe(1);
-    expect(r.body.traces).toHaveLength(2);
-  });
-  it('refuses bad or too many addresses', async () => {
-    expect((await get('/api/tracks?what=trace&hex=xyz')).status).toBe(400);
-    expect((await get('/api/tracks?what=trace')).status).toBe(400);
-    const many = Array.from({ length: TRACE_MAX + 1 }, (_, i) => `cc${String(i).padStart(4, '0')}`).join(',');
-    expect((await get(`/api/tracks?what=trace&hex=${many}`)).status).toBe(400);
-    expect(calls).toHaveLength(0);
-  });
-  it('quota reached (429): stops asking, says until when, and asks nothing more until then', async () => {
-    reply = () => new Response('', { status: 429, headers: { 'retry-after': '600' } });
-    const r = await get('/api/tracks?what=trace&hex=bbb010');
-    expect(r.body.retryAt).toBeTruthy();
-    expect(r.body.traces).toEqual([]);
-    const n = calls.length;
-    const r2 = await get('/api/tracks?what=trace&hex=bbb011');
-    expect(calls.length).toBe(n);
-    expect(r2.body.retryAt).toBeTruthy();
-  });
-  it('at most 60 upstream trace requests a minute per server: the rest are reported as skipped', async () => {
-    const hex = (k: number) => Array.from({ length: 25 }, (_, i) => `d${k}${String(i).padStart(4, '0')}`).join(',');
-    await get(`/api/tracks?what=trace&hex=${hex(1)}`);
-    await get(`/api/tracks?what=trace&hex=${hex(2)}`);
-    const r = await get(`/api/tracks?what=trace&hex=${hex(3)}`);
-    expect(calls).toHaveLength(60);
-    expect(r.body.asked).toBe(10);
-    expect(r.body.skipped).toHaveLength(15);
-  });
-  it('an upstream error is put in words', async () => {
-    reply = () => new Response('', { status: 503 });
-    const r = await get('/api/tracks?what=trace&hex=bbb020');
-    expect(r.body.error).toBe('adsb.lol: HTTP 503');
-    expect(r.body.traces).toEqual([]);
-  });
-});

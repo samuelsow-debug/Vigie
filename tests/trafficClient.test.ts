@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+vi.mock('react', () => ({ useEffect: vi.fn(), useRef: vi.fn(), useState: vi.fn() }));
 import type L from 'leaflet';
 import { TrailStore, type TrafficAc, type TrafficResult } from '../shared/traffic';
 
@@ -40,7 +41,7 @@ import { createTrafficLayer, startTrafficPolling, TRAFFIC_MAX_AGE_MS, TRAFFIC_RE
 const NOW = Date.UTC(2026, 11, 17, 3);
 const area: TrafficArea = { lat: 44, lon: -79, r: 50, capped: false };
 const ac = (extra: Partial<TrafficAc> = {}): TrafficAc => ({ h: 'abc123', c: 'TEST1', r: null, t: null, a: 30000, gs: 450, trk: 90, vr: 0, sq: '2345', em: null, lat: 44, lon: -79, age: 1, src: 'adsb_icao', ...extra });
-const answer = (extra: Partial<TrafficResult> = {}): TrafficResult => ({ configured: false, fetchedAt: new Date(Date.now()).toISOString(), area, ac: [ac()], total: 1, source: 'adsb.lol', ...extra });
+const answer = (extra: Partial<TrafficResult> = {}): TrafficResult => ({ configured: false, fetchedAt: new Date(Date.now()).toISOString(), area, ac: [ac()], total: 1, source: 'adsb.fi', ...extra });
 const deferred = <T>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; };
 const settle = () => vi.advanceTimersByTimeAsync(0);
 

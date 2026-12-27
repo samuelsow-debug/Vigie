@@ -69,8 +69,8 @@ export function useAdsbExchange(map: RefObject<L.Map | null>, enabled: boolean, 
       return;
     }
     if (!window.confirm(tr(
-      `ADS-B Exchange · 50 NM around the map center\nUse 1 API request (${count + 1}/${cap} in this tab)?\nPersonal use only. Back to adsb.lol after 60 seconds.`,
-      `ADS-B Exchange · 50 NM autour du centre de la carte\nUtiliser 1 requête API (${count + 1}/${cap} dans cet onglet) ?\nUsage personnel. Retour à adsb.lol après 60 secondes.`
+      `ADS-B Exchange · 50 NM around the map center\nUse 1 API request (${count + 1}/${cap} in this tab)?\nPersonal use only. Back to adsb.fi after 60 seconds.`,
+      `ADS-B Exchange · 50 NM autour du centre de la carte\nUtiliser 1 requête API (${count + 1}/${cap} dans cet onglet) ?\nUsage personnel. Retour à adsb.fi après 60 secondes.`
     ))) return;
     const controller = new AbortController();
     pending.current = controller;
@@ -120,7 +120,7 @@ export function useAdsbExchange(map: RefObject<L.Map | null>, enabled: boolean, 
   const time = snapshot?.fetchedAt ? new Date(snapshot.fetchedAt).toISOString().slice(11,19) + 'Z' : '';
   const controls = enabled && <>
     {active ? <button className="btn btn-sm map-tool on" data-adsbx-return onClick={() => setSnapshot(null)}>
-      ADS-B Exchange · {time} · 50 NM · {tr('Back to', 'Retour à')} adsb.lol
+      ADS-B Exchange · {time} · 50 NM · {tr('Back to', 'Retour à')} adsb.fi
     </button> : <button className="btn btn-sm map-tool" data-adsbx-snapshot onClick={request} disabled={busy || wait > 0}>
       ADS-B Exchange · {busy ? '…' : wait > 0 ? wait + ' s' : tr('Snapshot', 'Instantané')}
     </button>}

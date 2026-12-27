@@ -1,4 +1,4 @@
-// Card opened by clicking an aircraft of the live-traffic layer: what adsb.lol gives, and a button that asks
+// Card opened by clicking an aircraft of the live-traffic layer: what adsb.fi gives, and a button that asks
 // Flightradar24 (paid credits, through the Vigie server) for the flight number, origin, destination and ETA.
 // Nothing is asked until the button is pressed; an answer is kept for this page (no second charge), and the server
 // keeps it 10 minutes too. Demonstration mode never calls Flightradar24.

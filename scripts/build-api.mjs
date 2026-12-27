@@ -9,7 +9,7 @@ fs.rmSync('api/wms-times.js', { force: true });
 for (const [route, fn] of Object.entries(routes)) {
   if (process.argv.includes('--tracks-only') && route !== 'tracks') continue;
   const entry = `server/entries/${route}.ts`;
-  const module = route === 'wx' ? 'airfieldWeather' : route === 'atis' ? 'aeroAtis' : route === 'tracks' ? 'airsit' : 'handlers';
+  const module = route === 'wx' ? 'airfieldWeather' : route === 'atis' ? 'aeroAtis' : route === 'tracks' ? 'trafficRoute' : 'handlers';
   // Weather also hosts the authenticated briefing scheduler. Its explicit GET /
   // POST dispatch must survive a rebuild, like the private capture/worker and health entries.
   if (route !== 'capture' && route !== 'briefing-worker' && route !== 'health' && route !== 'wx') fs.writeFileSync(entry, `import { ${fn} } from '../${module}';\nexport const GET = (req: Request) => ${fn}(req);\n${route === 'auth' || route === 'ocr' || route === 'tracks' ? `export const POST = (req: Request) => ${fn}(req);\n` : ''}`);
