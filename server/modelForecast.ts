@@ -14,9 +14,13 @@ export function cycles(model: GridModel, xml: string, now: number) {
   return [...dates].sort(([a],[b])=>b-a);
 }
 
+function hrrrGrid(icao:string,lat:number,lon:number) {
+  return cached('hrrr-grid:'+icao,10*60000,()=>gridForecast('hrrr',icao,lat,lon),{staleMaxMs:0});
+}
+
 async function forecast(model: Model, icao: string, lat: number, lon: number): Promise<Forecast> {
   if (isHourlyFeed(model)) return hourlyForecast(model,icao,lat,lon);
-  const grid = gridForecast(model,icao,lat,lon);
+  const grid = model==='hrrr' ? hrrrGrid(icao,lat,lon).then(r=>r.value) : gridForecast(model,icao,lat,lon);
   if (model==='rap') return grid; // No equivalent hourly feed.
 
   // Give the run-specific grid a head start. A slow grid can still win
@@ -62,8 +66,12 @@ export const handleModel = wrap(async (_req,url) => {
   const ap = getAirport(url.searchParams.get('icao') ?? '');
   if (!ap || !models.includes(model)) return json({error:'Invalid model or airport'},{status:400});
   try {
-    const result = await cached('forecast:v3:'+model+':'+ap.icao, 15*60000,
-      () => forecast(model,ap.icao,ap.lat,ap.lon), { staleMaxMs: 2*hour });
+    // An explicit high-resolution map needs a run ID even if the fast
+    // point forecast returned an hourly backup during a slow grid download.
+    const regional = model==='hrrr' && url.searchParams.get('grid')==='1';
+    const result = regional ? await hrrrGrid(ap.icao,ap.lat,ap.lon)
+      : await cached('forecast:v3:'+model+':'+ap.icao, 15*60000,
+        () => forecast(model,ap.icao,ap.lat,ap.lon), { staleMaxMs: 2*hour });
     return json({...result.value,stale:result.stale},{sMaxAge:result.stale?60:600,swr:0});
   } catch { return json({error:'Forecast unavailable'},{status:503}); }
 });

@@ -21,10 +21,13 @@ def answer(route):
             'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='))
     elif url.netloc != urlsplit(base).netloc:
         route.abort()
+    elif query.get('what') == ['fronts']:
+        route.fulfill(json=dict(charts=[dict(at=run+h*3600000,fronts=[
+            dict(type='COLD',points=[[46,-74],[45,-73]])]) for h in [3,6]]))
     elif query.get('what') == ['model']:
         code = query['icao'][0]
         samples = [dict(at=run+h*3600000,rate=h/100,types=[5]) for h in [3,6,384]]
-        route.fulfill(json=dict(icao=code,model='gfs',samples=samples,run=run if code=='CYUL' else run-21600000))
+        route.fulfill(json=dict(icao=code,model=query['model'][0],samples=samples,run=run if code=='CYUL' else run-21600000))
     elif url.path == '/api/wms-times':
         times = dict(start=(now-timedelta(minutes=6)).isoformat(),end=now.isoformat(),step='PT6M')
         route.fulfill(json=dict(layers=[dict(layer='RADAR_1KM_RRAI',time=times)]))
@@ -61,6 +64,15 @@ def check(browser,width):
         assert params['time']==[(now+timedelta(hours=hour)).strftime('%Y-%m-%dT%H:00:00.000Z')]
         return params['bbox']
     local = visible_frame(3)
+    expect(panel.locator('.mf-fronts')).to_contain_text('Valid')
+    expect(panel.locator('.leaflet-overlay-pane path')).to_have_count(2)
+    panel.get_by_role('checkbox',name='Surface fronts',exact=False).click()
+    expect(panel.locator('.leaflet-overlay-pane path')).to_have_count(0)
+    panel.get_by_role('checkbox',name='Surface fronts',exact=False).click()
+    panel.locator('.mf-progs button').last.click()
+    visible_frame(6)
+    panel.get_by_text('Forecast start').click()
+    visible_frame(3)
     panel.get_by_text('All airports').click()
     expect(grid).to_have_css('opacity','0.78')
     assert visible_frame(3)!=local
@@ -81,6 +93,13 @@ def check(browser,width):
     expect(slider).to_have_value('4')
     expect(panel.get_by_text('Play')).to_be_visible()
     visible_frame(384)
+    expect(panel.locator('.leaflet-overlay-pane path')).to_have_count(0)
+    page.get_by_text('High resolution · HRRR').first.click()
+    expect(panel).to_contain_text('HRRR · Precipitation')
+    expect(grid).to_have_css('opacity','0.78')
+    assert 'HRRR_CONUS_2p5km' in grid.get_attribute('src')
+    page.get_by_text('Back to GFS').first.click()
+    visible_frame(3)
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
     assert not errors, errors
     page.close()
