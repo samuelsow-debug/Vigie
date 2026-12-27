@@ -8437,6 +8437,81 @@ function parseInquiry(input) {
   return { question: q.question.trim(), history, demo: q.demo, ...ref ? { reference: { text: ref.text, at: ref.at } } : {} };
 }
 
+// server/opensky.ts
+var retryAt = 0;
+var finite = (n) => typeof n === "number" && Number.isFinite(n);
+var scaled = (value, factor) => finite(value) ? Math.round(value * factor) : null;
+var sources = ["adsb_icao", "other", "mlat", "flarm"];
+function parseStates(body) {
+  const data = body;
+  if (!data || !finite(data.time) || !(Array.isArray(data.states) || data.states === null))
+    throw new Error("Invalid OpenSky response");
+  const at = data.time * 1e3;
+  if (Date.now() - at >= 6e4 || at > Date.now() + 1e4) throw new Error("Old OpenSky response");
+  const ac = [];
+  for (const row of data.states ?? []) {
+    if (!Array.isArray(row)) continue;
+    const [hex, call, , positionTime, , lon, lat, baro, ground, speed, track, climb, , geometric, squawk, , source] = row;
+    if (typeof hex !== "string" || !/^[0-9a-f]{6}$/i.test(hex) || !finite(lat) || Math.abs(lat) > 90 || !finite(lon) || Math.abs(lon) > 180 || !finite(positionTime) || data.time - positionTime > 60 || positionTime > data.time + 10) continue;
+    const geom = !ground && !finite(baro) && finite(geometric);
+    ac.push({
+      h: hex.toLowerCase(),
+      c: typeof call === "string" ? call.trim() || null : null,
+      t: null,
+      r: null,
+      lat,
+      lon,
+      a: ground ? "gnd" : scaled(geom ? geometric : baro, 1 / 0.3048),
+      ...geom ? { ag: true } : {},
+      gs: scaled(speed, 3600 / 1852),
+      trk: finite(track) ? track : null,
+      vr: scaled(climb, 60 / 0.3048),
+      sq: typeof squawk === "string" ? squawk : null,
+      em: null,
+      age: Math.max(0, data.time - positionTime),
+      src: sources[source] ?? "other"
+    });
+  }
+  return { at, ac };
+}
+async function states(south, north, west, east) {
+  const query = `lamin=${south}&lamax=${north}&lomin=${west}&lomax=${east}`;
+  const result = await cached("opensky:" + query, 55e3, async () => {
+    if (Date.now() < retryAt) throw new Error("OpenSky cooldown");
+    const response = await fetch("https://opensky-network.org/api/states/all?" + query, {
+      signal: AbortSignal.timeout(6500),
+      headers: { accept: "application/json", "user-agent": "Vigie traffic map" }
+    });
+    if (!response.ok) {
+      const seconds = Number(response.headers.get("x-rate-limit-retry-after-seconds") ?? response.headers.get("retry-after"));
+      const pause = response.status === 429 ? Number.isFinite(seconds) && seconds > 0 ? seconds : 900 : response.status === 403 ? 900 : 60;
+      retryAt = Math.max(retryAt, Date.now() + pause * 1e3);
+      throw new Error("OpenSky HTTP " + response.status);
+    }
+    const credits = response.headers.get("x-rate-limit-remaining");
+    return { ...parseStates(await response.json()), credits: credits && Number.isFinite(+credits) ? +credits : null };
+  }, { staleMaxMs: 0 });
+  if (result.stale) throw new Error("Stale OpenSky response");
+  return result.value;
+}
+async function openSkyTraffic(lat, lon, box) {
+  const [south, north, west, east] = box.split(",").map(Number);
+  const spans = west <= east ? [[west, east]] : [[west, 180], [-180, east]];
+  const parts = await Promise.all(spans.filter(([a, b]) => a < b).map(([a, b]) => states(south, north, a, b)));
+  if (!parts.length) throw new Error("Empty longitude range");
+  const ac = parts.length === 1 ? parts[0].ac : [...new Map(parts.flatMap((p) => p.ac.map((x) => [x.h, x]))).values()];
+  const credits = parts.flatMap((p) => p.credits == null ? [] : [p.credits]);
+  return {
+    area: { lat, lon, r: 0, box, openSky: true },
+    ac,
+    total: ac.length,
+    fetchedAt: new Date(Math.min(...parts.map((p) => p.at))).toISOString(),
+    quotaLeft: credits.length ? Math.min(...credits) : null,
+    configured: true,
+    source: "The OpenSky Network \xB7 https://opensky-network.org/"
+  };
+}
+
 // server/traffic.ts
 var ADSB_BASE = "https://api.adsb.lol";
 var TRAFFIC_TTL_MS = 15e3;
@@ -8530,8 +8605,6 @@ function trafficBox(raw) {
   if (!values.every(Number.isFinite) || south < -90 || north > 90 || south >= north || Math.abs(west) > 180 || Math.abs(east) > 180 || west === east) return null;
   return values.join(",");
 }
-var BoxAccessDenied = class extends Error {
-};
 var hubs2 = [
   [44.5, -77],
   [49.25, -123],
@@ -8541,7 +8614,6 @@ var hubs2 = [
   [47.5, -52.75],
   [52, -106.5]
 ];
-var retryBoxAt = 0;
 function regionalPoints(lat, lon, box) {
   const [south, north, west, east] = box.split(",").map(Number);
   const width = east >= west ? east - west : east + 360 - west;
@@ -8566,12 +8638,12 @@ async function regionalTraffic(lat, lon, box) {
   const deadline = Date.now() + 4e3;
   const replies = await mapLimit(points, 3, async (p) => {
     if (Date.now() > deadline || retryUntil > Date.now()) return null;
-    return requestTraffic(p.lat, p.lon, p.r, void 0, true);
+    return requestTraffic(p.lat, p.lon, p.r, true);
   });
   const results = replies.filter((v) => v != null);
   const usable2 = results.filter((v) => v.fetchedAt && !v.error && !v.stale);
   const area = { lat, lon, r: 0, box, regions: usable2.map((v) => v.area) };
-  const retryAt2 = retryUntil > Date.now() ? new Date(retryUntil).toISOString() : void 0;
+  const retryAt3 = retryUntil > Date.now() ? new Date(retryUntil).toISOString() : void 0;
   if (!usable2.length) {
     return {
       configured: !!env("VIGIE_ADSB_KEY"),
@@ -8579,7 +8651,7 @@ async function regionalTraffic(lat, lon, box) {
       fetchedAt: null,
       ac: [],
       total: 0,
-      retryAt: retryAt2,
+      retryAt: retryAt3,
       error: results[0]?.error ?? "adsb.lol: no regions available",
       source: "adsb.lol (ODbL 1.0)"
     };
@@ -8602,32 +8674,29 @@ async function regionalTraffic(lat, lon, box) {
     total: byHex.size,
     fetchedAt: new Date(Math.min(...usable2.map((v) => Date.parse(v.fetchedAt)))).toISOString(),
     quotaLeft: remaining.length ? Math.min(...remaining) : null,
-    retryAt: retryAt2,
+    retryAt: retryAt3,
     truncated: usable2.some((v) => v.truncated) || void 0
   };
 }
 async function traffic(lat, lon, r, bounds) {
   const box = bounds && trafficBox(bounds);
   if (!box) return requestTraffic(lat, lon, r);
-  if (env("VIGIE_ADSB_KEY") && Date.now() >= retryBoxAt) {
-    try {
-      return await requestTraffic(lat, lon, r, box);
-    } catch (e) {
-      if (!(e instanceof BoxAccessDenied)) throw e;
-      retryBoxAt = Date.now() + 30 * 6e4;
-    }
+  try {
+    return await openSkyTraffic(lat, lon, box);
+  } catch (e) {
+    console.warn("[traffic] OpenSky unavailable, using regional coverage", e instanceof Error ? e.message : "request failed");
+    return regionalTraffic(lat, lon, box);
   }
-  return regionalTraffic(lat, lon, box);
 }
-async function requestTraffic(lat, lon, r, box, regional = false) {
+async function requestTraffic(lat, lon, r, regional = false) {
   const key = env("VIGIE_ADSB_KEY");
-  const area = box ? { lat, lon, r: 0, box } : trafficArea(lat, lon, r);
-  const cacheKey2 = box ? `traffic:box:${box}` : `traffic:${area.lat}:${area.lon}:${area.r}`;
+  const area = trafficArea(lat, lon, r);
+  const cacheKey2 = `traffic:${area.lat}:${area.lon}:${area.r}`;
   const source = "adsb.lol \u2014 community ADS-B / MLAT (ODbL 1.0); not ATC surveillance";
   try {
     const res = await cached(regional ? `regional:${cacheKey2}` : cacheKey2, regional ? 55e3 : TRAFFIC_TTL_MS, async () => {
       if (Date.now() < retryUntil) throw new QuotaError(retryUntil);
-      const url = box ? `https://re-api.adsb.lol/?box=${box}` : `${ADSB_BASE}/v2/point/${area.lat}/${area.lon}/${area.r}`;
+      const url = `${ADSB_BASE}/v2/point/${area.lat}/${area.lon}/${area.r}`;
       const t0 = Date.now();
       let resp;
       try {
@@ -8635,7 +8704,6 @@ async function requestTraffic(lat, lon, r, box, regional = false) {
       } catch (e) {
         throw new Error(e instanceof Error && e.name === "TimeoutError" ? "adsb.lol: timeout after 8 s" : `adsb.lol: ${e instanceof Error ? e.message : String(e)}`);
       }
-      if (box && (resp.status === 401 || resp.status === 403)) throw new BoxAccessDenied("adsb.lol: re-api access required");
       if (resp.status === 429) {
         retryUntil = Math.max(retryUntil, rateLimitUntil(resp));
         console.log(`[traffic] adsb.lol 429 \u2014 rate limited, next try ${new Date(retryUntil).toISOString()}`);
@@ -8648,7 +8716,7 @@ async function requestTraffic(lat, lon, r, box, regional = false) {
       if (!aircraftList(body) || status2?.error || message2 && message2 !== "no error") throw new Error("adsb.lol: invalid aircraft response");
       const now = num2(body.now), taken = now == null ? null : now < 1e12 ? now * 1e3 : now;
       if (taken != null && (Date.now() - taken >= 6e4 || taken > Date.now() + 1e4)) throw new Error("adsb.lol: the snapshot is out of date");
-      const n = normalizeAdsb(body, box ? Infinity : MAX_AC), left = remainingQuota(resp);
+      const n = normalizeAdsb(body), left = remainingQuota(resp);
       console.log(`[traffic] adsb.lol ${resp.status} ${n.ac.length}/${n.total} aircraft r=${area.r} ${Date.now() - t0} ms key=${key ? "yes" : "no"} left=${left ?? "?"}`);
       return { ...n, quotaLeft: left, taken };
     }, { staleMaxMs: 12e4 });
@@ -8658,7 +8726,6 @@ async function requestTraffic(lat, lon, r, box, regional = false) {
     if (Date.now() - at >= 12e4) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: res.error ?? "adsb.lol: the snapshot is out of date", source, ...quota };
     return { configured: Boolean(key), fetchedAt: new Date(at).toISOString(), area, ac: res.value.ac, total: res.value.total, ...res.value.truncated ? { truncated: true } : {}, quotaLeft: res.value.quotaLeft, stale: res.stale || limited || void 0, error: res.error, source, ...quota };
   } catch (e) {
-    if (e instanceof BoxAccessDenied) throw e;
     if (e instanceof QuotaError) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(e.until).toISOString(), source };
     return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: e instanceof Error ? e.message : String(e), source };
   }
@@ -9053,8 +9120,8 @@ var handleNotam = wrap(async (_req, url) => {
 var makeAtis = (readDisplay) => wrap(async (_req, url) => {
   const ids = parseIds(url);
   if (!ids.length) return errorJson("ids required");
-  const { stations: stations2, sources, generatedAt, licensed } = await collectAtis(ids, url, readDisplay);
-  return json({ generatedAt, stations: stations2, sources }, licensed ? {} : { sMaxAge: 30, swr: 30 });
+  const { stations: stations2, sources: sources2, generatedAt, licensed } = await collectAtis(ids, url, readDisplay);
+  return json({ generatedAt, stations: stations2, sources: sources2 }, licensed ? {} : { sMaxAge: 30, swr: 30 });
 });
 async function collectAtis(ids, url, readDisplay) {
   const force = url.searchParams.get("fresh") === "1";
@@ -9101,9 +9168,9 @@ async function collectAtis(ids, url, readDisplay) {
   const tasks = [];
   for (const id of ids) for (const s of parallel) tasks.push([id, s]);
   await Promise.all([serialRun, aeroRun(), mapLimit(tasks, 5, ([id, s]) => runOne(id, s))]);
-  const sources = ATIS_SOURCES.map((s) => ({ source: s, configured: configured(s), requested: requested.includes(s) }));
+  const sources2 = ATIS_SOURCES.map((s) => ({ source: s, configured: configured(s), requested: requested.includes(s) }));
   const licensed = enabled.some((s) => s === "arinc" || s === "aeroview");
-  return { generatedAt: now.toISOString(), stations: stations2, sources, licensed };
+  return { generatedAt: now.toISOString(), stations: stations2, sources: sources2, licensed };
 }
 var handleAtis = makeAtis();
 var handleOutlook = wrap(async (_req, url) => {
@@ -9112,21 +9179,21 @@ var handleOutlook = wrap(async (_req, url) => {
   const force = url.searchParams.get("fresh") === "1";
   const wx = await buildWx(ids, force);
   const city = {};
-  const sources = [];
+  const sources2 = [];
   await mapLimit(ids, 4, async (id) => {
     city[id] = { en: null, fr: null, errors: [] };
     await Promise.all(["en", "fr"].map(async (lang) => {
       try {
         const r = await ecccCity(id, lang, force);
         city[id][lang] = { ...r.value, fetchedAt: new Date(r.fetchedAt).toISOString(), stale: r.stale };
-        if (lang === "en") sources.push(status(`eccc-${id}`, r, { url: r.value.url }));
+        if (lang === "en") sources2.push(status(`eccc-${id}`, r, { url: r.value.url }));
       } catch (e) {
         city[id].errors.push(`${lang}: ${errMsg2(e)}`);
-        if (lang === "en") sources.push({ source: `eccc-${id}`, ok: false, error: errMsg2(e) });
+        if (lang === "en") sources2.push({ source: `eccc-${id}`, ok: false, error: errMsg2(e) });
       }
     }));
   });
-  return json({ generatedAt: (/* @__PURE__ */ new Date()).toISOString(), wx: wx.stations, city, sources: [...wx.sources, ...sources] }, { sMaxAge: 120, swr: 300 });
+  return json({ generatedAt: (/* @__PURE__ */ new Date()).toISOString(), wx: wx.stations, city, sources: [...wx.sources, ...sources2] }, { sMaxAge: 120, swr: 300 });
 });
 var handleDemand = wrap(async (_req, url) => {
   if (url.searchParams.get("what") === "advisories") {
@@ -9459,7 +9526,7 @@ async function wxDiscussion(req) {
   const lang = body.lang === "fr" ? "fr" : "en";
   const g = await gatherWx({ icao, from, to, now, body, buildWx: (ids) => buildWx(ids) });
   if (!g.notes.some((n) => (n.k === "metar" || n.k === "taf") && n.ok)) return json({ configured: true, error: `No METAR or TAF found for ${icao}.`, sources: g.notes }, { status: 404 });
-  const sources = encodeURIComponent(JSON.stringify(g.notes));
+  const sources2 = encodeURIComponent(JSON.stringify(g.notes));
   const ck = cacheKey([provider, icao, lang, model, effort, from, to, g.text.replace(/^Now: .*$/m, ""), g.blocks.filter((b) => b.type === "text")]);
   const head4 = (m, at2, cachedHit, src) => ({ "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", "x-vigie-provider": provider, "x-vigie-model": m, "x-vigie-at": at2, "x-vigie-cached": cachedHit ? "1" : "0", "x-vigie-sources": src });
   for (const [k, v] of wxdCache) if (v.exp < now) wxdCache.delete(k);
@@ -9479,10 +9546,10 @@ ${g.text}` }, ...g.blocks];
   const at = new Date(now).toISOString();
   r.done.then((d) => {
     console.log(`[wxdisc] ${icao} 200 ${model} charts=${g.blocks.filter((b) => b.type === "image").length} stop=${d.stop ?? "-"} chars=${d.text.length}${d.error ? ` error=${d.error}` : ""} ${Math.round((Date.now() - now) / 1e3)}s`);
-    if (d.text && !d.error && d.stop === "end_turn") wxdCache.set(ck, { text: d.text, model, at, sources, exp: Date.now() + 15 * 6e4 });
+    if (d.text && !d.error && d.stop === "end_turn") wxdCache.set(ck, { text: d.text, model, at, sources: sources2, exp: Date.now() + 15 * 6e4 });
   }).catch(() => {
   });
-  return new Response(r.stream, { headers: head4(model, at, false, sources) });
+  return new Response(r.stream, { headers: head4(model, at, false, sources2) });
 }
 function bedposts() {
   const raw = env("VIGIE_BEDPOST_POS");
@@ -9571,7 +9638,7 @@ var handleHealth = wrap(async (_req, url) => {
 
 // server/adsbx.ts
 var host = "adsbexchange-com1.p.rapidapi.com";
-var retryAt = 0;
+var retryAt2 = 0;
 var adsbx = wrap(async (req, url) => {
   if (!env("VIGIE_PASSCODE")?.trim()) return json({ error: "protection" }, { status: 403 });
   const key = env("VIGIE_ADSBX_RAPIDAPI_KEY")?.trim();
@@ -9580,8 +9647,8 @@ var adsbx = wrap(async (req, url) => {
   const latitude = url.searchParams.get("lat"), longitude = url.searchParams.get("lon");
   const lat = Number(latitude), lon = Number(longitude);
   if (!latitude?.trim() || !longitude?.trim() || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return json({ error: "area" }, { status: 400 });
-  if (Date.now() < retryAt) return json({ error: "limit", retryAt }, { status: 429 });
-  retryAt = Date.now() + 6e4;
+  if (Date.now() < retryAt2) return json({ error: "limit", retryAt: retryAt2 }, { status: 429 });
+  retryAt2 = Date.now() + 6e4;
   try {
     const response = await fetch(`https://${host}/v2/lat/${lat.toFixed(3)}/lon/${lon.toFixed(3)}/dist/50/`, {
       headers: { "x-rapidapi-host": host, "x-rapidapi-key": key, accept: "application/json" },
@@ -9589,8 +9656,8 @@ var adsbx = wrap(async (req, url) => {
       signal: AbortSignal.timeout(22e3)
     });
     if (response.status === 429) {
-      retryAt = Math.max(retryAt, rateLimitUntil(response));
-      return json({ error: "limit", retryAt }, { status: 429 });
+      retryAt2 = Math.max(retryAt2, rateLimitUntil(response));
+      return json({ error: "limit", retryAt: retryAt2 }, { status: 429 });
     }
     if (!response.ok) {
       const body2 = await response.json().catch(() => null);
@@ -9608,7 +9675,7 @@ var adsbx = wrap(async (req, url) => {
     return json({
       ...normalizeAdsb(body),
       at,
-      retryAt,
+      retryAt: retryAt2,
       remaining: remaining && /^\d+$/.test(remaining) ? Number(remaining) : null
     });
   } catch (err) {

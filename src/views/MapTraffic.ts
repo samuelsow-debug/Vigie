@@ -89,7 +89,7 @@ export function startTrafficPolling(o: {
   }
   function schedule() {
     clearTimeout(timer);
-    if (!stopped && o.visible()) timer = setTimeout(refresh, retryAt > Date.now() ? Math.min(retryAt - Date.now(), 15 * 60_000) : current.area?.regions ? Math.max(60_000, everyMs) : everyMs);
+    if (!stopped && o.visible()) timer = setTimeout(refresh, retryAt > Date.now() ? Math.min(retryAt - Date.now(), 15 * 60_000) : current.area?.box ? Math.max(60_000, everyMs) : everyMs);
   }
   function failed(error: string | undefined, area: TrafficArea, result?: TrafficResult) {
     // A timestamped empty cache is a valid last-good snapshot. A null-time error answer is not.
@@ -108,6 +108,8 @@ export function startTrafficPolling(o: {
     expire();
     if (!o.visible()) return;
     const a = o.area();
+    // ADSB.lol quota must not block switching to the independent wide feed.
+    if (a.box && a.box !== current.area?.box) retryAt = 0;
     if (retryAt > Date.now()) { if (current.capped !== limited(a)) emit({ ...current, capped: limited(a) }); schedule(); return; }
     if (o.demo) {
       const now = Date.now();
@@ -126,7 +128,7 @@ export function startTrafficPolling(o: {
       const answer = fetch(`/api/tracks?what=traffic&lat=${a.lat.toFixed(3)}&lon=${a.lon.toFixed(3)}&r=${a.r}${a.box ? `&box=${a.box}` : ''}`, { signal: controller.signal })
         .then(async r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json() as Promise<TrafficResult>; });
       const timeout = new Promise<never>((_, reject) => {
-        request.timeout = setTimeout(() => { controller.abort(); reject(new Error('Traffic request timed out')); }, TRAFFIC_REQUEST_TIMEOUT_MS);
+        request.timeout = setTimeout(() => { controller.abort(); reject(new Error('Traffic request timed out')); }, a.box ? 21_000 : TRAFFIC_REQUEST_TIMEOUT_MS);
       });
       const j = await Promise.race([answer, timeout]);
       // Includes slow body parsing, and fetch implementations that finish despite an abort.
