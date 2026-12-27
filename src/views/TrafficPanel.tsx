@@ -36,8 +36,10 @@ export function FlightAwareArrivals({ t, focusIcao }: { t: T; focusIcao?: string
   );
 }
 
-export function TrafficPanel({ exchange, st, prefs, set, t, now, flow: fl, pre }: { exchange?: boolean; st: TrafficState; prefs: TrafficPrefs; set: (p: TrafficPrefs) => void; t: T; now: number; flow?: FlowProps; pre?: TrailPre | null }) {
-  const alt = prefs.alt ?? 'all', ground = prefs.ground ?? false, every = prefs.every ?? 30;
+export function TrafficPanel({ lang, exchange, st, prefs, set, t, now, flow: fl, pre }: { lang?: 'en' | 'fr'; exchange?: boolean; st: TrafficState; prefs: TrafficPrefs; set: (p: TrafficPrefs) => void; t: T; now: number; flow?: FlowProps; pre?: TrailPre | null }) {
+  const openSky = !exchange && !st.demo && !!st.area?.openSky;
+  const wide = !exchange && !st.demo && !!st.area?.box;
+  const alt = prefs.alt ?? 'all', ground = prefs.ground ?? false, every = wide ? 60 : prefs.every ?? 30;
   const flow = prefs.flow ?? 'all';
   const shown = filterTraffic(fl && flow !== 'all' ? fl.shown : st.ac, { alt, ground }).length;
   const trail = prefs.trail ?? DEFAULT_TRAIL;
@@ -50,9 +52,9 @@ export function TrafficPanel({ exchange, st, prefs, set, t, now, flow: fl, pre }
   return (
     <div className="bp-panel small tf-panel" data-state={st.state} data-stale={st.stale || undefined}>
       <p className="tf-status">
-        {!st.demo && <strong>{exchange ? "ADS-B Exchange · 50 NM" : "adsb.lol"} · </strong>}
+        {!st.demo && <strong>{exchange ? "ADS-B Exchange · 50 NM" : openSky ? "OpenSky" : "adsb.lol"} · </strong>}
         {st.state === 'loading' && t('tf.loading')}
-        {st.state !== 'idle' && st.fetchedAt != null && <>{t('tf.count', { n: shown, all: st.ac.length })} · {t('tf.updated', { s: ago ?? 0 })}{st.quotaLeft != null && <> · <span data-quota>{t('tf.left', { n: st.quotaLeft })}</span></>}</>}
+        {st.state !== 'idle' && st.fetchedAt != null && <>{t('tf.count', { n: shown, all: st.ac.length })} · {t('tf.updated', { s: ago ?? 0 })}{st.quotaLeft != null && <> · <span data-quota>{openSky ? `${st.quotaLeft} ${lang === 'fr' ? 'crédits' : 'credits'}` : t('tf.left', { n: st.quotaLeft })}</span></>}</>}
         {st.state === 'quota' && st.retryAt && <span className="src-warn"> {t('tf.quota', { t: hhmm(st.retryAt) })}</span>}
         {st.state === 'error' && <span className="src-warn"> {t('tf.err', { e: message })}</span>}
         {st.stale && (st.ac.length > 0 || (ago != null && ago >= 120)) && <span className="src-warn" data-traffic-stale> {t(st.ac.length ? 'tf.stale' : 'tf.expired')}</span>}
@@ -66,14 +68,15 @@ export function TrafficPanel({ exchange, st, prefs, set, t, now, flow: fl, pre }
       <Seg label={t('tf.alt')} value={alt} onChange={v => set({ ...prefs, alt: v })} options={[{ v: 'all', label: t('tf.alt.all') }, { v: 'high', label: t('tf.alt.high') }, { v: 'low', label: t('tf.alt.low') }]} />
       <label className="lyr tf-gnd"><input type="checkbox" checked={ground} onChange={e => set({ ...prefs, ground: e.target.checked })} /><span>{t('tf.ground')}</span></label>
       {!exchange && <>
+      {wide && !openSky && <p className="src-warn">{lang === 'fr' ? 'OpenSky indisponible. Couverture régionale adsb.lol.' : 'OpenSky unavailable. Regional coverage from adsb.lol.'}</p>}
       <div className="tf-every"><span className="muted">{t('tf.every')}</span>
-        <Seg label={t('tf.every')} value={every} onChange={v => set({ ...prefs, every: v })} options={[{ v: 15, label: '15 s' }, { v: 30, label: '30 s' }, { v: 60, label: '60 s' }]} />
+        {wide ? <span>60 s</span> : <Seg label={t('tf.every')} value={every} onChange={v => set({ ...prefs, every: v })} options={[{ v: 15, label: '15 s' }, { v: 30, label: '30 s' }, { v: 60, label: '60 s' }]} />}
       </div>
       <div className="tf-trail"><span className="muted">{t('tf.trail')}</span>
         <Seg label={t('tf.trail')} value={trail} onChange={v => set({ ...prefs, trail: v })} options={([0, 2, 5, 10] as const).map(v => ({ v, label: v ? `${v} min` : t('tf.trail.off') }))} />
       </div>
-      {trail > 0 && <p className="muted small" data-trail-note>{t(st.demo ? 'tf.trail.noteDemo' : 'tf.trail.note', { n: trail, s: every, max: TRACE_MAX })}</p>}
-      {trail > 0 && !st.demo && pre && <p className="small" data-trail-pre>
+      {!openSky && trail > 0 && <p className="muted small" data-trail-note>{t(st.demo ? 'tf.trail.noteDemo' : 'tf.trail.note', { n: trail, s: every, max: TRACE_MAX })}</p>}
+      {!openSky && trail > 0 && !st.demo && pre && <p className="small" data-trail-pre>
         {pre.loading && <span className="muted">{t('tf.trail.preLoading')} </span>}
         {(pre.n > 0 || pre.asked > 0 || pre.none > 0) && <span className="muted">{t('tf.trail.pre', { n: pre.n, k: pre.asked })}{pre.none ? ` · ${t('tf.trail.preNone', { n: pre.none })}` : ''}</span>}
         {pre.retryAt && <span className="src-warn"> {t('tf.trail.preQuota', { t: new Date(pre.retryAt).toISOString().slice(11, 16) + 'Z' })}</span>}
@@ -90,7 +93,8 @@ export function TrafficPanel({ exchange, st, prefs, set, t, now, flow: fl, pre }
         <p className="muted tf-key"><span><i className="ac-k ac-low" />{t('tf.k.low')}</span><span><i className="ac-k ac-mid" />{t('tf.k.mid')}</span><span><i className="ac-k ac-high" />{t('tf.k.high')}</span><span><i className="ac-k ac-em" />{t('tf.k.em')}</span></p>
       )}
       <p className="muted">{t('tf.dragLabel')}</p>
-      {!exchange && <p className="muted">{t('tf.source')}</p>}
+      {openSky && <p className="muted">The OpenSky Network · {lang === 'fr' ? 'Données communautaires. Ne pas utiliser pour la navigation.' : 'Community data. For situational awareness only.'}</p>}
+      {!exchange && !openSky && <p className="muted">{t('tf.source')}</p>}
       <p className="muted tf-fr24">{t('tf.fr24.hint')}</p>
     </div>
   );

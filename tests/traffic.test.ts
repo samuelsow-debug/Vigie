@@ -99,10 +99,17 @@ describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
   });
   it('uses the entire visible box and keeps more than a point query worth of aircraft', async () => {
     process.env.VIGIE_ADSB_KEY = 'TESTKEY';
-    reply = () => Response.json({ aircraft: Array.from({ length: 1600 }, (_, i) =>
-      ({ hex: (0xa00000 + i).toString(16), lat: 45, lon: -120 + i / 32 })) });
-    const r = await get('/api/tracks?what=traffic&lat=45&lon=-95&r=250&box=30,60,-125,-65');
-    expect(calls).toEqual([{ url: 'https://re-api.adsb.lol/?box=30,60,-125,-65', key: 'TESTKEY' }]);
+    const time = Math.floor(Date.now() / 1000);
+    reply = () => Response.json({ time, states: Array.from({ length: 1600 }, (_, i) =>
+      [(0xa00000 + i).toString(16), ' TEST1 ', 'Canada', time - 2, time, -120 + i / 32, 45, 3048, false, 100, 95, 5, null, null, '7700', false, 2]) },
+      { headers: { 'x-rate-limit-remaining': '396' } });
+    const path = '/api/tracks?what=traffic&lat=45&lon=-95&r=250&box=30,60,-125,-65';
+    const r = await get(path);
+    await get(path);
+    expect(calls).toEqual([{ url: 'https://opensky-network.org/api/states/all?lamin=30&lamax=60&lomin=-125&lomax=-65', key: null }]);
+    expect(r.body.area.openSky).toBe(true);
+    expect(r.body.quotaLeft).toBe(396);
+    expect(r.body.ac[0]).toMatchObject({ c: 'TEST1', a: 10000, gs: 194, trk: 95, vr: 984, sq: '7700', src: 'mlat' });
     expect(r.body.area.box).toBe('30,60,-125,-65');
     expect(r.body.ac).toHaveLength(1600);
     expect(r.body.truncated).toBeUndefined();
@@ -114,10 +121,14 @@ describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
     for (const box of ['-91,30,20,40', '45,40,10,20', '0,10,,20', '0,10,20,NaN']) {
       expect((await get(path + box)).status).toBe(400);
     }
+    reply = () => Response.json({ time: Math.floor(Date.now() / 1000), states: null });
     await get(path + '-10,10,170,-170');
-    expect(calls.map(c => c.url)).toEqual(['https://re-api.adsb.lol/?box=-10,10,170,-170']);
+    expect(calls.map(c => c.url)).toEqual([
+      'https://opensky-network.org/api/states/all?lamin=-10&lamax=10&lomin=170&lomax=180',
+      'https://opensky-network.org/api/states/all?lamin=-10&lamax=10&lomin=-180&lomax=-170',
+    ]);
   });
-  it('combines regional results after re-api denial, reuses the cache and deduplicates overlaps', async () => {
+  it('combines regional results after OpenSky denial, reuses the cache and deduplicates overlaps', async () => {
     process.env.VIGIE_ADSB_KEY = 'TESTKEY';
     reply = () => calls.length === 1 ? new Response(null, { status: 403 }) : Response.json({ ac: [
       { hex: 'abc123', lat: 45, lon: -76, seen_pos: 1 },
@@ -134,12 +145,12 @@ describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
     expect(calls[1].url).toContain('/v2/point/');
   });
   it('keeps distant traffic on both sides of the date line and omits failed regions', async () => {
-    reply = () => calls.length === 1 ? new Response(null, { status: 503 }) : Response.json({ ac: [
+    reply = () => calls.length <= 3 ? new Response(null, { status: 503 }) : Response.json({ ac: [
       { hex: 'aaaaaa', lat: 0, lon: 174 }, { hex: 'bbbbbb', lat: 0, lon: -174 },
       { hex: 'cccccc', lat: 0, lon: 0 },
     ] });
-    const r = await get('/api/tracks?what=traffic&lat=0&lon=180&r=250&box=-10,10,170,-170');
-    expect(r.body.area.regions.length).toBe(calls.length - 1);
+    const r = await get('/api/tracks?what=traffic&lat=0&lon=180&r=250&box=-11,11,170,-170');
+    expect(r.body.area.regions.length).toBe(calls.length - 3);
     expect(r.body.ac.map((x: TrafficAc) => x.h)).toEqual(['aaaaaa', 'bbbbbb']);
   });
   it('stops scheduling regions during a provider cooldown', async () => {
@@ -149,9 +160,19 @@ describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
     expect(r.body.retryAt).toBeTruthy();
     expect(r.body.fetchedAt).toBeNull();
     const count = calls.length;
-    expect(count).toBeLessThanOrEqual(3);
+    expect(count).toBeLessThanOrEqual(4);
     await get(path);
     expect(calls).toHaveLength(count);
+  });
+  it('respects OpenSky credit cooldown independently of local traffic', async () => {
+    reply = () => calls.at(-1)!.url.includes('opensky-network.org')
+      ? new Response(null, { status: 429, headers: { 'x-rate-limit-retry-after-seconds': '1200' } })
+      : Response.json({ ac: [] });
+    const path = '/api/tracks?what=traffic&lat=0&lon=20&r=250&box=';
+    expect((await get(path + '-8,8,12,28')).body.area.regions.length).toBeGreaterThan(0);
+    await get(path + '-9,9,11,29');
+    expect(calls.filter(c => c.url.includes('opensky-network.org'))).toHaveLength(1);
+    expect((await get('/api/tracks?what=traffic&lat=0&lon=20&r=50')).body.area.r).toBe(50);
   });
   it('shares one upstream call for 15 s between nearby requests', async () => {
     await get('/api/tracks?what=traffic&lat=50.01&lon=-100.01&r=90');

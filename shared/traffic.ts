@@ -24,12 +24,12 @@ export interface TrafficAc {
 export interface TrafficResult {
   configured: boolean;
   fetchedAt: string | null;
-  area: { lat: number; lon: number; r: number; box?: string; regions?: { lat: number; lon: number; r: number }[] };
+  area: { lat: number; lon: number; r: number; box?: string; openSky?: boolean; regions?: { lat: number; lon: number; r: number }[] };
   ac: TrafficAc[];
   total: number;
   /** more aircraft than Vigie keeps: some are missing */
   truncated?: boolean;
-  /** Remaining requests reported by adsb.lol for its applicable rate-limit window. */
+  /** Remaining OpenSky credits or requests reported by adsb.lol for its applicable rate-limit window. */
   quotaLeft?: number | null;
   /** quota reached: no request before this time */
   retryAt?: string;

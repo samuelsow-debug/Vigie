@@ -1,9 +1,10 @@
 // Live traffic from adsb.lol (community ADS-B / MLAT, data under ODbL 1.0).
-// Wide views use https://re-api.adsb.lol/?box=south,north,west,east with a re-api key.
+// OpenSky for wide views. Regional ADSB.lol searches cover provider outages.
 // Local endpoint: GET https://api.adsb.lol/v2/point/{lat}/{lon}/{radius} (radius 0–250 NM), key in the x-api-key header.
 // The key (VIGIE_ADSB_KEY) stays on the server. Areas are snapped to a grid and cached 15 s per server instance.
 // After a 429 nothing is sent until Retry-After permits it; a recent last-good snapshot remains available as stale.
 // Not ATC surveillance: aircraft that do not broadcast, or that no volunteer receiver hears, are missing.
+import { openSkyTraffic, resetOpenSky } from './opensky';
 import { cached, env, mapLimit } from './http';
 import { distNm } from '../shared/navdata';
 import { TRACE_MAX, traceToTrail, type TraceResult, type TrafficAc, type TrafficResult } from '../shared/traffic';
@@ -92,14 +93,13 @@ export function trafficBox(raw: string): string | null {
   return values.join(',');
 }
 
-class BoxAccessDenied extends Error {}
 
 // Keep the set small and stable across pans so nearby users share upstream calls.
 const hubs = [
   [44.5, -77], [49.25, -123], [52, -114], [49.75, -97.25],
   [45, -63.5], [47.5, -52.75], [52, -106.5],
 ];
-let retryBoxAt = 0;
+
 
 export function regionalPoints(lat: number, lon: number, box: string) {
   const [south, north, west, east] = box.split(',').map(Number);
@@ -127,7 +127,7 @@ async function regionalTraffic(lat: number, lon: number, box: string): Promise<T
   const deadline = Date.now() + 4000;
   const replies = await mapLimit(points, 3, async p => {
     if (Date.now() > deadline || retryUntil > Date.now()) return null;
-    return requestTraffic(p.lat, p.lon, p.r, undefined, true);
+    return requestTraffic(p.lat, p.lon, p.r, true);
   });
   const results = replies.filter((v): v is TrafficResult => v != null);
   const usable = results.filter(v => v.fetchedAt && !v.error && !v.stale);
@@ -159,32 +159,28 @@ async function regionalTraffic(lat: number, lon: number, box: string): Promise<T
 export async function traffic(lat: number, lon: number, r: number, bounds?: string): Promise<TrafficResult> {
   const box = bounds && trafficBox(bounds);
   if (!box) return requestTraffic(lat, lon, r);
-  if (env('VIGIE_ADSB_KEY') && Date.now() >= retryBoxAt) {
-    try { return await requestTraffic(lat, lon, r, box); }
-    catch (e) {
-      if (!(e instanceof BoxAccessDenied)) throw e;
-      retryBoxAt = Date.now() + 30 * 60_000;
-    }
+  try { return await openSkyTraffic(lat, lon, box); }
+  catch (e) {
+    console.warn('[traffic] OpenSky unavailable, using regional coverage', e instanceof Error ? e.message : 'request failed');
+    return regionalTraffic(lat, lon, box);
   }
-  return regionalTraffic(lat, lon, box);
 }
 
-async function requestTraffic(lat: number, lon: number, r: number, box?: string, regional = false): Promise<TrafficResult> {
+async function requestTraffic(lat: number, lon: number, r: number, regional = false): Promise<TrafficResult> {
   const key = env('VIGIE_ADSB_KEY');
-  const area = box ? { lat, lon, r: 0, box } : trafficArea(lat, lon, r);
-  const cacheKey = box ? `traffic:box:${box}` : `traffic:${area.lat}:${area.lon}:${area.r}`;
+  const area = trafficArea(lat, lon, r);
+  const cacheKey = `traffic:${area.lat}:${area.lon}:${area.r}`;
   const source = 'adsb.lol — community ADS-B / MLAT (ODbL 1.0); not ATC surveillance';
   try {
     const res = await cached(regional ? `regional:${cacheKey}` : cacheKey, regional ? 55_000 : TRAFFIC_TTL_MS, async () => {
       // Check inside the loader so a cooldown cannot bypass the bounded last-good cache.
       if (Date.now() < retryUntil) throw new QuotaError(retryUntil);
-      const url = box ? `https://re-api.adsb.lol/?box=${box}` : `${ADSB_BASE}/v2/point/${area.lat}/${area.lon}/${area.r}`;
+      const url = `${ADSB_BASE}/v2/point/${area.lat}/${area.lon}/${area.r}`;
       const t0 = Date.now();
       let resp: Response;
       try {
         resp = await fetch(url, { headers: { accept: 'application/json', 'user-agent': 'Vigie (personal ops dashboard)', ...(key ? { 'x-api-key': key } : {}) }, signal: AbortSignal.timeout(8000) });
       } catch (e) { throw new Error(e instanceof Error && e.name === 'TimeoutError' ? 'adsb.lol: timeout after 8 s' : `adsb.lol: ${e instanceof Error ? e.message : String(e)}`); }
-      if (box && (resp.status === 401 || resp.status === 403)) throw new BoxAccessDenied('adsb.lol: re-api access required');
       if (resp.status === 429) {
         retryUntil = Math.max(retryUntil, rateLimitUntil(resp));
         console.log(`[traffic] adsb.lol 429 — rate limited, next try ${new Date(retryUntil).toISOString()}`);
@@ -199,7 +195,7 @@ async function requestTraffic(lat: number, lon: number, r: number, box?: string,
       // the provider dates its snapshot (ms, or s): an old one must not pass for live
       const now = num((body as { now?: unknown }).now), taken = now == null ? null : now < 1e12 ? now * 1000 : now;
       if (taken != null && (Date.now() - taken >= 60_000 || taken > Date.now() + 10_000)) throw new Error('adsb.lol: the snapshot is out of date');
-      const n = normalizeAdsb(body, box ? Infinity : MAX_AC), left = remainingQuota(resp);
+      const n = normalizeAdsb(body), left = remainingQuota(resp);
       console.log(`[traffic] adsb.lol ${resp.status} ${n.ac.length}/${n.total} aircraft r=${area.r} ${Date.now() - t0} ms key=${key ? 'yes' : 'no'} left=${left ?? '?'}`);
       return { ...n, quotaLeft: left, taken };
     }, { staleMaxMs: 120_000 });
@@ -210,7 +206,6 @@ async function requestTraffic(lat: number, lon: number, r: number, box?: string,
     if (Date.now() - at >= 120_000) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: res.error ?? 'adsb.lol: the snapshot is out of date', source, ...quota };
     return { configured: Boolean(key), fetchedAt: new Date(at).toISOString(), area, ac: res.value.ac, total: res.value.total, ...(res.value.truncated ? { truncated: true } : {}), quotaLeft: res.value.quotaLeft, stale: res.stale || limited || undefined, error: res.error, source, ...quota };
   } catch (e) {
-    if (e instanceof BoxAccessDenied) throw e;
     if (e instanceof QuotaError) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(e.until).toISOString(), source };
     return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: e instanceof Error ? e.message : String(e), source };
   }
@@ -281,4 +276,4 @@ export async function traces(hexes: string[]): Promise<TraceResult> {
 class SkipError extends Error { constructor() { super('per-minute guard'); } }
 
 /** for tests */
-export const _resetTraffic = () => { retryUntil = 0; retryBoxAt = 0; traceCalls = []; };
+export const _resetTraffic = () => { retryUntil = 0; resetOpenSky(); traceCalls = []; };

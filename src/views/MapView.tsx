@@ -194,7 +194,7 @@ const LAYERS: Array<{ key: string; group: Grp; timed?: 'obs' | 'fcst'; src?: boo
 ];
 const layerText = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const layerTerms: Record<string, string> = {
-  traffic: 'adsb adsb.lol', procs: 'sid star approach', runways: 'rwy', nav: 'waypoints fixes vor ndb',
+  traffic: 'adsb adsb.lol opensky', procs: 'sid star approach', runways: 'rwy', nav: 'waypoints fixes vor ndb',
   airports: 'metar flight category', radar: 'rain', radarSnow: 'snow', model: 'HRDPS', pressure: 'mslp',
 };
 const GROUPS: Grp[] = ['wx', 'ops', 'live', 'charts'];
@@ -699,6 +699,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   const community = useTraffic(map, mapReady, !background && Boolean(lp.on.traffic), demo, lp.traffic?.every ?? 30);
   const { snapshot, controls: exchangeControls } = useAdsbExchange(map, mapReady && !background && !!lp.on.traffic && !demo, lang);
   const feed = snapshot ?? community;
+  const openSky = !snapshot && !demo && !!community.area?.openSky;
   const displayed = useMemo(() => partitionTraffic(feed.ac, air.shown), [feed.ac, air.shown]);
   useEffect(() => {
     if (map.current?.getContainer().querySelector('.fr24-pop')) map.current.closePopup();
@@ -768,7 +769,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
     setTrailTick(x => x + 1);
   }, [lp.on.traffic, demo, tfTrail > 0]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!lp.on.traffic || demo || !tfTrail || !(known.arr || known.dep) || tf.stale || !tf.ac.length) return;
+    if (openSky || !lp.on.traffic || demo || !tfTrail || !(known.arr || known.dep) || tf.stale || !tf.ac.length) return;
     const room = TRACE_MAX - preAsked.current.size;
     if (room <= 0) return;
     const a = tfAp !== ALL_MONITORED ? getAirport(tfAp) : null;
@@ -800,7 +801,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
         setTrailTick(x => x + 1);
       })
       .catch(e => { if (gen === preGen.current) setTrailPre(p => ({ ...(p ?? zero), loading: false, error: e instanceof Error ? e.message : String(e) })); });
-  }, [tf.fetchedAt, tf.stale, known, lp.on.traffic, demo, tfTrail > 0, tfAp, lp.traffic?.ap]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [openSky, tf.fetchedAt, tf.stale, known, lp.on.traffic, demo, tfTrail > 0, tfAp, lp.traffic?.ap]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const m = map.current;
     if (!m) return;
@@ -827,10 +828,12 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   useEffect(() => {
     const m = map.current;
     if (!m || !lp.on.traffic) return;
-    const a = snapshot ? 'Traffic: ADS-B Exchange' : 'Traffic: <a href="https://www.adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL)';
+    const a = snapshot ? 'Traffic: ADS-B Exchange' : openSky
+      ? 'Traffic: <a href="https://opensky-network.org/" target="_blank" rel="noopener">The OpenSky Network</a>'
+      : 'Traffic: <a href="https://www.adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL)';
     m.attributionControl.addAttribution(a);
     return () => { m.attributionControl.removeAttribution(a); };
-  }, [lp.on.traffic, mapReady, snapshot]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [lp.on.traffic, mapReady, snapshot, openSky]); // eslint-disable-line react-hooks/exhaustive-deps
   const [tfNow, setTfNow] = useState(Date.now());
   useEffect(() => { if (!lp.on.traffic) return; const i = window.setInterval(() => setTfNow(Date.now()), 5000); return () => window.clearInterval(i); }, [lp.on.traffic]);
   // enroute waypoints and navaids (FAA live, DAH behind the passcode, OurAirports bundled), on one canvas
@@ -1056,7 +1059,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
       openWebsite={demo || website ? undefined : () => { setPanelOpen(false); setWebsite(true); webButton.current?.focus(); }}
       adsb={!!lp.on.traffic} enableAdsb={() => setLayer('traffic', true)}
       focus={() => { const ap = getAirport(selected); if (ap) map.current?.setView([ap.lat, ap.lon], demo && window.innerWidth < 640 ? 8 : 9); }} />;
-    if (key === 'traffic') return <TrafficPanel exchange={!!snapshot} st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: roles, ap: tfAp, fixed: !!focusIcao, choices: apChoices, shown: tfList, demo, counts: roleCounts, coloured }} pre={trailPre} />;
+    if (key === 'traffic') return <TrafficPanel lang={lang} exchange={!!snapshot} st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: roles, ap: tfAp, fixed: !!focusIcao, choices: apChoices, shown: tfList, demo, counts: roleCounts, coloured }} pre={trailPre} />;
     if (key === 'adm') {
       const shown = views.filter(v => admData[v.icao]);
       return (
@@ -1190,9 +1193,14 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
               if (panel && target) panel.scrollTop += target.getBoundingClientRect().top - panel.getBoundingClientRect().top - 6;
             });
           }} />}
+          {openSky && !tf.stale && tf.state === 'ok' && (
+            <span className="tf-map-warning" role="status" style={{ color: 'inherit', borderColor: 'currentColor' }}>
+              OpenSky · {lang === 'fr' ? 'Actualisation' : 'Refresh'} 60 s
+            </span>
+          )}
           {regions && !tf.stale && tf.state === 'ok' && (
             <span className="tf-map-warning" role="status">
-              {lang === 'fr' ? 'ADS-B · Couverture partielle' : 'ADS-B · Partial coverage'} · {regions.length} × 250 NM · 60 s
+              {lang === 'fr' ? 'adsb.lol · Couverture partielle' : 'adsb.lol · Partial coverage'} · {regions.length} × 250 NM · 60 s
             </span>
           )}
           {lp.on.traffic && !demo && (tf.stale || tf.state === 'error' || tf.state === 'quota') && (
