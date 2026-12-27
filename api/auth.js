@@ -260,7 +260,7 @@ var listed = (b, now = Date.now()) => ({
 });
 
 // package.json
-var version = "4.3.1";
+var version = "4.3.2";
 
 // shared/version.ts
 var VERSION = version;

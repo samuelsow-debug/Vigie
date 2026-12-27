@@ -75,8 +75,11 @@ with sync_playwright() as p:
             body = {'airports': {a: one(a) for a in ids.split(',')}}
             route.fulfill(status=200, content_type='application/json', body=json.dumps(body))
         page.route('**/api/demand?ids=**', dem)
-        lp = {'base': 'aviation', 'on': on, 'opacity': {}, 'saved': [], 'kmlOn': {}, 'kmlGroup': 'fir', 'kmlFirOn': [], 'kmlFirNodes': {}, 'view': {'lat': 43.7, 'lon': -79.6, 'zoom': zoom}, **({'traffic': traffic} if traffic else {})}
-        st = {'state': {'prefs': {'demo': demo, 'lang': lang, 'view': 'map', 'timeMode': 'utc'}, 'layerPrefs': lp}, 'version': 2}
+        lp = {'base': 'aviation', 'on': on, 'opacity': {}, 'saved': [], 'kmlOn': {}, 'kmlGroup': 'fir', 'kmlFirOn': [], 'kmlFirNodes': {}, 'view': {'lat': 43.7, 'lon': -79.6, 'zoom': zoom}}
+        traffic = dict(traffic or {}); ap = traffic.pop('ap', 'CYYZ')  # the airport is the one selected in Vigie
+        if ap == '*': traffic['allAp'] = True; ap = 'CYYZ'
+        if traffic: lp['traffic'] = traffic
+        st = {'state': {'prefs': {'demo': demo, 'selected': ap, 'lang': lang, 'view': 'map', 'timeMode': 'utc'}, 'layerPrefs': lp}, 'version': 2}
         page.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ localStorage.setItem('vigie.v1', {json.dumps(json.dumps(st))}); sessionStorage.setItem('seeded', '1'); }}")
         page.goto(BASE + '/', wait_until='networkidle')
         # A lazy map import can still be pending at networkidle. Let Playwright
@@ -94,6 +97,7 @@ with sync_playwright() as p:
         t = page.locator('.leaflet-tooltip').last.inner_text() if page.locator('.leaflet-tooltip').count() else ''
         page.locator(sel).first.dispatch_event('mouseout'); return t
     ids = lambda page: sorted(x.get_attribute('data-ac') for x in page.locator('.ac i[data-ac]').all())
+    selected = lambda page: json.loads(page.evaluate("localStorage.getItem('vigie.v1')"))['state']['prefs']['selected']
     lp = lambda page: json.loads(page.evaluate("localStorage.getItem('vigie.v1')"))['state']['layerPrefs']
 
     # ---------------------------------------------------------------- demo aircraft
@@ -230,7 +234,7 @@ with sync_playwright() as p:
     check('All: every airborne aircraft again', ids(page) == ['TEST01', 'TEST02'], ids(page))
     page.reload(wait_until='networkidle'); page.wait_for_timeout(1500)
     tp = lp(page).get('traffic', {})
-    check('Choice of view and airport kept', tp.get('flow') == 'all' and tp.get('ap') == 'CYYZ', tp)
+    check('Choice of view and airport kept', tp.get('flow') == 'all' and selected(page) == 'CYYZ', tp)
     ctx.close()
     ctx, page = new_page({'traffic': True}, traffic={'flow': 'arr', 'ap': 'CYYZ'})
     page.locator('.ac i[data-ac="DEMO101"]').wait_for(state='attached')
@@ -265,7 +269,11 @@ with sync_playwright() as p:
           page.locator('[data-flow-fr24]').count() == 0 and 'already fetched for CYYZ' in st and 'one airport at a time' in st and 'TEST02' in ids(page) and len(fr) == 1, (st, ids(page), len(fr)))
     page.reload(wait_until='networkidle'); page.wait_for_timeout(1500)
     tp = lp(page).get('traffic', {})
-    check('Choices kept: Arr + Dep, all monitored', tp.get('flow') == 'both' and tp.get('ap') == '*', tp)
+    check('Choices kept: Arr + Dep, all monitored', tp.get('flow') == 'both' and tp.get('allAp') is True, tp)
+    page.locator('[data-work-tools] > select').select_option('CYQM'); page.wait_for_timeout(500)
+    check('Selecting an airport in the page header recolours the traffic for it alone', page.locator('[data-flow-ap]').input_value() == 'CYQM' and ids(page) == [], ids(page))
+    page.locator('[data-work-tools] > select').select_option('CYYZ'); page.wait_for_timeout(500)
+    check('Back to CYYZ: its arrival is coloured again', page.locator('[data-flow-ap]').input_value() == 'CYYZ' and 'TEST01' in ids(page) and role('TEST01') == 'arr', ids(page))
     ctx.close()
     ctx, page = new_page({'traffic': True}, demo=False, lang='fr', traffic={'flow': 'both', 'ap': '*'})
     txt = page.locator('.tf-flow').inner_text()

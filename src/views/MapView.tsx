@@ -696,8 +696,12 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   const tfAlt = lp.traffic?.alt ?? 'all', tfGround = lp.traffic?.ground ?? false;
   const tfFlow = lp.traffic?.flow ?? 'all';
   const apChoices = views.map(v => v.icao);
-  const tfAp = focusIcao ?? (lp.traffic?.ap && apChoices.includes(lp.traffic.ap) ? lp.traffic.ap :
-    demo && !lp.traffic?.ap && apChoices.includes('CYYZ') ? 'CYYZ' : ALL_MONITORED);
+  // Arrivals and departures are those of the selected airport; the panel's list changes that same selection.
+  const tfAp = focusIcao ?? (lp.traffic?.allAp ? ALL_MONITORED : selected);
+  const pickTfAp = (ap: string) => {
+    setLayerPrefs({ traffic: { ...lp.traffic, allAp: ap === ALL_MONITORED } });
+    if (ap !== ALL_MONITORED) usePersist.getState().patchPrefs({ selected: ap });
+  };
   const roles = useRoles(Boolean(lp.on.traffic), tfAp, apChoices, demo);
   // The FAA list is matched leg by leg (departureRoles), never by callsign alone.
   const known = useMemo(() => ({ arr: roles.arr.source === 'faa' ? null : roles.arr.set, dep: roles.dep.set }), [roles.arr.set, roles.arr.source, roles.dep.set]);
@@ -860,6 +864,8 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   useEffect(() => {
     if (prevSel.current === selected) return;
     prevSel.current = selected;
+    const traffic = usePersist.getState().layerPrefs.traffic;
+    if (!focusIcao && traffic?.allAp) setLayerPrefs({ traffic: { ...traffic, allAp: false } });
     const m = map.current;
     const ap = getAirport(selected);
     if (!m || !ap || jump || !usePersist.getState().layerPrefs.follow) return;
@@ -1014,7 +1020,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   const extra = (key: string) => {
     if (key === 'runways') return <p className="muted small bp-panel">{t('map.rw.note', { n: 10, m: 15 })}</p>;
     if (key === 'procs') return <ProcPanel procs={procs} views={views} prefs={lp.proc ?? {}} set={proc => setLayerPrefs({ proc })} t={t} />;
-    if (key === 'traffic') return <TrafficPanel onCanada={focusIcao || canadaTraffic ? undefined : showCanada} lang={lang} st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: roles, ap: tfAp, fixed: !!focusIcao, choices: apChoices, shown: tfList, demo, counts: roleCounts, coloured }} />;
+    if (key === 'traffic') return <TrafficPanel onCanada={focusIcao || canadaTraffic ? undefined : showCanada} lang={lang} st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: roles, ap: tfAp, fixed: !!focusIcao, pick: pickTfAp, choices: apChoices, shown: tfList, demo, counts: roleCounts, coloured }} />;
     if (key === 'adm') {
       const shown = views.filter(v => admData[v.icao]);
       return (

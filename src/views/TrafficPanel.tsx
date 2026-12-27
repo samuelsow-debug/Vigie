@@ -8,9 +8,9 @@ import { ROLE_COL } from './MapTraffic';
 
 type T = (k: string, v?: Record<string, string | number>) => string;
 export type TrailMin = 0 | 2 | 5 | 10;
-export interface TrafficPrefs { alt?: 'all' | 'high' | 'low'; ground?: boolean; every?: 15 | 30 | 60; flow?: Flow; ap?: string; trail?: TrailMin }
+export interface TrafficPrefs { alt?: 'all' | 'high' | 'low'; ground?: boolean; every?: 15 | 30 | 60; flow?: Flow; allAp?: boolean; trail?: TrailMin }
 export const DEFAULT_TRAIL: TrailMin = 5;
-export interface FlowProps { st: RolesState; ap: string; fixed?: boolean; choices: string[]; shown: TrafficAc[]; demo: boolean; counts: { arr: number; dep: number; probable: number; probableArr: number; faa: number }; coloured: boolean }
+export interface FlowProps { st: RolesState; ap: string; fixed?: boolean; pick: (ap: string) => void; choices: string[]; shown: TrafficAc[]; demo: boolean; counts: { arr: number; dep: number; probable: number; probableArr: number; faa: number }; coloured: boolean }
 
 /** Airport arrivals pages remain available when the live traffic layer is off. */
 export function FlightAwareArrivals({ t, focusIcao }: { t: T; focusIcao?: string }) {
@@ -124,8 +124,8 @@ function FlowControls({ fl, flow, set, t, now }: { fl: FlowProps; flow: Flow; se
       <Seg label={t('tf.flow')} value={flow} onChange={v => set({ flow: v })}
         options={[{ v: 'all', label: t('tf.flow.all') }, { v: 'arr', label: t('tf.flow.arr') }, { v: 'dep', label: t('tf.flow.dep') }, { v: 'both', label: t('tf.flow.both') }]} />
       {fl.fixed ? <p className="tf-ap">{t('tf.flow.ap')} · {ap}</p> : <label className="tf-ap"><span className="muted">{t('tf.flow.ap')}</span>
-        <select value={ap} onChange={e => set({ ap: e.target.value })} data-flow-ap>
-          {fl.choices.map(c => <option key={c} value={c}>{c}</option>)}
+        <select value={ap} onChange={e => fl.pick(e.target.value)} data-flow-ap>
+          {(all || fl.choices.includes(ap) ? fl.choices : [ap, ...fl.choices]).map(c => <option key={c} value={c}>{c}</option>)}
           <option value={ALL_MONITORED}>{t('tf.flow.allAp')}</option>
         </select></label>}
       <div className="tf-flow-st" data-flow-st>

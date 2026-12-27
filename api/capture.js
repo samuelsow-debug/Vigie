@@ -373,7 +373,7 @@ var setupOpen = (b) => !b.users.some((u) => u.admin && usable(u));
 var passcodeAllowed = (b) => !b.passcodeOff || setupOpen(b);
 
 // package.json
-var version = "4.3.1";
+var version = "4.3.2";
 
 // shared/version.ts
 var VERSION = version;
