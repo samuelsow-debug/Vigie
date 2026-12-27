@@ -7536,6 +7536,15 @@ var numOrNull = (v) => {
   const n = Number(s);
   return isNaN(n) ? null : n;
 };
+function alertUrl(v) {
+  try {
+    const u = new URL(String(v ?? "").trim());
+    if (u.protocol === "http:") u.protocol = "https:";
+    return u.protocol === "https:" && !u.port && !u.username && /(^|\.)(weather|meteo)\.gc\.ca$/.test(u.hostname) ? u.href : null;
+  } catch {
+    return null;
+  }
+}
 async function ecccCity(icao, lang, force = false) {
   const c = ECCC_CITY[icao];
   if (!c) throw new UpstreamError(`no ECCC city mapping for ${icao}`);
@@ -7575,7 +7584,7 @@ async function ecccCity(icao, lang, force = false) {
       };
     });
     const ev = [].concat(doc?.warnings?.event ?? []);
-    const warnings = ev.map((e) => ({ type: e["@type"] ?? null, priority: e["@priority"] ?? e["@alertColourLevel"] ?? null, description: e["@description"] ?? null }));
+    const warnings = ev.map((e) => ({ type: e["@type"] ?? null, priority: e["@priority"] ?? e["@alertColourLevel"] ?? null, description: e["@description"] ?? null, url: alertUrl(e["@url"]) ?? alertUrl(doc?.warnings?.["@url"]) }));
     return { city: c.city, code: c.code, lang, url, issued, periods, hourly, warnings };
   }, { force, staleMaxMs: 6 * 36e5 });
 }

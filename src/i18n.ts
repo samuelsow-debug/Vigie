@@ -566,6 +566,7 @@ export const DICT: Record<string, Entry> = {
   'ol.surface': ['Surface analysis', 'Analyse de surface'],
   'ol.surfaceEccc': ['ECCC surface analysis chart', "Carte d'analyse de surface ECCC"],
   'ol.surfaceWpc': ['WPC fronts are available on the map (official forecast)', 'Les fronts du WPC sont sur la carte (prévision officielle)'],
+  'ol.alertOpen': ['Open the official announcement (Environment Canada)', 'Ouvrir le bulletin officiel (Environnement Canada)'],
   'ol.warnings': ['Public alerts', 'Alertes publiques'],
   'ol.notAvailable': ['not available', 'non disponible'],
   'ol.beyondTaf': ['beyond TAF', 'au-delà du TAF'],

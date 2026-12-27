@@ -15,6 +15,13 @@ import { addDays, startOfDay } from '../../shared/tz';
 
 interface OutlookFeed { generatedAt: string; wx: Record<string, StationWxView>; city: Record<string, { en: CityForecast | null; fr: CityForecast | null; errors: string[] }>; sources: Array<{ source: string; ok: boolean; error?: string; fetchedAt?: string; url?: string }>; }
 
+/** A public alert opens its official announcement; any other text stays plain. */
+function AlertText({ text, warnings }: { text: string; warnings?: CityForecast['warnings'] }) {
+  const t = useT();
+  const url = warnings?.find(w => w.description === text && w.url)?.url;
+  return url ? <a href={url} target="_blank" rel="noopener noreferrer" data-alert title={t('ol.alertOpen')}>{text} <span aria-hidden="true">↗</span></a> : <>{text}</>;
+}
+
 export function OutlookView() {
   const t = useT();
   const f = useFmt();
@@ -70,7 +77,7 @@ export function OutlookView() {
                   <Kv k={t('ol.wind')}>{r.wind}</Kv>
                   <Kv k={t('ol.precip')}>{r.precip}</Kv>
                   <Kv k={t('ol.temp')}>{r.temp}</Kv>
-                  {r.sig && <div className="ol-significant"><Kv k={t('ol.sig')}>{r.sig}</Kv></div>}
+                  {r.sig && <div className="ol-significant"><Kv k={t('ol.sig')}>{r.sig.split(' · ').map((s, i) => <span key={i}>{i > 0 && ' · '}<AlertText text={s} warnings={city?.warnings} /></span>)}</Kv></div>}
                 </div>
                 <Disclosure className="discussion" key={prefs.experience} summary={t('ol.discussion')} open={prefs.experience === 'advanced'}>
                   {r.discussion.map((p, i) => <p key={i}>{p}</p>)}
@@ -79,7 +86,7 @@ export function OutlookView() {
                   <span className="src-obs">{t('ol.src.obs')}: {wx?.metar ? `${f.time(wx.metar.time, ap?.tz ?? 'UTC')}` : t('ol.notAvailable')}</span>
                   <span className="src-taf">{t('ol.src.taf')}: {wx?.taf ? `${f.timeDay(wx.taf.issued, ap?.tz ?? 'UTC', null)} → ${f.timeDay(wx.taf.validTo, ap?.tz ?? 'UTC', wx.taf.issued)}` : t('ol.notAvailable')}{r.tafCovers !== 'full' && wx?.taf ? ` (${t('ol.beyondTaf')})` : ''}</span>
                   <span className="src-city">{t('ol.src.city')}: {city?.issued ? f.timeDay(city.issued, ap?.tz ?? 'UTC', null) : t('ol.notAvailable')}{feed.city[icao]?.errors?.length ? ` — ${feed.city[icao].errors.join('; ')}` : ''}</span>
-                  {city?.warnings && city.warnings.length > 0 && <span className="src-warn">{t('ol.warnings')}: {city.warnings.map(w => w.description).join(' · ')}</span>}
+                  {city?.warnings && city.warnings.length > 0 && <span className="src-warn">{t('ol.warnings')}: {city.warnings.map((w, i) => <span key={i}>{i > 0 && ' · '}<AlertText text={w.description ?? '—'} warnings={[w]} /></span>)}</span>}
                 </footer>
               </article>
             );

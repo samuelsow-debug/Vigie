@@ -73,7 +73,9 @@ function respond(url: string): Response {
   }
   if (u.hostname === 'dd.weather.gc.ca') {
     return new Response(`<?xml version="1.0" encoding="UTF-8"?><siteData><license>https://dd.weather.gc.ca/doc/LICENCE_GENERAL.txt</license>
-<location><name code="s0000635" lat="45.52N" lon="73.65W">Montréal</name></location><warnings/>
+<location><name code="s0000635" lat="45.52N" lon="73.65W">Montréal</name></location><warnings>
+<event type="advisory" priority="low" description="WEATHER ADVISORY" expiryTime="20261130150755" url="https://weather.gc.ca/warnings/report_e.html?qc1#1639"/>
+<event type="statement" priority="low" description="SPECIAL WEATHER STATEMENT" url="https://weather.gc.ca.example.com/x"/></warnings>
 <forecastGroup><dateTime name="forecastIssue" zone="UTC" UTCOffset="0"><timeStamp>20261129203000</timeStamp></dateTime>
 <forecast><period textForecastName="Tonight">Sunday night</period><textSummary>Rain beginning this evening. Low plus 4.</textSummary><abbreviatedForecast><iconCode format="gif">12</iconCode><pop units="%">90</pop><textSummary>Rain</textSummary></abbreviatedForecast><temperatures><textSummary>Low plus 4.</textSummary><temperature unitType="metric" units="C" class="low">4</temperature></temperatures><winds><textSummary>Wind east 20 km/h.</textSummary><wind index="1" rank="major"><speed unitType="metric" units="km/h">20</speed><gust unitType="metric" units="km/h">40</gust><direction>E</direction><bearing units="degrees">9</bearing></wind></winds><precipitation><textSummary/><precipType start="20" end="35">rain</precipType><accumulation><name>rain</name><amount unitType="metric" units="mm">13</amount></accumulation></precipitation></forecast>
 <forecast><period textForecastName="Monday">Monday</period><textSummary>Rain. High 8.</textSummary><abbreviatedForecast><pop units="%">80</pop><textSummary>Rain</textSummary></abbreviatedForecast><temperatures><temperature unitType="metric" units="C" class="high">8</temperature></temperatures></forecast>
@@ -257,6 +259,11 @@ describe('/api/outlook', () => {
     expect(c.periods[0].winds[0]).toMatchObject({ speed: 20, gust: 40, dir: 'E' });
     expect(c.hourly[0]).toMatchObject({ t: '2026-11-30T02:00:00Z', cond: 'Rain', lop: 100 });
     expect(c.issued).toBe('2026-11-29T20:30:00Z');
+    // each alert keeps the link of its announcement, and only a link to the weather service
+    expect(c.warnings).toEqual([
+      { type: 'advisory', priority: 'low', description: 'WEATHER ADVISORY', url: 'https://weather.gc.ca/warnings/report_e.html?qc1#1639' },
+      { type: 'statement', priority: 'low', description: 'SPECIAL WEATHER STATEMENT', url: null },
+    ]);
   });
 });
 

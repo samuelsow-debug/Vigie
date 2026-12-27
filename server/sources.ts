@@ -173,7 +173,17 @@ export interface CityForecast {
     precipText: string | null; precipTypes: string[]; accum: Array<{ name: string | null; amount: string | null; units: string | null }>;
   }>;
   hourly: Array<{ t: string; cond: string | null; temp: number | null; lop: number | null; lopCat: string | null; windSpd: number | null; windDir: string | null; gust: number | null }>;
-  warnings: Array<{ type: string | null; priority: string | null; description: string | null }>;
+  /** `url`: the official announcement on weather.gc.ca / meteo.gc.ca, as given in the file */
+  warnings: Array<{ type: string | null; priority: string | null; description: string | null; url: string | null }>;
+}
+
+/** Only a page of the Canadian weather service itself is linked. */
+function alertUrl(v: unknown): string | null {
+  try {
+    const u = new URL(String(v ?? '').trim());
+    if (u.protocol === 'http:') u.protocol = 'https:';
+    return u.protocol === 'https:' && !u.port && !u.username && /(^|\.)(weather|meteo)\.gc\.ca$/.test(u.hostname) ? u.href : null;
+  } catch { return null; }
 }
 
 export async function ecccCity(icao: string, lang: 'en' | 'fr', force = false) {
@@ -210,7 +220,7 @@ export async function ecccCity(icao: string, lang: 'en' | 'fr', force = false) {
       };
     });
     const ev = ([] as any[]).concat(doc?.warnings?.event ?? []);
-    const warnings = ev.map(e => ({ type: e['@type'] ?? null, priority: e['@priority'] ?? e['@alertColourLevel'] ?? null, description: e['@description'] ?? null }));
+    const warnings = ev.map(e => ({ type: e['@type'] ?? null, priority: e['@priority'] ?? e['@alertColourLevel'] ?? null, description: e['@description'] ?? null, url: alertUrl(e['@url']) ?? alertUrl(doc?.warnings?.['@url']) }));
     return { city: c.city, code: c.code, lang, url, issued, periods, hourly, warnings };
   }, { force, staleMaxMs: 6 * 3600_000 });
 }

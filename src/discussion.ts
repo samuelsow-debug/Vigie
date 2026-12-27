@@ -12,7 +12,7 @@ import type { Lang } from './store';
 import { metresAfter } from './decode';
 
 export interface CityPeriod { name: string; label: string; summary: string | null; abbr: string | null; pop: number | null; tempClass: string | null; temp: number | null; winds: Array<{ speed: number | null; gust: number | null; dir: string | null; bearing: number | null }>; precipTypes: string[]; }
-export interface CityForecast { city: string; issued: string | null; periods: CityPeriod[]; hourly: Array<{ t: string; cond: string | null; temp: number | null; lop: number | null; windSpd: number | null; windDir: string | null; gust: number | null }>; warnings: Array<{ type: string | null; priority: string | null; description: string | null }>; fetchedAt?: string; url?: string; }
+export interface CityForecast { city: string; issued: string | null; periods: CityPeriod[]; hourly: Array<{ t: string; cond: string | null; temp: number | null; lop: number | null; windSpd: number | null; windDir: string | null; gust: number | null }>; warnings: Array<{ type: string | null; priority: string | null; description: string | null; url?: string | null }>; fetchedAt?: string; url?: string; }
 
 export type Period = 'full' | 'night' | 'morning' | 'afternoon' | 'evening' | 'day';
 const PERIOD_H: Record<Period, [number, number]> = { full: [0, 24], night: [0, 6], morning: [6, 12], afternoon: [12, 18], evening: [18, 24], day: [6, 18] };
