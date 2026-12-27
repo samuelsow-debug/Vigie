@@ -40,3 +40,9 @@ div.mf-row { grid-template-columns:auto 1fr auto; }
 .mf-pin { display:grid; place-items:center; height:100%; border-radius:6px; font:bold 13px monospace; color:#081828; box-shadow:0 1px 4px #000a; border:1px solid #071828; }
 .mf-pin.active { outline:2px solid white; outline-offset:1px; }
 .mf-pin.missing { color:white; border-style:dashed; }
+.mf-scale { display:grid; gap:6px; }
+.mf-bands { display:grid; grid-template-columns:repeat(8,1fr); font-size:11px; font-variant-numeric:tabular-nums; }
+.mf-bands i { display:block; height:8px; margin-bottom:3px; }
+.mf-bands span:first-child i { border-radius:4px 0 0 4px; }
+.mf-bands span:last-child i { border-radius:0 4px 4px 0; }
+.mf-canvas .mf-grid { filter:brightness(1.18); }

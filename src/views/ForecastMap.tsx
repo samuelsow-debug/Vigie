@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { type Forecast, type Sample } from '../../shared/modelForecast';
+import { rateColors } from '../../shared/forecastOverlay';
+import { useForecastOverlay } from './useForecastOverlay';
+import { isHourlyFeed, type Forecast, type Sample } from '../../shared/modelForecast';
 import { getAirport, type Airport } from '../airports';
 import { activeAirports, usePersist } from '../store';
 import { aviationBase, AVIATION_COLORS } from './MapBase';
@@ -51,9 +53,13 @@ export default function ForecastMap({data,future,date,time,label,fmt,l}:Props) {
     observer.observe(el);
     return ()=>{ observer.disconnect(); base.layer.remove(); m.remove(); map.current=null; };
   },[]);
-  useEffect(()=>{
+  function showAll() {
     map.current!.fitBounds(airports.map(a=>[a.lat,a.lon] as L.LatLngTuple),{padding:[42,45],maxZoom:7,animate:false});
-  },[airports]);
+  }
+  function center(a:Airport) {
+    map.current!.setView([a.lat,a.lon],6,{animate:false});
+  }
+  useEffect(()=>{ center(airports[0]); },[airports]);
 
   useEffect(()=>{
     const ctl = new AbortController();
@@ -95,12 +101,15 @@ export default function ForecastMap({data,future,date,time,label,fmt,l}:Props) {
   const at = frames[pos];
   const observed = pos<past.length;
   const next = frames[pos+1];
+  const grid = !observed && !isHourlyFeed(data.model) && data.run!=null;
+  const overlay = useForecastOverlay(map,data,grid?at:undefined,grid && playing?next:undefined);
   useEffect(()=>{
     if (!playing) return;
-    if (!next) { setPlaying(false); return; }
+    if (grid && overlay.status==='loading') return;
+    if (!next || (grid && overlay.status==='error')) { setPlaying(false); return; }
     const timer = window.setTimeout(()=>setSelected(next),observed?1400:600);
     return ()=>window.clearTimeout(timer);
-  },[playing,next,observed]);
+  },[playing,next,observed,grid,overlay.status]);
 
   useEffect(()=>{
     setRadarError(false);
@@ -141,18 +150,34 @@ export default function ForecastMap({data,future,date,time,label,fmt,l}:Props) {
   return <section className="mf-snow mf-map">
     <div className="mf-top">
       <strong>{observed ? l('Observed · Rain radar','Observations · Radar de pluie')
-        : data.model.toUpperCase()+l(' · Airport forecast',' · Prévisions aux aéroports')}</strong>
+        : data.model.toUpperCase()+(grid?l(' · Precipitation',' · Précipitations'):l(' · Airport forecast',' · Prévisions aux aéroports'))}</strong>
       <b className="mono">{stamp(at)}</b>
     </div>
     <div className="mf-canvas" ref={host} style={{background:AVIATION_COLORS.water}}/>
+    {grid && <div className="mf-scale">
+      <div className="mf-top">
+        <span>{l('Liquid equivalent','Équivalent en eau')} · mm/h</span>
+        {overlay.status==='loading' && <small role="status">{l('Loading overlay…','Chargement de la couche…')}</small>}
+        {overlay.status==='error' && <span role="alert">{l('Overlay unavailable','Couche indisponible')}{' '}
+          <button className="btn btn-sm" onClick={overlay.reload}>{l('Retry','Réessayer')}</button></span>}
+        {overlay.status==='ready' && <small>{data.model==='rdps'?'ECCC':'NOAA'} · Unidata</small>}
+      </div>
+      <div className="mf-bands">{rateColors.map((color,i)=><span key={color}>
+        <i style={{backgroundColor:color}}/>{i===7?'≥':''}{fmt(2**(i-4))}
+      </span>)}</div>
+    </div>}
+    {!observed && !grid && <small>{l('Airport data only. Select GFS for a continuous precipitation map.',
+      'Données ponctuelles. Choisissez GFS pour la carte continue des précipitations.')}</small>}
     {baseError && <span role="status">{l('Base map unavailable','Fond de carte indisponible')}</span>}
     {observed ? <span>{radarError ? l('Radar tiles unavailable','Tuiles radar indisponibles') : 'ECCC MSC GeoMet · mm/h'}</span>
-      : <div className="mf-key">{[l('Dry','Sec'),l('Rain / other','Pluie / autre'),l('Snow','Neige'),l('Freezing / ice','Verglas / glace'),missing]
+      : <div className="mf-key"><b>{l('Airports','Aéroports')}</b>{[l('Dry','Sec'),l('Rain / other','Pluie / autre'),l('Snow','Neige'),l('Freezing / ice','Verglas / glace'),missing]
         .map((name,i)=><span key={name}><i style={{background:colors[i]}}/>{name}</span>)}</div>}
     <div className="mf-top">
-      <select aria-label={l('Inspect airport','Examiner un aéroport')} value={current.icao} onChange={e=>setFocus(e.target.value)}>
+      <select aria-label={l('Inspect airport','Examiner un aéroport')} value={current.icao} onChange={e=>{setFocus(e.target.value);center(airports[e.target.selectedIndex]);}}>
         {airports.map(a=><option key={a.icao}>{a.icao}</option>)}
       </select>
+      <button className="btn btn-sm" onClick={()=>center(current)}>{l('Center','Centrer')}</button>
+      <button className="btn btn-sm" onClick={showAll}>{l('All airports','Tous les aéroports')}</button>
       {observed ? current.name : reading ? <strong>{label(reading)} · {fmt(reading.rate)} mm/h
         {reading.tempC!=null && ' · '+fmt(reading.tempC)+' °C'}</strong>
         : points[current.icao]===undefined ? l('Loading…','Chargement…') : missing}

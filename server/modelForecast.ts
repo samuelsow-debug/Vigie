@@ -1,11 +1,8 @@
+import { paths, prefixes, root } from '../shared/forecastOverlay';
 import { hourlyForecast } from './hourlyForecast';
 import { getAirport } from '../src/airports';
 import { hour, isHourlyFeed, models, type GridModel, readPoint, type Model, type Forecast } from '../shared/modelForecast';
 import { cached, fetchUpstream, json, wrap } from './http';
-
-const root = 'https://thredds.ucar.edu/thredds';
-const paths = { gfs:'NCEP/GFS/Global_0p25deg', rdps:'CMC/RDPS/NA_10km', rap:'NCEP/RAP/CONUS_13km', hrrr:'NCEP/HRRR/CONUS_2p5km' };
-const prefixes = { gfs:'GFS_Global_0p25deg', rdps:'CMC_RDPS_10km', rap:'RR_CONUS_13km', hrrr:'HRRR_CONUS_2p5km' };
 
 export function cycles(model: GridModel, xml: string, now: number) {
   const re = new RegExp('/'+prefixes[model]+'_(\\d{4})(\\d{2})(\\d{2})_(\\d{2})00\\.grib2"', 'g');
