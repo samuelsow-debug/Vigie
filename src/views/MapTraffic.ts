@@ -13,7 +13,7 @@ export interface TrafficState {
   fetchedAt?: number;
   retryAt?: number;
   error?: string;
-  area?: { lat: number; lon: number; r: number };
+  area?: TrafficResult['area'];
   /** the view reaches beyond the 250 NM the source allows */
   capped?: boolean;
   demo?: boolean;
@@ -28,14 +28,24 @@ const MAX_R = 250;
 /** A failed refresh may keep the original snapshot briefly, never indefinitely. */
 export const TRAFFIC_MAX_AGE_MS = 120_000;
 export const TRAFFIC_REQUEST_TIMEOUT_MS = 15_000;
-export type TrafficArea = { lat: number; lon: number; r: number; capped: boolean };
+export type TrafficArea = TrafficResult['area'] & { capped: boolean };
 
-/** Centre and radius (NM) of the circle that covers the map view, capped at 250 NM. */
+const wrapLon = (lon: number) => lon >= -180 && lon <= 180 ? lon : ((lon % 360 + 540) % 360) - 180;
+
+/** Use a point query locally and outward-rounded readsb bounds for larger views. */
 export function viewArea(m: L.Map): TrafficArea {
   const c = m.getCenter(), b = m.getBounds();
   const corners = [b.getNorthEast(), b.getNorthWest(), b.getSouthEast(), b.getSouthWest()];
   const r = Math.max(...corners.map(p => distBrg([c.lat, c.lng], [p.lat, p.lng]).nm));
-  return { lat: c.lat, lon: c.lng, r: Math.max(25, Math.min(MAX_R, Math.ceil(r))), capped: r > MAX_R };
+  const point = { lat: c.lat, lon: wrapLon(c.lng), r: Math.max(25, Math.min(MAX_R, Math.ceil(r))), capped: r > MAX_R };
+  const [ne, nw, se] = corners;
+  // Leave room for the server's quarter-degree centre rounding. Corner distances
+  // alone underestimate the width if the map displays multiple copies of Earth.
+  if (r <= MAX_R - 11 && ne.lng - nw.lng < 180) return point;
+  const west = Math.floor(nw.lng * 4) / 4, east = Math.ceil(ne.lng * 4) / 4;
+  const span = east - west >= 360 ? [-180, 180] : [wrapLon(west), wrapLon(east)];
+  const box = [Math.floor(se.lat * 4) / 4, Math.ceil(ne.lat * 4) / 4, ...span].join(',');
+  return { ...point, box };
 }
 
 /** Owns one polling session. Map/visibility events share cancellation, backoff and snapshot expiry. */
@@ -52,7 +62,10 @@ export function startTrafficPolling(o: {
   const everyMs = Math.max(5_000, o.everySec * 1000);
   const validTime = (s?: string | null) => { const t = s ? Date.parse(s) : NaN; return Number.isFinite(t) ? t : undefined; };
   const retained = (s: TrafficState) => s.fetchedAt != null && Date.now() - s.fetchedAt < TRAFFIC_MAX_AGE_MS;
-  const inside = (a: TrafficResult['area'], b?: TrafficResult['area']) => Boolean(b && distBrg([b.lat, b.lon], [a.lat, a.lon]).nm + a.r <= b.r + 2);
+  const inside = (a: TrafficResult['area'], b?: TrafficResult['area']) => Boolean(b && (
+    a.box || b.box ? a.box === b.box : distBrg([b.lat, b.lon], [a.lat, a.lon]).nm + a.r <= b.r + 2
+  ));
+  const limited = (a: TrafficArea, area = current.area) => a.capped && !area?.box;
   const newerLocal = (at: number | undefined, a: TrafficArea, returned?: TrafficResult['area']) => at != null && current.fetchedAt != null
     && at < current.fetchedAt && retained(current)
     && (inside(a, current.area) || Boolean(returned && inside(returned, current.area)));
@@ -86,7 +99,7 @@ export function startTrafficPolling(o: {
     if (serverCopy) lastArea = snapshot.area;
     emit({ ...current, ...snapshot, state: retryAt > Date.now() ? 'quota' : result?.stale && !error ? 'ok' : 'error',
       ac: retained(snapshot) ? snapshot.ac : [], stale: snapshot.fetchedAt != null,
-      error, retryAt: retryAt || undefined, capped: area.capped,
+      error, retryAt: retryAt || undefined, capped: limited(area, snapshot.area),
       configured: result?.configured ?? current.configured, quotaLeft: result?.quotaLeft ?? current.quotaLeft });
   }
   async function refresh() {
@@ -95,11 +108,11 @@ export function startTrafficPolling(o: {
     expire();
     if (!o.visible()) return;
     const a = o.area();
-    if (retryAt > Date.now()) { if (current.capped !== a.capped) emit({ ...current, capped: a.capped }); schedule(); return; }
+    if (retryAt > Date.now()) { if (current.capped !== limited(a)) emit({ ...current, capped: limited(a) }); schedule(); return; }
     if (o.demo) {
       const now = Date.now();
       lastArea = a;
-      emit({ state: 'ok', ac: demoTraffic(now), fetchedAt: now, demo: true, area: a, capped: a.capped });
+      emit({ state: 'ok', ac: demoTraffic(now), fetchedAt: now, demo: true, area: a, capped: false });
       schedule(); return;
     }
     // The timer and visibility event must not duplicate an in-flight request for the same area.
@@ -108,9 +121,9 @@ export function startTrafficPolling(o: {
     const id = generation, controller = new AbortController();
     const request = { id, controller, area: a, timeout: undefined as Timer | undefined };
     active = request;
-    if (current.state === 'idle') emit({ ...current, state: 'loading', capped: a.capped });
+    if (current.state === 'idle') emit({ ...current, state: 'loading', capped: false });
     try {
-      const answer = fetch(`/api/tracks?what=traffic&lat=${a.lat.toFixed(3)}&lon=${a.lon.toFixed(3)}&r=${a.r}`, { signal: controller.signal })
+      const answer = fetch(`/api/tracks?what=traffic&lat=${a.lat.toFixed(3)}&lon=${a.lon.toFixed(3)}&r=${a.r}${a.box ? `&box=${a.box}` : ''}`, { signal: controller.signal })
         .then(async r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json() as Promise<TrafficResult>; });
       const timeout = new Promise<never>((_, reject) => {
         request.timeout = setTimeout(() => { controller.abort(); reject(new Error('Traffic request timed out')); }, TRAFFIC_REQUEST_TIMEOUT_MS);
@@ -127,12 +140,12 @@ export function startTrafficPolling(o: {
       if (j.error || j.stale || retryAt > Date.now()) failed(j.error, a, j);
       else if (newerLocal(at, a, j.area)) {
         // Different server instances may have differently aged caches; do not move a covered view backwards.
-        emit({ ...current, state: 'ok', error: undefined, retryAt: undefined, capped: a.capped });
+        emit({ ...current, state: 'ok', error: undefined, retryAt: undefined, capped: limited(a) });
       }
       else {
         lastArea = j.area ?? a;
         emit({ state: 'ok', ac: j.ac, fetchedAt: at, configured: j.configured, area: j.area ?? a,
-          capped: a.capped, stale: false, quotaLeft: j.quotaLeft, truncated: j.truncated });
+          capped: limited(a, j.area ?? a), stale: false, quotaLeft: j.quotaLeft, truncated: j.truncated });
       }
     } catch (e) {
       if (!stopped && id === generation) failed(e instanceof Error ? e.message : String(e), a);
@@ -153,7 +166,7 @@ export function startTrafficPolling(o: {
       if (stopped) return;
       const area = o.area();
       if (!inside(area, active?.area ?? lastArea)) void refresh();
-      else if (area.capped !== current.capped) emit({ ...current, capped: area.capped });
+      else if (limited(area) !== current.capped) emit({ ...current, capped: limited(area) });
     }, 1200);
   };
   const visibility = () => {
@@ -220,12 +233,14 @@ export function createTrafficLayer(map?: L.Map): {
   // Keep the renderer in the group so removing traffic also removes its canvas.
   const renderer = L.canvas({ padding: 0.2 });
   g.addLayer(renderer);
-  type AircraftMarker = { marker: L.Marker; ac: TrafficAc; pick?: PickAircraft; html: string; className: string; tooltip: string; z: number };
+  type AircraftMarker = { marker: L.Marker; lon: number; ac: TrafficAc; pick?: PickAircraft; html: string; className: string; tooltip: string; z: number };
   const markers = new Map<string, AircraftMarker>();
   const paths = new Map<string, L.Polyline>();
   const update = (list: TrafficAc[], o: DrawOpts, t: T, lang: 'en' | 'fr', onPick?: PickAircraft) => {
     const shown = filterTraffic(list, o), present = new Set<string>(), presentPaths = new Set<string>();
+    const centre = map?.getCenter?.().lng ?? 0;
     for (const x of shown) {
+      const lon = x.lon + 360 * Math.round((centre - x.lon) / 360);
       if (present.has(x.h)) continue;
       present.add(x.h);
       const band = altBand(x.a), em = emergencyOf(x), role = o.role ? o.role(x) : null;
@@ -243,9 +258,9 @@ export function createTrafficLayer(map?: L.Map): {
       let entry = markers.get(x.h);
       const icon = () => L.divIcon({ className, html, iconSize: [20, 20], iconAnchor: [10, 10] });
       if (!entry) {
-        const marker = L.marker([x.lat, x.lon], { icon: icon(), keyboard: false, zIndexOffset: z })
+        const marker = L.marker([x.lat, lon], { icon: icon(), keyboard: false, zIndexOffset: z })
           .bindTooltip(tooltip, { direction: 'top', offset: [0, -10], className: 'ac-tip' }).addTo(g);
-        entry = { marker, ac: x, pick: o.tags?.pick ?? onPick, html, className, tooltip, z };
+        entry = { marker, lon, ac: x, pick: o.tags?.pick ?? onPick, html, className, tooltip, z };
         const record = entry;
         marker.on('click', () => {
           if (record.pick) { marker.closeTooltip(); record.pick(record.ac, record.tooltip); }
@@ -253,11 +268,11 @@ export function createTrafficLayer(map?: L.Map): {
         });
         markers.set(x.h, entry);
       } else {
-        if (entry.ac.lat !== x.lat || entry.ac.lon !== x.lon) entry.marker.setLatLng([x.lat, x.lon]);
+        if (entry.ac.lat !== x.lat || entry.lon !== lon) entry.marker.setLatLng([x.lat, lon]);
         if (entry.html !== html || entry.className !== className) entry.marker.setIcon(icon());
         if (entry.tooltip !== tooltip) entry.marker.setTooltipContent(tooltip);
         if (entry.z !== z) entry.marker.setZIndexOffset(z);
-        Object.assign(entry, { ac: x, pick: o.tags?.pick ?? onPick, html, className, tooltip, z });
+        Object.assign(entry, { lon, ac: x, pick: o.tags?.pick ?? onPick, html, className, tooltip, z });
       }
       if (o.trail && o.trail.windowMs > 0) {
         const col = probable ? ROLE_COL.probable : role === 'dep' ? o.departureColor ?? ROLE_COL.dep
@@ -269,8 +284,9 @@ export function createTrafficLayer(map?: L.Map): {
             presentPaths.add(key);
             const style = { color: col, weight: role ? 2.6 : 1.8, opacity: FADE[f.band] * (o.role && !role ? 0.7 : 1) * (o.stale ? 0.65 : 1) };
             const path = paths.get(key);
-            if (path) path.setLatLngs(f.ll).setStyle(style);
-            else paths.set(key, L.polyline(f.ll, { ...style, renderer, interactive: false, className: `ac-trail${role ? ` ac-trail-${role}` : ''}` }).addTo(g));
+            const points = lon === x.lon ? f.ll : f.ll.map(([lat, lng]): [number, number] => [lat, lng + lon - x.lon]);
+            if (path) path.setLatLngs(points).setStyle(style);
+            else paths.set(key, L.polyline(points, { ...style, renderer, interactive: false, className: `ac-trail${role ? ` ac-trail-${role}` : ''}` }).addTo(g));
           }
         }
       }

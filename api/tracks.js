@@ -8451,7 +8451,7 @@ var remainingQuota = (resp) => {
   const value = resp.headers.get("x-ratelimit-remaining"), n = Number(value);
   return value != null && value.trim() !== "" && Number.isFinite(n) && n >= 0 ? n : null;
 };
-function normalizeAdsb(j) {
+function normalizeAdsb(j, limit = MAX_AC) {
   const list = aircraftList(j);
   if (!list) return { ac: [], total: 0 };
   const out = [];
@@ -8467,7 +8467,7 @@ function normalizeAdsb(j) {
       vehicles++;
       continue;
     }
-    if (out.length >= MAX_AC) {
+    if (out.length >= limit) {
       truncated = true;
       break;
     }
@@ -8522,14 +8522,26 @@ function rateLimitUntil(resp) {
   }
   return now + 6e4;
 }
-async function traffic(lat, lon, r) {
+function trafficBox(raw) {
+  const parts = raw.split(",");
+  if (parts.length !== 4 || parts.some((p) => !p.trim())) return null;
+  const values = parts.map(Number);
+  const [south, north, west, east] = values;
+  if (!values.every(Number.isFinite) || south < -90 || north > 90 || south >= north || Math.abs(west) > 180 || Math.abs(east) > 180 || west === east) return null;
+  return values.join(",");
+}
+var BoxAccessDenied = class extends Error {
+};
+async function traffic(lat, lon, r, bounds) {
   const key = env("VIGIE_ADSB_KEY");
-  const area = trafficArea(lat, lon, r);
+  const box = key && bounds ? trafficBox(bounds) : null;
+  const area = box ? { lat, lon, r: 0, box } : trafficArea(lat, lon, r);
+  const cacheKey2 = box ? `traffic:box:${box}` : `traffic:${area.lat}:${area.lon}:${area.r}`;
   const source = "adsb.lol \u2014 community ADS-B / MLAT (ODbL 1.0); not ATC surveillance";
   try {
-    const res = await cached(`traffic:${area.lat}:${area.lon}:${area.r}`, TRAFFIC_TTL_MS, async () => {
+    const res = await cached(cacheKey2, TRAFFIC_TTL_MS, async () => {
       if (Date.now() < retryUntil) throw new QuotaError(retryUntil);
-      const url = `${ADSB_BASE}/v2/point/${area.lat}/${area.lon}/${area.r}`;
+      const url = box ? `https://re-api.adsb.lol/?box=${box}` : `${ADSB_BASE}/v2/point/${area.lat}/${area.lon}/${area.r}`;
       const t0 = Date.now();
       let resp;
       try {
@@ -8537,6 +8549,7 @@ async function traffic(lat, lon, r) {
       } catch (e) {
         throw new Error(e instanceof Error && e.name === "TimeoutError" ? "adsb.lol: timeout after 8 s" : `adsb.lol: ${e instanceof Error ? e.message : String(e)}`);
       }
+      if (box && (resp.status === 401 || resp.status === 403)) throw new BoxAccessDenied("adsb.lol: re-api access required");
       if (resp.status === 429) {
         retryUntil = Math.max(retryUntil, rateLimitUntil(resp));
         console.log(`[traffic] adsb.lol 429 \u2014 rate limited, next try ${new Date(retryUntil).toISOString()}`);
@@ -8549,7 +8562,7 @@ async function traffic(lat, lon, r) {
       if (!aircraftList(body) || status2?.error || message2 && message2 !== "no error") throw new Error("adsb.lol: invalid aircraft response");
       const now = num2(body.now), taken = now == null ? null : now < 1e12 ? now * 1e3 : now;
       if (taken != null && (Date.now() - taken >= 6e4 || taken > Date.now() + 1e4)) throw new Error("adsb.lol: the snapshot is out of date");
-      const n = normalizeAdsb(body), left = remainingQuota(resp);
+      const n = normalizeAdsb(body, box ? Infinity : MAX_AC), left = remainingQuota(resp);
       console.log(`[traffic] adsb.lol ${resp.status} ${n.ac.length}/${n.total} aircraft r=${area.r} ${Date.now() - t0} ms key=${key ? "yes" : "no"} left=${left ?? "?"}`);
       return { ...n, quotaLeft: left, taken };
     }, { staleMaxMs: 12e4 });
@@ -8559,6 +8572,7 @@ async function traffic(lat, lon, r) {
     if (Date.now() - at >= 12e4) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: res.error ?? "adsb.lol: the snapshot is out of date", source, ...quota };
     return { configured: Boolean(key), fetchedAt: new Date(at).toISOString(), area, ac: res.value.ac, total: res.value.total, ...res.value.truncated ? { truncated: true } : {}, quotaLeft: res.value.quotaLeft, stale: res.stale || limited || void 0, error: res.error, source, ...quota };
   } catch (e) {
+    if (e instanceof BoxAccessDenied) return traffic(lat, lon, r);
     if (e instanceof QuotaError) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(e.until).toISOString(), source };
     return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: e instanceof Error ? e.message : String(e), source };
   }
@@ -9397,7 +9411,22 @@ var handleTracks = wrap(async (_req, url) => {
   if (url.searchParams.get("what") === "traffic") {
     const lat = Number(url.searchParams.get("lat")), lon = Number(url.searchParams.get("lon")), r2 = Number(url.searchParams.get("r") ?? 100);
     if (![lat, lon, r2].every(Number.isFinite) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return errorJson("lat, lon and r (NM) are required");
-    return json(await traffic(lat, lon, r2));
+    const raw = url.searchParams.get("box");
+    const box = raw == null ? void 0 : trafficBox(raw);
+    if (box === null) return errorJson("Invalid traffic bounds");
+    const result = await traffic(lat, lon, r2, box);
+    if (box && result.ac.length > 1e3 && /\bgzip\b/.test(_req.headers.get("accept-encoding") ?? "")) {
+      return new Response(new Uint8Array(gzipSync(JSON.stringify(result), { level: 1 })), {
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "content-encoding": "gzip",
+          "cache-control": "private, no-store",
+          "x-content-type-options": "nosniff",
+          vary: "accept-encoding"
+        }
+      });
+    }
+    return json(result);
   }
   if (url.searchParams.get("what") === "trace") {
     const hex = (url.searchParams.get("hex") ?? "").split(",").filter(Boolean);

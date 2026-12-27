@@ -29,7 +29,7 @@ import { webinarEmail } from './webinar';
 import { parseInquiry } from '../shared/inquiry';
 import { periodError } from '../shared/wxdisc';
 import type { AtfmData } from '../shared/capacity';
-import { traces, traffic } from './traffic';
+import { traces, traffic, trafficBox } from './traffic';
 import { TRACE_MAX } from '../shared/traffic';
 import { fr24Airport, fr24Lookup } from './fr24';
 import type { AtisBulletin, Metar, Notam, RscReport, SourceStatus, Taf } from '../shared/types';
@@ -573,7 +573,18 @@ export const handleTracks = wrap(async (_req, url) => {
   if (url.searchParams.get('what') === 'traffic') {
     const lat = Number(url.searchParams.get('lat')), lon = Number(url.searchParams.get('lon')), r = Number(url.searchParams.get('r') ?? 100);
     if (![lat, lon, r].every(Number.isFinite) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return errorJson('lat, lon and r (NM) are required');
-    return json(await traffic(lat, lon, r)); // private: behind the passcode, never cached by the CDN
+    const raw = url.searchParams.get('box');
+    const box = raw == null ? undefined : trafficBox(raw);
+    if (box === null) return errorJson('Invalid traffic bounds');
+    const result = await traffic(lat, lon, r, box);
+    // World views can exceed the function response limit as plain JSON.
+    if (box && result.ac.length > 1000 && /\bgzip\b/.test(_req.headers.get('accept-encoding') ?? '')) {
+      return new Response(new Uint8Array(gzipSync(JSON.stringify(result), { level: 1 })), {
+        headers: { 'content-type': 'application/json; charset=utf-8', 'content-encoding': 'gzip',
+          'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', vary: 'accept-encoding' },
+      });
+    }
+    return json(result);
   }
   // past trails of up to 25 coloured aircraft when the map opens (adsb.lol recent traces): /api/tracks?what=trace&hex=a,b,c
   if (url.searchParams.get('what') === 'trace') {
