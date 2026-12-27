@@ -4,7 +4,7 @@
 // The key (VIGIE_ADSB_KEY) stays on the server. Areas are snapped to a grid and cached 15 s per server instance.
 // After a 429 nothing is sent until Retry-After permits it; a recent last-good snapshot remains available as stale.
 // Not ATC surveillance: aircraft that do not broadcast, or that no volunteer receiver hears, are missing.
-import { openSkyTraffic, resetOpenSky } from './opensky';
+import { openSkyTraffic, resetOpenSky, OpenSkyUnavailable } from './opensky';
 import { cached, env, mapLimit } from './http';
 import { distNm } from '../shared/navdata';
 import { TRACE_MAX, traceToTrail, type TraceResult, type TrafficAc, type TrafficResult } from '../shared/traffic';
@@ -65,6 +65,7 @@ export function trafficArea(lat: number, lon: number, r: number) {
 }
 
 let retryUntil = 0;
+let keyRejectedUntil = 0;
 class QuotaError extends Error { constructor(public until: number) { super('adsb.lol rate limit reached'); } }
 
 /** Retry-After can be seconds or an HTTP date. Missing/invalid values pause for a minute, not until a guessed daily reset. */
@@ -150,7 +151,7 @@ async function regionalTraffic(lat: number, lon: number, box: string): Promise<T
     }
   }
   const remaining = usable.flatMap(v => v.quotaLeft == null ? [] : [v.quotaLeft]);
-  return { ...usable[0], area, ac: Array.from(byHex.values(), v => v.ac), total: byHex.size,
+  return { ...usable[0], area: { ...area, publicAdsb: usable.some(v => v.area.publicAdsb) || undefined }, ac: Array.from(byHex.values(), v => v.ac), total: byHex.size,
     fetchedAt: new Date(Math.min(...usable.map(v => Date.parse(v.fetchedAt!)))).toISOString(),
     quotaLeft: remaining.length ? Math.min(...remaining) : null, retryAt,
     truncated: usable.some(v => v.truncated) || undefined };
@@ -162,12 +163,14 @@ export async function traffic(lat: number, lon: number, r: number, bounds?: stri
   try { return await openSkyTraffic(lat, lon, box); }
   catch (e) {
     console.warn('[traffic] OpenSky unavailable, using regional coverage', e instanceof Error ? e.message : 'request failed');
-    return regionalTraffic(lat, lon, box);
+    const fallback = await regionalTraffic(lat, lon, box);
+    if (e instanceof OpenSkyUnavailable) fallback.area.openSkyStatus = e.status;
+    return fallback;
   }
 }
 
 async function requestTraffic(lat: number, lon: number, r: number, regional = false): Promise<TrafficResult> {
-  const key = env('VIGIE_ADSB_KEY');
+  const key = env('VIGIE_ADSB_KEY')?.trim();
   const area = trafficArea(lat, lon, r);
   const cacheKey = `traffic:${area.lat}:${area.lon}:${area.r}`;
   const source = 'adsb.lol — community ADS-B / MLAT (ODbL 1.0); not ATC surveillance';
@@ -177,10 +180,27 @@ async function requestTraffic(lat: number, lon: number, r: number, regional = fa
       if (Date.now() < retryUntil) throw new QuotaError(retryUntil);
       const url = `${ADSB_BASE}/v2/point/${area.lat}/${area.lon}/${area.r}`;
       const t0 = Date.now();
+      const signal = AbortSignal.timeout(8000);
+      const get = (apiKey?: string) => fetch(url, {
+        headers: { accept: 'application/json', 'user-agent': 'Vigie (personal ops dashboard)', ...(apiKey ? { 'x-api-key': apiKey } : {}) },
+        signal,
+      });
       let resp: Response;
+      let publicAdsb = !!key && Date.now() < keyRejectedUntil;
       try {
-        resp = await fetch(url, { headers: { accept: 'application/json', 'user-agent': 'Vigie (personal ops dashboard)', ...(key ? { 'x-api-key': key } : {}) }, signal: AbortSignal.timeout(8000) });
-      } catch (e) { throw new Error(e instanceof Error && e.name === 'TimeoutError' ? 'adsb.lol: timeout after 8 s' : `adsb.lol: ${e instanceof Error ? e.message : String(e)}`); }
+        resp = await get(publicAdsb ? undefined : key);
+        // The point API explicitly supports anonymous access. Retry a rejected
+        // credential once, never a quota response or a denied public request.
+        if (key && !publicAdsb && resp.status === 401) {
+          keyRejectedUntil = Date.now() + 15 * 60_000;
+          if (Date.now() < retryUntil) throw new QuotaError(retryUntil);
+          publicAdsb = true;
+          resp = await get();
+        }
+      } catch (e) {
+        if (e instanceof QuotaError) throw e;
+        throw new Error(signal.aborted ? 'adsb.lol: timeout after 8 s' : 'adsb.lol: network error');
+      }
       if (resp.status === 429) {
         retryUntil = Math.max(retryUntil, rateLimitUntil(resp));
         console.log(`[traffic] adsb.lol 429 — rate limited, next try ${new Date(retryUntil).toISOString()}`);
@@ -196,15 +216,15 @@ async function requestTraffic(lat: number, lon: number, r: number, regional = fa
       const now = num((body as { now?: unknown }).now), taken = now == null ? null : now < 1e12 ? now * 1000 : now;
       if (taken != null && (Date.now() - taken >= 60_000 || taken > Date.now() + 10_000)) throw new Error('adsb.lol: the snapshot is out of date');
       const n = normalizeAdsb(body), left = remainingQuota(resp);
-      console.log(`[traffic] adsb.lol ${resp.status} ${n.ac.length}/${n.total} aircraft r=${area.r} ${Date.now() - t0} ms key=${key ? 'yes' : 'no'} left=${left ?? '?'}`);
-      return { ...n, quotaLeft: left, taken };
+      console.log(`[traffic] adsb.lol ${resp.status} ${n.ac.length}/${n.total} aircraft r=${area.r} ${Date.now() - t0} ms key=${key && !publicAdsb ? 'yes' : 'no'} left=${left ?? '?'}`);
+      return { ...n, quotaLeft: left, taken, publicAdsb };
     }, { staleMaxMs: 120_000 });
     const limited = retryUntil > Date.now();
     const quota = limited ? { retryAt: new Date(retryUntil).toISOString() } : {};
     // Provider data can already be almost a minute old on receipt.
     const at = Math.min(res.fetchedAt, res.value.taken ?? res.fetchedAt);
     if (Date.now() - at >= 120_000) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: res.error ?? 'adsb.lol: the snapshot is out of date', source, ...quota };
-    return { configured: Boolean(key), fetchedAt: new Date(at).toISOString(), area, ac: res.value.ac, total: res.value.total, ...(res.value.truncated ? { truncated: true } : {}), quotaLeft: res.value.quotaLeft, stale: res.stale || limited || undefined, error: res.error, source, ...quota };
+    return { configured: Boolean(key), fetchedAt: new Date(at).toISOString(), area: res.value.publicAdsb ? { ...area, publicAdsb: true } : area, ac: res.value.ac, total: res.value.total, ...(res.value.truncated ? { truncated: true } : {}), quotaLeft: res.value.quotaLeft, stale: res.stale || limited || undefined, error: res.error, source, ...quota };
   } catch (e) {
     if (e instanceof QuotaError) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(e.until).toISOString(), source };
     return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: e instanceof Error ? e.message : String(e), source };
@@ -276,4 +296,4 @@ export async function traces(hexes: string[]): Promise<TraceResult> {
 class SkipError extends Error { constructor() { super('per-minute guard'); } }
 
 /** for tests */
-export const _resetTraffic = () => { retryUntil = 0; resetOpenSky(); traceCalls = []; };
+export const _resetTraffic = () => { retryUntil = 0; keyRejectedUntil = 0; resetOpenSky(); traceCalls = []; };

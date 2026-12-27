@@ -60,6 +60,7 @@ export function TrafficPanel({ lang, exchange, st, prefs, set, t, now, flow: fl,
         {st.stale && (st.ac.length > 0 || (ago != null && ago >= 120)) && <span className="src-warn" data-traffic-stale> {t(st.ac.length ? 'tf.stale' : 'tf.expired')}</span>}
       </p>
       {st.demo && <p className="muted">{t('tf.demo')}</p>}
+      {st.area?.publicAdsb && <p className="muted">{lang === 'fr' ? 'Clé adsb.lol refusée. Accès public à quota réduit.' : 'adsb.lol key rejected. Using the lower public quota.'}</p>}
       {st.capped && <p className="muted">{t('tf.capped')}</p>}
       {st.truncated && <p className="src-warn" data-traffic-cut>{t('tf.truncated', { n: st.ac.length })}</p>}
       {st.state !== 'idle' && !st.demo && st.fetchedAt != null && <p className={st.ac.length ? 'muted' : 'src-warn'} data-traffic-coverage>{t(st.ac.length ? 'tf.coverage' : 'tf.empty')}</p>}
@@ -68,7 +69,10 @@ export function TrafficPanel({ lang, exchange, st, prefs, set, t, now, flow: fl,
       <Seg label={t('tf.alt')} value={alt} onChange={v => set({ ...prefs, alt: v })} options={[{ v: 'all', label: t('tf.alt.all') }, { v: 'high', label: t('tf.alt.high') }, { v: 'low', label: t('tf.alt.low') }]} />
       <label className="lyr tf-gnd"><input type="checkbox" checked={ground} onChange={e => set({ ...prefs, ground: e.target.checked })} /><span>{t('tf.ground')}</span></label>
       {!exchange && <>
-      {wide && !openSky && <p className="src-warn">{lang === 'fr' ? 'OpenSky indisponible. Couverture régionale adsb.lol.' : 'OpenSky unavailable. Regional coverage from adsb.lol.'}</p>}
+      {wide && !openSky && <p className="src-warn">
+        {lang === 'fr' ? 'OpenSky indisponible' : 'OpenSky unavailable'}{st.area?.openSkyStatus ? ` (HTTP ${st.area.openSkyStatus})` : ''}.
+        {!!st.area?.regions?.length && (lang === 'fr' ? ' Couverture régionale adsb.lol.' : ' Regional coverage from adsb.lol.')}
+      </p>}
       <div className="tf-every"><span className="muted">{t('tf.every')}</span>
         {wide ? <span>60 s</span> : <Seg label={t('tf.every')} value={every} onChange={v => set({ ...prefs, every: v })} options={[{ v: 15, label: '15 s' }, { v: 30, label: '30 s' }, { v: 60, label: '60 s' }]} />}
       </div>

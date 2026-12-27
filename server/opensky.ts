@@ -4,7 +4,11 @@ import { cached } from './http';
 import type { TrafficAc, TrafficResult } from '../shared/traffic';
 
 let retryAt = 0;
-export function resetOpenSky() { retryAt = 0; }
+let lastStatus: number | undefined;
+export function resetOpenSky() { retryAt = 0; lastStatus = undefined; }
+export class OpenSkyUnavailable extends Error {
+  constructor(readonly status?: number) { super(status ? 'OpenSky HTTP ' + status : 'OpenSky unavailable'); }
+}
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 const scaled = (value: unknown, factor: number) => finite(value) ? Math.round(value * factor) : null;
 const sources = ['adsb_icao', 'other', 'mlat', 'flarm'];
@@ -37,7 +41,7 @@ export function parseStates(body: unknown) {
 async function states(south: number, north: number, west: number, east: number) {
   const query = `lamin=${south}&lamax=${north}&lomin=${west}&lomax=${east}`;
   const result = await cached('opensky:' + query, 55_000, async () => {
-    if (Date.now() < retryAt) throw new Error('OpenSky cooldown');
+    if (Date.now() < retryAt) throw new OpenSkyUnavailable(lastStatus);
     const response = await fetch('https://opensky-network.org/api/states/all?' + query, {
       signal: AbortSignal.timeout(6500), headers: { accept: 'application/json', 'user-agent': 'Vigie traffic map' },
     });
@@ -46,7 +50,8 @@ async function states(south: number, north: number, west: number, east: number) 
       const pause = response.status === 429 ? (Number.isFinite(seconds) && seconds > 0 ? seconds : 900)
         : response.status === 403 ? 900 : 60;
       retryAt = Math.max(retryAt, Date.now() + pause * 1000);
-      throw new Error('OpenSky HTTP ' + response.status);
+      lastStatus = response.status;
+      throw new OpenSkyUnavailable(response.status);
     }
     const credits = response.headers.get('x-rate-limit-remaining');
     return { ...parseStates(await response.json()), credits: credits && Number.isFinite(+credits) ? +credits : null };

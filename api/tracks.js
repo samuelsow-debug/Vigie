@@ -8439,6 +8439,14 @@ function parseInquiry(input) {
 
 // server/opensky.ts
 var retryAt = 0;
+var lastStatus;
+var OpenSkyUnavailable = class extends Error {
+  constructor(status2) {
+    super(status2 ? "OpenSky HTTP " + status2 : "OpenSky unavailable");
+    this.status = status2;
+  }
+  status;
+};
 var finite = (n) => typeof n === "number" && Number.isFinite(n);
 var scaled = (value, factor) => finite(value) ? Math.round(value * factor) : null;
 var sources = ["adsb_icao", "other", "mlat", "flarm"];
@@ -8477,7 +8485,7 @@ function parseStates(body) {
 async function states(south, north, west, east) {
   const query = `lamin=${south}&lamax=${north}&lomin=${west}&lomax=${east}`;
   const result = await cached("opensky:" + query, 55e3, async () => {
-    if (Date.now() < retryAt) throw new Error("OpenSky cooldown");
+    if (Date.now() < retryAt) throw new OpenSkyUnavailable(lastStatus);
     const response = await fetch("https://opensky-network.org/api/states/all?" + query, {
       signal: AbortSignal.timeout(6500),
       headers: { accept: "application/json", "user-agent": "Vigie traffic map" }
@@ -8486,7 +8494,8 @@ async function states(south, north, west, east) {
       const seconds = Number(response.headers.get("x-rate-limit-retry-after-seconds") ?? response.headers.get("retry-after"));
       const pause = response.status === 429 ? Number.isFinite(seconds) && seconds > 0 ? seconds : 900 : response.status === 403 ? 900 : 60;
       retryAt = Math.max(retryAt, Date.now() + pause * 1e3);
-      throw new Error("OpenSky HTTP " + response.status);
+      lastStatus = response.status;
+      throw new OpenSkyUnavailable(response.status);
     }
     const credits = response.headers.get("x-rate-limit-remaining");
     return { ...parseStates(await response.json()), credits: credits && Number.isFinite(+credits) ? +credits : null };
@@ -8577,6 +8586,7 @@ function trafficArea(lat, lon, r) {
   return { ...centre, r: Math.max(25, Math.min(250, Math.ceil(padded / 25) * 25)) };
 }
 var retryUntil = 0;
+var keyRejectedUntil = 0;
 var QuotaError = class extends Error {
   constructor(until) {
     super("adsb.lol rate limit reached");
@@ -8669,7 +8679,7 @@ async function regionalTraffic(lat, lon, box) {
   const remaining = usable2.flatMap((v) => v.quotaLeft == null ? [] : [v.quotaLeft]);
   return {
     ...usable2[0],
-    area,
+    area: { ...area, publicAdsb: usable2.some((v) => v.area.publicAdsb) || void 0 },
     ac: Array.from(byHex.values(), (v) => v.ac),
     total: byHex.size,
     fetchedAt: new Date(Math.min(...usable2.map((v) => Date.parse(v.fetchedAt)))).toISOString(),
@@ -8685,11 +8695,13 @@ async function traffic(lat, lon, r, bounds) {
     return await openSkyTraffic(lat, lon, box);
   } catch (e) {
     console.warn("[traffic] OpenSky unavailable, using regional coverage", e instanceof Error ? e.message : "request failed");
-    return regionalTraffic(lat, lon, box);
+    const fallback = await regionalTraffic(lat, lon, box);
+    if (e instanceof OpenSkyUnavailable) fallback.area.openSkyStatus = e.status;
+    return fallback;
   }
 }
 async function requestTraffic(lat, lon, r, regional = false) {
-  const key = env("VIGIE_ADSB_KEY");
+  const key = env("VIGIE_ADSB_KEY")?.trim();
   const area = trafficArea(lat, lon, r);
   const cacheKey2 = `traffic:${area.lat}:${area.lon}:${area.r}`;
   const source = "adsb.lol \u2014 community ADS-B / MLAT (ODbL 1.0); not ATC surveillance";
@@ -8698,11 +8710,24 @@ async function requestTraffic(lat, lon, r, regional = false) {
       if (Date.now() < retryUntil) throw new QuotaError(retryUntil);
       const url = `${ADSB_BASE}/v2/point/${area.lat}/${area.lon}/${area.r}`;
       const t0 = Date.now();
+      const signal = AbortSignal.timeout(8e3);
+      const get4 = (apiKey) => fetch(url, {
+        headers: { accept: "application/json", "user-agent": "Vigie (personal ops dashboard)", ...apiKey ? { "x-api-key": apiKey } : {} },
+        signal
+      });
       let resp;
+      let publicAdsb = !!key && Date.now() < keyRejectedUntil;
       try {
-        resp = await fetch(url, { headers: { accept: "application/json", "user-agent": "Vigie (personal ops dashboard)", ...key ? { "x-api-key": key } : {} }, signal: AbortSignal.timeout(8e3) });
+        resp = await get4(publicAdsb ? void 0 : key);
+        if (key && !publicAdsb && resp.status === 401) {
+          keyRejectedUntil = Date.now() + 15 * 6e4;
+          if (Date.now() < retryUntil) throw new QuotaError(retryUntil);
+          publicAdsb = true;
+          resp = await get4();
+        }
       } catch (e) {
-        throw new Error(e instanceof Error && e.name === "TimeoutError" ? "adsb.lol: timeout after 8 s" : `adsb.lol: ${e instanceof Error ? e.message : String(e)}`);
+        if (e instanceof QuotaError) throw e;
+        throw new Error(signal.aborted ? "adsb.lol: timeout after 8 s" : "adsb.lol: network error");
       }
       if (resp.status === 429) {
         retryUntil = Math.max(retryUntil, rateLimitUntil(resp));
@@ -8717,14 +8742,14 @@ async function requestTraffic(lat, lon, r, regional = false) {
       const now = num2(body.now), taken = now == null ? null : now < 1e12 ? now * 1e3 : now;
       if (taken != null && (Date.now() - taken >= 6e4 || taken > Date.now() + 1e4)) throw new Error("adsb.lol: the snapshot is out of date");
       const n = normalizeAdsb(body), left = remainingQuota(resp);
-      console.log(`[traffic] adsb.lol ${resp.status} ${n.ac.length}/${n.total} aircraft r=${area.r} ${Date.now() - t0} ms key=${key ? "yes" : "no"} left=${left ?? "?"}`);
-      return { ...n, quotaLeft: left, taken };
+      console.log(`[traffic] adsb.lol ${resp.status} ${n.ac.length}/${n.total} aircraft r=${area.r} ${Date.now() - t0} ms key=${key && !publicAdsb ? "yes" : "no"} left=${left ?? "?"}`);
+      return { ...n, quotaLeft: left, taken, publicAdsb };
     }, { staleMaxMs: 12e4 });
     const limited = retryUntil > Date.now();
     const quota = limited ? { retryAt: new Date(retryUntil).toISOString() } : {};
     const at = Math.min(res.fetchedAt, res.value.taken ?? res.fetchedAt);
     if (Date.now() - at >= 12e4) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: res.error ?? "adsb.lol: the snapshot is out of date", source, ...quota };
-    return { configured: Boolean(key), fetchedAt: new Date(at).toISOString(), area, ac: res.value.ac, total: res.value.total, ...res.value.truncated ? { truncated: true } : {}, quotaLeft: res.value.quotaLeft, stale: res.stale || limited || void 0, error: res.error, source, ...quota };
+    return { configured: Boolean(key), fetchedAt: new Date(at).toISOString(), area: res.value.publicAdsb ? { ...area, publicAdsb: true } : area, ac: res.value.ac, total: res.value.total, ...res.value.truncated ? { truncated: true } : {}, quotaLeft: res.value.quotaLeft, stale: res.stale || limited || void 0, error: res.error, source, ...quota };
   } catch (e) {
     if (e instanceof QuotaError) return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, retryAt: new Date(e.until).toISOString(), source };
     return { configured: Boolean(key), fetchedAt: null, area, ac: [], total: 0, error: e instanceof Error ? e.message : String(e), source };

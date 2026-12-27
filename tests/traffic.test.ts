@@ -174,6 +174,35 @@ describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
     expect(calls.filter(c => c.url.includes('opensky-network.org'))).toHaveLength(1);
     expect((await get('/api/tracks?what=traffic&lat=0&lon=20&r=50')).body.area.r).toBe(50);
   });
+  it('recovers from a rejected point key via public access without repeating the rejected key', async () => {
+    process.env.VIGIE_ADSB_KEY = 'REJECTED';
+    reply = () => calls.at(-1)?.key ? new Response(null, { status: 401 }) :
+      Response.json({ ac: [{ hex: 'abc123', lat: 35, lon: -100 }] });
+    const r = await get('/api/tracks?what=traffic&lat=35&lon=-100&r=70');
+    expect(r.body.area.publicAdsb).toBe(true);
+    expect(r.body.ac).toHaveLength(1);
+    await get('/api/tracks?what=traffic&lat=36&lon=-101&r=70');
+    expect(calls.map(c => c.key)).toEqual(['REJECTED', null, null]);
+  });
+  it('keeps the reason for a failed OpenSky query when regional keys fail', async () => {
+    process.env.VIGIE_ADSB_KEY = 'REJECTED';
+    reply = () => calls.at(-1)?.url.includes('opensky-network.org') ? new Response(null, { status: 403 }) :
+      calls.at(-1)?.key ? new Response(null, { status: 401 }) :
+      Response.json({ ac: [{ hex: 'abc123', lat: 52, lon: 11 }] });
+    const r = await get('/api/tracks?what=traffic&lat=52&lon=11&r=250&box=44,60,0,22');
+    expect(r.body.area).toMatchObject({ publicAdsb: true, openSkyStatus: 403 });
+    expect(r.body.ac).toHaveLength(1);
+    expect(r.body.error).toBeUndefined();
+  });
+  it('does not retry a rejected anonymous request or use anonymous access on quota exhaustion', async () => {
+    reply = () => new Response(null, { status: 401 });
+    const r = await get('/api/tracks?what=traffic&lat=34&lon=12&r=75');
+    expect(r.body.error).toContain('401');
+    process.env.VIGIE_ADSB_KEY = 'KEY';
+    reply = () => new Response(null, { status: 429 });
+    await get('/api/tracks?what=traffic&lat=34&lon=13&r=75');
+    expect(calls.map(c => c.key)).toEqual([null, 'KEY']);
+  });
   it('shares one upstream call for 15 s between nearby requests', async () => {
     await get('/api/tracks?what=traffic&lat=50.01&lon=-100.01&r=90');
     await get('/api/tracks?what=traffic&lat=49.99&lon=-99.99&r=80');

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { viewArea } from '../src/views/MapTraffic';
+import { viewArea, startTrafficPolling, type TrafficState } from '../src/views/MapTraffic';
 
 vi.mock('leaflet', () => ({ default: {} }));
 vi.mock('react', () => ({ useEffect: vi.fn(), useRef: vi.fn(), useState: vi.fn() }));
@@ -27,4 +27,17 @@ describe('live map traffic bounds', () => {
     expect(view(-10, 10, 170, 190).box).toBe('-10,10,170,-170');
     expect(view(-85, 85, -230, 230).box).toBe('-85,85,-180,180');
   });
+});
+
+it('does not invent a 250 NM circle when the first wide request fails', async () => {
+  const area = view(40, 60, -120, -65);
+  const states: TrafficState[] = [];
+  vi.stubGlobal('fetch', async () => Response.json({ ac: [], fetchedAt: null, error: 'adsb.lol: HTTP 401',
+    area: { ...area, regions: [], openSkyStatus: 403 } }));
+  const poll = startTrafficPolling({ area: () => area, visible: () => true, everySec: 30, demo: false,
+    onState: state => states.push(state) });
+  try {
+    await vi.waitFor(() => expect(states.at(-1)?.state).toBe('error'));
+    expect(states.at(-1)).toMatchObject({ capped: false, area: { box: area.box, openSkyStatus: 403 } });
+  } finally { poll.stop(); vi.unstubAllGlobals(); }
 });

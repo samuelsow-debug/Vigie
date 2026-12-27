@@ -769,7 +769,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
     setTrailTick(x => x + 1);
   }, [lp.on.traffic, demo, tfTrail > 0]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (openSky || !lp.on.traffic || demo || !tfTrail || !(known.arr || known.dep) || tf.stale || !tf.ac.length) return;
+    if (openSky || community.area?.publicAdsb || !lp.on.traffic || demo || !tfTrail || !(known.arr || known.dep) || tf.stale || !tf.ac.length) return;
     const room = TRACE_MAX - preAsked.current.size;
     if (room <= 0) return;
     const a = tfAp !== ALL_MONITORED ? getAirport(tfAp) : null;
@@ -801,7 +801,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
         setTrailTick(x => x + 1);
       })
       .catch(e => { if (gen === preGen.current) setTrailPre(p => ({ ...(p ?? zero), loading: false, error: e instanceof Error ? e.message : String(e) })); });
-  }, [openSky, tf.fetchedAt, tf.stale, known, lp.on.traffic, demo, tfTrail > 0, tfAp, lp.traffic?.ap]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [openSky, community.area?.publicAdsb, tf.fetchedAt, tf.stale, known, lp.on.traffic, demo, tfTrail > 0, tfAp, lp.traffic?.ap]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const m = map.current;
     if (!m) return;

@@ -65,7 +65,7 @@ export function startTrafficPolling(o: {
   const inside = (a: TrafficResult['area'], b?: TrafficResult['area']) => Boolean(b && (
     a.box || b.box ? a.box === b.box : distBrg([b.lat, b.lon], [a.lat, a.lon]).nm + a.r <= b.r + 2
   ));
-  const limited = (a: TrafficArea, area = current.area) => a.capped && !area?.box;
+  const limited = (a: TrafficArea, area = current.area) => a.capped && !!area && !area.box && area.r === MAX_R;
   const newerLocal = (at: number | undefined, a: TrafficArea, returned?: TrafficResult['area']) => at != null && current.fetchedAt != null
     && at < current.fetchedAt && retained(current)
     && (inside(a, current.area) || Boolean(returned && inside(returned, current.area)));
@@ -89,7 +89,7 @@ export function startTrafficPolling(o: {
   }
   function schedule() {
     clearTimeout(timer);
-    if (!stopped && o.visible()) timer = setTimeout(refresh, retryAt > Date.now() ? Math.min(retryAt - Date.now(), 15 * 60_000) : current.area?.box ? Math.max(60_000, everyMs) : everyMs);
+    if (!stopped && o.visible()) timer = setTimeout(refresh, o.area().box ? 60_000 : retryAt > Date.now() ? Math.min(retryAt - Date.now(), 15 * 60_000) : everyMs);
   }
   function failed(error: string | undefined, area: TrafficArea, result?: TrafficResult) {
     // A timestamped empty cache is a valid last-good snapshot. A null-time error answer is not.
@@ -97,9 +97,11 @@ export function startTrafficPolling(o: {
     const serverCopy = result != null && at != null && Date.now() - at < TRAFFIC_MAX_AGE_MS && !newerLocal(at, area, result.area);
     const snapshot: TrafficState = serverCopy ? { ...current, ac: result.ac, fetchedAt: at, area: result.area ?? area } : current;
     if (serverCopy) lastArea = snapshot.area;
-    emit({ ...current, ...snapshot, state: retryAt > Date.now() ? 'quota' : result?.stale && !error ? 'ok' : 'error',
+    // With no retained positions, describe the failed request, not an old local circle.
+    const shownArea = retained(snapshot) ? snapshot.area : result?.area ?? area;
+    emit({ ...current, ...snapshot, area: shownArea, state: retryAt > Date.now() ? 'quota' : result?.stale && !error ? 'ok' : 'error',
       ac: retained(snapshot) ? snapshot.ac : [], stale: snapshot.fetchedAt != null,
-      error, retryAt: retryAt || undefined, capped: limited(area, snapshot.area),
+      error, retryAt: retryAt || undefined, capped: limited(area, shownArea),
       configured: result?.configured ?? current.configured, quotaLeft: result?.quotaLeft ?? current.quotaLeft });
   }
   async function refresh() {
@@ -109,7 +111,7 @@ export function startTrafficPolling(o: {
     if (!o.visible()) return;
     const a = o.area();
     // ADSB.lol quota must not block switching to the independent wide feed.
-    if (a.box && a.box !== current.area?.box) retryAt = 0;
+    if (a.box) retryAt = 0;
     if (retryAt > Date.now()) { if (current.capped !== limited(a)) emit({ ...current, capped: limited(a) }); schedule(); return; }
     if (o.demo) {
       const now = Date.now();
@@ -138,6 +140,8 @@ export function startTrafficPolling(o: {
       if (at != null && at > Date.now() + 10_000) throw new Error('Traffic snapshot time is in the future');
       const nextRetryAt = validTime(j.retryAt) ?? 0;
       if (at == null && (j.ac.length || (!j.error && nextRetryAt <= Date.now()))) throw new Error('Traffic response has no snapshot time');
+      // Regional ADSB.lol cooldown is enforced server-side. Keep polling
+      // OpenSky on its own schedule even if the backup has exhausted its quota.
       retryAt = nextRetryAt;
       if (j.error || j.stale || retryAt > Date.now()) failed(j.error, a, j);
       else if (newerLocal(at, a, j.area)) {
