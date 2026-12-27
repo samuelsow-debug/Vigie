@@ -166,8 +166,8 @@ export default function ForecastMap({data,future,date,time,label,fmt,l}:Props) {
         <i style={{backgroundColor:color}}/>{i===7?'≥':''}{fmt(2**(i-4))}
       </span>)}</div>
     </div>}
-    {!observed && !grid && <small>{l('Airport data only. Select GFS for a continuous precipitation map.',
-      'Données ponctuelles. Choisissez GFS pour la carte continue des précipitations.')}</small>}
+    {!observed && !grid && <small>{l('Airport data only. Continuous precipitation maps require a model grid.',
+      'Données ponctuelles. La carte continue nécessite une grille du modèle.')}</small>}
     {baseError && <span role="status">{l('Base map unavailable','Fond de carte indisponible')}</span>}
     {observed ? <span>{radarError ? l('Radar tiles unavailable','Tuiles radar indisponibles') : 'ECCC MSC GeoMet · mm/h'}</span>
       : <div className="mf-key"><b>{l('Airports','Aéroports')}</b>{[l('Dry','Sec'),l('Rain / other','Pluie / autre'),l('Snow','Neige'),l('Freezing / ice','Verglas / glace'),missing]

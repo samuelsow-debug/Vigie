@@ -20,7 +20,10 @@ export function snowBand(cm:number) {
 // Integrate linearly between instantaneous samples. Each hourly mean already covers the
 // preceding hour. Reject partial windows, gaps and indeterminate snow fractions.
 export function accumulation(samples:Sample[], model:Model, start:number, hours:number) {
-  const step = model==='gfs' ? 3 : 1;
+  // Open-Meteo samples always carry snowCm (null when missing), including
+  // hourly backups for models whose primary grid has instantaneous rates.
+  const hourly = model==='hrrr' || isHourlyFeed(model) || samples[0]?.snowCm!==undefined;
+  const step = model==='gfs' && !hourly ? 3 : 1;
   let total = 0;
   const byTime = new Map(samples.map(s=>[s.at,s]));
   for (let h=step; h<=hours; h+=step) {
@@ -29,7 +32,7 @@ export function accumulation(samples:Sample[], model:Model, start:number, hours:
     if (!b) return null;
     const right = snowfall(b);
     if (!right) return null;
-    if (model==='hrrr' || isHourlyFeed(model)) total+=right.cm;
+    if (hourly) total+=right.cm;
     else {
       const a = byTime.get(end-step*hour);
       const left = a && snowfall(a);

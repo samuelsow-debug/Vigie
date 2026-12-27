@@ -42,15 +42,28 @@ export function ModelForecast({icao,tz,now}: {icao:string;tz:string;now:number})
     if (demo) return;
     const ctl = new AbortController();
     setError(false); setLoading(true);
-    fetch('/api/wx?what=model&icao='+encodeURIComponent(icao)+'&model='+model,{signal:ctl.signal})
+    let timer: number;
+    const load = (retryOnce:boolean) => fetch('/api/wx?what=model&icao='+encodeURIComponent(icao)+'&model='+model,{signal:ctl.signal})
       .then(async res=>{
         if (!res.ok) throw Error();
         const d:Forecast = await res.json();
-        if (d.model!==model || d.icao!==icao || !Array.isArray(d.samples) || !Number.isFinite(isHourlyFeed(model)?d.retrieved:d.run)) throw Error();
-        if (!ctl.signal.aborted) setAnswer(d);
-      }).catch(()=>{ if (!ctl.signal.aborted) setError(true); })
-      .finally(()=>{ if (!ctl.signal.aborted) setLoading(false); });
-    const timer = window.setTimeout(()=>setRetry(x=>x+1),30*60000);
+        if (d.model!==model || d.icao!==icao || !Array.isArray(d.samples) || !d.samples.some(s=>s.at>=Date.now())
+          || !(d.run===null ? Number.isFinite(d.retrieved) : !isHourlyFeed(model) && Number.isFinite(d.run))) throw Error();
+        if (!ctl.signal.aborted) {
+          setAnswer(d);
+          setLoading(false);
+          timer=window.setTimeout(()=>setRetry(x=>x+1),d.stale ? 60000 : 30*60000);
+        }
+      }).catch(()=>{
+        if (ctl.signal.aborted) return;
+        if (retryOnce) {
+          timer=window.setTimeout(()=>load(false),5000);
+          return;
+        }
+        setError(true); setLoading(false);
+        timer=window.setTimeout(()=>setRetry(x=>x+1),5*60000);
+      });
+    load(true);
     return ()=>{ ctl.abort(); window.clearTimeout(timer); };
   },[icao,model,retry,demo]);
   const data = answer?.icao===icao && answer.model===model ? answer : null;
@@ -63,7 +76,7 @@ export function ModelForecast({icao,tz,now}: {icao:string;tz:string;now:number})
   }
   const selected = days.has(day)?day:date.format(future[0]?.at ?? now);
   const rows = days.get(selected)??[];
-  const hourly = isHourlyFeed(model);
+  const hourly = data?.run===null;
   const subtitle = {
     gfs:l('Global · ≤16 days','Mondial · ≤16 jours'),rdps:'Canada · 84 h',rap:l('Rapid · 13 km','Rapide · 13 km'),
     hrrr:'NWS · 3 km',ecmwf:'IFS · 0.25°',gdps:'GEM · Canada',nbm:l('US blend','Synthèse US'),
@@ -102,7 +115,7 @@ export function ModelForecast({icao,tz,now}: {icao:string;tz:string;now:number})
           <ForecastMap key={icao+model} data={data} future={future} date={date} time={time}
             label={label} fmt={fmt} l={l}/>
         </Suspense>}
-        {model==='hrrr' && <p className="small muted">{l(
+        {!hourly && model==='hrrr' && <p className="small muted">{l(
           'Hourly average for the hour ending at the time shown. Precipitation type at the end of that hour. HRRR via Unidata on a 2.5 km grid.',
           'Intensité moyenne sur l’heure qui se termine à l’heure affichée. Le type de précipitation est celui de fin d’heure. HRRR via Unidata sur une grille de 2,5 km.')}</p>}
         <div className="mf-days">{[...days].map(([k,list])=>{

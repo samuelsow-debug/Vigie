@@ -284,7 +284,7 @@ function readPoint(csv, model, run, lat, lon, typesCsv, temperatureCsv) {
 }
 
 // server/hourlyForecast.ts
-var sources = { ecmwf: "ecmwf_ifs025", gdps: "gem_global", nbm: "ncep_nbm_conus" };
+var sources = { gfs: "gfs_global", rdps: "gem_regional", hrrr: "gfs_hrrr", ecmwf: "ecmwf_ifs025", gdps: "gem_global", nbm: "ncep_nbm_conus" };
 function classes(code, snow) {
   const types = [];
   if (code != null) {
@@ -352,6 +352,18 @@ function cycles(model, xml2, now) {
 }
 async function forecast(model, icao, lat, lon) {
   if (isHourlyFeed(model)) return hourlyForecast(model, icao, lat, lon);
+  const grid = gridForecast(model, icao, lat, lon);
+  if (model === "rap") return grid;
+  let timer;
+  const delay = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(null), 1e4);
+  });
+  const early = await Promise.race([grid.catch(() => null), delay]);
+  clearTimeout(timer);
+  if (early) return early;
+  return Promise.any([grid, hourlyForecast(model, icao, lat, lon)]);
+}
+async function gridForecast(model, icao, lat, lon) {
   const path3 = "/grib/" + paths[model];
   const catalog = await cached("catalog:" + model, 6e5, async () => {
     const r = await fetchUpstream(root + "/catalog" + path3 + "/catalog.xml", { timeoutMs: 8e3 });
