@@ -576,7 +576,7 @@ export const handleTracks = wrap(async (_req, url) => {
     const raw = url.searchParams.get('box');
     const box = raw == null ? undefined : trafficBox(raw);
     if (box === null) return errorJson('Invalid traffic bounds');
-    const result = await traffic(lat, lon, r, box, Number(url.searchParams.get('canada')));
+    const result = await traffic(lat, lon, r, box, Number(url.searchParams.get('canada')), url.searchParams.get('personal') === '1');
     // World views can exceed the function response limit as plain JSON.
     if (box && result.ac.length > 1000 && /\bgzip\b/.test(_req.headers.get('accept-encoding') ?? '')) {
       return new Response(new Uint8Array(gzipSync(JSON.stringify(result), { level: 1 })), {

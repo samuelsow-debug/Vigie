@@ -114,3 +114,46 @@ it('automatically recovers from a failed Canada request and respects the provide
     expect(fetcher).toHaveBeenCalledTimes(4);
   } finally { poll.stop(); vi.unstubAllGlobals(); vi.useRealTimers(); }
 });
+
+it('keeps personal Canada traffic updating for 24 hours with no adsb.lol requests when OpenSky is down', async () => {
+  const { traffic, _resetTraffic } = await import('../server/traffic');
+  vi.useFakeTimers();
+  _resetTraffic();
+  vi.stubEnv('BLOB_STORE_ID', '');
+  vi.stubEnv('BLOB_READ_WRITE_TOKEN', '');
+  vi.stubEnv('VIGIE_ADSB_KEY', 'local-only');
+  const area = { ...view(41, 84, -142, -52), canada: true };
+  let lastStart = 0, minInterval = Infinity, upstream = 0, unexpected = 0, full = 0, expired = 0;
+  const batches = [0, 0, 0];
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    const url = new URL(input, 'https://vigieaero.ca');
+    if (url.pathname === '/api/tracks') {
+      const batch = Number(url.searchParams.get('canada'));
+      batches[batch - 1]++;
+      return Response.json(await traffic(60, -97, 250, area.box, batch, url.searchParams.get('personal') === '1'));
+    }
+    if (url.hostname === 'opensky-network.org') return new Response(null, { status: 403 });
+    if (url.hostname !== 'opendata.adsb.fi' || new Headers(init?.headers).has('x-api-key')) unexpected++;
+    minInterval = Math.min(minInterval, Date.now() - lastStart);
+    lastStart = Date.now();
+    upstream++;
+    await new Promise(resolve => setTimeout(resolve, 900));
+    return Response.json({ now: Date.now(), ac: [{ hex: 'abcdef', lat: 45, lon: -75, seen_pos: 1 }] });
+  });
+  const poll = startTrafficPolling({ area: () => area, visible: () => true, everySec: 60, demo: false,
+    onState: s => {
+      if (s.area?.adsbFi && s.area.regions?.length === 39 && s.ac.length === 1) full++;
+      else if (full) expired++;
+    } });
+  try {
+    await vi.advanceTimersByTimeAsync(86400000);
+    expect(unexpected).toBe(0);
+    expect(upstream).toBeGreaterThan(10000);
+    expect(minInterval).toBeGreaterThanOrEqual(2450);
+    expect(Math.min(...batches)).toBeGreaterThan(340);
+    expect(full).toBeGreaterThan(1000);
+    expect(expired).toBe(0);
+  } finally {
+    poll.stop(); _resetTraffic(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.useRealTimers();
+  }
+}, 30000);

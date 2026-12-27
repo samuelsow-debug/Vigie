@@ -1114,11 +1114,11 @@ function parseNotam(rawText, opts) {
   const raw = rawText.replace(/\r/g, "");
   const { en, fr } = splitBilingual(raw);
   const body = stripParens(en);
-  const head4 = /^([A-Z]\d{3,4}\/\d{2})\s+NOTAM([NRC])(?:\s+([A-Z]\d{3,4}\/\d{2}))?/.exec(body);
-  if (!head4) return null;
-  const id = head4[1];
-  const kind = head4[2];
-  const ref = head4[3];
+  const head5 = /^([A-Z]\d{3,4}\/\d{2})\s+NOTAM([NRC])(?:\s+([A-Z]\d{3,4}\/\d{2}))?/.exec(body);
+  if (!head5) return null;
+  const id = head5[1];
+  const kind = head5[2];
+  const ref = head5[3];
   let fir = null, qcode = null, scope = null;
   const q = /Q\)\s*([A-Z]{4})\/Q([A-Z]{4,5})\/([A-Z]*)\/([A-Z]*)\/([A-Z]*)\/(\d{3})\/(\d{3})\/(\S*)/.exec(body);
   if (q) {
@@ -8438,6 +8438,9 @@ function parseInquiry(input) {
   return { question: q.question.trim(), history, demo: q.demo, ...ref ? { reference: { text: ref.text, at: ref.at } } : {} };
 }
 
+// server/traffic.ts
+import { BlobNotFoundError as BlobNotFoundError3, head as head3, put as put3 } from "@vercel/blob";
+
 // server/opensky.ts
 var retryAt = 0;
 var lastFailure;
@@ -8699,12 +8702,79 @@ var canadaPoints = [
   [77.5, -109.75],
   [80.5, -79.5]
 ].map(([lat, lon]) => ({ lat, lon, r: 250 }));
-async function regionalTraffic(lat, lon, box, batch = 0) {
+var fiSource = "adsb.fi \xB7 https://adsb.fi/ \xB7 personal non-commercial use only";
+var fiBusyUntil = 0;
+var fiRetryUntil = 0;
+async function reserveFiBatch() {
+  if (Date.now() < Math.max(fiBusyUntil, fiRetryUntil)) return false;
+  fiBusyUntil = Date.now() + 45e3;
+  if (!env("BLOB_STORE_ID") && !env("BLOB_READ_WRITE_TOKEN")) return true;
+  const path3 = "vigie/traffic/fi-lease.json";
+  const meta = await head3(path3).catch((e) => {
+    if (e instanceof BlobNotFoundError3) return null;
+    throw e;
+  });
+  if (meta && Date.now() - meta.uploadedAt.getTime() < 45e3) return false;
+  await put3(path3, "{}", {
+    access: "private",
+    addRandomSuffix: false,
+    ...meta ? { ifMatch: meta.etag } : { allowOverwrite: false }
+  });
+  return true;
+}
+async function fiPoints(points) {
+  const replies = [];
+  if (!await reserveFiBatch()) return replies;
+  const deadline = Date.now() + 35e3;
+  let next = 0;
+  for (const area of points) {
+    const delay = next - Date.now();
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+    if (Date.now() >= deadline) break;
+    try {
+      const response = await fetch("https://opendata.adsb.fi/api/v3/lat/" + area.lat + "/lon/" + area.lon + "/dist/250", {
+        headers: { accept: "application/json", "user-agent": "Vigie personal map (vigieaero.ca)" },
+        signal: AbortSignal.timeout(4500),
+        redirect: "error"
+      });
+      if (!response.ok) {
+        fiRetryUntil = Math.max(rateLimitUntil(response), Date.now() + (response.status === 403 ? 9e5 : 6e4));
+        throw new Error("adsb.fi HTTP " + response.status);
+      }
+      const data = await response.json();
+      if (!Array.isArray(data?.ac) || data.error || data.msg && data.msg !== "No error" || !Number.isFinite(data.now) || Date.now() - data.now >= 6e4 || data.now > Date.now() + 1e4)
+        throw new Error("Invalid or expired adsb.fi response");
+      replies.push({
+        ...normalizeAdsb(data),
+        configured: true,
+        area,
+        source: fiSource,
+        fetchedAt: new Date(data.now).toISOString()
+      });
+    } catch (e) {
+      console.warn("[traffic] adsb.fi", e instanceof Error ? e.message : "request failed");
+      replies.push({
+        configured: true,
+        area,
+        source: fiSource,
+        fetchedAt: null,
+        ac: [],
+        total: 0,
+        error: fiRetryUntil ? "adsb.fi temporarily unavailable" : "adsb.fi request failed"
+      });
+      if (fiRetryUntil > Date.now()) break;
+    } finally {
+      next = Date.now() + 1550;
+    }
+  }
+  return replies;
+}
+async function regionalTraffic(lat, lon, box, batch = 0, personal = false) {
   const canada = batch > 0;
   const points = canada ? canadaPoints.slice((batch - 1) * 13, batch * 13) : regionalPoints(lat, lon, box);
   const deadline = Date.now() + (canada ? 16e3 : 4e3);
   let nextStart = Date.now();
-  const replies = await mapLimit(points, 3, async (p) => {
+  const replies = personal ? await fiPoints(points) : await mapLimit(points, 3, async (p) => {
     if (canada && retryUntil <= Date.now()) {
       const wait = Math.max(0, nextStart - Date.now());
       nextStart = Date.now() + wait + 450;
@@ -8715,9 +8785,20 @@ async function regionalTraffic(lat, lon, box, batch = 0) {
   });
   const results = replies.filter((v) => v != null);
   const usable2 = results.filter((v) => v.fetchedAt && !v.error && !v.stale);
-  const area = { lat, lon, r: 0, box, ...canada ? { canada, requestedRegions: canadaPoints.length } : {}, regions: usable2.map((v) => v.area) };
-  const retryAt3 = retryUntil > Date.now() ? new Date(retryUntil).toISOString() : void 0;
+  const area = { lat, lon, r: 0, box, ...personal ? { adsbFi: true } : {}, ...canada ? { canada, requestedRegions: canadaPoints.length } : {}, regions: usable2.map((v) => v.area) };
+  const cooldown = personal ? Math.max(fiRetryUntil, results.length ? 0 : fiBusyUntil) : retryUntil;
+  const retryAt3 = cooldown > Date.now() ? new Date(cooldown).toISOString() : void 0;
   if (!usable2.length) {
+    if (personal) return {
+      configured: true,
+      area,
+      fetchedAt: null,
+      ac: [],
+      total: 0,
+      retryAt: retryAt3,
+      error: results[0]?.error ?? "adsb.fi busy",
+      source: fiSource
+    };
     return {
       configured: !!env("VIGIE_ADSB_KEY"),
       area,
@@ -8751,23 +8832,23 @@ async function regionalTraffic(lat, lon, box, batch = 0) {
     truncated: usable2.some((v) => v.truncated) || void 0
   };
 }
-async function traffic(lat, lon, r, bounds, batch = 0) {
+async function traffic(lat, lon, r, bounds, batch = 0, personal = false) {
   if ([1, 2, 3].includes(batch)) {
-    const snapshot = await cached("traffic:canada:" + batch, 55e3, () => batch === 1 ? wideTraffic(60, -97, CANADA_BOX, true) : regionalTraffic(60, -97, CANADA_BOX, batch), { staleMaxMs: 0 });
+    const snapshot = await cached((personal ? "traffic:fi:" : "traffic:canada:") + batch, 55e3, () => batch === 1 ? wideTraffic(60, -97, CANADA_BOX, true, personal) : regionalTraffic(60, -97, CANADA_BOX, batch, personal), { staleMaxMs: 0 });
     return snapshot.value;
   }
   const box = bounds && trafficBox(bounds);
   if (!box) return requestTraffic(lat, lon, r);
   return wideTraffic(lat, lon, box, false);
 }
-async function wideTraffic(lat, lon, box, canada) {
+async function wideTraffic(lat, lon, box, canada, personal = false) {
   try {
     const result = await openSkyTraffic(lat, lon, box);
     if (canada) result.area.canada = true;
     return result;
   } catch (e) {
     console.warn("[traffic] OpenSky unavailable, using regional coverage", e instanceof Error ? e.message : "request failed");
-    const fallback = await regionalTraffic(lat, lon, box, canada ? 1 : 0);
+    const fallback = await regionalTraffic(lat, lon, box, canada ? 1 : 0, personal);
     if (e instanceof OpenSkyUnavailable) {
       fallback.area.openSkyStatus = e.status;
       fallback.area.openSkyFailure = e.reason;
@@ -8902,7 +8983,7 @@ var SkipError = class extends Error {
 };
 
 // server/fr24Budget.ts
-import { BlobNotFoundError as BlobNotFoundError3, BlobPreconditionFailedError as BlobPreconditionFailedError3, get as get3, head as head3, put as put3 } from "@vercel/blob";
+import { BlobNotFoundError as BlobNotFoundError4, BlobPreconditionFailedError as BlobPreconditionFailedError3, get as get3, head as head4, put as put4 } from "@vercel/blob";
 var path2 = "vigie/fr24/credits-v1.json";
 var FR24_DAILY_DEFAULT = 3e3;
 var fr24DailyLimit = () => {
@@ -8913,8 +8994,8 @@ var today2 = () => (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
 var memory2 = { day: "", used: 0 };
 var rolled = (s) => s.day === today2() ? s : { day: today2(), used: 0 };
 async function readShared() {
-  const meta = await head3(path2).catch((e) => {
-    if (e instanceof BlobNotFoundError3) return null;
+  const meta = await head4(path2).catch((e) => {
+    if (e instanceof BlobNotFoundError4) return null;
     throw e;
   });
   if (!meta) return { state: rolled({ day: "", used: 0 }), etag: null };
@@ -8940,7 +9021,7 @@ async function change(delta, day) {
       const { state, etag } = await readShared();
       if (state.day !== day) throw new Error(unavailable2);
       if (delta > 0 && state.used + delta > limit) return false;
-      await put3(path2, JSON.stringify({ day, used: Math.max(0, state.used + delta) }), {
+      await put4(path2, JSON.stringify({ day, used: Math.max(0, state.used + delta) }), {
         access: "private",
         addRandomSuffix: false,
         contentType: "application/json",
@@ -9566,12 +9647,12 @@ async function assess(req) {
   const lang = body.lang === "fr" ? "fr" : "en";
   const now = Date.now();
   const ck = cacheKey([provider, icao, lang, model, effort, body.check]);
-  const head4 = (m, at2, cached2) => ({ "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", "x-vigie-provider": provider, "x-vigie-model": m, "x-vigie-at": at2, "x-vigie-cached": cached2 ? "1" : "0" });
+  const head5 = (m, at2, cached2) => ({ "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", "x-vigie-provider": provider, "x-vigie-model": m, "x-vigie-at": at2, "x-vigie-cached": cached2 ? "1" : "0" });
   for (const [k, v] of assessCache) if (v.exp < now) assessCache.delete(k);
   const hit = !inquiry && assessCache.get(ck);
   if (hit && !body.fresh) {
     console.log(`[assess] ${icao} cache ${model}`);
-    return new Response(hit.text, { headers: head4(hit.model, hit.at, true) });
+    return new Response(hit.text, { headers: head5(hit.model, hit.at, true) });
   }
   while (assessLog.length && now - assessLog[0] > 6e4) assessLog.shift();
   if (assessLog.length >= ASSESS_PER_MIN) return json({ configured: true, error: `Too many requests: at most ${ASSESS_PER_MIN} per minute.` }, { status: 429 });
@@ -9596,7 +9677,7 @@ ${JSON.stringify(body.check)}`;
     if (d.text && !d.error && d.stop === "end_turn") assessCache.set(ck, { text: d.text, model, at, exp: Date.now() + 15 * 6e4 });
   }).catch(() => {
   });
-  return new Response(r.stream, { headers: head4(model, at, false) });
+  return new Response(r.stream, { headers: head5(model, at, false) });
 }
 var WXD_PER_MIN = 6;
 var wxdLog = [];
@@ -9628,12 +9709,12 @@ async function wxDiscussion(req) {
   if (!g.notes.some((n) => (n.k === "metar" || n.k === "taf") && n.ok)) return json({ configured: true, error: `No METAR or TAF found for ${icao}.`, sources: g.notes }, { status: 404 });
   const sources2 = encodeURIComponent(JSON.stringify(g.notes));
   const ck = cacheKey([provider, icao, lang, model, effort, from, to, g.text.replace(/^Now: .*$/m, ""), g.blocks.filter((b) => b.type === "text")]);
-  const head4 = (m, at2, cachedHit, src) => ({ "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", "x-vigie-provider": provider, "x-vigie-model": m, "x-vigie-at": at2, "x-vigie-cached": cachedHit ? "1" : "0", "x-vigie-sources": src });
+  const head5 = (m, at2, cachedHit, src) => ({ "content-type": "text/plain; charset=utf-8", "cache-control": "private, no-store", "x-vigie-provider": provider, "x-vigie-model": m, "x-vigie-at": at2, "x-vigie-cached": cachedHit ? "1" : "0", "x-vigie-sources": src });
   for (const [k, v] of wxdCache) if (v.exp < now) wxdCache.delete(k);
   const hit = !inquiry && wxdCache.get(ck);
   if (hit && !body.fresh) {
     console.log(`[wxdisc] ${icao} cache ${model}`);
-    return new Response(hit.text, { headers: head4(hit.model, hit.at, true, hit.sources) });
+    return new Response(hit.text, { headers: head5(hit.model, hit.at, true, hit.sources) });
   }
   while (wxdLog.length && now - wxdLog[0] > 6e4) wxdLog.shift();
   if (wxdLog.length >= WXD_PER_MIN) return json({ configured: true, error: `Too many requests: at most ${WXD_PER_MIN} per minute.` }, { status: 429 });
@@ -9649,7 +9730,7 @@ ${g.text}` }, ...g.blocks];
     if (d.text && !d.error && d.stop === "end_turn") wxdCache.set(ck, { text: d.text, model, at, sources: sources2, exp: Date.now() + 15 * 6e4 });
   }).catch(() => {
   });
-  return new Response(r.stream, { headers: head4(model, at, false, sources2) });
+  return new Response(r.stream, { headers: head5(model, at, false, sources2) });
 }
 function bedposts() {
   const raw = env("VIGIE_BEDPOST_POS");
@@ -9667,7 +9748,7 @@ var handleTracks = wrap(async (_req, url) => {
     const raw = url.searchParams.get("box");
     const box = raw == null ? void 0 : trafficBox(raw);
     if (box === null) return errorJson("Invalid traffic bounds");
-    const result = await traffic(lat, lon, r2, box, Number(url.searchParams.get("canada")));
+    const result = await traffic(lat, lon, r2, box, Number(url.searchParams.get("canada")), url.searchParams.get("personal") === "1");
     if (box && result.ac.length > 1e3 && /\bgzip\b/.test(_req.headers.get("accept-encoding") ?? "")) {
       return new Response(new Uint8Array(gzipSync(JSON.stringify(result), { level: 1 })), {
         headers: {

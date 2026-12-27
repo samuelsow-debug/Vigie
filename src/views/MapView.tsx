@@ -194,7 +194,7 @@ const LAYERS: Array<{ key: string; group: Grp; timed?: 'obs' | 'fcst'; src?: boo
 ];
 const layerText = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const layerTerms: Record<string, string> = {
-  traffic: 'adsb adsb.lol opensky', procs: 'sid star approach', runways: 'rwy', nav: 'waypoints fixes vor ndb',
+  traffic: 'adsb adsb.lol adsb.fi opensky', procs: 'sid star approach', runways: 'rwy', nav: 'waypoints fixes vor ndb',
   airports: 'metar flight category', radar: 'rain', radarSnow: 'snow', model: 'HRDPS', pressure: 'mslp',
 };
 const GROUPS: Grp[] = ['wx', 'ops', 'live', 'charts'];
@@ -782,7 +782,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
     setTrailTick(x => x + 1);
   }, [lp.on.traffic, demo, tfTrail > 0]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (openSky || community.area?.canada || community.area?.publicAdsb || !lp.on.traffic || demo || !tfTrail || !(known.arr || known.dep) || tf.stale || !tf.ac.length) return;
+    if (canadaTraffic || openSky || community.area?.canada || community.area?.publicAdsb || !lp.on.traffic || demo || !tfTrail || !(known.arr || known.dep) || tf.stale || !tf.ac.length) return;
     const room = TRACE_MAX - preAsked.current.size;
     if (room <= 0) return;
     const a = tfAp !== ALL_MONITORED ? getAirport(tfAp) : null;
@@ -814,7 +814,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
         setTrailTick(x => x + 1);
       })
       .catch(e => { if (gen === preGen.current) setTrailPre(p => ({ ...(p ?? zero), loading: false, error: e instanceof Error ? e.message : String(e) })); });
-  }, [openSky, community.area?.canada, community.area?.publicAdsb, tf.fetchedAt, tf.stale, known, lp.on.traffic, demo, tfTrail > 0, tfAp, lp.traffic?.ap]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [canadaTraffic, openSky, community.area?.canada, community.area?.publicAdsb, tf.fetchedAt, tf.stale, known, lp.on.traffic, demo, tfTrail > 0, tfAp, lp.traffic?.ap]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const m = map.current;
     if (!m) return;
@@ -843,10 +843,11 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
     if (!m || !lp.on.traffic) return;
     const a = snapshot ? 'Traffic: ADS-B Exchange' : openSky
       ? 'Traffic: <a href="https://opensky-network.org/" target="_blank" rel="noopener">The OpenSky Network</a>'
+      : canadaTraffic ? 'Traffic: <a href="https://adsb.fi/" target="_blank" rel="noopener">adsb.fi</a>'
       : 'Traffic: <a href="https://www.adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL)';
     m.attributionControl.addAttribution(a);
     return () => { m.attributionControl.removeAttribution(a); };
-  }, [lp.on.traffic, mapReady, snapshot, openSky]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [lp.on.traffic, mapReady, snapshot, openSky, canadaTraffic]); // eslint-disable-line react-hooks/exhaustive-deps
   const [tfNow, setTfNow] = useState(Date.now());
   useEffect(() => { if (!lp.on.traffic) return; const i = window.setInterval(() => setTfNow(Date.now()), 5000); return () => window.clearInterval(i); }, [lp.on.traffic]);
   // enroute waypoints and navaids (FAA live, DAH behind the passcode, OurAirports bundled), on one canvas
@@ -1163,7 +1164,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
             <button className="btn btn-sm map-tool" data-home onClick={() => map.current?.flyTo([52, -92], 4, { duration: 0.5 })} title={t('map.resetView')}>{t('map.home')}</button>
             {!demo && <button type="button" className="btn btn-sm map-tool" aria-pressed={canadaTraffic}
               onClick={canadaTraffic ? () => setCanadaRequest(0) : showCanada}>
-              {canadaTraffic ? (lang === 'fr' ? 'Retour au trafic local' : 'Back to local traffic') : (lang === 'fr' ? 'Trafic Canada' : 'Canada traffic')}
+              {canadaTraffic ? (lang === 'fr' ? 'Retour au trafic local' : 'Back to local traffic') : (lang === 'fr' ? 'Trafic Canada · Usage personnel uniquement' : 'Canada traffic · Personal use only')}
             </button>}
             {canadaTraffic && !openSky && <span className="tf-map-warning" role="status">
               {(tf.retryAt ?? 0) > tfNow
@@ -1224,7 +1225,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
           )}
           {canadaTraffic && tf.area?.requestedRegions && !tf.stale && tf.fetchedAt != null && (
             <span className="tf-map-warning" role="status">
-              {complete ? (lang === 'fr' ? 'Instantané Canada' : 'Canada snapshot') : lang === 'fr' ? 'Couverture partielle' : 'Partial coverage'} · adsb.lol · {tf.area.regions?.length ?? 0}/{tf.area.requestedRegions} · {lang === "fr" ? "depuis" : "from"} {new Date(tf.fetchedAt).toISOString().slice(11, 19)}Z
+              {complete ? (lang === 'fr' ? 'Instantané Canada' : 'Canada snapshot') : lang === 'fr' ? 'Couverture partielle' : 'Partial coverage'} · {tf.area.adsbFi ? 'adsb.fi' : 'adsb.lol'} · {tf.area.regions?.length ?? 0}/{tf.area.requestedRegions} · {lang === "fr" ? "depuis" : "from"} {new Date(tf.fetchedAt).toISOString().slice(11, 19)}Z
             </span>
           )}
           {!canadaTraffic && regions && !tf.stale && tf.state === 'ok' && (
