@@ -105,7 +105,7 @@ with sync_playwright() as p:
         card = page.locator('.leaflet-popup')
         expect(card).to_contain_text(track['c'])
         expect(card.locator('.aircraft-link')).to_have_attribute('href', 'https://globe.adsbexchange.com/?icao=' + track['h'])
-        assert math.dist(origin, centre(marker)) < 1, 'Tap shifted map'
+        assert math.dist(origin, centre(marker)) < 1, ('Tap shifted map', origin, centre(marker))
         card.locator('.leaflet-popup-close-button').tap()
         expect(card).to_have_count(0)
     assert not errors, errors

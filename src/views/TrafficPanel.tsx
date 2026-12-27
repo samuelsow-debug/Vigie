@@ -10,7 +10,7 @@ type T = (k: string, v?: Record<string, string | number>) => string;
 export type TrailMin = 0 | 2 | 5 | 10;
 export interface TrafficPrefs { alt?: 'all' | 'high' | 'low'; ground?: boolean; every?: 15 | 30 | 60; flow?: Flow; ap?: string; trail?: TrailMin }
 export const DEFAULT_TRAIL: TrailMin = 5;
-export interface FlowProps { st: RolesState; ap: string; fixed?: boolean; choices: string[]; shown: TrafficAc[]; demo: boolean; counts: { arr: number; dep: number; probable: number; faa: number }; coloured: boolean }
+export interface FlowProps { st: RolesState; ap: string; fixed?: boolean; choices: string[]; shown: TrafficAc[]; demo: boolean; counts: { arr: number; dep: number; probable: number; probableArr: number; faa: number }; coloured: boolean }
 
 /** Airport arrivals pages remain available when the live traffic layer is off. */
 export function FlightAwareArrivals({ t, focusIcao }: { t: T; focusIcao?: string }) {
@@ -34,9 +34,9 @@ export function FlightAwareArrivals({ t, focusIcao }: { t: T; focusIcao?: string
   );
 }
 
-export function TrafficPanel({ onCanada, lang, exchange, st, prefs, set, t, now, flow: fl }: { onCanada?: () => void; lang?: 'en' | 'fr'; exchange?: boolean; st: TrafficState; prefs: TrafficPrefs; set: (p: TrafficPrefs) => void; t: T; now: number; flow?: FlowProps; }) {
-  const openSky = !exchange && !st.demo && !!st.area?.openSky;
-  const wide = !exchange && !st.demo && !!st.area?.box;
+export function TrafficPanel({ onCanada, lang, st, prefs, set, t, now, flow: fl }: { onCanada?: () => void; lang?: 'en' | 'fr'; st: TrafficState; prefs: TrafficPrefs; set: (p: TrafficPrefs) => void; t: T; now: number; flow?: FlowProps; }) {
+  const openSky = !st.demo && !!st.area?.openSky;
+  const wide = !st.demo && !!st.area?.box;
   const alt = prefs.alt ?? 'all', ground = prefs.ground ?? false, every = wide ? 60 : prefs.every ?? 30;
   const flow = prefs.flow ?? 'all';
   const shown = filterTraffic(fl && flow !== 'all' ? fl.shown : st.ac, { alt, ground }).length;
@@ -50,7 +50,7 @@ export function TrafficPanel({ onCanada, lang, exchange, st, prefs, set, t, now,
   return (
     <div className="bp-panel small tf-panel" data-state={st.state} data-stale={st.stale || undefined}>
       <p className="tf-status">
-        {!st.demo && <strong>{exchange ? "ADS-B Exchange · 50 NM" : openSky ? "OpenSky" : "adsb.fi"} · </strong>}
+        {!st.demo && <strong>{openSky ? "OpenSky" : "adsb.fi"} · </strong>}
         {st.state === 'loading' && t('tf.loading')}
         {st.state !== 'idle' && st.fetchedAt != null && <>{t('tf.count', { n: shown, all: st.ac.length })} · {t('tf.updated', { s: ago ?? 0 })}{st.quotaLeft != null && <> · <span data-quota>{openSky ? `${st.quotaLeft} ${lang === 'fr' ? 'crédits' : 'credits'}` : t('tf.left', { n: st.quotaLeft })}</span></>}</>}
         {st.state === 'quota' && st.retryAt && <span className="src-warn"> {t('tf.quota', { t: hhmm(st.retryAt) })}</span>}
@@ -64,7 +64,6 @@ export function TrafficPanel({ onCanada, lang, exchange, st, prefs, set, t, now,
       {fl && <FlowControls fl={fl} flow={flow} set={(p: Partial<TrafficPrefs>) => set({ ...prefs, ...p })} t={t} now={now} />}
       <Seg label={t('tf.alt')} value={alt} onChange={v => set({ ...prefs, alt: v })} options={[{ v: 'all', label: t('tf.alt.all') }, { v: 'high', label: t('tf.alt.high') }, { v: 'low', label: t('tf.alt.low') }]} />
       <label className="lyr tf-gnd"><input type="checkbox" checked={ground} onChange={e => set({ ...prefs, ground: e.target.checked })} /><span>{t('tf.ground')}</span></label>
-      {!exchange && <>
       {wide && !openSky && <p className="src-warn">
         {st.area?.openSkyFailure === 'timeout'
           ? (lang === 'fr' ? 'Délai de connexion à OpenSky dépassé' : 'OpenSky connection timed out')
@@ -80,11 +79,11 @@ export function TrafficPanel({ onCanada, lang, exchange, st, prefs, set, t, now,
         <Seg label={t('tf.trail')} value={trail} onChange={v => set({ ...prefs, trail: v })} options={([0, 2, 5, 10] as const).map(v => ({ v, label: v ? `${v} min` : t('tf.trail.off') }))} />
       </div>
       {trail > 0 && <p className="muted small" data-trail-note>{t(st.demo ? 'tf.trail.noteDemo' : 'tf.trail.note', { n: trail })}</p>}
-      </>}
       {fl?.coloured ? (
         <p className="muted tf-key" data-role-key>
           <span><i className="ac-k" style={{ background: ROLE_COL.arr }} />{t('tf.k.arr')} ↓</span><span><i className="ac-k ac-dep" />{t('tf.k.dep')} ↑</span>
           {!fl.demo && <span><i className="ac-k ac-probable" />{t('tf.k.probable')} ↑?</span>}
+          {!fl.demo && <span><i className="ac-k ac-arr ac-probable" />{t('tf.k.probableArr')} ↓?</span>}
           <span><i className="ac-k" style={{ background: ROLE_COL.oth }} />{t('tf.k.oth')}</span><span><i className="ac-k ac-em" />{t('tf.k.em')}</span>
         </p>
       ) : (
@@ -92,8 +91,8 @@ export function TrafficPanel({ onCanada, lang, exchange, st, prefs, set, t, now,
       )}
       <p className="muted">{t('tf.dragLabel')}</p>
       {openSky && <p className="muted">The OpenSky Network · {lang === 'fr' ? 'Données communautaires. Ne pas utiliser pour la navigation.' : 'Community data. For situational awareness only.'}</p>}
-      {!exchange && !openSky && !st.demo && <p className="muted"><a href="https://adsb.fi/" target="_blank" rel="noopener noreferrer">adsb.fi</a> · {lang === 'fr' ? 'Usage personnel non commercial uniquement. Ne pas utiliser pour la navigation.' : 'Personal, non-commercial use only. Do not use for navigation.'}</p>}
-      {!exchange && !openSky && <p className="muted">{t('tf.source')}</p>}
+      {!openSky && !st.demo && <p className="muted"><a href="https://adsb.fi/" target="_blank" rel="noopener noreferrer">adsb.fi</a> · {lang === 'fr' ? 'Usage personnel non commercial uniquement. Ne pas utiliser pour la navigation.' : 'Personal, non-commercial use only. Do not use for navigation.'}</p>}
+      {!openSky && <p className="muted">{t('tf.source')}</p>}
       <p className="muted tf-fr24">{t('tf.fr24.hint')}</p>
     </div>
   );
@@ -132,8 +131,9 @@ function FlowControls({ fl, flow, set, t, now }: { fl: FlowProps; flow: Flow; se
       <div className="tf-flow-st" data-flow-st>
         {fl.demo && <p>{t('tf.flow.demo')}</p>}
         {!fl.demo && showArr && <p data-flow-arr><b className="tf-role arr"><i aria-hidden="true" />{t('tf.flow.arr')}</b>{' '}
-          {arr.source === 'faa' && <>{onMap(fl.counts.arr)} · {t('tf.flow.faa', { n: arr.set?.ids.size ?? 0, t: zulu(arr.faa?.fetchedAt) })}</>}
-          {arr.source === 'fr24' && fr24Line(arr.fr24, 'in', fl.counts.arr)}
+          {t('tf.flow.summary', { n: fl.counts.probableArr, k: fl.counts.arr - fl.counts.probableArr })} ·{' '}
+          {arr.source === 'faa' && <>{t('tf.flow.faa', { n: arr.set?.ids.size ?? 0, t: zulu(arr.faa?.fetchedAt) })}</>}
+          {arr.source === 'fr24' && fr24Line(arr.fr24, 'in', fl.counts.arr - fl.counts.probableArr)}
           {arr.faa?.loading && !arr.source && t('tf.flow.loading')}
           {!all && arr.faa?.covered === false && <span className="src-warn"> {t('tf.flow.notFaa', { ap })}</span>}
           {all && notCov.length > 0 && <span className="muted"> {t('tf.flow.notFaaSome', { list: notCov.join(', ') })}</span>}

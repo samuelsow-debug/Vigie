@@ -63,7 +63,7 @@ var setupOpen = (b) => !b.users.some((u) => u.admin && usable(u));
 var passcodeAllowed = (b) => !b.passcodeOff || setupOpen(b);
 
 // server/http.ts
-var VERSION = "4.2.0";
+var VERSION = "4.3.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -2430,9 +2430,9 @@ function providerHeaders(o) {
   return o.provider === "openai" ? { authorization: "Bearer " + o.key } : { "x-api-key": o.key, "anthropic-version": "2023-06-01" };
 }
 async function checkModel(o) {
-  const host2 = o.provider === "openai" ? "https://api.openai.com" : "https://api.anthropic.com";
+  const host = o.provider === "openai" ? "https://api.openai.com" : "https://api.anthropic.com";
   try {
-    const response = await fetch(host2 + "/v1/models/" + encodeURIComponent(o.model), {
+    const response = await fetch(host + "/v1/models/" + encodeURIComponent(o.model), {
       method: "GET",
       headers: providerHeaders(o),
       signal: AbortSignal.timeout(7e3),
@@ -8698,7 +8698,7 @@ async function regionalTraffic(lat, lon, box, batch = 0) {
   const usable2 = results.filter((v) => v.fetchedAt && !v.error && !v.stale);
   const area = { lat, lon, r: 0, box, adsbFi: true, ...canada ? { canada, requestedRegions: canadaPoints.length } : {}, regions: usable2.map((v) => v.area) };
   const cooldown = Math.max(fiRetryUntil, results.length ? 0 : fiBusyUntil);
-  const retryAt3 = cooldown > Date.now() ? new Date(cooldown).toISOString() : void 0;
+  const retryAt2 = cooldown > Date.now() ? new Date(cooldown).toISOString() : void 0;
   if (!usable2.length) {
     return {
       configured: true,
@@ -8706,7 +8706,7 @@ async function regionalTraffic(lat, lon, box, batch = 0) {
       fetchedAt: null,
       ac: [],
       total: 0,
-      retryAt: retryAt3,
+      retryAt: retryAt2,
       error: results[0]?.error ?? "adsb.fi busy",
       source: fiSource
     };
@@ -8729,7 +8729,7 @@ async function regionalTraffic(lat, lon, box, batch = 0) {
     total: byHex.size,
     fetchedAt: new Date(Math.min(...usable2.map((v) => Date.parse(v.fetchedAt)))).toISOString(),
     quotaLeft: remaining.length ? Math.min(...remaining) : null,
-    retryAt: retryAt3,
+    retryAt: retryAt2,
     truncated: usable2.some((v) => v.truncated) || void 0
   };
 }
@@ -9602,58 +9602,8 @@ var handleHealth = wrap(async (_req, url) => {
   return json({ version: VERSION, now: (/* @__PURE__ */ new Date()).toISOString(), instanceStarted: probe.value, auth, atis, traffic: { local: "adsb.fi", nationwide: "OpenSky", fr24Key: Boolean(env("VIGIE_FR24_KEY")) }, warnings });
 });
 
-// server/adsbx.ts
-var host = "adsbexchange-com1.p.rapidapi.com";
-var retryAt2 = 0;
-var adsbx = wrap(async (req, url) => {
-  if (!env("VIGIE_PASSCODE")?.trim()) return json({ error: "protection" }, { status: 403 });
-  const key = env("VIGIE_ADSBX_RAPIDAPI_KEY")?.trim();
-  if (!key) return json({ error: "key" }, { status: 503 });
-  if (req.method !== "POST" || req.headers.get("x-vigie-snapshot") !== "adsbx" || req.headers.get("sec-fetch-site") !== "same-origin") return json({ error: "request" }, { status: 403 });
-  const latitude = url.searchParams.get("lat"), longitude = url.searchParams.get("lon");
-  const lat = Number(latitude), lon = Number(longitude);
-  if (!latitude?.trim() || !longitude?.trim() || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return json({ error: "area" }, { status: 400 });
-  if (Date.now() < retryAt2) return json({ error: "limit", retryAt: retryAt2 }, { status: 429 });
-  retryAt2 = Date.now() + 6e4;
-  try {
-    const response = await fetch(`https://${host}/v2/lat/${lat.toFixed(3)}/lon/${lon.toFixed(3)}/dist/50/`, {
-      headers: { "x-rapidapi-host": host, "x-rapidapi-key": key, accept: "application/json" },
-      redirect: "error",
-      signal: AbortSignal.timeout(22e3)
-    });
-    if (response.status === 429) {
-      retryAt2 = Math.max(retryAt2, rateLimitUntil(response));
-      return json({ error: "limit", retryAt: retryAt2 }, { status: 429 });
-    }
-    if (!response.ok) {
-      const body2 = await response.json().catch(() => null);
-      const message2 = typeof body2?.message === "string" ? body2.message : "";
-      const error = /invalid api key/i.test(message2) ? "invalidKey" : /not subscribed/i.test(message2) ? "subscription" : "provider";
-      return json({ error, status: response.status }, { status: 502 });
-    }
-    const body = await response.json();
-    if (!Array.isArray(body?.ac ?? body?.aircraft) || body.error || body.msg && !/^(no error|ok)$/i.test(body.msg)) throw new Error();
-    const stamp2 = Number(body.now);
-    const at = stamp2 < 1e12 ? stamp2 * 1e3 : stamp2;
-    if (!Number.isFinite(at) || Date.now() - at >= 6e4 || at > Date.now() + 1e4)
-      return json({ error: "timestamp" }, { status: 502 });
-    const remaining = response.headers.get("x-ratelimit-requests-remaining");
-    return json({
-      ...normalizeAdsb(body),
-      at,
-      retryAt: retryAt2,
-      remaining: remaining && /^\d+$/.test(remaining) ? Number(remaining) : null
-    });
-  } catch (err) {
-    if (err instanceof Error && err.name === "TimeoutError")
-      return json({ error: "timeout" }, { status: 504 });
-    return json({ error: "provider" }, { status: 502 });
-  }
-});
-
 // server/trafficRoute.ts
 function handleTracks2(req) {
-  if (new URL(req.url).searchParams.get("what") === "adsbx") return adsbx(req);
   if (req.method !== "GET") return json({ error: "Method not allowed" }, { status: 405 });
   return handleTracks(req);
 }

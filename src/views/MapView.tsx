@@ -29,9 +29,9 @@ import { aviationBase } from './MapBase';
 import { boundaryLabel, edgeLabelLayer, type Labelled } from './firLabels';
 import { FLTPLAN_URL, adsbExchangeUrl, fr24Url, skyVectorUrl } from '../extLinks';
 import { ProcPanel, type ProcFeed } from './ProcPanel';
-import { useAdsbExchange } from './useAdsbExchange';
 import { createTrafficLayer, departureBlue, useTraffic } from './MapTraffic';
-import { departureRoles } from './departures';
+import { departureRoles, RoleMemory } from './departures';
+import { readLegs, type ArrivalLists } from '../../shared/flightLegs';
 import { useTrafficTags } from './useTrafficTags';
 import { watchTrafficLabels } from './trafficLabels';
 import { openAircraftCard } from './Fr24Card';
@@ -689,41 +689,41 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
     }
     setCanadaRequest(n => n + 1);
   };
-  const community = useTraffic(map, mapReady, !background && Boolean(lp.on.traffic), demo,
+  const tf = useTraffic(map, mapReady, !background && Boolean(lp.on.traffic), demo,
     canadaTraffic ? 60 : lp.traffic?.every ?? 30, canadaTraffic ? canadaRequest : 0);
-  const exchange = useAdsbExchange(map, mapReady && !background && !!lp.on.traffic && !demo && !canadaTraffic, lang);
-  const snapshot = canadaTraffic ? undefined : exchange.snapshot;
-  const feed = snapshot ?? community;
-  const openSky = !snapshot && !demo && !!community.area?.openSky;
-  useEffect(() => {
-    if (map.current?.getContainer().querySelector('.fr24-pop')) map.current.closePopup();
-  }, [snapshot]);
+  const openSky = !demo && !!tf.area?.openSky;
   const { tags, controls: tagControls } = useTrafficTags(!!lp.on.traffic && !background, zoom, lang);
-  const tf = feed;
   const tfAlt = lp.traffic?.alt ?? 'all', tfGround = lp.traffic?.ground ?? false;
   const tfFlow = lp.traffic?.flow ?? 'all';
   const apChoices = views.map(v => v.icao);
   const tfAp = focusIcao ?? (lp.traffic?.ap && apChoices.includes(lp.traffic.ap) ? lp.traffic.ap :
     demo && !lp.traffic?.ap && apChoices.includes('CYYZ') ? 'CYYZ' : ALL_MONITORED);
   const roles = useRoles(Boolean(lp.on.traffic), tfAp, apChoices, demo);
-  const known = useMemo(() => ({ arr: roles.arr.set, dep: roles.dep.set }), [roles.arr.set, roles.dep.set]);
+  // The FAA list is matched leg by leg (departureRoles), never by callsign alone.
+  const known = useMemo(() => ({ arr: roles.arr.source === 'faa' ? null : roles.arr.set, dep: roles.dep.set }), [roles.arr.set, roles.arr.source, roles.dep.set]);
+  const demandLists = useLive(s => s.feeds.demand.data) as { airports?: ArrivalLists } | null;
+  const legs = useMemo(() => demo || !lp.on.traffic ? undefined : readLegs(demandLists?.airports), [demo, lp.on.traffic, demandLists]);
+  const roleMemory = useRef(new RoleMemory());
   const trails = useRef(new TrailStore());
   const scope = tfAp === ALL_MONITORED ? apChoices.join(',') : tfAp;
   const fields = useMemo(() => scope.split(',').map(getAirport).filter((a): a is Airport => !!a), [scope]);
   const altim = useMemo(() => new Map(views.map(v => [v.icao, v.metarStale ? null : v.metar?.altimInHg ?? null])), [views]);
   const roleSets = useMemo(() => departureRoles(tf.ac,
-    demo || tf.stale || !tf.fetchedAt ? [] : fields, trails.current, tf.fetchedAt ?? 0, known, icao => altim.get(icao) ?? null),
-    [tf.ac, fields, demo, tf.stale, tf.fetchedAt, known, altim]);
+    demo || tf.stale || !tf.fetchedAt ? [] : fields, trails.current, tf.fetchedAt ?? 0, known, icao => altim.get(icao) ?? null, { legs, memory: roleMemory.current }),
+    [tf.ac, fields, demo, tf.stale, tf.fetchedAt, known, altim, legs]);
   const coloured = Boolean(roleSets.arr || roleSets.dep || (!demo && fields.length));
   const tfList = useMemo(() => showFilter(tf.ac, tfFlow, roleSets), [tf.ac, tfFlow, roleSets]);
   const roleCounts = useMemo(() => {
-    const c = { arr: 0, dep: 0, probable: roleSets.probable.size, faa: roleSets.faa.size };
-    for (const x of tf.ac) { const r = roleOf(x, roleSets); if (r) c[r]++; }
+    const c = { arr: 0, dep: 0, probable: 0, probableArr: 0, faa: roleSets.faa.size };
+    for (const x of tf.ac) {
+      const r = roleOf(x, roleSets);
+      if (r) { c[r]++; if (roleSets.probable.has(x.h)) c[r === 'arr' ? 'probableArr' : 'probable']++; }
+    }
     return c;
   }, [tf.ac, roleSets]);
   // Only draw regions that actually returned a fresh position list.
-  const complete = community.area?.requestedRegions != null && community.area.regions?.length === community.area.requestedRegions;
-  const regions = lp.on.traffic && !snapshot && !demo && !complete ? community.area?.regions : undefined;
+  const complete = tf.area?.requestedRegions != null && tf.area.regions?.length === tf.area.requestedRegions;
+  const regions = lp.on.traffic && !demo && !complete ? tf.area?.regions : undefined;
   useEffect(() => {
     const m = map.current;
     if (!m || !mapReady || !regions) return;
@@ -733,7 +733,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
     }))).addTo(m);
     return () => { outlines.remove(); };
   }, [regions, mapReady]);
-  const limit = lp.on.traffic && feed.capped && !feed.demo && feed.area && feed.fetchedAt != null ? feed.area : null;
+  const limit = lp.on.traffic && tf.capped && !tf.demo && tf.area && tf.fetchedAt != null ? tf.area : null;
   useEffect(() => {
     const m = map.current;
     if (!m || !mapReady || !limit) return;
@@ -744,14 +744,14 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   }, [limit?.lat, limit?.lon, limit?.r, mapReady, lang]); // eslint-disable-line react-hooks/exhaustive-deps
   const trafficLayer = useRef<ReturnType<typeof createTrafficLayer> | null>(null);
   useEffect(() => () => { trafficLayer.current?.clear(); trafficLayer.current = null; }, []);
-  const tfTrail = snapshot ? 0 : lp.traffic?.trail ?? DEFAULT_TRAIL;
+  const tfTrail = lp.traffic?.trail ?? DEFAULT_TRAIL;
   // Store actual observations in memory only. A rolling batch can change
   // without changing the oldest timestamp displayed by the map.
-  useEffect(() => { trails.current.clear(); }, [demo, lp.on.traffic]);
+  useEffect(() => { trails.current.clear(); roleMemory.current.clear(); }, [demo, lp.on.traffic]);
   useEffect(() => {
-    if (lp.on.traffic && !snapshot && !tf.stale && tf.fetchedAt && tf.ac.length)
+    if (lp.on.traffic && !tf.stale && tf.fetchedAt && tf.ac.length)
       trails.current.add(tf.ac, tf.area?.requestedRegions ? Date.now() : tf.fetchedAt);
-  }, [lp.on.traffic, snapshot, tf.ac, tf.fetchedAt, tf.stale, tf.area?.requestedRegions]);
+  }, [lp.on.traffic, tf.ac, tf.fetchedAt, tf.stale, tf.area?.requestedRegions]);
   const [trailTick, setTrailTick] = useState(0);
   const tfEvery = lp.traffic?.every ?? 30;
   useEffect(() => {
@@ -774,6 +774,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
       if (!r) return null;
       if (r === 'dep') return t(roleSets.probable.has(x.h) ? 'tf.flow.probable' :
         roleSets.faa.has(x.h) ? 'tf.flow.faaDep' : 'tf.flow.roleDep', { ap: roleAirport(x, roleSets.dep) ?? tfAp });
+      if (roleSets.probable.has(x.h)) return t('tf.flow.probableArr', { ap: roleAirport(x, roleSets.arr) ?? tfAp });
       const ap = roleAirport(x, roleSets.arr) ?? tfAp, o = x.c ? roleSets.arr?.origin.get(x.c.toUpperCase()) : undefined;
       return roles.arr.source === 'faa' ? t('tf.flow.roleArrFaa', { ap, o: o ?? '?' }) : t('tf.flow.roleArr', { ap });
     };
@@ -786,12 +787,12 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   useEffect(() => {
     const m = map.current;
     if (!m || !lp.on.traffic) return;
-    const a = snapshot ? 'Traffic: ADS-B Exchange' : openSky
+    const a = openSky
       ? 'Traffic: <a href="https://opensky-network.org/" target="_blank" rel="noopener">The OpenSky Network</a>'
       : 'Traffic: <a href="https://adsb.fi/" target="_blank" rel="noopener">adsb.fi</a>';
     m.attributionControl.addAttribution(a);
     return () => { m.attributionControl.removeAttribution(a); };
-  }, [lp.on.traffic, mapReady, snapshot, openSky, canadaTraffic]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [lp.on.traffic, mapReady, openSky, canadaTraffic]); // eslint-disable-line react-hooks/exhaustive-deps
   const [tfNow, setTfNow] = useState(Date.now());
   useEffect(() => { if (!lp.on.traffic) return; const i = window.setInterval(() => setTfNow(Date.now()), 5000); return () => window.clearInterval(i); }, [lp.on.traffic]);
   // enroute waypoints and navaids (FAA live, DAH behind the passcode, OurAirports bundled), on one canvas
@@ -1013,7 +1014,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   const extra = (key: string) => {
     if (key === 'runways') return <p className="muted small bp-panel">{t('map.rw.note', { n: 10, m: 15 })}</p>;
     if (key === 'procs') return <ProcPanel procs={procs} views={views} prefs={lp.proc ?? {}} set={proc => setLayerPrefs({ proc })} t={t} />;
-    if (key === 'traffic') return <TrafficPanel onCanada={focusIcao || canadaTraffic ? undefined : showCanada} lang={lang} exchange={!!snapshot} st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: roles, ap: tfAp, fixed: !!focusIcao, choices: apChoices, shown: tfList, demo, counts: roleCounts, coloured }} />;
+    if (key === 'traffic') return <TrafficPanel onCanada={focusIcao || canadaTraffic ? undefined : showCanada} lang={lang} st={tf} prefs={lp.traffic ?? {}} set={traffic => setLayerPrefs({ traffic })} t={t} now={tfNow} flow={{ st: roles, ap: tfAp, fixed: !!focusIcao, choices: apChoices, shown: tfList, demo, counts: roleCounts, coloured }} />;
     if (key === 'adm') {
       const shown = views.filter(v => admData[v.icao]);
       return (
@@ -1133,7 +1134,6 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
             {lang === 'fr' ? 'Fond incomplet · Utiliser Aviation' : 'Incomplete map · Use Aviation'}
           </button>}
           {tagControls}
-          {!canadaTraffic && exchange.controls}
           {openSky && !tf.stale && tf.state === 'ok' && (
             <span className="tf-map-warning" role="status" style={{ color: 'inherit', borderColor: 'currentColor' }}>
               OpenSky · {lang === 'fr' ? 'Actualisation' : 'Refresh'} 60 s

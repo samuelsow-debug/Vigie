@@ -53,6 +53,12 @@ Open **Settings → AI provider** to select OpenAI or Claude for this browser. B
 
 
 
+## 4.3 — arrival and departure colours
+
+- **Reported (amber ↓, solid blue ↑).** The FAA lists are matched by callsign *and* by time: a flight that has landed, or is listed for later, no longer colours the aircraft. A flight listed for another monitored airport is a departure from its origin.
+- **Estimated (yellow ↓?, light blue ↑?).** Where no report applies, the adsb.fi movement is used: a final approach or a descent towards one field, a climb out of or away from one field. Nearby fields compete (Billy Bishop and Pearson, Saint-Hubert and Montréal). A departure keeps its colour after the climb, until it lands or changes callsign. Estimates may be wrong; grey means unknown.
+- **ADS-B Exchange snapshot removed.** `VIGIE_ADSBX_RAPIDAPI_KEY` is no longer read and can be deleted. The *View on ADS-B Exchange* links remain.
+
 ## 4.2 — sign in with a username and a PIN
 
 - **Each person has a username and a PIN** (6 to 12 digits). An administrator adds them under **Settings → Account → People**; Vigie shows a temporary PIN once, and the person chooses their own at the first sign-in, within 7 days. A browser stays signed in for 30 days.

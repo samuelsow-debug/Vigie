@@ -2,7 +2,7 @@
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright, expect
 
@@ -10,6 +10,7 @@ base = sys.argv[1]
 flight = dict(h='abc123', c='TST12', lat=45.53, lon=-73.675, trk=43, gs=185,
               vr=1600, a=2350, age=2, src='adsb_icao')
 now = datetime.now(timezone.utc).isoformat()
+soon = lambda m: (datetime.now(timezone.utc) + timedelta(minutes=m)).isoformat()
 calls = []
 
 def respond(route):
@@ -20,17 +21,11 @@ def respond(route):
                 rsc={}, removed=dict(expired=[], cancelled=[], replaced=[]))
     if url.path == '/api/tracks':
         calls.append(what)
-        if what == 'adsbx':
-            assert route.request.method == 'POST'
-            assert route.request.headers.get('x-vigie-snapshot') == 'adsbx'
-            assert abs(float(query['lat'][0]) - 45.47) < 0.1
-            assert abs(float(query['lon'][0]) + 73.74) < 0.1
-            body = dict(at=int(datetime.now(timezone.utc).timestamp()*1000), ac=[dict(flight, h='def456', c='ALT34', lat=45.54, lon=-73.665)])
         if what == 'traffic':
-            body = dict(configured=True, fetchedAt=now, ac=[flight], total=1, source='adsb.lol',
+            body = dict(configured=True, fetchedAt=now, ac=[flight], total=1, source='adsb.fi',
                         area={k:float(query[k][0]) for k in ('lat','lon','r')})
     elif url.path == '/api/demand' and 'CYYZ' in query.get('ids',[''])[0]:
-        flights = [dict(acid='TST12',origin='CYUL')] if confirmed else []
+        flights = [dict(acid='TST12',origin='CYUL',etd='A27/0000',eta='E27/0100',etdIso=soon(-5),etaIso=soon(60))] if confirmed else []
         body = dict(airports=dict(CYYZ=dict(ok=True,covered=True,fetchedAt=now,
                     data=dict(icao='CYYZ',rates=[],fixes=[],totalFlights=len(flights),cancelled=0,buckets=[dict(start=now,status={},raw={},fix={},center={},total=len(flights),flights=flights)]))))
     route.fulfill(json=body)
@@ -62,21 +57,6 @@ with sync_playwright() as p:
         expect(page.locator('.fr24-card')).to_contain_text('FAA flight origin' if confirmed else 'Probable departure from CYUL')
         assert set(calls) == {'traffic'}, calls
         print('PASS', profile, fill, calls)
-        if not confirmed:
-            # Blocked storage must leave the community feed in place and avoid spending any requests.
-            page.evaluate("sessionStorage.setItem('vigie.adsbx.requests', 'invalid')")
-            button = page.locator('[data-adsbx-snapshot]')
-            button.tap()
-            expect(page.locator('.map-tool.src-warn')).to_contain_text('No request sent')
-            assert 'adsbx' not in calls
-            page.evaluate("sessionStorage.removeItem('vigie.adsbx.requests')")
-            page.once('dialog', lambda d: d.accept())
-            button.tap()
-            expect(marker.locator('.ac-l')).to_contain_text('ALT34', timeout=15000)
-            page.locator('[data-adsbx-return]').tap()
-            expect(marker.locator('.ac-l')).to_contain_text('TST12')
-            expect(button).to_be_disabled()
-            assert calls.count('adsbx') == 1 and not errors, (calls, errors)
-            print('PASS ADS-B Exchange manual request, budget, return to adsb.lol and cooldown')
+        assert page.locator('[data-adsbx-snapshot]').count() == 0
         page.close()
     browser.close()

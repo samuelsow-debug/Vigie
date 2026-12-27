@@ -273,8 +273,8 @@ export function useTraffic(map: React.MutableRefObject<L.Map | null>, mapReady: 
 
 // ---------------------------------------------------------------- drawing
 
-/** Amber arrivals (↓), blue departures (↑) and grey others. Emergency markers keep priority. */
-export const ROLE_COL = { probable: '#abe6ff', arr: '#f59e0b', dep: '#48bfff', oth: '#94a3b8', plain: '#60a5fa' } as const;
+/** Amber arrivals (↓), blue departures (↑), their estimates in yellow and light blue (↓? ↑?), and grey others. Emergency markers keep priority. */
+export const ROLE_COL = { probable: '#abe6ff', probableArr: '#fde047', arr: '#f59e0b', dep: '#48bfff', oth: '#94a3b8', plain: '#60a5fa' } as const;
 // Choose by the surface behind the symbol, which can differ from the app theme.
 export const departureBlue = (dark: boolean) => dark ? ROLE_COL.dep : '#0064d9';
 const FADE = [0.25, 0.5, 0.9] as const;
@@ -316,10 +316,10 @@ export function createTrafficLayer(map?: L.Map): {
       if (present.has(x.h)) continue;
       present.add(x.h);
       const band = altBand(x.a), em = emergencyOf(x), role = o.role ? o.role(x) : null;
-      const probable = role === 'dep' && !em && o.probable?.has(x.h);
-      const arrow = probable ? ' ↑?' : role === 'arr' ? ' ↓' : role === 'dep' ? ' ↑' : '';
+      const probable = role && !em && o.probable?.has(x.h);
+      const arrow = probable ? (role === 'arr' ? ' ↓?' : ' ↑?') : role === 'arr' ? ' ↓' : role === 'dep' ? ' ↑' : '';
       const label = `${x.c ?? x.h.toUpperCase()} ${altHundreds(x.a)}${arrow}`.trim();
-      const roleCls = probable ? ' ac-dep ac-probable' : o.role && !em ? ` ac-${role ?? 'oth'}` : '';
+      const roleCls = probable ? ` ac-${role} ac-probable` : o.role && !em ? ` ac-${role ?? 'oth'}` : '';
       const className = `ac ac-${band}${roleCls}${em ? ' ac-em' : ''}${x.src === 'mlat' ? ' ac-mlat' : ''}${o.stale ? ' ac-stale' : ''}`;
       const tag = o.tags && !o.tags.visible(x.h) ? '' : `<span class="ac-l">${esc(label)}</span>`;
       const html = `<i data-ac="${esc(x.c ?? x.h)}"${role ? ` data-role="${role}"` : ''} style="transform:rotate(${Math.round(x.trk ?? 0)}deg)">${PLANE}</i>${tag}`;
@@ -347,7 +347,7 @@ export function createTrafficLayer(map?: L.Map): {
         Object.assign(entry, { lon, ac: x, pick: o.tags?.pick ?? onPick, html, className, tooltip, z });
       }
       if (o.trail && o.trail.windowMs > 0) {
-        const col = probable ? ROLE_COL.probable : role === 'dep' ? o.departureColor ?? ROLE_COL.dep
+        const col = probable ? (role === 'arr' ? ROLE_COL.probableArr : ROLE_COL.probable) : role === 'dep' ? o.departureColor ?? ROLE_COL.dep
           : o.role ? ROLE_COL[role ?? 'oth'] : ROLE_COL.plain;
         let n = 0;
         for (const piece of trailPieces(o.trail.store.get(x.h), o.trail.windowMs, o.trail.now, x)) {

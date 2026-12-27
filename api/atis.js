@@ -360,7 +360,7 @@ var setupOpen = (b) => !b.users.some((u) => u.admin && usable(u));
 var passcodeAllowed = (b) => !b.passcodeOff || setupOpen(b);
 
 // server/http.ts
-var VERSION = "4.2.0";
+var VERSION = "4.3.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {

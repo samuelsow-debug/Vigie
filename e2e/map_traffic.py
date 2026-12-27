@@ -13,7 +13,7 @@ def check(name, cond, detail=''):
 
 LIVE = {'configured': True, 'fetchedAt': '2026-12-04T01:19:55Z', 'area': {'lat': 43.75, 'lon': -79.5, 'r': 175}, 'total': 3, 'quotaLeft': 812, 'source': 'adsb.fi',
         'ac': [{'h': 'aaaaa1', 'c': 'TEST01', 'r': 'C-TEST', 't': 'B38M', 'a': 34000, 'gs': 450, 'trk': 270, 'vr': 0, 'sq': '2345', 'em': None, 'lat': 43.8, 'lon': -79.4, 'age': 1, 'src': 'adsb_icao'},
-               {'h': 'aaaaa2', 'c': 'TEST02', 'r': None, 't': 'DH8D', 'a': 7000, 'gs': 210, 'trk': 60, 'vr': -800, 'sq': '4321', 'em': None, 'lat': 43.6, 'lon': -79.8, 'age': 4, 'src': 'mlat'},
+               {'h': 'aaaaa2', 'c': 'TEST02', 'r': None, 't': 'DH8D', 'a': 7000, 'gs': 210, 'trk': 60, 'vr': 0, 'sq': '4321', 'em': None, 'lat': 43.6, 'lon': -79.8, 'age': 4, 'src': 'mlat'},
                {'h': 'aaaaa3', 'c': 'TEST03', 'r': None, 't': None, 'a': 'gnd', 'gs': 5, 'trk': 150, 'vr': None, 'sq': None, 'em': None, 'lat': 43.68, 'lon': -79.62, 'age': 2, 'src': 'adsb_icao'}]}
 
 FR24_ANS = {'configured': True, 'found': True, 'cached': False, 'credits': 8, 'fetchedAt': '2026-12-04T01:20:05Z', 'error': None,
@@ -207,7 +207,7 @@ with sync_playwright() as p:
     fr = []
     ctx, page = new_page({'traffic': True}, demo=False, fr24=fr, traffic={'flow': 'arr', 'ap': 'CYYZ'})
     st = page.locator('[data-flow-st]').inner_text()
-    check('Arrivals CYYZ: only the aircraft on the FAA arrival list (by callsign), free', ids(page) == ['TEST01'] and '1 on the map' in st and 'FAA arrival list' in st and 'free' in st and fr == [], (ids(page), st))
+    check('Arrivals CYYZ: only the aircraft on the FAA arrival list (by callsign), free', ids(page) == ['TEST01'] and '0 probable · 1 confirmed' in st and 'FAA arrival list' in st and 'free' in st and fr == [], (ids(page), st))
     page.locator('.ac i[data-ac="TEST01"]').click(); page.wait_for_timeout(400)
     check('Its card says it is arriving CYYZ from KORD (FAA list)', 'Arriving CYYZ from KORD (FAA arrival list)' in page.locator('.fr24-card').inner_text())
     page.locator('.leaflet-popup-close-button').first.click(); page.wait_for_timeout(200)
@@ -255,7 +255,7 @@ with sync_playwright() as p:
     check('After the departures query: arrival amber ↓ and departure blue ↑ together; the unknown ground aircraft hidden',
           ids(page) == ['TEST01', 'TEST02'] and role('TEST02') == 'dep' and 'ac-dep' in cls('TEST02') and page.locator('.ac:has(i[data-ac="TEST02"]) .ac-l').inner_text().endswith('↑') and len(fr) == 1, (ids(page), fr))
     st = page.locator('[data-flow-st]').inner_text()
-    check('Counts per role on the map, and the credits spent', '1 on the map · FAA arrival list' in st and '1 departures' in st and '6 credits' in st, st)
+    check('Counts per role on the map, and the credits spent', '0 probable · 1 confirmed · FAA arrival list' in st and '1 departures' in st and '6 credits' in st, st)
     n_dem = len(dh)
     page.locator('[data-flow-ap]').select_option('*'); page.wait_for_timeout(900)
     st = page.locator('[data-flow-st]').inner_text()
@@ -269,7 +269,7 @@ with sync_playwright() as p:
     ctx.close()
     ctx, page = new_page({'traffic': True}, demo=False, lang='fr', traffic={'flow': 'both', 'ap': '*'})
     txt = page.locator('.tf-flow').inner_text()
-    check('French: Arr. + Dép., Tous les aéroports suivis, sources confirmées', 'Arr. + Dép.' in txt and 'Tous les aéroports suivis' in page.locator('[data-flow-ap]').inner_text() and 'Bleu clair' in txt, txt[:200])
+    check('French: Arr. + Dép., Tous les aéroports suivis, sources confirmées', 'Arr. + Dép.' in txt and 'Tous les aéroports suivis' in page.locator('[data-flow-ap]').inner_text() and 'bleu clair' in txt, txt[:200])
     ctx.close()
 
     # ---------------------------------------------------------------- 1.46: history trails, built from the refreshes since the map opened
@@ -323,7 +323,7 @@ with sync_playwright() as p:
     # ---------------------------------------------------------------- off, French
     ctx, page = new_page({'traffic': True}, lang='fr')
     txt = page.locator('.tf-panel').inner_text()
-    check('French panel', 'aéronefs affichés' in txt and 'Pas une surveillance ATC' in txt and 'Afficher les aéronefs au sol' in txt, txt[:120])
+    check('French panel', 'aéronefs affichés' in txt and 'Ne pas utiliser pour la navigation' in txt and 'Afficher les aéronefs au sol' in txt, txt[:120])
     tt = tip(page, 'i[data-ac="DEMO106"]')
     check('French hover (route, transpondeur, urgence)', 'route' in tt and 'transpondeur 7700' in tt and '7700 — urgence' in tt, tt.replace('\n', ' | '))
     layer_box(page, 'traffic').uncheck(); time.sleep(.5)
