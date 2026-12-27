@@ -60,12 +60,30 @@ export function startTrafficPolling(o: {
   let active: { id: number; controller: AbortController; area: TrafficArea; timeout?: Timer } | null = null;
   let current: TrafficState = o.initial && Boolean(o.initial.demo) === o.demo ? o.initial : { state: 'idle', ac: [] };
   let lastArea = current.area;
-  let batch = 1, retried = false, nextBatchAt = 0;
-  const aircraft = new Map<string, TrafficAc>();
-  const regions = new Map<string, { lat: number; lon: number; r: number }>();
-  let firstAt: number | undefined;
-  // National searches are explicitly dated snapshots, never local live fixes.
-  const maxAge = (s: TrafficState) => s.area?.requestedRegions ? 300_000 : TRAFFIC_MAX_AGE_MS;
+  let batch = 1, nextBatchAt = 0, quotaFailures = 0;
+  const batches = new Map<number, { at: number; result: TrafficResult }>();
+  const canadaAge = 300_000;
+  const maxAge = (s: TrafficState) => s.area?.requestedRegions ? canadaAge : TRAFFIC_MAX_AGE_MS;
+  // Replace a whole batch, including empty responses. Keep the other two on
+  // screen while refreshing and expire each independently during outages.
+  function nationalSnapshot(state: TrafficState): TrafficState {
+    const aircraft = new Map<string, TrafficAc>();
+    const regions = new Map<string, { lat: number; lon: number; r: number }>();
+    let oldest = Infinity, truncated = false;
+    for (const [id, { at, result }] of batches) {
+      if (Date.now() - at >= canadaAge) { batches.delete(id); continue; }
+      oldest = Math.min(oldest, at);
+      truncated ||= !!result.truncated;
+      for (const p of result.area.regions ?? []) regions.set(p.lat + ',' + p.lon, p);
+      for (const x of result.ac) {
+        const observedAt = x.observedAt ?? at - (x.age ?? 0) * 1000;
+        if (observedAt > (aircraft.get(x.h)?.observedAt ?? -Infinity)) aircraft.set(x.h, { ...x, observedAt });
+      }
+    }
+    return { ...state, area: { ...state.area!, regions: [...regions.values()] },
+      ac: [...aircraft.values()], fetchedAt: batches.size ? oldest : state.fetchedAt,
+      stale: state.stale || (!batches.size && state.fetchedAt != null), truncated };
+  }
   const everyMs = Math.max(5_000, o.everySec * 1000);
   const validTime = (s?: string | null) => { const t = s ? Date.parse(s) : NaN; return Number.isFinite(t) ? t : undefined; };
   const retained = (s: TrafficState) => s.fetchedAt != null && Date.now() - s.fetchedAt < maxAge(s);
@@ -78,9 +96,11 @@ export function startTrafficPolling(o: {
     && (inside(a, current.area) || Boolean(returned && inside(returned, current.area)));
   function emit(next: TrafficState) {
     if (stopped) return;
-    current = next;
+    current = next.area?.requestedRegions ? nationalSnapshot(next) : next;
     clearTimeout(expiryTimer);
-    if (current.ac.length && current.fetchedAt != null) {
+    if (current.area?.requestedRegions && batches.size && current.fetchedAt != null) {
+      expiryTimer = setTimeout(() => emit(current), current.fetchedAt + canadaAge - Date.now());
+    } else if (current.ac.length && current.fetchedAt != null) {
       const remaining = current.fetchedAt + maxAge(current) - Date.now();
       if (remaining <= 0) current = { ...current, ac: [], stale: true };
       else expiryTimer = setTimeout(() => emit({ ...current, ac: [], stale: true }), remaining);
@@ -88,7 +108,8 @@ export function startTrafficPolling(o: {
     o.onState(current);
   }
   function expire() {
-    if (current.ac.length && !retained(current)) emit({ ...current, ac: [], stale: true });
+    if (current.area?.requestedRegions && batches.size && !retained(current)) emit(current);
+    else if (current.ac.length && !retained(current)) emit({ ...current, ac: [], stale: true });
   }
   function cancel() {
     generation++;
@@ -121,6 +142,7 @@ export function startTrafficPolling(o: {
     expire();
     if (!o.visible()) return;
     const a = o.area();
+    if (a.canada && nextBatchAt > Date.now()) { schedule(); return; }
     nextBatchAt = 0;
     // ADSB.lol quota must not block switching to the independent wide feed.
     if (a.box) retryAt = 0;
@@ -156,24 +178,22 @@ export function startTrafficPolling(o: {
       // OpenSky on its own schedule even if the backup has exhausted its quota.
       retryAt = nextRetryAt;
       if (a.canada && j.area?.requestedRegions) {
-        const limited = retryAt > Date.now();
-        const retry = limited && !retried && retryAt <= Date.now() + 90_000;
-        if (retry) retried = true;
-        else batch++;
-        if (retry || (!limited && batch <= 3)) nextBatchAt = Math.max(Date.now() + 60_000, retryAt);
-        if (at != null && !j.stale && !j.error) {
-          firstAt = Math.min(firstAt ?? at, at);
-          for (const p of j.area.regions ?? []) regions.set(p.lat + ',' + p.lon, p);
-          for (const x of j.ac) {
-            const observedAt = x.observedAt ?? at - (x.age ?? 0) * 1000;
-            if (observedAt > (aircraft.get(x.h)?.observedAt ?? -Infinity)) aircraft.set(x.h, { ...x, observedAt });
-          }
-        }
+        const throttled = retryAt > Date.now();
+        const success = at != null && !j.stale && !j.error;
+        if (success) batches.set(batch, { at, result: j });
+        // Give the provider at least a minute between batches and back off
+        // repeated quota failures even when Retry-After is short.
+        quotaFailures = throttled ? Math.min(6, quotaFailures + 1) : 0;
+        if (throttled) retryAt = Math.max(retryAt, Date.now() + 60_000 * 2 ** (quotaFailures - 1));
+        const delay = batch === 3 ? 100_000 : 60_000;
+        nextBatchAt = Math.max(Date.now() + delay, retryAt);
+        if (!throttled) batch = batch % 3 + 1;
         const prior = current.area?.requestedRegions ? current.area : undefined;
-        emit({ state: limited ? 'quota' : j.error ? 'error' : 'ok', scanning: !!nextBatchAt,
-          area: { ...prior, ...j.area, regions: [...regions.values()] }, configured: j.configured,
-          fetchedAt: firstAt, ac: [...aircraft.values()], quotaLeft: j.quotaLeft, error: j.error,
-          retryAt: retryAt || undefined, truncated: current.truncated || j.truncated });
+        emit({ state: throttled ? 'quota' : j.error ? 'error' : 'ok',
+          scanning: !throttled && batches.size < 3 && success,
+          area: { ...prior, ...j.area }, configured: j.configured,
+          fetchedAt: prior ? current.fetchedAt : undefined, ac: [], quotaLeft: j.quotaLeft,
+          error: j.error, retryAt: retryAt || undefined });
       }
       else if (j.error || j.stale || retryAt > Date.now()) failed(j.error, a, j);
       else if (newerLocal(at, a, j.area)) {
@@ -181,6 +201,7 @@ export function startTrafficPolling(o: {
         emit({ ...current, state: 'ok', error: undefined, retryAt: undefined, capped: limited(a) });
       }
       else {
+        if (a.canada) { batches.clear(); batch = 1; quotaFailures = 0; }
         lastArea = j.area ?? a;
         emit({ state: 'ok', ac: j.ac, fetchedAt: at, configured: j.configured, area: j.area ?? a,
           capped: limited(a, j.area ?? a), stale: false, quotaLeft: j.quotaLeft, truncated: j.truncated });
@@ -189,7 +210,11 @@ export function startTrafficPolling(o: {
       if (!stopped && id === generation) failed(e instanceof Error ? e.message : String(e), a);
     } finally {
       clearTimeout(request.timeout);
-      if (!stopped && id === generation) { active = null; schedule(); }
+      if (!stopped && id === generation) {
+        active = null;
+        if (a.canada && !current.area?.openSky && !nextBatchAt) nextBatchAt = Date.now() + 60_000;
+        schedule();
+      }
     }
   }
   const move = () => {
@@ -211,6 +236,7 @@ export function startTrafficPolling(o: {
   const visibility = () => {
     // Keep a pending national sweep through brief iPad tab changes.
     if (o.area().canada && !current.area?.openSky && current.state !== 'idle') {
+      expire();
       if (!active) schedule();
       return;
     }
