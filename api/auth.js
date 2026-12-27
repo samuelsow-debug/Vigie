@@ -259,8 +259,13 @@ var listed = (b, now = Date.now()) => ({
   })).sort((a, z) => a.name.localeCompare(z.name))
 });
 
+// package.json
+var version = "4.3.1";
+
+// shared/version.ts
+var VERSION = version;
+
 // server/http.ts
-var VERSION = "4.3.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -3777,8 +3782,8 @@ var EntityDecoder = class {
    * Call this as soon as the document's `<?xml version="...">` declaration is parsed.
    * @param {1.0|1.1|number} version
    */
-  setXmlVersion(version) {
-    this._ncrXmlVersion = version === 1.1 ? 1.1 : 1;
+  setXmlVersion(version2) {
+    this._ncrXmlVersion = version2 === 1.1 ? 1.1 : 1;
   }
   // -------------------------------------------------------------------------
   // Primary API

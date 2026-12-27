@@ -1,4 +1,5 @@
 // Settings, change acknowledgements, airport search, sources/limitations, passcode gate.
+import { VERSION } from '../../shared/version';
 import { useMemo, useState } from 'react';
 import { tzdataOutdated } from '../../shared/tz';
 import { AIRPORT_META, getAirport, searchAirports } from '../airports';
@@ -55,7 +56,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         <button className="btn btn-quiet" onClick={() => { setUi({ modal: 'about' }); }}>{t('set.about')}</button>{' '}
         <button className="btn btn-quiet danger" onClick={() => { if (window.confirm(t('set.resetConfirm'))) { window.dispatchEvent(new Event('vigie:reset-shift')); reset(); onClose(); } }}>{t('set.reset')}</button>
         <p className="small muted">{t('side.keys')}</p>
-        <p className="small muted">Vigie 4.2{health?.version && ' · API ' + health.version}</p>
+        <p className="small muted">Vigie {VERSION}{health?.version && ' · API ' + health.version}</p>
       </section>
     </Drawer>
   );

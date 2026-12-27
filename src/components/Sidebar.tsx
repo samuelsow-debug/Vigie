@@ -1,4 +1,5 @@
 // Side menu: sections, the monitoring scope (tick to monitor, drag / touch-and-hold to reorder), tools.
+import { VERSION } from '../../shared/version';
 import { priorityAttention } from '../airportPriority';
 import { useEffect, useState } from 'react';
 import { closestCenter, DndContext, KeyboardSensor, MouseSensor, TouchSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
@@ -109,7 +110,7 @@ export function Sidebar({ views }: { views: AirportView[] }) {
         title={t('nav.overview') + ' (0)'} aria-current={prefs.view === 'overview' ? 'page' : undefined}>
         <BrandMark />
         <span>
-          <span className="brand-name">Vigie <small>4.2</small></span>
+          <span className="brand-name">Vigie <small>{VERSION}</small></span>
           <span className="brand-sub">{t('nav.overview')}</span>
         </span>
       </button>

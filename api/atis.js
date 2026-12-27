@@ -359,8 +359,13 @@ var usable = (u, now = Date.now()) => u.key === passKey() && !(u.tempUntil && u.
 var setupOpen = (b) => !b.users.some((u) => u.admin && usable(u));
 var passcodeAllowed = (b) => !b.passcodeOff || setupOpen(b);
 
+// package.json
+var version = "4.3.1";
+
+// shared/version.ts
+var VERSION = version;
+
 // server/http.ts
-var VERSION = "4.3.0";
 var USER_AGENT = `Vigie/${VERSION} (aviation ops situational awareness; low-frequency cached polling)`;
 var env = (k) => {
   try {
@@ -3517,8 +3522,8 @@ var EntityDecoder = class {
    * Call this as soon as the document's `<?xml version="...">` declaration is parsed.
    * @param {1.0|1.1|number} version
    */
-  setXmlVersion(version) {
-    this._ncrXmlVersion = version === 1.1 ? 1.1 : 1;
+  setXmlVersion(version2) {
+    this._ncrXmlVersion = version2 === 1.1 ? 1.1 : 1;
   }
   // -------------------------------------------------------------------------
   // Primary API
