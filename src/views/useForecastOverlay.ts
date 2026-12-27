@@ -11,8 +11,10 @@ function viewport(map:L.Map) {
   const sw = L.CRS.EPSG3857.project(bounds.getSouthWest());
   const ne = L.CRS.EPSG3857.project(bounds.getNorthEast());
   const {x,y} = map.getSize();
-  return {bounds,bbox:[sw.x,sw.y,ne.x,ne.y].map(Math.round).join(','),
-    width:Math.max(1,Math.min(1400,x)),height:Math.max(1,Math.min(1000,y))};
+  const scale = Math.min(2,2400/Math.max(1,x),1600/Math.max(1,y));
+  const metresPerPixel = (ne.x-sw.x)*Math.cos(map.getCenter().lat*Math.PI/180)/Math.max(1,x);
+  return {bounds,metresPerPixel,bbox:[sw.x,sw.y,ne.x,ne.y].map(Math.round).join(','),
+    width:Math.max(1,Math.round(x*scale)),height:Math.max(1,Math.round(y*scale))};
 }
 
 // Keep only the current image and one look-ahead. A late response must
@@ -62,7 +64,12 @@ export function useForecastOverlay(map:RefObject<L.Map|null>, data:Forecast, at:
         layer.off('load').off('error').remove();
       }};
       cache.set(key,frame);
+      // Soften cell edges at high zoom. Leave the source image, airport
+      // values and vector fronts untouched. The user can show raw cells.
+      const spacing = isHourlyFeed(data.model) ? 0 : {gfs:25000,rdps:10000,rap:13000,hrrr:2500}[data.model];
+      const blur = Math.min(5,spacing/view!.metresPerPixel/5);
       layer.once('load',()=>finish('ready')).once('error',()=>finish('error')).addTo(map.current!);
+      layer.getElement()?.style.setProperty('--mf-soften',blur.toFixed(2)+'px');
     }
     // Debounce dragging. Start preloading only after the visible request succeeds.
     const timer = window.setTimeout(()=>{

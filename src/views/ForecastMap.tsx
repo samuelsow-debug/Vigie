@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { ForecastFronts } from './ForecastFronts';
 import { rateColors } from '../../shared/forecastOverlay';
 import { useForecastOverlay } from './useForecastOverlay';
 import { isHourlyFeed, type Forecast, type Sample } from '../../shared/modelForecast';
@@ -28,12 +29,46 @@ function category(s?: Sample) {
   return s.types.some(t=>[5,6,7].includes(t)) ? 2 : 1;
 }
 
-export default function ForecastMap({data,future,date,time,label,fmt,l}:Props) {
+export default function ForecastMap(props:Props) {
+  const {data,l} = props;
+  const [hd,setHd] = useState(false);
+  const [regional,setRegional] = useState<Forecast|null>();
+  useEffect(()=>{
+    if (!hd) return;
+    const ctl = new AbortController();
+    setRegional(undefined);
+    fetch('/api/wx?what=model&model=hrrr&grid=1&icao='+data.icao,{signal:ctl.signal})
+      .then(async r=>{
+        if (!r.ok) throw Error();
+        const d:Forecast = await r.json();
+        if (d.icao!==data.icao || d.model!=='hrrr' || !Number.isFinite(d.run) || d.stale ||
+          !d.samples.some(s=>s.at>=Date.now())) throw Error();
+        if (!ctl.signal.aborted) setRegional(d);
+      }).catch(()=>{if (!ctl.signal.aborted) {setRegional(null); setHd(false);}});
+    return ()=>ctl.abort();
+  },[hd,data]);
+  const future = regional?.samples.filter(s=>s.at>=Date.now());
+  const active = hd && regional && future?.length ? regional : undefined;
+  return <>
+    {(data.model!=='hrrr' || data.run===null) && <div className="mf-top mf-detail">
+      <button className="btn btn-sm" aria-pressed={!!active} onClick={()=>setHd(!hd)}>
+        {active ? l('Back to ','Retour à ')+data.model.toUpperCase() : hd && regional===undefined
+          ? l('Cancel loading HRRR','Annuler le chargement HRRR') : l('High resolution · HRRR','Haute résolution · HRRR')}
+      </button>
+      <small>{regional===null ? l('HRRR unavailable here. Original forecast shown.','HRRR indisponible ici. Prévision initiale affichée.')
+        : l('Map only · 2.5 km grid · limited regional coverage','Carte seulement · grille de 2,5 km · couverture régionale limitée')}</small>
+    </div>}
+    <MapTimeline key={active?'regional':'original'} {...props} data={active??data} future={active?future!:props.future}/>
+  </>;
+}
+
+function MapTimeline({data,future,date,time,label,fmt,l}:Props) {
   const prefs = usePersist(s=>s.prefs);
   const codes = [...new Set([data.icao,...activeAirports(prefs)])].join(',');
   const airports = useMemo(()=>codes.split(',').map(getAirport).filter((a):a is Airport=>!!a),[codes]);
   const host = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
+  const [smooth,setSmooth] = useState(true);
   const [baseError,setBaseError] = useState(false);
   const [radarError,setRadarError] = useState(false);
   const [history,setHistory] = useState<number[]>();
@@ -80,7 +115,7 @@ export default function ForecastMap({data,future,date,time,label,fmt,l}:Props) {
         const {icao} = queue.shift()!;
         let samples: Sample[] | null = null;
         try {
-          const r = await fetch('/api/wx?what=model&icao='+icao+'&model='+data.model,{signal});
+          const r = await fetch('/api/wx?what=model&icao='+icao+'&model='+data.model+(data.model==='hrrr' && data.run!=null?'&grid=1':''),{signal});
           if (r.ok) {
             const d:Forecast = await r.json();
             if (d.icao===icao && d.model===data.model && d.run===data.run && !d.stale && Array.isArray(d.samples))
@@ -153,17 +188,21 @@ export default function ForecastMap({data,future,date,time,label,fmt,l}:Props) {
         : data.model.toUpperCase()+(grid?l(' · Precipitation',' · Précipitations'):l(' · Airport forecast',' · Prévisions aux aéroports'))}</strong>
       <b className="mono">{stamp(at)}</b>
     </div>
-    <div className="mf-canvas" ref={host} style={{background:AVIATION_COLORS.water}}/>
+    {grid && <small>{data.model==='gfs'?'0.25°':data.model==='hrrr'?'2.5 km':data.model==='rdps'?'10 km':'13 km'}
+      {' · '}{l('Run','Cycle')} {stamp(data.run!)}</small>}
+    <div className="mf-canvas" ref={host} data-smooth={smooth} style={{background:AVIATION_COLORS.water}}/>
+    {!observed && <ForecastFronts map={map} times={frames} at={at} seek={seek} stamp={stamp} l={l}/>}
     {grid && <div className="mf-scale">
       <div className="mf-top">
+        <label><input type="checkbox" checked={smooth} onChange={e=>setSmooth(e.target.checked)}/> {l('Smooth shading','Lissage')}</label>
         <span>{l('Liquid equivalent','Équivalent en eau')} · mm/h</span>
         {overlay.status==='loading' && <small role="status">{l('Loading overlay…','Chargement de la couche…')}</small>}
         {overlay.status==='error' && <span role="alert">{l('Overlay unavailable','Couche indisponible')}{' '}
           <button className="btn btn-sm" onClick={overlay.reload}>{l('Retry','Réessayer')}</button></span>}
         {overlay.status==='ready' && <small>{data.model==='rdps'?'ECCC':'NOAA'} · Unidata</small>}
       </div>
-      <div className="mf-bands">{rateColors.map((color,i)=><span key={color}>
-        <i style={{backgroundColor:color}}/>{i===7?'≥':''}{fmt(2**(i-4))}
+      <div className="mf-bands" style={{backgroundImage:'linear-gradient(to right,'+rateColors.join(',')+')'}}>{Array.from({length:9},(_,i)=><span key={i}>
+        {i===8?'≥':''}{fmt(2**(i-4))}
       </span>)}</div>
     </div>}
     {!observed && !grid && <small>{l('Airport data only. Continuous precipitation maps require a model grid.',
