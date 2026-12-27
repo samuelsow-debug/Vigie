@@ -97,6 +97,33 @@ describe('/api/tracks?what=traffic (adsb.lol mocked)', () => {
     expect(JSON.stringify(r.body)).not.toContain('TESTKEY');
     expect(r.headers.get('cache-control')).toBe('private, no-store');
   });
+  it('uses the entire visible box and keeps more than a point query worth of aircraft', async () => {
+    process.env.VIGIE_ADSB_KEY = 'TESTKEY';
+    reply = () => Response.json({ aircraft: Array.from({ length: 1600 }, (_, i) =>
+      ({ hex: (0xa00000 + i).toString(16), lat: 45, lon: -120 + i / 32 })) });
+    const r = await get('/api/tracks?what=traffic&lat=45&lon=-95&r=250&box=30,60,-125,-65');
+    expect(calls).toEqual([{ url: 'https://re-api.adsb.lol/?box=30,60,-125,-65', key: 'TESTKEY' }]);
+    expect(r.body.area.box).toBe('30,60,-125,-65');
+    expect(r.body.ac).toHaveLength(1600);
+    expect(r.body.truncated).toBeUndefined();
+    expect(JSON.stringify(r.body)).not.toContain('TESTKEY');
+  });
+  it('accepts date-line crossings and rejects malformed bounds before fetching', async () => {
+    process.env.VIGIE_ADSB_KEY = 'TESTKEY';
+    const path = '/api/tracks?what=traffic&lat=0&lon=180&r=250&box=';
+    for (const box of ['-91,30,20,40', '45,40,10,20', '0,10,,20', '0,10,20,NaN']) {
+      expect((await get(path + box)).status).toBe(400);
+    }
+    await get(path + '-10,10,170,-170');
+    expect(calls.map(c => c.url)).toEqual(['https://re-api.adsb.lol/?box=-10,10,170,-170']);
+  });
+  it('reports the actual local footprint if the key cannot use re-api', async () => {
+    process.env.VIGIE_ADSB_KEY = 'TESTKEY';
+    reply = () => calls.length === 1 ? new Response(null, { status: 403 }) : Response.json({ ac: [] });
+    const r = await get('/api/tracks?what=traffic&lat=40&lon=-90&r=250&box=10,70,-120,-60');
+    expect(r.body.area).toEqual({ lat: 40, lon: -90, r: 250 });
+    expect(calls[1].url).toContain('/v2/point/');
+  });
   it('shares one upstream call for 15 s between nearby requests', async () => {
     await get('/api/tracks?what=traffic&lat=50.01&lon=-100.01&r=90');
     await get('/api/tracks?what=traffic&lat=49.99&lon=-99.99&r=80');

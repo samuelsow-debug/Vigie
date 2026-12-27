@@ -1,0 +1,30 @@
+import { describe, expect, it, vi } from 'vitest';
+import { viewArea } from '../src/views/MapTraffic';
+
+vi.mock('leaflet', () => ({ default: {} }));
+vi.mock('react', () => ({ useEffect: vi.fn(), useRef: vi.fn(), useState: vi.fn() }));
+
+function view(south: number, north: number, west: number, east: number) {
+  return viewArea({
+    getCenter: () => ({ lat: (south + north) / 2, lng: (west + east) / 2 }),
+    getBounds: () => ({
+      getNorthEast: () => ({ lat: north, lng: east }),
+      getNorthWest: () => ({ lat: north, lng: west }),
+      getSouthEast: () => ({ lat: south, lng: east }),
+      getSouthWest: () => ({ lat: south, lng: west }),
+    }),
+  } as unknown as Parameters<typeof viewArea>[0]);
+}
+
+describe('live map traffic bounds', () => {
+  it('keeps local views on the point endpoint', () => {
+    expect(view(43, 44, -79, -78).box).toBeUndefined();
+  });
+  it('rounds all four edges outward', () => {
+    expect(view(33.11, 60.9, -128.03, -55.95).box).toBe('33,61,-128.25,-55.75');
+  });
+  it('wraps the date line and requests the whole longitude range for repeated worlds', () => {
+    expect(view(-10, 10, 170, 190).box).toBe('-10,10,170,-170');
+    expect(view(-85, 85, -230, 230).box).toBe('-85,85,-180,180');
+  });
+});
