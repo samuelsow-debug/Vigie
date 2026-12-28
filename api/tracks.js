@@ -8627,6 +8627,7 @@ var canadaPoints = [
 var fiSource = "adsb.fi \xB7 https://adsb.fi/ \xB7 personal non-commercial use only";
 var fiBusyUntil = 0;
 var fiRetryUntil = 0;
+var canadaOffsets = /* @__PURE__ */ new Map();
 async function reserveFiBatch(single) {
   if (Date.now() < Math.max(fiBusyUntil, fiRetryUntil)) return false;
   const duration = single ? 7e3 : 45e3;
@@ -8708,7 +8709,13 @@ async function fiPoints(points) {
 async function regionalTraffic(lat, lon, box, batch = 0) {
   const canada = batch > 0;
   const points = canada ? canadaPoints.slice((batch - 1) * 13, batch * 13) : regionalPoints(lat, lon, box);
+  const offset = canadaOffsets.get(batch) ?? 0;
+  if (offset) points.push(...points.splice(0, offset));
   const results = await fiPoints(points);
+  if (canada && results.length) {
+    if (results.length === points.length) canadaOffsets.delete(batch);
+    else if (fiRetryUntil <= Date.now()) canadaOffsets.set(batch, (offset + results.length) % points.length);
+  }
   const usable2 = results.filter((v) => v.fetchedAt && !v.error && !v.stale);
   const area = { lat, lon, r: 0, box, adsbFi: true, ...canada ? { canada, requestedRegions: canadaPoints.length } : {}, regions: usable2.map((v) => v.area) };
   const cooldown = Math.max(fiRetryUntil, results.length ? 0 : fiBusyUntil);
@@ -8731,8 +8738,8 @@ async function regionalTraffic(lat, lon, box, batch = 0) {
     const fetched = Date.parse(v.fetchedAt);
     for (const ac of v.ac) {
       if (ac.lat < south || ac.lat > north || (west <= east ? ac.lon < west || ac.lon > east : ac.lon < west && ac.lon > east)) continue;
-      const at = fetched - (ac.age ?? 0) * 1e3;
-      if (at > (byHex.get(ac.h)?.at ?? -Infinity)) byHex.set(ac.h, { ac: canada ? { ...ac, observedAt: at } : ac, at });
+      const at = fetched - Math.max(0, ac.age ?? 0) * 1e3;
+      if (at > (byHex.get(ac.h)?.at ?? -Infinity)) byHex.set(ac.h, { ac: { ...ac, observedAt: at }, at });
     }
   }
   const remaining = usable2.flatMap((v) => v.quotaLeft == null ? [] : [v.quotaLeft]);

@@ -129,6 +129,9 @@ const canadaPoints = [
 const fiSource = 'adsb.fi · https://adsb.fi/ · personal non-commercial use only';
 let fiBusyUntil = 0;
 let fiRetryUntil = 0;
+// Keep just a cursor for each fixed 13-point group on this worker. No
+// aircraft data or extra requests are needed to resume a slow sweep.
+const canadaOffsets = new Map<number, number>();
 async function reserveFiBatch(single: boolean) {
   if (Date.now() < Math.max(fiBusyUntil, fiRetryUntil)) return false;
   const duration = single ? 7000 : 45_000;
@@ -197,7 +200,15 @@ async function fiPoints(points: typeof canadaPoints): Promise<TrafficResult[]> {
 async function regionalTraffic(lat: number, lon: number, box: string, batch = 0): Promise<TrafficResult> {
   const canada = batch > 0;
   const points = canada ? canadaPoints.slice((batch - 1) * 13, batch * 13) : regionalPoints(lat, lon, box);
+  const offset = canadaOffsets.get(batch) ?? 0;
+  if (offset) points.push(...points.splice(0, offset));
   const results = await fiPoints(points);
+  if (canada && results.length) {
+    // A partial run without a provider cooldown hit the deadline. Start at
+    // the first unvisited point next time, keeping the same cache and lease.
+    if (results.length === points.length) canadaOffsets.delete(batch);
+    else if (fiRetryUntil <= Date.now()) canadaOffsets.set(batch, (offset + results.length) % points.length);
+  }
   const usable = results.filter(v => v.fetchedAt && !v.error && !v.stale);
   const area = { lat, lon, r: 0, box, adsbFi: true, ...(canada ? { canada, requestedRegions: canadaPoints.length } : {}), regions: usable.map(v => v.area) };
   const cooldown = Math.max(fiRetryUntil, results.length ? 0 : fiBusyUntil);
@@ -214,8 +225,10 @@ async function regionalTraffic(lat: number, lon: number, box: string, batch = 0)
     for (const ac of v.ac) {
       if (ac.lat < south || ac.lat > north ||
           (west <= east ? ac.lon < west || ac.lon > east : ac.lon < west && ac.lon > east)) continue;
-      const at = fetched - (ac.age ?? 0) * 1000;
-      if (at > (byHex.get(ac.h)?.at ?? -Infinity)) byHex.set(ac.h, { ac: canada ? { ...ac, observedAt: at } : ac, at });
+      // Each point was sampled at a different instant. The batch timestamp
+      // describes its oldest area and cannot date later aircraft positions.
+      const at = fetched - Math.max(0, ac.age ?? 0) * 1000;
+      if (at > (byHex.get(ac.h)?.at ?? -Infinity)) byHex.set(ac.h, { ac: { ...ac, observedAt: at }, at });
     }
   }
   const remaining = usable.flatMap(v => v.quotaLeft == null ? [] : [v.quotaLeft]);
@@ -266,4 +279,4 @@ async function wideTraffic(lat: number, lon: number, box: string, canada: boolea
   }
 }
 
-export const _resetTraffic = () => { fiBusyUntil = fiRetryUntil = 0; resetOpenSky(); };
+export const _resetTraffic = () => { fiBusyUntil = fiRetryUntil = 0; canadaOffsets.clear(); resetOpenSky(); };

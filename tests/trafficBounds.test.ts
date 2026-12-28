@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { wideCanadaView, viewArea, startTrafficPolling, type TrafficState } from '../src/views/MapTraffic';
+import { trafficHandover, wideCanadaView, viewArea, startTrafficPolling, type TrafficState } from '../src/views/MapTraffic';
 
 vi.mock('leaflet', () => ({ default: {} }));
 vi.mock('react', () => ({ useEffect: vi.fn(), useRef: vi.fn(), useState: vi.fn() }));
@@ -162,3 +162,37 @@ it('keeps personal Canada traffic updating for 24 hours with only adsb.fi point 
     poll.stop(); _resetTraffic(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.useRealTimers();
   }
 }, 30000);
+
+it('keeps valid positions through idle and loading, never on demo, empty success or expiry', () => {
+  const old: TrafficState = { state: 'ok', ac: [{ h: 'abcdef' } as TrafficState['ac'][number]], fetchedAt: 1000 };
+  const next: TrafficState = { state: 'loading', ac: [] };
+  expect(trafficHandover(old, { ...next, state: 'idle' }, 1500)).toMatchObject({ ac: old.ac, state: 'loading' });
+  expect(trafficHandover(old, next, 2500).ac).toBe(old.ac);
+  expect(trafficHandover(old, next, 121000)).toBe(next);
+  expect(trafficHandover({ ...old, demo: true }, next, 1500)).toBe(next);
+  expect(trafficHandover({ ...old, stale: true }, next, 1500)).toBe(next);
+  expect(trafficHandover(old, { ...next, state: 'ok' }, 1500).ac).toEqual([]);
+});
+
+it('cannot move an aircraft back to an older overlapping report on a new sweep', async () => {
+  vi.useFakeTimers();
+  const area = { ...view(41, 84, -142, -52), canada: true, requestedRegions: 39 };
+  const states: TrafficState[] = [];
+  let n = 0;
+  vi.stubGlobal('fetch', async () => {
+    n++;
+    const ac = n === 4 ? [{ h: 'a', lat: 48, age: 55 }] :
+      n === 3 ? [{ h: 'a', lat: 49, age: 0 }] : n === 7 ? [{ h: 'a', lat: 51, age: 0 }] : [];
+    return Response.json({ area, ac, fetchedAt: new Date().toISOString() });
+  });
+  const poll = startTrafficPolling({ area: () => area, visible: () => true, everySec: 60,
+    demo: false, onState: s => states.push(s) });
+  try {
+    await vi.advanceTimersByTimeAsync(151000);
+    expect(states.at(-1)?.ac[0].lat).toBe(49);
+    await vi.advanceTimersByTimeAsync(100000);
+    expect(states.at(-1)?.ac).toEqual([]);
+    await vi.advanceTimersByTimeAsync(50000);
+    expect(states.at(-1)?.ac[0].lat).toBe(51);
+  } finally { poll.stop(); vi.unstubAllGlobals(); vi.useRealTimers(); }
+});

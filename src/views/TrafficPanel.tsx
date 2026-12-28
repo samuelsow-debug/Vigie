@@ -79,8 +79,8 @@ export function TrafficPanel({ onCanada, lang, st, prefs, set, t, now, flow: fl 
         <Seg label={t('tf.trail')} value={trail} onChange={v => set({ ...prefs, trail: v })} options={([0, 2, 5, 10] as const).map(v => ({ v, label: v ? `${v} min` : t('tf.trail.off') }))} />
       </div>
       <p className="muted small">{lang === 'fr'
-        ? 'Le cercle pointillé indique une position estimée selon la vitesse et la route reçues. Estimation limitée à 10 s sous 5 000 pi, à 30 s au-delà et jusqu’à 65 s dès 10 000 pi si les mises à jour sont espacées. Les tirets sur la trace indiquent des relevés espacés.'
-        : 'A dotted ring marks a position estimated from reported speed and track. Estimates stop after 10 s below 5,000 ft, 30 s above, or up to 65 s from 10,000 ft on slower feeds. Dashes on a trail indicate widely spaced reports.'}</p>
+        ? 'Le cercle pointillé indique une position estimée selon la vitesse et la route reçues. Estimation limitée à 10 s sous 5 000 pi, à 30 s au-delà et jusqu’à 65 s dès 10 000 pi si les mises à jour sont espacées. Un cercle en tirets indique une estimation arrêtée. Les tirets sur la trace indiquent des relevés espacés.'
+        : 'A dotted ring marks a position estimated from reported speed and track. Estimates stop after 10 s below 5,000 ft, 30 s above, or up to 65 s from 10,000 ft on slower feeds. A dashed ring marks a stopped estimate. Dashes on a trail indicate widely spaced reports.'}</p>
       {trail > 0 && <p className="muted small" data-trail-note>{t(st.demo ? 'tf.trail.noteDemo' : 'tf.trail.note', { n: trail })}</p>}
       {fl?.coloured ? (
         <p className="muted tf-key" data-role-key>

@@ -127,3 +127,13 @@
   filter: drop-shadow(0 1px 1px rgba(0,0,0,.55));
   transform-origin: 0 0; transform: rotate(var(--lead-angle, 0rad)) translateX(10px);
 }
+
+/* Country-scale symbols keep the 20px touch target. Per-icon blur filters
+   otherwise make WebKit repaint hundreds of offscreen surfaces on iPad. */
+.mapbox.z-lo .ac svg, .mapbox.z-lo .ac.ac-lead::before { filter:none; }
+.mapbox.z-country .ac:not(.ac-em) i { scale:.53; }
+.mapbox.z-country .ac:not(.ac-em) svg { stroke-width:1.8; stroke:#162335; }
+.mapbox.z-country .ac.ac-estimated::after { inset:4px; opacity:.65; }
+.mapbox.z-country .ac.ac-lead::before { transform:rotate(var(--lead-angle,0rad)) translateX(5px); border-top-width:1.5px; }
+.mapbox .ac.ac-paused:not(.ac-em) i { opacity:.68; }
+.mapbox .ac.ac-paused::after { border-style:dashed; }
