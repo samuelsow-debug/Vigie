@@ -69,12 +69,17 @@ export function startTrafficPolling(o: {
   let batch = 1, nextBatchAt = 0, quotaFailures = 0;
   const batches = new Map<number, { at: number; result: TrafficResult }>();
   const canadaAge = 300_000;
+  // Overlapping circles can retain an older sighting after the newer
+  // circle has been refreshed. Never replay that older fix.
+  const latestFix = new Map<string, number>();
   const maxAge = (s: TrafficState) => s.area?.requestedRegions ? canadaAge : TRAFFIC_MAX_AGE_MS;
   // Replace a whole batch, including empty responses. Keep the other two on
   // screen while refreshing and expire each independently during outages.
   function nationalSnapshot(state: TrafficState): TrafficState {
     const aircraft = new Map<string, TrafficAc>();
     const regions = new Map<string, { lat: number; lon: number; r: number }>();
+    const cutoff = Date.now() - canadaAge - 60_000;
+    for (const [hex, time] of latestFix) if (time < cutoff) latestFix.delete(hex);
     let oldest = Infinity, truncated = false;
     for (const [id, { at, result }] of batches) {
       if (Date.now() - at >= canadaAge) { batches.delete(id); continue; }
@@ -85,6 +90,10 @@ export function startTrafficPolling(o: {
         const observedAt = x.observedAt ?? at - (x.age ?? 0) * 1000;
         if (observedAt > (aircraft.get(x.h)?.observedAt ?? -Infinity)) aircraft.set(x.h, { ...x, observedAt });
       }
+    }
+    for (const [hex, fix] of aircraft) {
+      if (fix.observedAt! < (latestFix.get(hex) ?? -Infinity)) aircraft.delete(hex);
+      else latestFix.set(hex, fix.observedAt!);
     }
     return { ...state, area: { ...state.area!, regions: [...regions.values()] },
       ac: [...aircraft.values()], fetchedAt: batches.size ? oldest : state.fetchedAt,
@@ -186,7 +195,7 @@ export function startTrafficPolling(o: {
       if (a.canada && j.area?.requestedRegions) {
         const throttled = retryAt > Date.now();
         const success = at != null && !j.stale && !j.error;
-        if (success) batches.set(batch, { at, result: j });
+        if (success && at >= (batches.get(batch)?.at ?? -Infinity)) batches.set(batch, { at, result: j });
         // Give the provider at least a minute between batches and back off
         // repeated quota failures even when Retry-After is short.
         quotaFailures = throttled ? Math.min(6, quotaFailures + 1) : 0;
@@ -207,7 +216,7 @@ export function startTrafficPolling(o: {
         emit({ ...current, state: 'ok', error: undefined, retryAt: undefined, capped: limited(a) });
       }
       else {
-        if (a.canada) { batches.clear(); batch = 1; quotaFailures = 0; }
+        if (a.canada) { batches.clear(); latestFix.clear(); batch = 1; quotaFailures = 0; }
         lastArea = j.area ?? a;
         emit({ state: 'ok', ac: j.ac, fetchedAt: at, configured: j.configured, area: j.area ?? a,
           capped: limited(a, j.area ?? a), stale: false, quotaLeft: j.quotaLeft, truncated: j.truncated });
@@ -259,6 +268,15 @@ export function startTrafficPolling(o: {
   } };
 }
 
+// Keep the displayed feed separate from the replacement polling session.
+// A new poll emits idle, then loading, before its first usable response.
+export function trafficHandover(old: TrafficState, next: TrafficState, now: number): TrafficState {
+  if (next.state !== 'idle' && next.state !== 'loading') return next;
+  if (old.demo || next.demo || old.stale || !old.ac.length || old.fetchedAt == null ||
+      now >= old.fetchedAt + TRAFFIC_MAX_AGE_MS) return next;
+  return { ...old, state: 'loading', scanning: false };
+}
+
 export function useTraffic(map: React.MutableRefObject<L.Map | null>, mapReady: boolean, on: boolean, demo: boolean, everySec: number, canadaRequest = 0): TrafficState {
   const [st, setSt] = useState<TrafficState>({ state: 'idle', ac: [] });
   const last = useRef<TrafficState>({ state: 'idle', ac: [] });
@@ -266,23 +284,18 @@ export function useTraffic(map: React.MutableRefObject<L.Map | null>, mapReady: 
     const m = map.current;
     if (!on || !mapReady || !m) { last.current = { state: 'idle', ac: [] }; setSt(last.current); return; }
     const national = canadaRequest > 0;
+    const previous = last.current;
     let handover: ReturnType<typeof setTimeout> | undefined;
     const poll = startTrafficPolling({ area: () => national
       ? { lat: 60, lon: -97, r: 250, box: CANADA_BOX, canada: true, capped: false }
       : viewArea(m), visible: () => !document.hidden, everySec, demo,
       initial: national || last.current.area?.canada ? undefined : last.current, onState: s => {
-        // Keep a recent snapshot visibly stale during the handover. The
-        // old feed must not seed polling, quota state or the new coverage.
         clearTimeout(handover);
-        const old = last.current;
-        if (s.state === 'loading' && old.ac.length && !old.demo && !demo && old.fetchedAt &&
-            Date.now() - old.fetchedAt < TRAFFIC_MAX_AGE_MS) {
-          setSt({ ...old, state: 'loading', stale: true });
-          handover = setTimeout(() => setSt(s), old.fetchedAt + TRAFFIC_MAX_AGE_MS - Date.now());
-          return;
-        }
-        last.current = s;
-        setSt(s);
+        const displayed = demo ? s : trafficHandover(previous, s, Date.now());
+        const publish = (value: TrafficState) => { last.current = value; setSt(value); };
+        publish(displayed);
+        if (displayed !== s) handover = setTimeout(() => publish(s),
+          Math.max(0, previous.fetchedAt! + TRAFFIC_MAX_AGE_MS - Date.now()));
       } });
     m.on('moveend', poll.move);
     document.addEventListener('visibilitychange', poll.visibility);
@@ -327,7 +340,7 @@ export function createTrafficLayer(map?: L.Map): {
   // Keep the renderer in the group so removing traffic also removes its canvas.
   const renderer = L.canvas({ padding: 0.2 });
   g.addLayer(renderer);
-  type AircraftMarker = { motion?: Motion; pixel?: L.Point; lead?: boolean; marker: L.Marker; lon: number; ac: TrafficAc; pick?: PickAircraft; html: string; className: string; tooltip: string; z: number };
+  type AircraftMarker = { motion?: Motion; pixel?: L.Point; drawn?: L.Point; outside?: boolean; lead?: boolean; marker: L.Marker; lon: number; ac: TrafficAc; pick?: PickAircraft; html: string; className: string; tooltip: string; z: number };
   const markers = new Map<string, AircraftMarker>();
   const paths = new Map<string, L.Polyline>();
   const leaving = new Map<string, L.Marker>();
@@ -353,14 +366,39 @@ export function createTrafficLayer(map?: L.Map): {
     if (now - lastDraw < (zoom < 7 ? 120 : 32)) { scheduleFrame(); return; }
     lastDraw = now;
     const bounds = map.getBounds().pad(0.15);
+    const compact = zoom <= 5;
+    const tolerance = compact ? 0.06 : zoom < 8 ? 0.025 : 0.005;
     let moving = false;
     for (const entry of markers.values()) {
       const m = entry.motion;
-      if (!m || !bounds.contains(m.fix)) continue;
+      if (!m || entry.outside) continue;
       const target = positionAt(m, now);
       const el = entry.marker.getElement();
       if (!el) continue;
+      const inView = bounds.contains(target);
+      if (!inView) {
+        // After a jump, don't strand the old icon inside the viewport.
+        if (!entry.pixel || entry.drawn) {
+          entry.marker.setLatLng(target);
+          entry.pixel = map.project(target).round();
+          entry.drawn = undefined;
+          el.style.translate = '';
+          el.style.removeProperty('--lead-size');
+        }
+        // A fast aircraft may enter a close-up before its next report.
+        if (now < m.until && bounds.intersects(L.latLngBounds(target, positionAt(m, m.until)))) moving = true;
+        else entry.outside = true;
+        continue;
+      }
+      if (now < m.until) moving = true;
       const p = map.project(target);
+      // Most movements at Canada scale are a tiny fraction of one pixel.
+      // Coalesce WebKit style writes, keeping the last fractional remainder.
+      const paused = now >= m.until;
+      if (entry.drawn && Math.abs(entry.drawn.x - p.x) < tolerance &&
+          Math.abs(entry.drawn.y - p.y) < tolerance && el.classList.contains('ac-paused') === paused) continue;
+      entry.drawn = p;
+      el.classList.toggle('ac-paused', paused);
       const dx = p.x - Math.round(p.x), dy = p.y - Math.round(p.y);
       if (!entry.pixel || entry.pixel.x !== Math.round(p.x) || entry.pixel.y !== Math.round(p.y)) {
         entry.marker.setLatLng(target);
@@ -369,16 +407,28 @@ export function createTrafficLayer(map?: L.Map): {
       el.style.translate = dx.toFixed(2) + 'px ' + dy.toFixed(2) + 'px';
       if (entry.lead) {
         const delta = map.project(m.fix).subtract(p);
-        el.style.setProperty('--lead-size', Math.max(0, Math.hypot(delta.x, delta.y) - 10).toFixed(1) + 'px');
-        el.style.setProperty('--lead-angle', Math.atan2(delta.y, delta.x) + 'rad');
+        const length = Math.hypot(delta.x, delta.y) - (compact ? 5 : 10);
+        if (length > 0) {
+          el.style.setProperty('--lead-size', length.toFixed(1) + 'px');
+          el.style.setProperty('--lead-angle', Math.atan2(delta.y, delta.x) + 'rad');
+        } else if (el.style.getPropertyValue('--lead-size')) el.style.removeProperty('--lead-size');
       }
-      if (now < m.until) moving = true;
     }
     if (zoom >= 8 && now - lastLabels >= 1200) { lastLabels = now; map.fire('trafficupdate'); }
     if (moving) scheduleFrame();
   }
   function pauseZoom() { removeLeaving(); zooming = true; stop(); }
-  function resume() { zooming = false; lastDraw = 0; scheduleFrame(); }
+  function resume() {
+    for (const entry of markers.values()) {
+      entry.outside = false;
+      if (!zooming) continue;
+      entry.drawn = undefined;
+      entry.pixel = undefined;
+    }
+    zooming = false;
+    lastDraw = 0;
+    scheduleFrame();
+  }
   function visibility() { if (document.hidden) stop(); else resume(); }
   if (map && typeof document !== 'undefined') {
     map.on('zoomstart', pauseZoom).on('zoomend moveend', resume);
@@ -416,7 +466,7 @@ export function createTrafficLayer(map?: L.Map): {
       if (!entry) {
         const marker = L.marker([x.lat, lon], { icon: icon(), keyboard: false, zIndexOffset: z })
           .bindTooltip(tooltip, { direction: 'top', offset: [0, -10], className: 'ac-tip' });
-        if (animate && !em) marker.once('add', () => {
+        if (animate && !em && shown.length < 300) marker.once('add', () => {
           marker.getElement()?.animate?.([{ opacity: 0 }, {}], { duration: 550, easing: 'ease-out' });
         });
         marker.addTo(g);
@@ -439,7 +489,9 @@ export function createTrafficLayer(map?: L.Map): {
         Object.assign(entry, { lon, ac: x, pick: o.tags?.pick ?? onPick, html, className, tooltip, z });
       }
       entry.motion = motion;
+      entry.outside = false;
       entry.pixel = undefined;
+      entry.drawn = undefined;
       entry.lead = lead;
       if (o.trail && o.trail.windowMs > 0) {
         const col = probable ? (role === 'arr' ? ROLE_COL.probableArr : ROLE_COL.probable) : role === 'dep' ? o.departureColor ?? ROLE_COL.dep

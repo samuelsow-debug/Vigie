@@ -810,7 +810,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
       return roles.arr.source === 'faa' ? t('tf.flow.roleArrFaa', { ap, o: o ?? '?' }) : t('tf.flow.roleArr', { ap });
     };
     const layer = trafficLayer.current ?? (trafficLayer.current = createTrafficLayer(m));
-    layer.update(tfList, { slowFeed: !!tf.area?.box || canadaTraffic || tfEvery === 60, animateAt: animateTraffic && tf.state === 'ok' ? tf.fetchedAt : undefined, tags, probable: roleSets.probable, alt: tfAlt, ground: tfGround, stale: tf.stale, role: roleFn, roleNote: note, departureColor, trail: tfTrail ? { store: trails.current, windowMs: tfTrail * 60_000, now: tf.fetchedAt ?? Date.now() } : null }, t, lang,
+    layer.update(tfList, { slowFeed: !!tf.area?.box || tfEvery === 60, animateAt: animateTraffic && (tf.state === 'ok' || tf.state === 'loading') ? tf.fetchedAt : undefined, tags, probable: roleSets.probable, alt: tfAlt, ground: tfGround, stale: tf.stale, role: roleFn, roleNote: note, departureColor, trail: tfTrail ? { store: trails.current, windowMs: tfTrail * 60_000, now: tf.fetchedAt ?? Date.now() } : null }, t, lang,
       x => { if (map.current) openAircraftCard(map.current, x, { demo, t, lang, note: note(x) }); });
     if (!m.hasLayer(layer.group)) layer.group.addTo(m);
     layers.current.__tf = layer.group;
@@ -873,7 +873,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   useEffect(() => {
     const m = map.current;
     if (!m) return;
-    const upd = () => { const z = m.getZoom(), c = m.getContainer().classList; c.toggle('z-lo', z < 8); c.toggle('z-mid', z < 10); setZoom(z); };
+    const upd = () => { const z = m.getZoom(), c = m.getContainer().classList; c.toggle('z-country', z <= 5); c.toggle('z-lo', z < 8); c.toggle('z-mid', z < 10); setZoom(z); };
     upd();
     m.on('zoomend', upd);
     return () => { m.off('zoomend', upd); };
@@ -1146,7 +1146,7 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
               onClick={canadaTraffic ? () => setTrafficOverride('local') : showCanada}>
               {canadaTraffic ? (lang === 'fr' ? 'Canada · Retour au trafic local' : 'Canada · Back to local traffic') : (lang === 'fr' ? 'Trafic Canada · Usage personnel uniquement' : 'Canada traffic · Personal use only')}
             </button>}
-            {canadaTraffic && !openSky && <span className="tf-map-warning" role="status">
+            {canadaTraffic && !openSky && !(tf.state === 'loading' && tf.ac.length) && <span className="tf-map-warning" role="status">
               {(tf.retryAt ?? 0) > tfNow
                 ? (lang === 'fr' ? 'Reprise à ' : 'Resuming at ') + new Date(tf.retryAt!).toISOString().slice(11, 19) + 'Z'
                 : tf.state === 'loading' || tf.scanning
@@ -1192,12 +1192,17 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
                 : (lang === 'fr' ? 'Positions reçues' : 'Reported positions')}
             </button>
           )}
+          {tf.state === 'loading' && tf.ac.length > 0 && (
+            <span className="tf-map-warning" role="status">
+              {lang === 'fr' ? 'Changement de zone · Derniers relevés' : 'Switching area · Previous reports'}
+            </span>
+          )}
           {openSky && !tf.stale && tf.state === 'ok' && (
             <span className="tf-map-warning" role="status" style={{ color: 'inherit', borderColor: 'currentColor' }}>
               OpenSky · {lang === 'fr' ? 'Actualisation' : 'Refresh'} 60 s
             </span>
           )}
-          {canadaTraffic && tf.area?.requestedRegions && !tf.stale && tf.fetchedAt != null && (
+          {canadaTraffic && tf.state !== 'loading' && tf.area?.requestedRegions && !tf.stale && tf.fetchedAt != null && (
             <span className="tf-map-warning" role="status">
               {complete ? (lang === 'fr' ? 'Instantané Canada' : 'Canada snapshot') : lang === 'fr' ? 'Couverture partielle' : 'Partial coverage'} · adsb.fi · {tf.area.regions?.length ?? 0}/{tf.area.requestedRegions} · {lang === "fr" ? "depuis" : "from"} {new Date(tf.fetchedAt).toISOString().slice(11, 19)}Z
             </span>

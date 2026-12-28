@@ -157,6 +157,28 @@ describe('/api/tracks?what=traffic (adsb.fi mocked)', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].key).toBeNull();
   });
+  it('resumes a time-limited Arctic sweep at the first skipped point, then restores normal order', async () => {
+    await import('../server/handlers');
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.now() + 1200000);
+    let slow = true;
+    vi.stubGlobal('fetch', async () => {
+      if (slow) await new Promise(resolve => setTimeout(resolve, 1600));
+      return Response.json({ now: Date.now(), ac: [] });
+    });
+    const path = '/api/tracks?what=traffic&canada=3';
+    const partial = (await get(path)).body.area.regions;
+    expect(partial.length).toBeGreaterThan(0);
+    expect(partial.length).toBeLessThan(13);
+    slow = false;
+    await vi.advanceTimersByTimeAsync(90000);
+    const resumed = (await get(path)).body.area.regions;
+    await vi.advanceTimersByTimeAsync(90000);
+    const normal = (await get(path)).body.area.regions;
+    expect(normal).toHaveLength(13);
+    expect(partial).toEqual(normal.slice(0, partial.length));
+    expect(resumed).toEqual([...normal.slice(partial.length), ...partial]);
+  });
   it('combines regional results after OpenSky denial, reuses the cache and deduplicates overlaps', async () => {
     vi.useFakeTimers();
     reply = () => calls.length === 1 ? new Response(null, { status: 403 }) : Response.json({ now: Date.now(), ac: [
@@ -168,6 +190,8 @@ describe('/api/tracks?what=traffic (adsb.fi mocked)', () => {
     expect(r.body.area.regions.length).toBeGreaterThan(1);
     expect(r.body.area.regions.length).toBeLessThanOrEqual(8);
     expect(r.body.ac).toMatchObject([{ h: 'abc123', lon: -76 }]);
+    const lastSample = Date.parse(r.body.fetchedAt) + (r.body.area.regions.length - 1) * 1550;
+    expect(r.body.ac[0].observedAt).toBe(lastSample - 1000);
     const count = calls.length;
     await get('/api/tracks?what=traffic&lat=40&lon=-90&r=250&box=10,70,-120,-60');
     expect(calls).toHaveLength(count);
