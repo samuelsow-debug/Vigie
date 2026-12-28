@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { viewArea, startTrafficPolling, type TrafficState } from '../src/views/MapTraffic';
+import { wideCanadaView, viewArea, startTrafficPolling, type TrafficState } from '../src/views/MapTraffic';
 
 vi.mock('leaflet', () => ({ default: {} }));
 vi.mock('react', () => ({ useEffect: vi.fn(), useRef: vi.fn(), useState: vi.fn() }));
@@ -19,6 +19,12 @@ function view(south: number, north: number, west: number, east: number) {
 describe('live map traffic bounds', () => {
   it('keeps local views on the point endpoint', () => {
     expect(view(43, 44, -79, -78).box).toBeUndefined();
+  });
+  it('switches to Canada for wide Canadian views only', () => {
+    expect(wideCanadaView(view(43, 44, -79, -78))).toBe(false);
+    expect(wideCanadaView(view(41, 54, -87, -65))).toBe(true);
+    expect(wideCanadaView(view(40, 83, -145, -45))).toBe(true);
+    expect(wideCanadaView(view(50, 75, 0, 40))).toBe(false);
   });
   it('rounds all four edges outward', () => {
     expect(view(33.11, 60.9, -128.03, -55.95).box).toBe('33,61,-128.25,-55.75');

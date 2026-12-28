@@ -50,6 +50,11 @@ export function viewArea(m: L.Map): TrafficArea {
   return { ...point, box };
 }
 
+const [south, north, west, east] = CANADA_BOX.split(',').map(Number);
+export function wideCanadaView({ lat, lon, box }: TrafficArea): boolean {
+  return !!box && lat >= south && lat <= north && lon >= west && lon <= east;
+}
+
 /** Owns one polling session. Map/visibility events share cancellation, backoff and snapshot expiry. */
 export function startTrafficPolling(o: {
   area: () => TrafficArea; visible: () => boolean; everySec: number; demo: boolean;
@@ -261,13 +266,27 @@ export function useTraffic(map: React.MutableRefObject<L.Map | null>, mapReady: 
     const m = map.current;
     if (!on || !mapReady || !m) { last.current = { state: 'idle', ac: [] }; setSt(last.current); return; }
     const national = canadaRequest > 0;
+    let handover: ReturnType<typeof setTimeout> | undefined;
     const poll = startTrafficPolling({ area: () => national
       ? { lat: 60, lon: -97, r: 250, box: CANADA_BOX, canada: true, capped: false }
       : viewArea(m), visible: () => !document.hidden, everySec, demo,
-      initial: national || last.current.area?.canada ? undefined : last.current, onState: s => { last.current = s; setSt(s); } });
+      initial: national || last.current.area?.canada ? undefined : last.current, onState: s => {
+        // Keep a recent snapshot visibly stale during the handover. The
+        // old feed must not seed polling, quota state or the new coverage.
+        clearTimeout(handover);
+        const old = last.current;
+        if (s.state === 'loading' && old.ac.length && !old.demo && !demo && old.fetchedAt &&
+            Date.now() - old.fetchedAt < TRAFFIC_MAX_AGE_MS) {
+          setSt({ ...old, state: 'loading', stale: true });
+          handover = setTimeout(() => setSt(s), old.fetchedAt + TRAFFIC_MAX_AGE_MS - Date.now());
+          return;
+        }
+        last.current = s;
+        setSt(s);
+      } });
     m.on('moveend', poll.move);
     document.addEventListener('visibilitychange', poll.visibility);
-    return () => { poll.stop(); m.off('moveend', poll.move); document.removeEventListener('visibilitychange', poll.visibility); };
+    return () => { clearTimeout(handover); poll.stop(); m.off('moveend', poll.move); document.removeEventListener('visibilitychange', poll.visibility); };
   }, [on, mapReady, demo, everySec, canadaRequest]); // eslint-disable-line react-hooks/exhaustive-deps
   return st;
 }
@@ -278,11 +297,12 @@ export function useTraffic(map: React.MutableRefObject<L.Map | null>, mapReady: 
 export const ROLE_COL = { probable: '#abe6ff', probableArr: '#fde047', arr: '#f59e0b', dep: '#48bfff', oth: '#94a3b8', plain: '#60a5fa' } as const;
 // Choose by the surface behind the symbol, which can differ from the app theme.
 export const departureBlue = (dark: boolean) => dark ? ROLE_COL.dep : '#0064d9';
-const FADE = [0.25, 0.5, 0.9] as const;
+const FADE = [0.38, 0.68, 0.98] as const;
 
 export interface DrawOpts {
   tags?: TrafficTags;
   animateAt?: number;
+  slowFeed?: boolean;
   probable?: ReadonlySet<string>;
   alt: 'all' | 'high' | 'low'; ground: boolean;
   /** Retained positions are visibly different from a fresh source snapshot. */
@@ -310,6 +330,11 @@ export function createTrafficLayer(map?: L.Map): {
   type AircraftMarker = { motion?: Motion; pixel?: L.Point; lead?: boolean; marker: L.Marker; lon: number; ac: TrafficAc; pick?: PickAircraft; html: string; className: string; tooltip: string; z: number };
   const markers = new Map<string, AircraftMarker>();
   const paths = new Map<string, L.Polyline>();
+  const leaving = new Map<string, L.Marker>();
+  function removeLeaving() {
+    for (const marker of leaving.values()) g.removeLayer(marker);
+    leaving.clear();
+  }
   // One animation loop per map. Leaflet rounds marker coordinates to pixels,
   // so translate only the fractional remainder for smooth slow movement.
   let frame = 0, lastDraw = 0, lastLabels = 0, zooming = false;
@@ -352,7 +377,7 @@ export function createTrafficLayer(map?: L.Map): {
     if (zoom >= 8 && now - lastLabels >= 1200) { lastLabels = now; map.fire('trafficupdate'); }
     if (moving) scheduleFrame();
   }
-  function pauseZoom() { zooming = true; stop(); }
+  function pauseZoom() { removeLeaving(); zooming = true; stop(); }
   function resume() { zooming = false; lastDraw = 0; scheduleFrame(); }
   function visibility() { if (document.hidden) stop(); else resume(); }
   if (map && typeof document !== 'undefined') {
@@ -362,6 +387,7 @@ export function createTrafficLayer(map?: L.Map): {
   const update = (list: TrafficAc[], o: DrawOpts, t: T, lang: 'en' | 'fr', onPick?: PickAircraft) => {
     const now = Date.now();
     const animate = map && o.animateAt != null && !o.stale && typeof requestAnimationFrame === 'function';
+    removeLeaving();
     let animated = false;
     const shown = filterTraffic(list, o), present = new Set<string>(), presentPaths = new Set<string>();
     const centre = map?.getCenter?.().lng ?? 0;
@@ -375,7 +401,7 @@ export function createTrafficLayer(map?: L.Map): {
       const label = `${x.c ?? x.h.toUpperCase()} ${altHundreds(x.a)}${arrow}`.trim();
       const roleCls = probable ? ` ac-${role} ac-probable` : o.role && !em ? ` ac-${role ?? 'oth'}` : '';
       let entry = markers.get(x.h);
-      const motion = animate ? motionFor(x, lon, o.animateAt!, now, entry?.motion) : undefined;
+      const motion = animate ? motionFor(x, lon, o.animateAt!, now, entry?.motion, o.slowFeed) : undefined;
       const lead = !!motion && !!o.trail;
       if (motion) animated = true;
       const className = `ac${motion ? ' ac-estimated' : ''}${lead ? ' ac-lead' : ''} ac-${band}${roleCls}${em ? ' ac-em' : ''}${x.src === 'mlat' ? ' ac-mlat' : ''}${o.stale ? ' ac-stale' : ''}`;
@@ -389,7 +415,11 @@ export function createTrafficLayer(map?: L.Map): {
       const icon = () => L.divIcon({ className, html, iconSize: [20, 20], iconAnchor: [10, 10] });
       if (!entry) {
         const marker = L.marker([x.lat, lon], { icon: icon(), keyboard: false, zIndexOffset: z })
-          .bindTooltip(tooltip, { direction: 'top', offset: [0, -10], className: 'ac-tip' }).addTo(g);
+          .bindTooltip(tooltip, { direction: 'top', offset: [0, -10], className: 'ac-tip' });
+        if (animate && !em) marker.once('add', () => {
+          marker.getElement()?.animate?.([{ opacity: 0 }, {}], { duration: 550, easing: 'ease-out' });
+        });
+        marker.addTo(g);
         entry = { marker, lon, ac: x, pick: o.tags?.pick ?? onPick, html, className, tooltip, z };
         const record = entry;
         marker.on('click', () => {
@@ -419,7 +449,7 @@ export function createTrafficLayer(map?: L.Map): {
           for (const part of reportedSegments(piece, lon)) for (const f of fadeThirds(part.points, o.trail.windowMs, x.observedAt ?? o.trail.now)) {
             const key = `${x.h}:${n++}`;
             presentPaths.add(key);
-            const style = { color: col, dashArray: part.sparse ? '5 4' : '', weight: role ? 2.8 : 2, opacity: FADE[f.band] * (o.role && !role ? 0.7 : 1) * (o.stale ? 0.65 : 1) };
+            const style = { color: col, dashArray: part.sparse ? '5 4' : '', weight: (role ? 2.5 : 1.7) + f.band * 0.55, opacity: FADE[f.band] * (o.role && !role ? 0.88 : 1) * (o.stale ? 0.65 : 1) };
             const path = paths.get(key);
             const points = f.ll;
             if (path) path.setLatLngs(points).setStyle(style);
@@ -428,7 +458,24 @@ export function createTrafficLayer(map?: L.Map): {
         }
       }
     }
-    for (const [h, entry] of markers) if (!present.has(h)) { g.removeLayer(entry.marker); entry.marker.off(); markers.delete(h); }
+    for (const [h, entry] of markers) if (!present.has(h)) {
+      const marker = entry.marker;
+      marker.closeTooltip();
+      marker.off();
+      markers.delete(h);
+      const el = animate && !emergencyOf(entry.ac) && marker.getElement?.();
+      if (el && typeof el.animate === 'function') {
+        el.style.pointerEvents = 'none';
+        el.setAttribute('aria-hidden', 'true');
+        leaving.set(h, marker);
+        const fade = el.animate([{}, { opacity: 0 }], { duration: 380, fill: 'forwards' });
+        fade.onfinish = fade.oncancel = () => {
+          if (leaving.get(h) !== marker) return;
+          leaving.delete(h);
+          g.removeLayer(marker);
+        };
+      } else g.removeLayer(marker);
+    }
     for (const [key, path] of paths) if (!presentPaths.has(key)) { g.removeLayer(path); paths.delete(key); }
     if (animated) scheduleFrame(); else stop();
     map?.fire('trafficupdate');
@@ -440,7 +487,7 @@ export function createTrafficLayer(map?: L.Map): {
       document.removeEventListener('visibilitychange', visibility);
     }
     for (const entry of markers.values()) entry.marker.off();
-    markers.clear(); paths.clear(); g.clearLayers();
+    leaving.clear(); markers.clear(); paths.clear(); g.clearLayers();
     map?.fire('trafficupdate');
   } };
 }

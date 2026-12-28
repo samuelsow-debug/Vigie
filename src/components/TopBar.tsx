@@ -118,6 +118,22 @@ export function TopBar() {
   const phone = useMedia(PHONE);
   const { dark, toggleTheme } = useTheme();
   const ap = getAirport(prefs.selected);
+  const sections = prefs.sectionOrder.filter(id => id === prefs.view || !prefs.hiddenSections.includes(id));
+  const switcher = <label className="section-picker">
+    <b>{overview && phone ? 'Vigie' : t(`nav.${prefs.view}`)}</b>
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6l5 5 5-5" stroke="currentColor" strokeWidth="1.7" fill="none" /></svg>
+    <select value={prefs.view} aria-label={t('side.sections')} onChange={e => {
+      const view = e.target.value;
+      if (view === 'overview' || sections.some(id => id === view)) {
+        setUi({ menuOpen: false });
+        patch({ view: view as typeof prefs.view });
+        window.scrollTo(0, 0);
+      }
+    }}>
+      <option value="overview">{t('nav.overview')}</option>
+      {sections.map(id => <option key={id} value={id}>{t(`nav.${id}`)}</option>)}
+    </select>
+  </label>;
   const toggleMenu = () => {
     if (compact) setUi({ menuOpen: !menuOpen });
     else patch({ sidebar: !prefs.sidebar });
@@ -128,7 +144,7 @@ export function TopBar() {
       <button className="home-link" aria-label={t('nav.overview')} title={t('nav.overview')}
         onClick={() => overview ? window.scrollTo(0, 0) : patch({ view: 'overview' })}><BrandMark /></button>
       <div className="tb-id">
-        <b>{overview ? 'Vigie' : t(`nav.${prefs.view}`)}</b>
+        {switcher}
         <div className="tb-sub">
           <Clock />
           {prefs.demo && <span className="demo-flag" title={t('demo.banner')}>{t('src.fixture')}</span>}
@@ -151,7 +167,7 @@ export function TopBar() {
           <BrandMark /><span>Vigie</span>
         </button>
         {prefs.demo && <span className="eyebrow demo-flag" title={t('demo.banner')}>{t('src.fixture')}</span>}
-        {!overview && <><span className="muted hide-sm">/</span><b>{t(`nav.${prefs.view}`)}</b></>}
+        {switcher}
         {prefs.view === 'wx' && ap && <span className="muted hide-sm">· {prefs.selected} {ap.city ?? ''}</span>}
       </div>
       <QuickFind />

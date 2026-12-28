@@ -47,3 +47,18 @@ describe('display-only aircraft motion', () => {
     expect(segments.flatMap(s => s.points.slice(1))).toHaveLength(3);
   });
 });
+
+describe('one-minute feeds', () => {
+  it('covers a normal refresh at altitude and freezes even when a batch repeats', () => {
+    const m = motionFor(jet, jet.lon, at, at, undefined, true)!;
+    expect(m.until).toBe(at + 65000);
+    expect(positionAt(m, at + 60000)[1]).toBeGreaterThan(positionAt(m, at + 30000)[1]);
+    expect(positionAt(m, at + 240000)).toEqual(positionAt(m, at + 65000));
+    expect(motionFor(jet, jet.lon, at, at + 75000, m, true)).toBe(m);
+    expect(motionFor(jet, jet.lon, at, at + 75000, undefined, true)).toBeUndefined();
+  });
+  it('keeps tighter limits for approaches and lower altitudes', () => {
+    for (const [a, limit] of [[3000, 10000], [9999, 30000], [10000, 65000]])
+      expect(motionFor({ ...jet, a }, jet.lon, at, at, undefined, true)?.until).toBe(at + limit);
+  });
+});
