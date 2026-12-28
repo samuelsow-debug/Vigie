@@ -1,6 +1,7 @@
 // Live traffic layer: polling (server proxy to adsb.fi, or invented demo aircraft) and drawing.
 // Polls only while the layer is on and the page is visible; a map move asks again only when the view leaves the area
 // already fetched. Positions are community ADS-B / MLAT, not ATC surveillance.
+import { motionFor, positionAt, reportedSegments, type Motion } from './trafficMotion';
 import L from 'leaflet';
 import type { TrafficTags } from './useTrafficTags';
 import { useEffect, useRef, useState } from 'react';
@@ -281,6 +282,7 @@ const FADE = [0.25, 0.5, 0.9] as const;
 
 export interface DrawOpts {
   tags?: TrafficTags;
+  animateAt?: number;
   probable?: ReadonlySet<string>;
   alt: 'all' | 'high' | 'low'; ground: boolean;
   /** Retained positions are visibly different from a fresh source snapshot. */
@@ -305,10 +307,62 @@ export function createTrafficLayer(map?: L.Map): {
   // Keep the renderer in the group so removing traffic also removes its canvas.
   const renderer = L.canvas({ padding: 0.2 });
   g.addLayer(renderer);
-  type AircraftMarker = { marker: L.Marker; lon: number; ac: TrafficAc; pick?: PickAircraft; html: string; className: string; tooltip: string; z: number };
+  type AircraftMarker = { motion?: Motion; pixel?: L.Point; lead?: boolean; marker: L.Marker; lon: number; ac: TrafficAc; pick?: PickAircraft; html: string; className: string; tooltip: string; z: number };
   const markers = new Map<string, AircraftMarker>();
   const paths = new Map<string, L.Polyline>();
+  // One animation loop per map. Leaflet rounds marker coordinates to pixels,
+  // so translate only the fractional remainder for smooth slow movement.
+  let frame = 0, lastDraw = 0, lastLabels = 0, zooming = false;
+  function stop() {
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+  }
+  function scheduleFrame() {
+    if (map && !frame && !zooming && !document.hidden && typeof requestAnimationFrame === 'function')
+      frame = requestAnimationFrame(draw);
+  }
+  function draw() {
+    frame = 0;
+    if (!map || zooming || document.hidden || !map.hasLayer(g)) return;
+    const now = Date.now(), zoom = map.getZoom();
+    if (now - lastDraw < (zoom < 7 ? 120 : 32)) { scheduleFrame(); return; }
+    lastDraw = now;
+    const bounds = map.getBounds().pad(0.15);
+    let moving = false;
+    for (const entry of markers.values()) {
+      const m = entry.motion;
+      if (!m || !bounds.contains(m.fix)) continue;
+      const target = positionAt(m, now);
+      const el = entry.marker.getElement();
+      if (!el) continue;
+      const p = map.project(target);
+      const dx = p.x - Math.round(p.x), dy = p.y - Math.round(p.y);
+      if (!entry.pixel || entry.pixel.x !== Math.round(p.x) || entry.pixel.y !== Math.round(p.y)) {
+        entry.marker.setLatLng(target);
+        entry.pixel = p.round();
+      }
+      el.style.translate = dx.toFixed(2) + 'px ' + dy.toFixed(2) + 'px';
+      if (entry.lead) {
+        const delta = map.project(m.fix).subtract(p);
+        el.style.setProperty('--lead-size', Math.max(0, Math.hypot(delta.x, delta.y) - 10).toFixed(1) + 'px');
+        el.style.setProperty('--lead-angle', Math.atan2(delta.y, delta.x) + 'rad');
+      }
+      if (now < m.until) moving = true;
+    }
+    if (zoom >= 8 && now - lastLabels >= 1200) { lastLabels = now; map.fire('trafficupdate'); }
+    if (moving) scheduleFrame();
+  }
+  function pauseZoom() { zooming = true; stop(); }
+  function resume() { zooming = false; lastDraw = 0; scheduleFrame(); }
+  function visibility() { if (document.hidden) stop(); else resume(); }
+  if (map && typeof document !== 'undefined') {
+    map.on('zoomstart', pauseZoom).on('zoomend moveend', resume);
+    document.addEventListener('visibilitychange', visibility);
+  }
   const update = (list: TrafficAc[], o: DrawOpts, t: T, lang: 'en' | 'fr', onPick?: PickAircraft) => {
+    const now = Date.now();
+    const animate = map && o.animateAt != null && !o.stale && typeof requestAnimationFrame === 'function';
+    let animated = false;
     const shown = filterTraffic(list, o), present = new Set<string>(), presentPaths = new Set<string>();
     const centre = map?.getCenter?.().lng ?? 0;
     for (const x of shown) {
@@ -320,14 +374,18 @@ export function createTrafficLayer(map?: L.Map): {
       const arrow = probable ? (role === 'arr' ? ' ↓?' : ' ↑?') : role === 'arr' ? ' ↓' : role === 'dep' ? ' ↑' : '';
       const label = `${x.c ?? x.h.toUpperCase()} ${altHundreds(x.a)}${arrow}`.trim();
       const roleCls = probable ? ` ac-${role} ac-probable` : o.role && !em ? ` ac-${role ?? 'oth'}` : '';
-      const className = `ac ac-${band}${roleCls}${em ? ' ac-em' : ''}${x.src === 'mlat' ? ' ac-mlat' : ''}${o.stale ? ' ac-stale' : ''}`;
+      let entry = markers.get(x.h);
+      const motion = animate ? motionFor(x, lon, o.animateAt!, now, entry?.motion) : undefined;
+      const lead = !!motion && !!o.trail;
+      if (motion) animated = true;
+      const className = `ac${motion ? ' ac-estimated' : ''}${lead ? ' ac-lead' : ''} ac-${band}${roleCls}${em ? ' ac-em' : ''}${x.src === 'mlat' ? ' ac-mlat' : ''}${o.stale ? ' ac-stale' : ''}`;
       const tag = o.tags && !o.tags.visible(x.h) ? '' : `<span class="ac-l">${esc(label)}</span>`;
       const html = `<i data-ac="${esc(x.c ?? x.h)}"${role ? ` data-role="${role}"` : ''} style="transform:rotate(${Math.round(x.trk ?? 0)}deg)">${PLANE}</i>${tag}`;
       const note = o.roleNote?.(x);
       const tooltip = trafficTooltip(x, t, lang) + (note ? `<br><b class="ac-role-t ac-role-${role}">${esc(note)}</b>` : '')
+        + (motion ? '<br>≈ ' + (lang === 'fr' ? 'Position estimée' : 'Estimated position') : '')
         + (o.stale ? `<br><b class="ac-stale-t">${esc(t('tf.staleTip'))}</b>` : '');
       const z = em ? 1000 : role ? 500 : band === 'gnd' ? -500 : 0;
-      let entry = markers.get(x.h);
       const icon = () => L.divIcon({ className, html, iconSize: [20, 20], iconAnchor: [10, 10] });
       if (!entry) {
         const marker = L.marker([x.lat, lon], { icon: icon(), keyboard: false, zIndexOffset: z })
@@ -340,23 +398,30 @@ export function createTrafficLayer(map?: L.Map): {
         });
         markers.set(x.h, entry);
       } else {
-        if (entry.ac.lat !== x.lat || entry.lon !== lon) entry.marker.setLatLng([x.lat, lon]);
+        if (!motion && (entry.motion || entry.ac.lat !== x.lat || entry.lon !== lon)) {
+          entry.marker.setLatLng([x.lat, lon]);
+          const el = entry.marker.getElement?.();
+          if (el) el.style.translate = '';
+        }
         if (entry.html !== html || entry.className !== className) entry.marker.setIcon(icon());
         if (entry.tooltip !== tooltip) entry.marker.setTooltipContent(tooltip);
         if (entry.z !== z) entry.marker.setZIndexOffset(z);
         Object.assign(entry, { lon, ac: x, pick: o.tags?.pick ?? onPick, html, className, tooltip, z });
       }
+      entry.motion = motion;
+      entry.pixel = undefined;
+      entry.lead = lead;
       if (o.trail && o.trail.windowMs > 0) {
         const col = probable ? (role === 'arr' ? ROLE_COL.probableArr : ROLE_COL.probable) : role === 'dep' ? o.departureColor ?? ROLE_COL.dep
           : o.role ? ROLE_COL[role ?? 'oth'] : ROLE_COL.plain;
         let n = 0;
         for (const piece of trailPieces(o.trail.store.get(x.h), o.trail.windowMs, o.trail.now, x)) {
-          for (const f of fadeThirds(piece, o.trail.windowMs, x.observedAt ?? o.trail.now)) {
+          for (const part of reportedSegments(piece, lon)) for (const f of fadeThirds(part.points, o.trail.windowMs, x.observedAt ?? o.trail.now)) {
             const key = `${x.h}:${n++}`;
             presentPaths.add(key);
-            const style = { color: col, weight: role ? 2.6 : 1.8, opacity: FADE[f.band] * (o.role && !role ? 0.7 : 1) * (o.stale ? 0.65 : 1) };
+            const style = { color: col, dashArray: part.sparse ? '5 4' : '', weight: role ? 2.8 : 2, opacity: FADE[f.band] * (o.role && !role ? 0.7 : 1) * (o.stale ? 0.65 : 1) };
             const path = paths.get(key);
-            const points = lon === x.lon ? f.ll : f.ll.map(([lat, lng]): [number, number] => [lat, lng + lon - x.lon]);
+            const points = f.ll;
             if (path) path.setLatLngs(points).setStyle(style);
             else paths.set(key, L.polyline(points, { ...style, renderer, interactive: false, className: `ac-trail${role ? ` ac-trail-${role}` : ''}` }).addTo(g));
           }
@@ -365,9 +430,15 @@ export function createTrafficLayer(map?: L.Map): {
     }
     for (const [h, entry] of markers) if (!present.has(h)) { g.removeLayer(entry.marker); entry.marker.off(); markers.delete(h); }
     for (const [key, path] of paths) if (!presentPaths.has(key)) { g.removeLayer(path); paths.delete(key); }
+    if (animated) scheduleFrame(); else stop();
     map?.fire('trafficupdate');
   };
   return { group: g, update, clear: () => {
+    stop();
+    if (map && typeof document !== 'undefined') {
+      map.off('zoomstart', pauseZoom).off('zoomend moveend', resume);
+      document.removeEventListener('visibilitychange', visibility);
+    }
     for (const entry of markers.values()) entry.marker.off();
     markers.clear(); paths.clear(); g.clearLayers();
     map?.fire('trafficupdate');

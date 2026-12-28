@@ -748,6 +748,8 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
   }, [limit?.lat, limit?.lon, limit?.r, mapReady, lang]); // eslint-disable-line react-hooks/exhaustive-deps
   const trafficLayer = useRef<ReturnType<typeof createTrafficLayer> | null>(null);
   useEffect(() => () => { trafficLayer.current?.clear(); trafficLayer.current = null; }, []);
+  const [animateTraffic, setAnimateTraffic] = useState(() =>
+    typeof matchMedia === 'undefined' || !matchMedia('(prefers-reduced-motion: reduce)').matches);
   const tfTrail = lp.traffic?.trail ?? DEFAULT_TRAIL;
   // Store actual observations in memory only. A rolling batch can change
   // without changing the oldest timestamp displayed by the map.
@@ -783,11 +785,11 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
       return roles.arr.source === 'faa' ? t('tf.flow.roleArrFaa', { ap, o: o ?? '?' }) : t('tf.flow.roleArr', { ap });
     };
     const layer = trafficLayer.current ?? (trafficLayer.current = createTrafficLayer(m));
-    layer.update(tfList, { tags, probable: roleSets.probable, alt: tfAlt, ground: tfGround, stale: tf.stale, role: roleFn, roleNote: note, departureColor, trail: tfTrail ? { store: trails.current, windowMs: tfTrail * 60_000, now: tf.fetchedAt ?? Date.now() } : null }, t, lang,
+    layer.update(tfList, { animateAt: animateTraffic && tf.state === 'ok' ? tf.fetchedAt : undefined, tags, probable: roleSets.probable, alt: tfAlt, ground: tfGround, stale: tf.stale, role: roleFn, roleNote: note, departureColor, trail: tfTrail ? { store: trails.current, windowMs: tfTrail * 60_000, now: tf.fetchedAt ?? Date.now() } : null }, t, lang,
       x => { if (map.current) openAircraftCard(map.current, x, { demo, t, lang, note: note(x) }); });
     if (!m.hasLayer(layer.group)) layer.group.addTo(m);
     layers.current.__tf = layer.group;
-  }, [tags, tfList, tf.stale, lp.on.traffic, tfAlt, tfGround, lang, demo, roles.arr.source, roleSets, tfAp, coloured, tfTrail, trailTick, mapReady, departureColor]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [animateTraffic, tf.state, tf.fetchedAt, tags, tfList, tf.stale, lp.on.traffic, tfAlt, tfGround, lang, demo, roles.arr.source, roleSets, tfAp, coloured, tfTrail, trailTick, mapReady, departureColor]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const m = map.current;
     if (!m || !lp.on.traffic) return;
@@ -1140,6 +1142,14 @@ function MapCanvas({ views, airport }: { views: AirportView[]; airport?: Airport
             {lang === 'fr' ? 'Fond incomplet · Utiliser Aviation' : 'Incomplete map · Use Aviation'}
           </button>}
           {tagControls}
+          {lp.on.traffic && !background && (
+            <button type="button" className={`btn btn-sm map-tool${animateTraffic ? ' on' : ''}`}
+              aria-pressed={animateTraffic} onClick={() => setAnimateTraffic(v => !v)}
+              title={lang === 'fr' ? 'Basculer entre les positions reçues et le mouvement estimé (30 s maximum)' : 'Switch between reported positions and estimated motion (30 s maximum)'}>
+              {animateTraffic ? (lang === 'fr' ? '≈ Mouvement estimé' : '≈ Estimated motion')
+                : (lang === 'fr' ? 'Positions reçues' : 'Reported positions')}
+            </button>
+          )}
           {openSky && !tf.stale && tf.state === 'ok' && (
             <span className="tf-map-warning" role="status" style={{ color: 'inherit', borderColor: 'currentColor' }}>
               OpenSky · {lang === 'fr' ? 'Actualisation' : 'Refresh'} 60 s
