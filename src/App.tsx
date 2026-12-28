@@ -1,6 +1,6 @@
 import { authState } from './auth';
 import { flush } from './briefSync';
-import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { WebinarStatus } from './webinar/Webinar';
 import { ShiftProvider, ShiftPulse } from './shift/Provider';
 const Shift = lazy(() => import('./shift/Desk'));
@@ -84,6 +84,14 @@ export default function App() {
   useLiveData();
   const t = useT();
   const view = usePersist(s => s.prefs.view);
+  const lang = usePersist(s => s.prefs.lang);
+  const [offline, setOffline] = useState(() => typeof navigator !== 'undefined' && navigator.onLine === false);
+  useEffect(() => {
+    const update = () => setOffline(!navigator.onLine);
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); };
+  }, []);
   const demo = usePersist(s => s.prefs.demo);
   const experience = usePersist(s => s.prefs.experience);
   const sidebar = usePersist(s => s.prefs.sidebar);
@@ -173,14 +181,18 @@ export default function App() {
             <button className="btn btn-sm" onClick={() => patch({ demo: false })}>{t('demo.exit')}</button>
           </div>
         )}
+        <button className="skip-work" onClick={() => document.getElementById('vigie-work')?.focus()}>{t('nav.' + view)}</button>
         <TopBar />
+        {offline && !demo && <div className="offline-note" role="alert">{lang === 'fr'
+          ? 'Hors ligne · Vérifie l’heure des dernières données reçues.'
+          : 'Offline · Check the timestamps of the last reports.'}</div>}
         {storageIssue && <div className="feed-banner" role="alert" data-storage-issue>{t('storage.issue')}</div>}
         <FeedBanner />
         {!ui.authRequired && <><WebinarStatus/>{view === 'overview'
           ? <div className="overview-nav"><ShiftPulse /><OverviewLinks /></div>
           : <ShiftPulse />}</>}
         {view !== 'overview' && view !== 'shift' && <WorkTools views={views} />}
-        <main className="main">
+        <main id="vigie-work" className="main" tabIndex={-1}>
           <ViewBoundary key={view} fallback={
             <section className="panel panel-b" role="alert" data-view-error>
               <p>{t('view.error')}</p>

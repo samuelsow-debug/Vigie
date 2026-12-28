@@ -14,17 +14,20 @@ export interface Motion {
 
 // Display-only dead reckoning. Never add predicted locations to the history,
 // derive airport roles from them, or send them to the aircraft card.
-export function motionFor(ac: TrafficAc, lon: number, fetchedAt: number, now: number, previous?: Motion): Motion | undefined {
+export function motionFor(ac: TrafficAc, lon: number, fetchedAt: number, now: number, previous?: Motion, slowFeed = false): Motion | undefined {
   if (ac.a === 'gnd' || ac.gs == null || !Number.isFinite(ac.gs) || ac.gs < 25 || ac.gs > 850 ||
       ac.trk == null || !Number.isFinite(ac.trk) || ac.trk < 0 || ac.trk > 360 || Math.abs(ac.lat) > 85) return;
   const at = ac.observedAt ?? fetchedAt - Math.max(0, ac.age ?? 0) * 1000;
   if (!Number.isFinite(at) || at > now + 1000) return;
-  const until = at + (typeof ac.a === 'number' && ac.a >= 5000 ? 30000 : 10000);
+  // Cover one minute plus transport jitter at altitude, never project
+  // across the multi-minute gaps of a rolling national sweep.
+  const altitude = typeof ac.a === 'number' ? ac.a : 0;
+  const until = at + (altitude < 5000 ? 10000 : slowFeed && altitude >= 10000 ? 65000 : 30000);
   // The same report can appear in many rolling Canada updates. Don't restart it.
-  if (previous && previous.at === at && previous.fix[0] === ac.lat && previous.fix[1] === lon) return previous;
+  if (previous && previous.at === at && previous.fix[0] === ac.lat && previous.fix[1] === lon && previous.until === until) return previous;
   if (now >= until) return;
   const next: Motion = { fix: [ac.lat, lon], at, until, track: ac.trk, knots: ac.gs };
-  if (previous && at > previous.at && now - previous.until < 15000) {
+  if (previous && at > previous.at && now - previous.until < 15000 && until - now >= 1200) {
     const from = positionAt(previous, now);
     const target = positionAt(next, now);
     if (Math.abs(from[1] - lon) < 180 && distBrg(from, target).nm < 1.5)

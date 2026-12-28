@@ -12,6 +12,7 @@ import App from './App';
 import './workspace.css';
 import './finder.css';
 import './simple.css';
+import './comfort.css';
 
 // The app itself (never any data) stays available when the network drops: see public/sw.js.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
