@@ -78,6 +78,9 @@ export function TrafficPanel({ onCanada, lang, st, prefs, set, t, now, flow: fl 
       <div className="tf-trail"><span className="muted">{t('tf.trail')}</span>
         <Seg label={t('tf.trail')} value={trail} onChange={v => set({ ...prefs, trail: v })} options={([0, 2, 5, 10] as const).map(v => ({ v, label: v ? `${v} min` : t('tf.trail.off') }))} />
       </div>
+      <p className="muted small">{lang === 'fr'
+        ? 'Le cercle pointillé indique une position estimée selon la vitesse et la route reçues. Le déplacement s’arrête après 30 s au maximum. Les tirets sur la trace indiquent des relevés espacés.'
+        : 'A dotted ring marks a position estimated from reported speed and track. Motion stops after at most 30 s. Dashes on a trail indicate widely spaced reports.'}</p>
       {trail > 0 && <p className="muted small" data-trail-note>{t(st.demo ? 'tf.trail.noteDemo' : 'tf.trail.note', { n: trail })}</p>}
       {fl?.coloured ? (
         <p className="muted tf-key" data-role-key>

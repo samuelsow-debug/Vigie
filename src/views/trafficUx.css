@@ -113,3 +113,16 @@
 .ac.ac-probable svg { stroke: #144563; stroke-dasharray: 3 2; }
 .ac.ac-arr.ac-probable svg { stroke: #6b3f05; }
 .ac-k.ac-probable { border: 1px dashed #144563; }
+
+/* The dotted portion joins the latest observation to its display estimate. */
+.ac.ac-estimated::after, .ac.ac-lead::before {
+  content: ""; position: absolute; pointer-events: none;
+  color: var(--ac-fill, #60a5fa);
+}
+.ac.ac-estimated::after {
+  inset: -3px; border-radius: 50%; border: 1px dotted currentColor; opacity: .88;
+}
+.ac.ac-lead::before {
+  left: 50%; top: 50%; width: var(--lead-size, 0px); border-top: 2px dotted currentColor;
+  transform-origin: 0 0; transform: rotate(var(--lead-angle, 0rad)) translateX(10px);
+}
